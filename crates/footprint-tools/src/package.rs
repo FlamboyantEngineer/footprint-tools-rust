@@ -1,0 +1,291 @@
+//! A package resolved for one pick of the dimension table: lands for the footprint and
+//! abstract leads and body for the 3D model.
+
+/// Side of the body a lead leaves from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Side {
+    /// −X.
+    Left,
+    /// −Y.
+    Bottom,
+    /// +X.
+    Right,
+    /// +Y.
+    Top,
+}
+
+impl Side {
+    /// Unit vector pointing out of the body.
+    pub fn out(self) -> [f64; 2] {
+        match self {
+            Side::Left => [-1.0, 0.0],
+            Side::Bottom => [0.0, -1.0],
+            Side::Right => [1.0, 0.0],
+            Side::Top => [0.0, 1.0],
+        }
+    }
+
+    /// Unit vector along the side, the outward vector turned a quarter counter-clockwise.
+    pub fn along(self) -> [f64; 2] {
+        let o = self.out();
+        [-o[1], o[0]]
+    }
+}
+
+/// Land shape.
+#[derive(Debug, Clone, PartialEq)]
+pub enum LandShape {
+    /// Rectangle.
+    Rect,
+    /// Rounded rectangle, radius as a fraction of the shorter side.
+    RoundRect(f64),
+    /// Stadium.
+    Oval,
+    /// Circle.
+    Circle,
+    /// A rectangle with one chamfered corner (pin 1 of an exposed pad): the chamfer leg and
+    /// which corner (top-left, top-right, bottom-left, bottom-right).
+    Chamfered(f64, [bool; 4]),
+}
+
+/// A footprint land.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Land {
+    /// Pad number or name.
+    pub number: String,
+    /// Centre.
+    pub center: [f64; 2],
+    /// Size `[x, y]` before rotation.
+    pub size: [f64; 2],
+    /// Rotation, degrees counter-clockwise.
+    pub rotation: f64,
+    /// Shape.
+    pub shape: LandShape,
+    /// Plated drill diameter for a through-hole pad.
+    pub drill: Option<f64>,
+    /// Solder paste apertures in footprint coordinates; `None` means one aperture the size of
+    /// the land shrunk by `paste_margin`, `Some(empty)` means no paste.
+    pub paste: Option<Vec<[[f64; 2]; 2]>>,
+    /// Paste margin (negative shrinks).
+    pub paste_margin: f64,
+    /// Side the lead leaves from, when the land belongs to a lead row.
+    pub side: Option<Side>,
+}
+
+impl Land {
+    /// Axis-aligned bounds of the land (rotation taken into account).
+    pub fn bounds(&self) -> [[f64; 2]; 2] {
+        let (s, c) = self.rotation.to_radians().sin_cos();
+        let (hx, hy) = (self.size[0] / 2.0, self.size[1] / 2.0);
+        let ex = (hx * c).abs() + (hy * s).abs();
+        let ey = (hx * s).abs() + (hy * c).abs();
+        [
+            [self.center[0] - ex, self.center[1] - ey],
+            [self.center[0] + ex, self.center[1] + ey],
+        ]
+    }
+}
+
+/// An abstract lead, meshed by [`crate::model`].
+#[derive(Debug, Clone, PartialEq)]
+pub enum Lead {
+    /// A gull-wing lead.
+    GullWing {
+        /// Side it leaves from.
+        side: Side,
+        /// Position of the lead centre along the side (coordinate along [`Side::along`]).
+        along: f64,
+        /// Lead width.
+        width: f64,
+        /// Distance from the package centre to the lead tip.
+        tip: f64,
+        /// Foot length (flat part on the board).
+        foot: f64,
+        /// Lead thickness.
+        thickness: f64,
+        /// Height of the lead centre where it leaves the body.
+        exit_z: f64,
+        /// Distance from the package centre to the body edge on this side.
+        edge: f64,
+    },
+    /// A flat lead folded under a molded body.
+    Flat {
+        /// Side.
+        side: Side,
+        /// Position along the side.
+        along: f64,
+        /// Width.
+        width: f64,
+        /// Distance from the centre to the lead tip.
+        tip: f64,
+        /// Length of the foot on the board.
+        foot: f64,
+        /// Thickness.
+        thickness: f64,
+        /// Distance from the centre to the body edge.
+        edge: f64,
+        /// Height of the body bottom.
+        body_bottom: f64,
+    },
+    /// A bottom termination (QFN, DFN).
+    NoLead {
+        /// Side.
+        side: Side,
+        /// Position along the side.
+        along: f64,
+        /// Width.
+        width: f64,
+        /// Length inward from the body edge.
+        length: f64,
+        /// Terminal thickness.
+        thickness: f64,
+        /// Distance from the centre to the body edge.
+        edge: f64,
+    },
+    /// A solder ball.
+    Ball {
+        /// Centre in plan.
+        at: [f64; 2],
+        /// Diameter.
+        diameter: f64,
+        /// Height of the ball below the body.
+        height: f64,
+    },
+    /// A box (chip end caps, exposed pads, custom leads).
+    Box {
+        /// Lower corner.
+        min: [f64; 3],
+        /// Upper corner.
+        max: [f64; 3],
+    },
+    /// A plan polygon extruded between two heights (a chamfered exposed pad).
+    Prism {
+        /// Polygon, counter-clockwise.
+        ring: Vec<[f64; 2]>,
+        /// Bottom.
+        z0: f64,
+        /// Top.
+        z1: f64,
+    },
+}
+
+impl Lead {
+    /// Side of a row lead.
+    pub fn side(&self) -> Option<Side> {
+        match self {
+            Lead::GullWing { side, .. } | Lead::Flat { side, .. } | Lead::NoLead { side, .. } => {
+                Some(*side)
+            }
+            _ => None,
+        }
+    }
+
+    /// Centre along the side and width, for row leads.
+    pub fn along_width(&self) -> Option<(f64, f64)> {
+        match self {
+            Lead::GullWing { along, width, .. }
+            | Lead::Flat { along, width, .. }
+            | Lead::NoLead { along, width, .. } => Some((*along, *width)),
+            _ => None,
+        }
+    }
+
+    /// The same lead centred at `along` with `width`.
+    #[must_use]
+    pub fn with_along_width(&self, a: f64, w: f64) -> Lead {
+        let mut l = self.clone();
+        match &mut l {
+            Lead::GullWing { along, width, .. }
+            | Lead::Flat { along, width, .. }
+            | Lead::NoLead { along, width, .. } => {
+                *along = a;
+                *width = w;
+            }
+            _ => {}
+        }
+        l
+    }
+}
+
+/// Kind of body.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum BodyKind {
+    /// A molded body with draft above and below the parting line.
+    Molded {
+        /// Height of the parting line.
+        parting: f64,
+        /// Draft inset of the top and bottom faces.
+        draft: f64,
+    },
+    /// A ceramic chip body between end caps.
+    Chip,
+    /// A BGA: laminate substrate under a mold cap.
+    Bga {
+        /// Substrate thickness.
+        substrate: f64,
+    },
+}
+
+/// The package body.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Body {
+    /// Size across X.
+    pub x: f64,
+    /// Size across Y.
+    pub y: f64,
+    /// Bottom height (standoff).
+    pub z0: f64,
+    /// Top height.
+    pub z1: f64,
+    /// Kind.
+    pub kind: BodyKind,
+    /// Pin 1 corner chamfer in plan.
+    pub pin1_chamfer: f64,
+}
+
+/// One lead position after the pin map.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pin {
+    /// Position id (the default number).
+    pub id: String,
+    /// Land(s); a merged pad or separate pads sharing a number.
+    pub lands: Vec<Land>,
+    /// 3D lead(s).
+    pub leads: Vec<Lead>,
+}
+
+/// A package resolved for one pick.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Package {
+    /// Pins in pad order.
+    pub pins: Vec<Pin>,
+    /// Body.
+    pub body: Body,
+    /// The IPC lead family used for lands.
+    pub courtyard_excess: f64,
+    /// IPC-7351 style name.
+    pub ipc_name: String,
+    /// Whether text on the body reads down the Y axis (two-row packages).
+    pub reads_down: bool,
+    /// Pitch, for the summary.
+    pub pitch: Option<f64>,
+}
+
+impl Package {
+    /// Every land.
+    pub fn lands(&self) -> impl Iterator<Item = &Land> {
+        self.pins.iter().flat_map(|p| p.lands.iter())
+    }
+
+    /// Every lead.
+    pub fn leads(&self) -> impl Iterator<Item = (&str, &Lead)> {
+        self.pins.iter().flat_map(|p| {
+            p.leads.iter().map(move |l| {
+                (
+                    p.lands.first().map_or(p.id.as_str(), |l| l.number.as_str()),
+                    l,
+                )
+            })
+        })
+    }
+}

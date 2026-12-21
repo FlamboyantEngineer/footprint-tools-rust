@@ -1,0 +1,16 @@
+[package]
+name = "fptool"
+description = "Command line front end of footprint-tools: footprints and 3D models from package specs"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+footprint-tools = { workspace = true }
+serde_json = { workspace = true }
+kicad-tools = { workspace = true }
+ecad-model = { workspace = true }
+
+[lints]
+workspace = true

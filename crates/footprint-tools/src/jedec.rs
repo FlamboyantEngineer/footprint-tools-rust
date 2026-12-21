@@ -1,0 +1,618 @@
+//! Built-in outlines: JEDEC packages and EIA chip sizes with their dimension tables.
+//!
+//! The tables carry the values of the JEDEC outline drawings (MS-012, MS-013, MO-153, MO-187,
+//! TO-236, MO-178, MO-203, TO-261, MS-026, MO-220, MO-229) and the EIA-198/IEC 60115 chip
+//! sizes, as commonly published by manufacturers following them. Exposed pad sizes (`D2`, `E2`)
+//! and BGA tables are not fixed by the standards; the values here are typical and a
+//! datasheet's own rows should replace them. A spec names an outline with `jedec = "<id>"` and
+//! its own `[dims]` rows win over the outline's.
+
+use crate::dim::{Dim, Table};
+use crate::spec::{Family, PadOverride, PinMap};
+
+/// A built-in outline.
+#[derive(Debug, Clone)]
+pub struct Outline {
+    /// Identifier used in specs (`MS-012-AA`, `SOT-23`, `0603`, `QFN-32-5x5-0.5`).
+    pub id: String,
+    /// The standard and variation it follows.
+    pub standard: &'static str,
+    /// Short description.
+    pub description: String,
+    family: Family,
+    rows: Vec<(&'static str, Dim)>,
+    numbers: Vec<&'static str>,
+    overrides: Vec<(&'static str, PadOverride)>,
+}
+
+impl Outline {
+    /// The dimension table.
+    pub fn table(&self) -> Table {
+        Table::from_rows(self.rows.iter().copied())
+    }
+
+    /// The family.
+    pub fn family(&self) -> Family {
+        self.family.clone()
+    }
+
+    /// The outline's pin map defaults (SOT-23 numbering, the SOT-223 tab).
+    pub fn pins(&self) -> PinMap {
+        PinMap {
+            numbers: self.numbers.iter().map(|s| (*s).to_owned()).collect(),
+            overrides: self
+                .overrides
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), v.clone()))
+                .collect(),
+            ..PinMap::default()
+        }
+    }
+}
+
+fn r(a: f64, b: f64) -> Dim {
+    Dim::range(a, b)
+}
+fn n(a: f64, b: f64, c: f64) -> Dim {
+    Dim::new(a, b, c)
+}
+fn bsc(v: f64) -> Dim {
+    Dim::basic(v)
+}
+fn max(v: f64) -> Dim {
+    Dim::max_only(v)
+}
+fn tol(v: f64, t: f64) -> Dim {
+    Dim::new(v - t, v, v + t)
+}
+
+fn outline(
+    id: impl Into<String>,
+    standard: &'static str,
+    description: impl Into<String>,
+    family: Family,
+    rows: Vec<(&'static str, Dim)>,
+) -> Outline {
+    Outline {
+        id: id.into(),
+        standard,
+        description: description.into(),
+        family,
+        rows,
+        numbers: Vec::new(),
+        overrides: Vec::new(),
+    }
+}
+
+/// Every built-in outline.
+pub fn all() -> Vec<Outline> {
+    let mut out = Vec::new();
+    // EIA chip sizes: imperial code, metric code, L, W, T (thick-film resistor height), band.
+    let chips: [(&str, &str, Dim, Dim, Dim, Dim); 8] = [
+        (
+            "01005",
+            "0402",
+            tol(0.40, 0.02),
+            tol(0.20, 0.02),
+            tol(0.13, 0.02),
+            tol(0.10, 0.03),
+        ),
+        (
+            "0201",
+            "0603",
+            tol(0.60, 0.03),
+            tol(0.30, 0.03),
+            tol(0.23, 0.03),
+            tol(0.15, 0.05),
+        ),
+        (
+            "0402",
+            "1005",
+            tol(1.00, 0.05),
+            tol(0.50, 0.05),
+            tol(0.35, 0.05),
+            tol(0.25, 0.10),
+        ),
+        (
+            "0603",
+            "1608",
+            tol(1.60, 0.15),
+            tol(0.80, 0.15),
+            tol(0.45, 0.10),
+            tol(0.30, 0.15),
+        ),
+        (
+            "0805",
+            "2012",
+            tol(2.00, 0.20),
+            tol(1.25, 0.20),
+            tol(0.50, 0.10),
+            tol(0.40, 0.20),
+        ),
+        (
+            "1206",
+            "3216",
+            tol(3.20, 0.20),
+            tol(1.60, 0.20),
+            tol(0.55, 0.10),
+            tol(0.50, 0.25),
+        ),
+        (
+            "1210",
+            "3225",
+            tol(3.20, 0.20),
+            tol(2.50, 0.20),
+            tol(0.55, 0.10),
+            tol(0.50, 0.25),
+        ),
+        (
+            "2512",
+            "6332",
+            tol(6.35, 0.20),
+            tol(3.20, 0.20),
+            tol(0.55, 0.10),
+            tol(0.60, 0.25),
+        ),
+    ];
+    for (imp, met, l, w, t, b) in chips {
+        out.push(outline(
+            imp,
+            "EIA-198 / IEC 60115-8",
+            format!("Chip {imp} ({met} metric), thick-film resistor height"),
+            Family::Chip {
+                prefix: "RESC".into(),
+            },
+            vec![("L", l), ("W", w), ("T", t), ("t", b)],
+        ));
+    }
+
+    // MS-012 narrow SOIC, 3.9 mm body.
+    for (v, pins, d) in [
+        ("AA", 8, n(4.80, 4.90, 5.00)),
+        ("AB", 14, n(8.55, 8.65, 8.75)),
+        ("AC", 16, n(9.80, 9.90, 10.00)),
+    ] {
+        out.push(outline(
+            format!("MS-012-{v}"),
+            "JEDEC MS-012",
+            format!("SOIC-{pins}, 3.9 mm body, 1.27 mm pitch"),
+            Family::GullWingDual { pins },
+            vec![
+                ("A", r(1.35, 1.75)),
+                ("A1", r(0.10, 0.25)),
+                ("A2", r(1.25, 1.65)),
+                ("b", r(0.31, 0.51)),
+                ("c", r(0.17, 0.25)),
+                ("D", d),
+                ("E", n(5.80, 6.00, 6.20)),
+                ("E1", n(3.80, 3.90, 4.00)),
+                ("e", bsc(1.27)),
+                ("L", r(0.40, 1.27)),
+            ],
+        ));
+    }
+    // MS-013 wide SOIC, 7.5 mm body.
+    for (v, pins, d) in [
+        ("AA", 16, n(10.10, 10.30, 10.50)),
+        ("AB", 18, n(11.35, 11.55, 11.75)),
+        ("AC", 20, n(12.60, 12.80, 13.00)),
+        ("AD", 24, n(15.20, 15.40, 15.60)),
+        ("AE", 28, n(17.70, 17.90, 18.10)),
+    ] {
+        out.push(outline(
+            format!("MS-013-{v}"),
+            "JEDEC MS-013",
+            format!("SOIC-{pins} wide, 7.5 mm body, 1.27 mm pitch"),
+            Family::GullWingDual { pins },
+            vec![
+                ("A", r(2.35, 2.65)),
+                ("A1", r(0.10, 0.30)),
+                ("A2", r(2.05, 2.55)),
+                ("b", r(0.31, 0.51)),
+                ("c", r(0.20, 0.33)),
+                ("D", d),
+                ("E", n(10.00, 10.30, 10.65)),
+                ("E1", n(7.40, 7.50, 7.60)),
+                ("e", bsc(1.27)),
+                ("L", r(0.40, 1.27)),
+            ],
+        ));
+    }
+    // MO-153 TSSOP, 4.4 mm body, 0.65 mm pitch.
+    for (pins, d) in [
+        (8, 3.00),
+        (14, 5.00),
+        (16, 5.00),
+        (20, 6.50),
+        (24, 7.80),
+        (28, 9.70),
+    ] {
+        out.push(outline(
+            format!("TSSOP-{pins}"),
+            "JEDEC MO-153",
+            format!("TSSOP-{pins}, 4.4 mm body, 0.65 mm pitch"),
+            Family::GullWingDual { pins },
+            vec![
+                ("A", max(1.20)),
+                ("A1", r(0.05, 0.15)),
+                ("A2", n(0.80, 1.00, 1.05)),
+                ("b", r(0.19, 0.30)),
+                ("c", r(0.09, 0.20)),
+                ("D", tol(d, 0.10)),
+                ("E", n(6.20, 6.40, 6.60)),
+                ("E1", n(4.30, 4.40, 4.50)),
+                ("e", bsc(0.65)),
+                ("L", n(0.45, 0.60, 0.75)),
+            ],
+        ));
+    }
+    // MO-187 MSOP.
+    for (id, pins, e, b) in [
+        ("MSOP-8", 8, 0.65, r(0.22, 0.38)),
+        ("MSOP-10", 10, 0.50, r(0.17, 0.27)),
+    ] {
+        out.push(outline(
+            id,
+            "JEDEC MO-187",
+            format!("{id}, 3.0 mm body, {e} mm pitch"),
+            Family::GullWingDual { pins },
+            vec![
+                ("A", max(1.10)),
+                ("A1", r(0.05, 0.15)),
+                ("A2", n(0.75, 0.85, 0.95)),
+                ("b", b),
+                ("c", r(0.08, 0.23)),
+                ("D", n(2.90, 3.00, 3.10)),
+                ("E", n(4.75, 4.90, 5.05)),
+                ("E1", n(2.90, 3.00, 3.10)),
+                ("e", bsc(e)),
+                ("L", n(0.40, 0.60, 0.80)),
+            ],
+        ));
+    }
+    // SOT-23 family, laid out as 6 positions (3 per side).
+    let sot23 = |id: &str,
+                 std: &'static str,
+                 desc: &str,
+                 numbers: Vec<&'static str>,
+                 rows: Vec<(&'static str, Dim)>| {
+        let mut o = outline(id, std, desc, Family::GullWingDual { pins: 6 }, rows);
+        o.numbers = numbers;
+        o
+    };
+    out.push(sot23(
+        "SOT-23",
+        "JEDEC TO-236-AB",
+        "SOT-23-3, 1.3 mm body, 0.95 mm pitch",
+        vec!["1", "", "2", "", "3", ""],
+        vec![
+            ("A", r(0.89, 1.12)),
+            ("A1", r(0.01, 0.10)),
+            ("b", r(0.30, 0.50)),
+            ("c", r(0.08, 0.20)),
+            ("D", n(2.80, 2.92, 3.04)),
+            ("E", n(2.10, 2.37, 2.64)),
+            ("E1", n(1.20, 1.30, 1.40)),
+            ("e", bsc(0.95)),
+            ("L", r(0.30, 0.60)),
+        ],
+    ));
+    let sot23_5 = vec![
+        ("A", r(0.90, 1.45)),
+        ("A1", r(0.00, 0.15)),
+        ("b", r(0.30, 0.50)),
+        ("c", r(0.08, 0.22)),
+        ("D", n(2.80, 2.90, 3.00)),
+        ("E", n(2.60, 2.80, 3.00)),
+        ("E1", n(1.50, 1.60, 1.70)),
+        ("e", bsc(0.95)),
+        ("L", r(0.30, 0.60)),
+    ];
+    out.push(sot23(
+        "SOT-23-5",
+        "JEDEC MO-178-AA",
+        "SOT-23-5, 1.6 mm body, 0.95 mm pitch",
+        vec!["1", "2", "3", "4", "", "5"],
+        sot23_5.clone(),
+    ));
+    out.push(sot23(
+        "SOT-23-6",
+        "JEDEC MO-178-AB",
+        "SOT-23-6, 1.6 mm body, 0.95 mm pitch",
+        Vec::new(),
+        sot23_5,
+    ));
+    let sc70 = vec![
+        ("A", r(0.80, 1.10)),
+        ("A1", r(0.00, 0.10)),
+        ("b", r(0.15, 0.30)),
+        ("c", r(0.08, 0.22)),
+        ("D", n(1.80, 2.00, 2.20)),
+        ("E", n(1.80, 2.10, 2.40)),
+        ("E1", n(1.15, 1.25, 1.35)),
+        ("e", bsc(0.65)),
+        ("L", r(0.26, 0.46)),
+    ];
+    out.push(sot23(
+        "SC-70",
+        "JEDEC MO-203 (SOT-323)",
+        "SC-70-3, 1.25 mm body, 0.65 mm pitch",
+        vec!["1", "", "2", "", "3", ""],
+        sc70.clone(),
+    ));
+    out.push(sot23(
+        "SC-70-5",
+        "JEDEC MO-203-AA (SOT-353)",
+        "SC-70-5, 1.25 mm body, 0.65 mm pitch",
+        vec!["1", "2", "3", "4", "", "5"],
+        sc70.clone(),
+    ));
+    out.push(sot23(
+        "SC-70-6",
+        "JEDEC MO-203-AB (SOT-363)",
+        "SC-70-6, 1.25 mm body, 0.65 mm pitch",
+        Vec::new(),
+        sc70,
+    ));
+    let mut sot223 = sot23(
+        "SOT-223",
+        "JEDEC TO-261-AA",
+        "SOT-223-4, 3.5 mm body, 2.3 mm pitch, wide tab",
+        vec!["1", "2", "3", "", "4", ""],
+        vec![
+            ("A", max(1.80)),
+            ("A1", r(0.02, 0.10)),
+            ("b", r(0.66, 0.84)),
+            ("c", r(0.23, 0.35)),
+            ("D", n(6.30, 6.50, 6.70)),
+            ("E", n(6.70, 7.00, 7.30)),
+            ("E1", n(3.30, 3.50, 3.70)),
+            ("e", bsc(2.30)),
+            ("L", r(0.75, 1.10)),
+        ],
+    );
+    sot223.overrides = vec![(
+        "5",
+        PadOverride {
+            land_width: Some(3.4),
+            lead_width: Some(3.0),
+            ..PadOverride::default()
+        },
+    )];
+    out.push(sot223);
+
+    // MS-026 LQFP (1.4 mm body) and TQFP (1.0 mm body).
+    for (pins, body, e) in [
+        (32, 7.0, 0.8),
+        (44, 10.0, 0.8),
+        (48, 7.0, 0.5),
+        (64, 10.0, 0.5),
+        (100, 14.0, 0.5),
+        (144, 20.0, 0.5),
+    ] {
+        let b = if e >= 0.8 {
+            n(0.30, 0.37, 0.45)
+        } else {
+            n(0.17, 0.22, 0.27)
+        };
+        for (kind, a, a2) in [
+            ("LQFP", max(1.60), n(1.35, 1.40, 1.45)),
+            ("TQFP", max(1.20), n(0.95, 1.00, 1.05)),
+        ] {
+            out.push(outline(
+                format!("{kind}-{pins}-{body:.0}x{body:.0}-{e}"),
+                "JEDEC MS-026",
+                format!("{kind}-{pins}, {body:.0} x {body:.0} mm body, {e} mm pitch"),
+                Family::GullWingQuad {
+                    pins_x: pins / 4,
+                    pins_y: pins / 4,
+                },
+                vec![
+                    ("A", a),
+                    ("A1", r(0.05, 0.15)),
+                    ("A2", a2),
+                    ("b", b),
+                    ("c", r(0.09, 0.20)),
+                    ("D", bsc(body + 2.0)),
+                    ("D1", bsc(body)),
+                    ("E", bsc(body + 2.0)),
+                    ("E1", bsc(body)),
+                    ("e", bsc(e)),
+                    ("L", n(0.45, 0.60, 0.75)),
+                ],
+            ));
+        }
+    }
+
+    // MO-220 QFN, 0.5 mm pitch, with typical exposed pads.
+    for (pins, body, ep) in [
+        (16, 3.0, 1.70),
+        (20, 4.0, 2.60),
+        (24, 4.0, 2.60),
+        (32, 5.0, 3.45),
+        (40, 6.0, 4.50),
+        (48, 7.0, 5.15),
+        (64, 9.0, 7.15),
+    ] {
+        out.push(outline(
+            format!("QFN-{pins}-{body:.0}x{body:.0}-0.5"),
+            "JEDEC MO-220 (exposed pad typical)",
+            format!("QFN-{pins}, {body:.0} x {body:.0} mm body, 0.5 mm pitch"),
+            Family::NoLeadQuad {
+                pins_x: pins / 4,
+                pins_y: pins / 4,
+            },
+            vec![
+                ("A", n(0.80, 0.90, 1.00)),
+                ("A1", n(0.00, 0.02, 0.05)),
+                (
+                    "A3",
+                    Dim {
+                        qualifier: crate::dim::Qualifier::Reference,
+                        ..bsc(0.20)
+                    },
+                ),
+                ("b", n(0.18, 0.25, 0.30)),
+                ("D", bsc(body)),
+                ("E", bsc(body)),
+                ("D2", tol(ep, 0.10)),
+                ("E2", tol(ep, 0.10)),
+                ("e", bsc(0.5)),
+                ("L", n(0.30, 0.40, 0.50)),
+            ],
+        ));
+    }
+    // MO-229 DFN.
+    for (id, pins, d, e_body, e, b, d2, e2) in [
+        (
+            "DFN-8-3x3-0.65",
+            8,
+            3.0,
+            3.0,
+            0.65,
+            n(0.25, 0.30, 0.35),
+            2.40,
+            1.65,
+        ),
+        (
+            "DFN-10-3x3-0.5",
+            10,
+            3.0,
+            3.0,
+            0.50,
+            n(0.18, 0.25, 0.30),
+            2.40,
+            1.65,
+        ),
+        (
+            "DFN-6-2x2-0.65",
+            6,
+            2.0,
+            2.0,
+            0.65,
+            n(0.25, 0.30, 0.35),
+            1.60,
+            0.90,
+        ),
+    ] {
+        out.push(outline(
+            id,
+            "JEDEC MO-229 (exposed pad typical)",
+            format!("DFN-{pins}, {d:.0} x {e_body:.0} mm body, {e} mm pitch"),
+            Family::NoLeadDual { pins },
+            vec![
+                ("A", n(0.70, 0.75, 0.80)),
+                ("A1", n(0.00, 0.02, 0.05)),
+                (
+                    "A3",
+                    Dim {
+                        qualifier: crate::dim::Qualifier::Reference,
+                        ..bsc(0.20)
+                    },
+                ),
+                ("b", b),
+                ("D", bsc(d)),
+                ("E", bsc(e_body)),
+                ("D2", tol(d2, 0.10)),
+                ("E2", tol(e2, 0.10)),
+                ("e", bsc(e)),
+                ("L", n(0.30, 0.40, 0.50)),
+            ],
+        ));
+    }
+    // Typical BGAs (not fixed by MO-275 variations; replace with the datasheet's table).
+    for (id, rows, body, e, ball, a, a1) in [
+        (
+            "BGA-256-17x17-1.0",
+            16,
+            17.0,
+            1.0,
+            n(0.40, 0.50, 0.60),
+            max(1.70),
+            n(0.30, 0.40, 0.50),
+        ),
+        (
+            "BGA-121-8x8-0.65",
+            11,
+            8.0,
+            0.65,
+            n(0.25, 0.30, 0.35),
+            max(1.20),
+            n(0.16, 0.21, 0.26),
+        ),
+        (
+            "BGA-64-5x5-0.5",
+            8,
+            5.0,
+            0.5,
+            n(0.25, 0.30, 0.35),
+            max(1.00),
+            n(0.15, 0.20, 0.25),
+        ),
+    ] {
+        out.push(outline(
+            id,
+            "JEDEC MO-275 style (typical)",
+            format!("BGA, {rows} x {rows} balls, {body:.0} x {body:.0} mm body, {e} mm pitch"),
+            Family::Bga { rows, cols: rows },
+            vec![
+                ("A", a),
+                ("A1", a1),
+                ("b", ball),
+                ("D", bsc(body)),
+                ("E", bsc(body)),
+                ("e", bsc(e)),
+            ],
+        ));
+    }
+    out
+}
+
+/// Finds an outline by id (case-insensitive); the metric chip codes are accepted with an `M`
+/// suffix (`1608M`).
+pub fn find(id: &str) -> Option<Outline> {
+    let want = id.trim().to_ascii_uppercase();
+    let all = all();
+    if let Some(o) = all.iter().find(|o| o.id.to_ascii_uppercase() == want) {
+        return Some(o.clone());
+    }
+    let metric = want.strip_suffix('M')?;
+    all.into_iter().find(|o| {
+        matches!(o.family, Family::Chip { .. })
+            && o.description.contains(&format!("({metric} metric)"))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Pick, Spec, generate};
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn every_outline_generates_every_pick() {
+        for o in all() {
+            let spec = Spec {
+                jedec: Some(o.id.clone()),
+                ..Spec::default()
+            };
+            for pick in Pick::ALL {
+                let g = generate(&spec, pick, &BTreeMap::new())
+                    .unwrap_or_else(|e| panic!("{}: {e}", o.id));
+                assert!(!g.footprint.lands.is_empty(), "{}", o.id);
+                for s in &g.model.solids {
+                    assert!(s.is_closed(), "{} {} is not closed", o.id, s.name);
+                    assert!(s.volume() > 0.0, "{} {} is inside out", o.id, s.name);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn finds_metric_chip_codes() {
+        assert_eq!(find("1608M").unwrap().id, "0603");
+        assert_eq!(find("0603").unwrap().id, "0603");
+        assert!(find("0603X").is_none());
+        assert_eq!(find("ms-012-aa").unwrap().id, "MS-012-AA");
+    }
+}

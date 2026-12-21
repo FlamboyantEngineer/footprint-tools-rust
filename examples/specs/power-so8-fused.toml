@@ -1,0 +1,19 @@
+# Power SO-8: drain pins 5 to 8 fused into one lead frame and one land.
+name = "PowerSO-8_FusedDrain"
+description = "SO-8 power MOSFET, pins 5-8 fused drain"
+jedec = "MS-012-AA"
+
+[pins]
+merge = [{ pins = ["5", "6", "7", "8"], number = "5", leads = "fused" }]
+
+[values]
+part = "QX4410"
+date_code = "2451"
+
+[[markings]]
+name = "part"
+text = "{part}"
+
+[[markings]]
+name = "date_code"
+text = "{date_code} {lot}"

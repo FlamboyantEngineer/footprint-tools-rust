@@ -1,0 +1,339 @@
+//! The footprint: lands, silkscreen, fabrication drawing and courtyard.
+
+use crate::package::{Body, Land, Package, Side};
+
+/// A layer of footprint artwork.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Layer {
+    /// Top silkscreen.
+    Silk,
+    /// Top fabrication (assembly) drawing.
+    Fab,
+    /// Top courtyard.
+    Courtyard,
+}
+
+/// A drawn item.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Draw {
+    /// A line.
+    Line {
+        /// Layer.
+        layer: Layer,
+        /// Start.
+        a: [f64; 2],
+        /// End.
+        b: [f64; 2],
+        /// Width.
+        width: f64,
+    },
+    /// A circle.
+    Circle {
+        /// Layer.
+        layer: Layer,
+        /// Centre.
+        center: [f64; 2],
+        /// Radius.
+        radius: f64,
+        /// Width (ignored when filled).
+        width: f64,
+        /// Filled.
+        filled: bool,
+    },
+    /// A closed polygon.
+    Polygon {
+        /// Layer.
+        layer: Layer,
+        /// Corners.
+        points: Vec<[f64; 2]>,
+        /// Width.
+        width: f64,
+    },
+}
+
+/// A text field.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Field {
+    /// Layer.
+    pub layer: Layer,
+    /// Text (`REF**` for the designator).
+    pub text: String,
+    /// Position.
+    pub at: [f64; 2],
+    /// Cap height.
+    pub height: f64,
+    /// Role.
+    pub role: FieldRole,
+}
+
+/// Role of a text field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FieldRole {
+    /// The reference designator.
+    Reference,
+    /// The value.
+    Value,
+    /// The designator again, on the fabrication layer.
+    FabReference,
+}
+
+/// A generated footprint.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Footprint {
+    /// Name.
+    pub name: String,
+    /// Description.
+    pub description: String,
+    /// Keywords.
+    pub tags: Vec<String>,
+    /// Lands.
+    pub lands: Vec<Land>,
+    /// Artwork.
+    pub draws: Vec<Draw>,
+    /// Text.
+    pub fields: Vec<Field>,
+    /// Courtyard bounds.
+    pub courtyard: [[f64; 2]; 2],
+    /// Body height (for the library's height property).
+    pub height: f64,
+}
+
+/// Silkscreen and other drawing parameters.
+#[derive(Debug, Clone, Copy)]
+pub struct DrawOptions {
+    /// Silkscreen width.
+    pub silk_width: f64,
+    /// Silkscreen to land clearance.
+    pub silk_clearance: f64,
+}
+
+impl Default for DrawOptions {
+    fn default() -> Self {
+        DrawOptions {
+            silk_width: 0.12,
+            silk_clearance: 0.2,
+        }
+    }
+}
+
+const FAB_WIDTH: f64 = 0.1;
+const COURTYARD_WIDTH: f64 = 0.05;
+
+fn round_out(v: f64, grid: f64) -> f64 {
+    (v.abs() / grid - 1e-9).ceil() * grid * v.signum()
+}
+
+/// Builds the footprint of a package.
+pub fn build(
+    name: &str,
+    description: &str,
+    tags: &[String],
+    pkg: &Package,
+    body_max: &Body,
+    opt: DrawOptions,
+) -> Footprint {
+    let lands: Vec<Land> = pkg.lands().cloned().collect();
+    let (bx, by) = (body_max.x / 2.0, body_max.y / 2.0);
+    let mut draws = Vec::new();
+
+    // Fabrication outline: the body with the pin 1 corner chamfered.
+    let ch = (0.25 * body_max.x.min(body_max.y)).min(1.0);
+    draws.push(Draw::Polygon {
+        layer: Layer::Fab,
+        points: vec![
+            [-bx + ch, by],
+            [bx, by],
+            [bx, -by],
+            [-bx, -by],
+            [-bx, by - ch],
+        ],
+        width: FAB_WIDTH,
+    });
+
+    // Silkscreen: the body outline, moved out by half the pen, cut where it would come within
+    // the clearance of a land.
+    let w = opt.silk_width;
+    let (sx, sy) = (bx + w / 2.0, by + w / 2.0);
+    let keep = opt.silk_clearance + w / 2.0;
+    let corners = [[-sx, sy], [sx, sy], [sx, -sy], [-sx, -sy]];
+    for i in 0..4 {
+        let (a, b) = (corners[i], corners[(i + 1) % 4]);
+        for (p, q) in clip_segment(a, b, &lands, keep) {
+            if dist(p, q) > 0.4f64.max(2.0 * w) {
+                draws.push(Draw::Line {
+                    layer: Layer::Silk,
+                    a: p,
+                    b: q,
+                    width: w,
+                });
+            }
+        }
+    }
+    // Pin 1 mark: a dot beyond the toe of pin 1's land, or past the body corner when pin 1
+    // has no row land.
+    let first = pkg.pins.first().and_then(|p| p.lands.first());
+    let dot_r = (w * 1.2).max(0.1);
+    let dot = match first {
+        Some(l) if l.side.is_some() => {
+            let side = l.side.unwrap_or(Side::Left);
+            let o = side.out();
+            let b = l.bounds();
+            // Toe end of the land, then outward by the clearance.
+            let toe = [
+                if o[0] < 0.0 {
+                    b[0][0]
+                } else if o[0] > 0.0 {
+                    b[1][0]
+                } else {
+                    l.center[0]
+                },
+                if o[1] < 0.0 {
+                    b[0][1]
+                } else if o[1] > 0.0 {
+                    b[1][1]
+                } else {
+                    l.center[1]
+                },
+            ];
+            let s = opt.silk_clearance + dot_r;
+            [toe[0] + o[0] * s, toe[1] + o[1] * s]
+        }
+        _ => {
+            let lb = bbox(&lands).unwrap_or([[-bx, -by], [bx, by]]);
+            let s = opt.silk_clearance + dot_r;
+            [lb[0][0].min(-sx) - s, lb[1][1].max(sy) + s]
+        }
+    };
+    draws.push(Draw::Circle {
+        layer: Layer::Silk,
+        center: dot,
+        radius: dot_r,
+        width: 0.0,
+        filled: true,
+    });
+
+    // Courtyard: lands, body and the pin 1 mark, plus the excess, on a 0.01 mm grid.
+    let mut lo = [-bx, -by];
+    let mut hi = [bx, by];
+    if let Some(b) = bbox(&lands) {
+        for k in 0..2 {
+            lo[k] = lo[k].min(b[0][k]);
+            hi[k] = hi[k].max(b[1][k]);
+        }
+    }
+    for k in 0..2 {
+        lo[k] = lo[k].min(dot[k] - dot_r);
+        hi[k] = hi[k].max(dot[k] + dot_r);
+    }
+    let ex = pkg.courtyard_excess;
+    let cy = [
+        [round_out(lo[0] - ex, 0.01), round_out(lo[1] - ex, 0.01)],
+        [round_out(hi[0] + ex, 0.01), round_out(hi[1] + ex, 0.01)],
+    ];
+    draws.push(Draw::Polygon {
+        layer: Layer::Courtyard,
+        points: vec![
+            [cy[0][0], cy[0][1]],
+            [cy[1][0], cy[0][1]],
+            [cy[1][0], cy[1][1]],
+            [cy[0][0], cy[1][1]],
+        ],
+        width: COURTYARD_WIDTH,
+    });
+
+    let fab_h = (0.25 * body_max.x.min(body_max.y)).clamp(0.2, 1.0);
+    let fields = vec![
+        Field {
+            layer: Layer::Silk,
+            text: "REF**".into(),
+            at: [0.0, cy[1][1] + 0.6],
+            height: 1.0,
+            role: FieldRole::Reference,
+        },
+        Field {
+            layer: Layer::Fab,
+            text: name.into(),
+            at: [0.0, cy[0][1] - 0.6],
+            height: 1.0,
+            role: FieldRole::Value,
+        },
+        Field {
+            layer: Layer::Fab,
+            text: "${REFERENCE}".into(),
+            at: [0.0, 0.0],
+            height: fab_h,
+            role: FieldRole::FabReference,
+        },
+    ];
+    Footprint {
+        name: name.into(),
+        description: description.into(),
+        tags: tags.to_vec(),
+        lands,
+        draws,
+        fields,
+        courtyard: cy,
+        height: body_max.z1,
+    }
+}
+
+fn dist(a: [f64; 2], b: [f64; 2]) -> f64 {
+    (a[0] - b[0]).hypot(a[1] - b[1])
+}
+
+/// Bounds of the lands.
+pub fn bbox(lands: &[Land]) -> Option<[[f64; 2]; 2]> {
+    let mut it = lands.iter().map(Land::bounds);
+    let first = it.next()?;
+    Some(it.fold(first, |acc, b| {
+        [
+            [acc[0][0].min(b[0][0]), acc[0][1].min(b[0][1])],
+            [acc[1][0].max(b[1][0]), acc[1][1].max(b[1][1])],
+        ]
+    }))
+}
+
+/// The pieces of segment `a`–`b` that stay `keep` away from every land's bounds.
+fn clip_segment(a: [f64; 2], b: [f64; 2], lands: &[Land], keep: f64) -> Vec<([f64; 2], [f64; 2])> {
+    // Parameter intervals [t0, t1] removed by each grown land box (Liang–Barsky).
+    let mut cuts: Vec<(f64, f64)> = Vec::new();
+    let d = [b[0] - a[0], b[1] - a[1]];
+    for l in lands {
+        let bb = l.bounds();
+        let lo = [bb[0][0] - keep, bb[0][1] - keep];
+        let hi = [bb[1][0] + keep, bb[1][1] + keep];
+        let (mut t0, mut t1) = (0.0f64, 1.0f64);
+        let mut inside = true;
+        for k in 0..2 {
+            if d[k].abs() < 1e-12 {
+                if a[k] < lo[k] || a[k] > hi[k] {
+                    inside = false;
+                }
+            } else {
+                let (mut u, mut v) = ((lo[k] - a[k]) / d[k], (hi[k] - a[k]) / d[k]);
+                if u > v {
+                    std::mem::swap(&mut u, &mut v);
+                }
+                t0 = t0.max(u);
+                t1 = t1.min(v);
+            }
+        }
+        if inside && t0 < t1 {
+            cuts.push((t0, t1));
+        }
+    }
+    cuts.sort_by(|x, y| x.0.total_cmp(&y.0));
+    let mut out = Vec::new();
+    let mut t = 0.0;
+    let at = |t: f64| [a[0] + d[0] * t, a[1] + d[1] * t];
+    for (c0, c1) in cuts {
+        if c0 > t {
+            out.push((at(t), at(c0)));
+        }
+        t = t.max(c1);
+    }
+    if t < 1.0 {
+        out.push((at(t), at(1.0)));
+    }
+    out
+}

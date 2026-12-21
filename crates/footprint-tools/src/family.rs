@@ -1,0 +1,766 @@
+//! Family generators: from a dimension table to lead positions with their lands and leads.
+//!
+//! Lands come from the toleranced table through IPC-7351B ([`crate::ipc`]) and do not depend on
+//! the pick; leads and the body use the picked values, so the min, nominal and max models
+//! share one footprint.
+
+use crate::Error;
+use crate::dim::{Dim, Pick, Table};
+use crate::ipc::{Ipc, IpcOverrides, LeadFamily};
+use crate::package::{Body, BodyKind, Land, LandShape, Lead, Side};
+use crate::spec::{BodyOptions, Family, LandShapeSpec};
+
+/// A lead position before the pin map.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Slot {
+    /// Default number, the position id.
+    pub id: String,
+    /// Land.
+    pub land: Land,
+    /// Lead.
+    pub lead: Option<Lead>,
+}
+
+/// What a family produces.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Raw {
+    /// Lead positions in default pad order.
+    pub slots: Vec<Slot>,
+    /// Body.
+    pub body: Body,
+    /// Exposed pad land and its solid, when the table has `D2`/`E2`.
+    pub exposed: Option<(Land, Lead)>,
+    /// Courtyard excess.
+    pub courtyard: f64,
+    /// IPC name without the pin count and density suffix (`SOIC127P600X175`).
+    pub ipc_stem: String,
+    /// Two-row package (text reads down Y).
+    pub reads_down: bool,
+    /// Pitch.
+    pub pitch: Option<f64>,
+}
+
+/// Reads table symbols through the spec's aliases.
+pub struct Dims<'a> {
+    /// The table.
+    pub table: &'a Table,
+    /// Family symbol to datasheet symbol.
+    pub aliases: &'a std::collections::BTreeMap<String, String>,
+}
+
+impl Dims<'_> {
+    fn key<'s>(&'s self, s: &'s str) -> &'s str {
+        self.aliases.get(s).map_or(s, String::as_str)
+    }
+    fn get(&self, s: &str) -> Option<Dim> {
+        self.table.get(self.key(s)).copied()
+    }
+    fn need(&self, s: &str) -> Result<Dim, Error> {
+        self.get(s)
+            .ok_or_else(|| Error::MissingDimension(self.key(s).to_owned()))
+    }
+    fn or(&self, s: &str, d: Dim) -> Dim {
+        self.get(s).unwrap_or(d)
+    }
+}
+
+/// Options the generators need from the spec.
+pub struct Options<'a> {
+    /// IPC overrides.
+    pub ipc: &'a IpcOverrides,
+    /// Body look.
+    pub body: &'a BodyOptions,
+    /// Land shape for leads.
+    pub shape: Option<LandShapeSpec>,
+    /// Paste margin for lead lands.
+    pub paste_margin: f64,
+    /// Exposed pad options.
+    pub exposed: &'a crate::spec::ExposedPad,
+}
+
+/// Generates the positions of a family.
+///
+/// # Errors
+/// When the table lacks a symbol the family needs, or the counts do not make sense.
+pub fn generate(family: &Family, d: &Dims, pick: Pick, o: &Options) -> Result<Raw, Error> {
+    match family {
+        Family::Chip { prefix } => chip(d, pick, o, prefix),
+        Family::MoldedFlat { prefix } => molded_flat(d, pick, o, prefix),
+        Family::GullWingDual { pins } => {
+            if *pins == 0 || pins % 2 != 0 {
+                return Err(Error::Invalid(format!(
+                    "a two-row package needs an even number of positions, not {pins}"
+                )));
+            }
+            gull_wing(
+                d,
+                pick,
+                o,
+                &[(Side::Left, pins / 2), (Side::Right, pins / 2)],
+            )
+        }
+        Family::GullWingQuad { pins_x, pins_y } => gull_wing(
+            d,
+            pick,
+            o,
+            &[
+                (Side::Left, *pins_x),
+                (Side::Bottom, *pins_y),
+                (Side::Right, *pins_x),
+                (Side::Top, *pins_y),
+            ],
+        ),
+        Family::NoLeadDual { pins } => {
+            if *pins == 0 || pins % 2 != 0 {
+                return Err(Error::Invalid(format!(
+                    "a two-row package needs an even number of positions, not {pins}"
+                )));
+            }
+            no_lead(
+                d,
+                pick,
+                o,
+                &[(Side::Left, pins / 2), (Side::Right, pins / 2)],
+            )
+        }
+        Family::NoLeadQuad { pins_x, pins_y } => no_lead(
+            d,
+            pick,
+            o,
+            &[
+                (Side::Left, *pins_x),
+                (Side::Bottom, *pins_y),
+                (Side::Right, *pins_x),
+                (Side::Top, *pins_y),
+            ],
+        ),
+        Family::Bga { rows, cols } => bga(d, pick, o, *rows, *cols),
+        Family::Custom { prefix } => custom(d, pick, o, prefix),
+    }
+}
+
+fn hundredths(v: f64) -> String {
+    format!("{}", (v * 100.0).round() as i64)
+}
+
+fn land_shape(o: &Options, default: LandShape) -> LandShape {
+    match o.shape {
+        None => default,
+        Some(s) => shape_of(s),
+    }
+}
+
+/// The land shape for a spec shape.
+pub fn shape_of(s: LandShapeSpec) -> LandShape {
+    match s {
+        LandShapeSpec::Rect => LandShape::Rect,
+        LandShapeSpec::Roundrect => LandShape::RoundRect(0.25),
+        LandShapeSpec::Oval => LandShape::Oval,
+        LandShapeSpec::Circle => LandShape::Circle,
+    }
+}
+
+/// Positions along a side, first to last in counter-clockwise order.
+fn along_positions(n: usize, pitch: f64) -> impl Iterator<Item = f64> {
+    let first = -(n as f64 - 1.0) / 2.0 * pitch;
+    (0..n).map(move |k| first + k as f64 * pitch)
+}
+
+fn row_land(
+    number: String,
+    side: Side,
+    along: f64,
+    center_dist: f64,
+    len: f64,
+    width: f64,
+    shape: LandShape,
+    paste_margin: f64,
+) -> Land {
+    let (o, a) = (side.out(), side.along());
+    let center = [
+        o[0] * center_dist + a[0] * along,
+        o[1] * center_dist + a[1] * along,
+    ];
+    let size = if o[0] != 0.0 {
+        [len, width]
+    } else {
+        [width, len]
+    };
+    Land {
+        number,
+        center,
+        size,
+        rotation: 0.0,
+        shape,
+        drill: None,
+        paste: None,
+        paste_margin,
+        side: Some(side),
+    }
+}
+
+fn molded_body(d: &Dims, pick: Pick, o: &Options, x: f64, y: f64, z0: f64) -> Body {
+    let top = match (d.get("A2"), d.get("A")) {
+        (Some(a2), a) => {
+            let v = z0 + a2.pick(pick);
+            a.map_or(v, |a| v.min(a.maximum()))
+        }
+        (None, Some(a)) => a.pick(pick),
+        (None, None) => z0 + 1.0,
+    };
+    let parting = o
+        .body
+        .parting
+        .unwrap_or(z0 + (top - z0) * 0.4)
+        .clamp(z0, top);
+    let draft = o.body.draft.unwrap_or_else(|| (0.04 * x.min(y)).min(0.08));
+    Body {
+        x,
+        y,
+        z0,
+        z1: top,
+        kind: BodyKind::Molded { parting, draft },
+        pin1_chamfer: o.body.pin1_chamfer.unwrap_or(0.0),
+    }
+}
+
+fn gull_wing(d: &Dims, pick: Pick, o: &Options, sides: &[(Side, usize)]) -> Result<Raw, Error> {
+    let quad = sides.len() == 4;
+    let e = d.need("e")?;
+    let pitch = e.nominal();
+    let b = d.need("b")?;
+    let l = d.need("L")?;
+    let c = d.or("c", Dim::range(0.15, 0.25));
+    let a1 = d.or("A1", Dim::range(0.0, 0.1));
+    let span_x = d.need("E")?;
+    let body_x = d.need("E1")?;
+    let (span_y, body_y) = if quad {
+        (d.need("D")?, d.need("D1")?)
+    } else {
+        (Dim::default(), d.need("D")?)
+    };
+    let fam = if pitch > 0.625 {
+        LeadFamily::GullWing
+    } else {
+        LeadFamily::GullWingFine
+    };
+    let ipc = Ipc::new(fam, o.ipc);
+    let pair_x = ipc.pair(&span_x, &l, &b);
+    let pair_y = if quad {
+        ipc.pair(&span_y, &l, &b)
+    } else {
+        pair_x
+    };
+    let body = molded_body(
+        d,
+        pick,
+        o,
+        body_x.pick(pick),
+        body_y.pick(pick),
+        a1.pick(pick),
+    );
+    let exit_z = match body.kind {
+        BodyKind::Molded { parting, .. } => parting,
+        _ => body.z0,
+    }
+    .max(c.pick(pick) / 2.0 + 0.01);
+    let shape = land_shape(o, LandShape::RoundRect(0.25));
+    let mut slots = Vec::new();
+    let mut n = 0;
+    for &(side, count) in sides {
+        let horizontal = matches!(side, Side::Left | Side::Right);
+        let (pair, span, bodyw) = if horizontal {
+            (pair_x, span_x, body.x)
+        } else {
+            (pair_y, span_y, body.y)
+        };
+        for along in along_positions(count, pitch) {
+            n += 1;
+            let id = n.to_string();
+            let land = row_land(
+                id.clone(),
+                side,
+                along,
+                pair.pitch() / 2.0,
+                pair.length(),
+                pair.x,
+                shape.clone(),
+                o.paste_margin,
+            );
+            let lead = Lead::GullWing {
+                side,
+                along,
+                width: b.pick(pick),
+                tip: span.pick(pick) / 2.0,
+                foot: l.pick(pick),
+                thickness: c.pick(pick),
+                exit_z,
+                edge: bodyw / 2.0,
+            };
+            slots.push(Slot {
+                id,
+                land,
+                lead: Some(lead),
+            });
+        }
+    }
+    let height = d.get("A").map_or(body.z1, |a| a.maximum());
+    let stem = if quad {
+        format!(
+            "QFP{}P{}X{}X{}",
+            hundredths(pitch),
+            hundredths(span_x.nominal()),
+            hundredths(span_y.nominal()),
+            hundredths(height)
+        )
+    } else {
+        let prefix = if body_x.nominal() < 2.0 {
+            "SOT"
+        } else if pitch >= 1.27 {
+            "SOIC"
+        } else {
+            "SOP"
+        };
+        format!(
+            "{prefix}{}P{}X{}",
+            hundredths(pitch),
+            hundredths(span_x.nominal()),
+            hundredths(height)
+        )
+    };
+    let exposed = exposed_pad(d, pick, o, &body, n, false)?;
+    Ok(Raw {
+        slots,
+        body,
+        exposed,
+        courtyard: pair_x.courtyard,
+        ipc_stem: stem,
+        reads_down: !quad,
+        pitch: Some(pitch),
+    })
+}
+
+fn no_lead(d: &Dims, pick: Pick, o: &Options, sides: &[(Side, usize)]) -> Result<Raw, Error> {
+    let quad = sides.len() == 4;
+    let e = d.need("e")?;
+    let pitch = e.nominal();
+    let b = d.need("b")?;
+    let l = d.need("L")?;
+    let a3 = d.or("A3", Dim::basic(0.2));
+    let a1 = d.or("A1", Dim::new(0.0, 0.02, 0.05));
+    let ex = d.need("E")?;
+    let dy = d.need("D")?;
+    let ipc = Ipc::new(LeadFamily::NoLead, o.ipc);
+    let pair_x = ipc.pair(&ex, &l, &b);
+    let pair_y = ipc.pair(&dy, &l, &b);
+    let mut body = molded_body(
+        d,
+        pick,
+        o,
+        ex.pick(pick),
+        dy.pick(pick),
+        a1.pick(pick).max(0.005),
+    );
+    // Sawn QFN bodies have straight sides.
+    body.kind = BodyKind::Molded {
+        parting: body.z0,
+        draft: 0.0,
+    };
+    let shape = land_shape(o, LandShape::RoundRect(0.25));
+    let mut slots = Vec::new();
+    let mut n = 0;
+    for &(side, count) in sides {
+        let horizontal = matches!(side, Side::Left | Side::Right);
+        let (pair, edge) = if horizontal {
+            (pair_x, body.x / 2.0)
+        } else {
+            (pair_y, body.y / 2.0)
+        };
+        for along in along_positions(count, pitch) {
+            n += 1;
+            let id = n.to_string();
+            let land = row_land(
+                id.clone(),
+                side,
+                along,
+                pair.pitch() / 2.0,
+                pair.length(),
+                pair.x,
+                shape.clone(),
+                o.paste_margin,
+            );
+            let lead = Lead::NoLead {
+                side,
+                along,
+                width: b.pick(pick),
+                length: l.pick(pick),
+                thickness: a3.pick(pick).min(body.z1 * 0.9),
+                edge,
+            };
+            slots.push(Slot {
+                id,
+                land,
+                lead: Some(lead),
+            });
+        }
+    }
+    let height = d.get("A").map_or(body.z1, |a| a.maximum());
+    let prefix = if quad { "QFN" } else { "SON" };
+    let stem = format!(
+        "{prefix}{}P{}X{}X{}",
+        hundredths(pitch),
+        hundredths(ex.nominal()),
+        hundredths(dy.nominal()),
+        hundredths(height)
+    );
+    let exposed = exposed_pad(d, pick, o, &body, n, true)?;
+    let reads_down = !quad && dy.nominal() > ex.nominal();
+    Ok(Raw {
+        slots,
+        body,
+        exposed,
+        courtyard: pair_x.courtyard,
+        ipc_stem: stem,
+        reads_down,
+        pitch: Some(pitch),
+    })
+}
+
+fn exposed_pad(
+    d: &Dims,
+    pick: Pick,
+    o: &Options,
+    body: &Body,
+    pins: usize,
+    no_lead: bool,
+) -> Result<Option<(Land, Lead)>, Error> {
+    let opt = o.exposed;
+    if opt.omit {
+        return Ok(None);
+    }
+    let (Some(d2), Some(e2)) = (d.get("D2"), d.get("E2")) else {
+        return Ok(None);
+    };
+    let size = opt.size.unwrap_or([e2.nominal(), d2.nominal()]);
+    if size[0] <= 0.0 || size[1] <= 0.0 {
+        return Err(Error::Invalid("exposed pad size must be positive".into()));
+    }
+    let chamfer = opt.chamfer.unwrap_or(0.0);
+    let number = opt.number.clone().unwrap_or_else(|| (pins + 1).to_string());
+    let coverage = opt.paste_coverage.unwrap_or(0.5).clamp(0.05, 1.0);
+    let grid = opt.paste_grid.unwrap_or_else(|| {
+        let n = |w: f64| ((w / 1.25).round() as usize).max(1);
+        [n(size[0]), n(size[1])]
+    });
+    let k = coverage.sqrt();
+    let (cw, ch) = (size[0] / grid[0] as f64, size[1] / grid[1] as f64);
+    let mut paste = Vec::new();
+    for j in 0..grid[1] {
+        for i in 0..grid[0] {
+            let cx = -size[0] / 2.0 + cw * (i as f64 + 0.5);
+            let cy = -size[1] / 2.0 + ch * (j as f64 + 0.5);
+            let (hx, hy) = (cw * k / 2.0, ch * k / 2.0);
+            paste.push([[cx - hx, cy - hy], [cx + hx, cy + hy]]);
+        }
+    }
+    let land = Land {
+        number,
+        center: [0.0, 0.0],
+        size,
+        rotation: 0.0,
+        shape: if chamfer > 0.0 {
+            LandShape::Chamfered(chamfer, [true, false, false, false])
+        } else {
+            LandShape::Rect
+        },
+        drill: None,
+        paste: Some(paste),
+        paste_margin: 0.0,
+        side: None,
+    };
+    let (px, py) = (e2.pick(pick) / 2.0, d2.pick(pick) / 2.0);
+    let z1 = if no_lead {
+        d.or("A3", Dim::basic(0.2)).pick(pick).min(body.z1 * 0.9)
+    } else {
+        body.z0 + 0.01
+    };
+    let lead = if chamfer > 0.0 {
+        Lead::Prism {
+            ring: vec![
+                [-px, -py],
+                [px, -py],
+                [px, py],
+                [-px + chamfer, py],
+                [-px, py - chamfer],
+            ],
+            z0: 0.0,
+            z1,
+        }
+    } else {
+        Lead::Box {
+            min: [-px, -py, 0.0],
+            max: [px, py, z1],
+        }
+    };
+    Ok(Some((land, lead)))
+}
+
+/// BGA row letters: A … Y without I, O, Q, S, X, Z, then AA, AB, …
+pub fn bga_row_name(mut r: usize) -> String {
+    const L: &[u8] = b"ABCDEFGHJKLMNPRTUVWY";
+    let mut s = Vec::new();
+    loop {
+        s.push(L[r % L.len()]);
+        if r < L.len() {
+            break;
+        }
+        r = r / L.len() - 1;
+    }
+    s.reverse();
+    String::from_utf8(s).unwrap_or_default()
+}
+
+/// Index of a BGA row name.
+pub fn bga_row_index(name: &str) -> Option<usize> {
+    const L: &[u8] = b"ABCDEFGHJKLMNPRTUVWY";
+    let mut v = 0usize;
+    for (i, c) in name.bytes().enumerate() {
+        let k = L.iter().position(|&x| x == c.to_ascii_uppercase())?;
+        v = if i == 0 { k } else { (v + 1) * L.len() + k };
+    }
+    (!name.is_empty()).then_some(v)
+}
+
+fn bga(d: &Dims, pick: Pick, o: &Options, rows: usize, cols: usize) -> Result<Raw, Error> {
+    if rows == 0 || cols == 0 {
+        return Err(Error::Invalid("a BGA needs rows and columns".into()));
+    }
+    let e = d.get("e");
+    let ex = d
+        .get("eE")
+        .or(e)
+        .ok_or_else(|| Error::MissingDimension("e".into()))?;
+    let ey = d
+        .get("eD")
+        .or(e)
+        .ok_or_else(|| Error::MissingDimension("e".into()))?;
+    let ball = d.need("b")?;
+    let a = d.need("A")?;
+    let a1 = d.need("A1")?;
+    let bx = d.need("E")?;
+    let by = d.need("D")?;
+    let ipc = Ipc::new(LeadFamily::NoLead, o.ipc);
+    let land_d = ipc.ball_land(&ball, o.ipc.ball_land_ratio);
+    let courtyard = o.ipc.courtyard.unwrap_or(match o.ipc.density {
+        crate::ipc::Density::A => 2.0,
+        crate::ipc::Density::B => 1.0,
+        crate::ipc::Density::C => 0.5,
+    });
+    let (px, py) = (ex.nominal(), ey.nominal());
+    let mut slots = Vec::new();
+    for r in 0..rows {
+        for c in 0..cols {
+            let x = (c as f64 - (cols as f64 - 1.0) / 2.0) * px;
+            let y = ((rows as f64 - 1.0) / 2.0 - r as f64) * py;
+            let id = format!("{}{}", bga_row_name(r), c + 1);
+            slots.push(Slot {
+                id: id.clone(),
+                land: Land {
+                    number: id,
+                    center: [x, y],
+                    size: [land_d, land_d],
+                    rotation: 0.0,
+                    shape: LandShape::Circle,
+                    drill: None,
+                    paste: None,
+                    paste_margin: 0.0,
+                    side: None,
+                },
+                lead: Some(Lead::Ball {
+                    at: [x, y],
+                    diameter: ball.pick(pick),
+                    height: a1.pick(pick),
+                }),
+            });
+        }
+    }
+    let z0 = a1.pick(pick);
+    let z1 = a.pick(pick).max(z0 + 0.2);
+    let substrate = (0.35 * (z1 - z0)).min(0.36);
+    let body = Body {
+        x: bx.pick(pick),
+        y: by.pick(pick),
+        z0,
+        z1,
+        kind: BodyKind::Bga { substrate },
+        pin1_chamfer: o.body.pin1_chamfer.unwrap_or(0.0),
+    };
+    let stem = format!(
+        "BGA{{n}}C{}P{}X{}_{}X{}X{}",
+        hundredths(px),
+        cols,
+        rows,
+        hundredths(bx.nominal()),
+        hundredths(by.nominal()),
+        hundredths(a.maximum())
+    );
+    Ok(Raw {
+        slots,
+        body,
+        exposed: None,
+        courtyard,
+        ipc_stem: stem,
+        reads_down: false,
+        pitch: Some(px),
+    })
+}
+
+fn chip(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Raw, Error> {
+    let l = d.need("L")?;
+    let w = d.need("W")?;
+    let t = d.need("T")?;
+    let band = d.need("t")?;
+    let fam = if l.nominal() < 1.55 {
+        LeadFamily::ChipSmall
+    } else {
+        LeadFamily::Chip
+    };
+    let ipc = Ipc::new(fam, o.ipc);
+    let pair = ipc.pair(&l, &band, &w);
+    let shape = land_shape(o, LandShape::RoundRect(0.25));
+    let (lp, wp, tp, bp) = (l.pick(pick), w.pick(pick), t.pick(pick), band.pick(pick));
+    let mut slots = Vec::new();
+    for (i, side) in [Side::Left, Side::Right].into_iter().enumerate() {
+        let id = (i + 1).to_string();
+        let s = side.out()[0];
+        let (x0, x1) = if s < 0.0 {
+            (-lp / 2.0, -lp / 2.0 + bp)
+        } else {
+            (lp / 2.0 - bp, lp / 2.0)
+        };
+        slots.push(Slot {
+            id: id.clone(),
+            land: row_land(
+                id,
+                side,
+                0.0,
+                pair.pitch() / 2.0,
+                pair.length(),
+                pair.x,
+                shape.clone(),
+                o.paste_margin,
+            ),
+            lead: Some(Lead::Box {
+                min: [x0, -wp / 2.0, 0.0],
+                max: [x1, wp / 2.0, tp],
+            }),
+        });
+    }
+    let inset = (0.02 * wp).min(0.02);
+    let body = Body {
+        x: (lp - 2.0 * bp).max(0.05),
+        y: wp - 2.0 * inset,
+        z0: inset,
+        z1: tp - inset,
+        kind: BodyKind::Chip,
+        pin1_chamfer: 0.0,
+    };
+    let stem = format!(
+        "{prefix}{:02}{:02}X{}",
+        (l.nominal() * 10.0).round() as i64,
+        (w.nominal() * 10.0).round() as i64,
+        hundredths(t.maximum())
+    );
+    Ok(Raw {
+        slots,
+        body,
+        exposed: None,
+        courtyard: pair.courtyard,
+        ipc_stem: stem,
+        reads_down: false,
+        pitch: None,
+    })
+}
+
+fn molded_flat(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Raw, Error> {
+    let span = d.need("L")?;
+    let foot = d.need("Lp")?;
+    let b = d.need("b")?;
+    let c = d.or("c", Dim::range(0.1, 0.2));
+    let bx = d.need("D")?;
+    let by = d.need("E")?;
+    let ipc = Ipc::new(LeadFamily::Flat, o.ipc);
+    let pair = ipc.pair(&span, &foot, &b);
+    let shape = land_shape(o, LandShape::RoundRect(0.25));
+    let z0 = d.or("A1", Dim::basic(0.0)).pick(pick);
+    let body = molded_body(d, pick, o, bx.pick(pick), by.pick(pick), z0);
+    let mut slots = Vec::new();
+    for (i, side) in [Side::Left, Side::Right].into_iter().enumerate() {
+        let id = (i + 1).to_string();
+        slots.push(Slot {
+            id: id.clone(),
+            land: row_land(
+                id,
+                side,
+                0.0,
+                pair.pitch() / 2.0,
+                pair.length(),
+                pair.x,
+                shape.clone(),
+                o.paste_margin,
+            ),
+            lead: Some(Lead::Flat {
+                side,
+                along: 0.0,
+                width: b.pick(pick),
+                tip: span.pick(pick) / 2.0,
+                foot: foot.pick(pick),
+                thickness: c.pick(pick),
+                edge: body.x / 2.0,
+                body_bottom: body.z0,
+            }),
+        });
+    }
+    let height = d.get("A").map_or(body.z1, |a| a.maximum());
+    let stem = format!(
+        "{prefix}{}{}X{}",
+        hundredths(span.nominal()),
+        hundredths(by.nominal()),
+        hundredths(height)
+    );
+    Ok(Raw {
+        slots,
+        body,
+        exposed: None,
+        courtyard: pair.courtyard,
+        ipc_stem: stem,
+        reads_down: false,
+        pitch: None,
+    })
+}
+
+fn custom(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Raw, Error> {
+    let bx = d.need("E")?;
+    let by = d.need("D")?;
+    let z0 = d.or("A1", Dim::basic(0.0)).pick(pick);
+    let body = molded_body(d, pick, o, bx.pick(pick), by.pick(pick), z0);
+    let ipc = Ipc::new(LeadFamily::GullWing, o.ipc);
+    let height = d.get("A").map_or(body.z1, |a| a.maximum());
+    let stem = format!(
+        "{}{}X{}X{}",
+        if prefix.is_empty() { "PKG" } else { prefix },
+        hundredths(bx.nominal()),
+        hundredths(by.nominal()),
+        hundredths(height)
+    );
+    let exposed = exposed_pad(d, pick, o, &body, 0, true)?;
+    Ok(Raw {
+        slots: Vec::new(),
+        body,
+        exposed,
+        courtyard: ipc.goals.courtyard,
+        ipc_stem: stem,
+        reads_down: false,
+        pitch: None,
+    })
+}

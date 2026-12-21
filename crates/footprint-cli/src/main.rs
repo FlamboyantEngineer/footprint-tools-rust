@@ -1,0 +1,224 @@
+//! `fptool`: generates footprints and 3D models from package specs.
+//!
+//! ```text
+//! fptool list
+//! fptool generate <spec.toml|spec.json> [options]
+//! fptool generate --jedec MS-012-AA [options]
+//!   --out DIR          output directory (default: .)
+//!   --pick P           min, nom, max or all (default: all)
+//!   --format LIST      step,wrl,glb,stl,svg,json (default: all of them)
+//!   --set KEY=VALUE    marking parameter, repeatable (date_code=2451)
+//!   --kicad DIR        also write a KiCad library: DIR/LIB.pretty and DIR/LIB.3dshapes
+//!   --lib NAME         library name (default: footprint-tools)
+//! ```
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use footprint_tools::export::{self, safe_name};
+use footprint_tools::{Pick, Spec, generate, jedec};
+
+fn usage() -> ExitCode {
+    eprintln!(
+        "usage:\n  fptool list\n  fptool generate <spec.toml|spec.json> | --jedec ID [--out DIR] [--pick min|nom|max|all] [--format step,wrl,glb,stl,svg,json] [--set KEY=VALUE]..."
+    );
+    ExitCode::from(2)
+}
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match args.first().map(String::as_str) {
+        Some("list") => {
+            for o in jedec::all() {
+                println!("{:<26} {:<34} {}", o.id, o.standard, o.description);
+            }
+            ExitCode::SUCCESS
+        }
+        Some("generate") => match run_generate(&args[1..]) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("fptool: {e}");
+                ExitCode::FAILURE
+            }
+        },
+        _ => usage(),
+    }
+}
+
+fn run_generate(args: &[String]) -> Result<(), String> {
+    let mut spec: Option<Spec> = None;
+    let mut out = PathBuf::from(".");
+    let mut picks = Pick::ALL.to_vec();
+    let mut formats: Vec<String> = ["step", "wrl", "glb", "stl", "svg", "json"]
+        .map(String::from)
+        .to_vec();
+    let mut values = BTreeMap::new();
+    let mut kicad: Option<PathBuf> = None;
+    let mut lib = "footprint-tools".to_owned();
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        let mut next = || {
+            it.next()
+                .cloned()
+                .ok_or_else(|| format!("{a} needs a value"))
+        };
+        match a.as_str() {
+            "--out" => out = PathBuf::from(next()?),
+            "--jedec" => {
+                spec = Some(Spec {
+                    jedec: Some(next()?),
+                    ..Spec::default()
+                });
+            }
+            "--pick" => {
+                let v = next()?;
+                picks = if v == "all" {
+                    Pick::ALL.to_vec()
+                } else {
+                    vec![Pick::parse(&v).ok_or_else(|| format!("unknown pick {v:?}"))?]
+                };
+            }
+            "--kicad" => kicad = Some(PathBuf::from(next()?)),
+            "--lib" => lib = next()?,
+            "--format" => {
+                formats = next()?
+                    .split(',')
+                    .map(|s| s.trim().to_ascii_lowercase())
+                    .collect()
+            }
+            "--set" => {
+                let v = next()?;
+                let (k, val) = v.split_once('=').ok_or("--set takes KEY=VALUE")?;
+                values.insert(k.to_owned(), val.to_owned());
+            }
+            path if !path.starts_with("--") => spec = Some(read_spec(Path::new(path))?),
+            other => return Err(format!("unknown option {other}")),
+        }
+    }
+    let spec = spec.ok_or("give a spec file or --jedec ID")?;
+    std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
+    let mut report = Vec::new();
+    for (i, pick) in picks.iter().enumerate() {
+        let g = generate(&spec, *pick, &values).map_err(|e| e.to_string())?;
+        let stem = safe_name(&g.footprint.name);
+        let file = |ext: &str| out.join(format!("{stem}_{}.{ext}", pick.name()));
+        let write = |p: PathBuf, bytes: &[u8]| {
+            std::fs::write(&p, bytes).map_err(|e| format!("{}: {e}", p.display()))
+        };
+        for f in &formats {
+            match f.as_str() {
+                "step" => {
+                    let info = export::step::StepInfo {
+                        name: format!("{}_{}", g.footprint.name, pick.name()),
+                        description: g.footprint.description.clone(),
+                        timestamp: String::new(),
+                    };
+                    write(
+                        file("step"),
+                        export::step::write(&g.model, &info).as_bytes(),
+                    )?;
+                }
+                "wrl" => write(file("wrl"), export::wrl::write(&g.model).as_bytes())?,
+                "glb" => write(file("glb"), &export::glb::write(&g.model, &stem))?,
+                "stl" => write(file("stl"), &export::stl::write(&g.model, &stem))?,
+                "svg" if i == 0 => write(
+                    out.join(format!("{stem}.svg")),
+                    export::svg::write(&g.footprint).as_bytes(),
+                )?,
+                "svg" | "json" => {}
+                other => return Err(format!("unknown format {other:?}")),
+            }
+        }
+        report.push(serde_json::json!({
+            "pick": pick.name(),
+            "name": g.footprint.name,
+            "ipc_name": g.package.ipc_name,
+            "body": { "x": g.package.body.x, "y": g.package.body.y, "z0": g.package.body.z0, "z1": g.package.body.z1 },
+            "lands": g.footprint.lands.iter().map(|l| serde_json::json!({
+                "number": l.number, "at": l.center, "size": l.size, "drill": l.drill })).collect::<Vec<_>>(),
+            "markings": g.model.markings.iter().map(|m| serde_json::json!({
+                "name": m.name, "template": m.template, "text": m.text, "parameters": m.parameters,
+                "at": m.at, "height": m.height, "rotation": m.rotation })).collect::<Vec<_>>(),
+            "solids": g.model.solids.iter().map(|s| s.name.clone()).collect::<Vec<_>>(),
+            "values": g.values,
+        }));
+        println!(
+            "{} ({}): {} pads, {} solids",
+            g.footprint.name,
+            pick.name(),
+            g.footprint.lands.len(),
+            g.model.solids.len()
+        );
+    }
+    if let Some(dir) = &kicad {
+        write_kicad(&spec, &values, dir, &lib)?;
+    }
+    if formats.iter().any(|f| f == "json") {
+        let stem = generate(&spec, Pick::Nom, &values)
+            .map(|g| safe_name(&g.footprint.name))
+            .map_err(|e| e.to_string())?;
+        let p = out.join(format!("{stem}.json"));
+        std::fs::write(
+            &p,
+            serde_json::to_string_pretty(&report).unwrap_or_default(),
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+fn read_spec(path: &Path) -> Result<Spec, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let spec = if path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("json"))
+    {
+        Spec::from_json(&text)
+    } else {
+        Spec::from_toml(&text)
+    };
+    spec.map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// Writes the footprint to `DIR/LIB.pretty` and the min, nominal and max STEP and VRML models
+/// to `DIR/LIB.3dshapes`; the footprint points at the nominal STEP.
+fn write_kicad(spec: &Spec, values: &BTreeMap<String, String>, dir: &Path, lib: &str) -> Result<(), String> {
+    let pretty = dir.join(format!("{lib}.pretty"));
+    let shapes = dir.join(format!("{lib}.3dshapes"));
+    for d in [&pretty, &shapes] {
+        std::fs::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
+    }
+    let mut name = String::new();
+    for pick in Pick::ALL {
+        let g = generate(spec, pick, values).map_err(|e| e.to_string())?;
+        name = safe_name(&g.footprint.name);
+        let suffix = if pick == Pick::Nom { String::new() } else { format!("_{}", pick.name()) };
+        let info = export::step::StepInfo {
+            name: format!("{}{suffix}", g.footprint.name),
+            description: g.footprint.description.clone(),
+            timestamp: String::new(),
+        };
+        let step = shapes.join(format!("{name}{suffix}.step"));
+        std::fs::write(&step, export::step::write(&g.model, &info)).map_err(|e| e.to_string())?;
+        let wrl = shapes.join(format!("{name}{suffix}.wrl"));
+        std::fs::write(&wrl, export::wrl::write(&g.model)).map_err(|e| e.to_string())?;
+        if pick == Pick::Nom {
+            let model = ecad_model::board::Model3d {
+                source: ecad_model::board::ModelSource::Embedded { name: format!("{name}.step"), data: std::sync::Arc::from(&[][..]) },
+                format: ecad_model::board::ModelFormat::Step,
+                ..ecad_model::board::Model3d::from_path("x.step")
+            };
+            let board = footprint_tools::ecad::to_board(&g.footprint, vec![model]);
+            let options = kicad_tools::write::FootprintOptions {
+                tags: Vec::new(),
+                model_paths: vec![format!("${{KIPRJMOD}}/{lib}.3dshapes/{name}.step")],
+            };
+            let text = kicad_tools::write::footprint(&board, &options).map_err(|e| e.to_string())?;
+            let p = pretty.join(format!("{name}.kicad_mod"));
+            std::fs::write(&p, text).map_err(|e| format!("{}: {e}", p.display()))?;
+        }
+    }
+    println!("KiCad library: {}/{name}.kicad_mod", pretty.display());
+    Ok(())
+}
