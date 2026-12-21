@@ -188,7 +188,12 @@ fn place_markings(
     let filled: Vec<(String, Vec<String>)> =
         markings.iter().map(|m| fill(&m.text, values)).collect();
     let n = markings.len().max(1) as f64;
-    let (run, across) = if pkg.reads_down {
+    // The room along the text and across the lines, in the direction the markings read.
+    let rotation = markings
+        .iter()
+        .find_map(|m| m.rotation)
+        .unwrap_or(default_rot);
+    let (run, across) = if rotation.to_radians().sin().abs() > 0.5 {
         (b.y, b.x)
     } else {
         (b.x, b.y)

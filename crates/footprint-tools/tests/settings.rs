@@ -165,3 +165,22 @@ fn resistors_carry_their_resistance() {
     let bad = spec(&format!("jedec = \"0805\"\n{}", ohms("lots", "1")));
     assert!(generate_with(&bad, Pick::Nom, &BTreeMap::new(), &Settings::default()).is_err());
 }
+
+#[test]
+fn turned_markings_fit_the_body() {
+    for rotation in [0, 270] {
+        let text = format!(
+            "jedec = \"MS-012-AA\"\n[[markings]]\nname = \"a\"\ntext = \"2451 A7K\"\nrotation = {rotation}"
+        );
+        let g = make(&spec(&text), Settings::default());
+        let ink = g
+            .model
+            .solids
+            .iter()
+            .find(|x| x.name == "marking_a")
+            .expect("ink");
+        let (lo, hi) = ink.bounds();
+        let body = &g.package.body;
+        assert!(hi[0] - lo[0] < 0.9 * body.x && hi[1] - lo[1] < 0.9 * body.y);
+    }
+}
