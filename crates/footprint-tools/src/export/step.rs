@@ -1,15 +1,15 @@
-//! STEP AP214 export: every solid as a manifold B-rep of exact planar faces, named and
-//! coloured.
+//! STEP AP214 export: every solid as a manifold B-rep of exact flat, cylindrical and spherical
+//! faces, named and coloured.
 //!
 //! Each connected shell of a [`Solid`] becomes a `MANIFOLD_SOLID_BREP` named after the solid
 //! (`body`, `pin_1`, `marking_date_code`), so CAD tools list the parts and markings by name.
 //! Colours are `STYLED_ITEM`s on the solids, which KiCad, `FreeCAD` and the MCAD tools read.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 
 use crate::model::Model;
-use crate::solid::{Exact, Rgba, Solid, normalize, sub};
+use crate::solid::{Curve, CurveShape, Exact, Rgba, Solid, add, cross, dot, normalize, scale, sub};
 
 /// Header information.
 #[derive(Debug, Clone, Default)]
@@ -363,108 +363,257 @@ fn write_exact(w: &mut Writer, name: &str, e: Exact) -> usize {
     w.add(&format!("MANIFOLD_SOLID_BREP({},#{shell})", text(name)))
 }
 
+fn direction(w: &mut Writer, d: [f64; 3]) -> usize {
+    w.add(&format!(
+        "DIRECTION('',({},{},{}))",
+        real(d[0]),
+        real(d[1]),
+        real(d[2])
+    ))
+}
+
+/// A placement with its own reference direction.
+fn frame(w: &mut Writer, at: [f64; 3], z: [f64; 3], x: [f64; 3]) -> usize {
+    let (p, z, x) = (point(w, at), direction(w, z), direction(w, x));
+    w.add(&format!("AXIS2_PLACEMENT_3D('',#{p},#{z},#{x})"))
+}
+
+/// A face as STEP gets it: one flat face of the solid, or all facets of one curved surface.
+struct Patch {
+    face: usize,
+    curve: Option<Curve>,
+    /// Vertex loops, counter-clockwise seen from outside, the outline first.
+    loops: Vec<Vec<u32>>,
+}
+
+/// Joins the facets of each curved surface; also gives the patch on the left of every
+/// directed edge between two patches.
+fn patches(s: &Solid, faces: &[usize]) -> (Vec<Patch>, HashMap<(u32, u32), usize>) {
+    let sides = |l: &[u32]| -> Vec<(u32, u32)> {
+        (0..l.len()).map(|k| (l[k], l[(k + 1) % l.len()])).collect()
+    };
+    let curves: HashMap<usize, usize> = faces
+        .iter()
+        .filter_map(|&f| Some((f, s.face_curve(f)?)))
+        .collect();
+    let owner: HashMap<(u32, u32), usize> = curves
+        .keys()
+        .flat_map(|&f| sides(&s.faces[f]).into_iter().map(move |e| (e, f)))
+        .collect();
+    let mut out: Vec<Patch> = Vec::new();
+    let mut done = HashSet::new();
+    for &face in faces {
+        let own = || {
+            std::iter::once(&s.faces[face])
+                .chain(s.face_holes(face))
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        let Some(&curve) = curves.get(&face) else {
+            out.push(Patch {
+                face,
+                curve: None,
+                loops: own(),
+            });
+            continue;
+        };
+        if !done.insert(face) {
+            continue;
+        }
+        let mut group = vec![face];
+        let mut next = HashMap::new();
+        let mut at = 0;
+        while let Some(&f) = group.get(at) {
+            at += 1;
+            for (a, b) in sides(&s.faces[f]) {
+                match owner.get(&(b, a)) {
+                    Some(o) if curves[o] == curve => {
+                        if done.insert(*o) {
+                            group.push(*o);
+                        }
+                    }
+                    _ => {
+                        next.insert(a, b);
+                    }
+                }
+            }
+        }
+        // Around the patch. A surface that closes on itself has no single outline: it keeps
+        // its facets.
+        let start = next.keys().copied().min();
+        let mut outline: Vec<u32> = Vec::with_capacity(next.len());
+        let mut v = start;
+        while let Some(b) = v.and_then(|v| next.remove(&v)) {
+            outline.push(b);
+            v = Some(b);
+        }
+        if next.is_empty() && v == start {
+            out.push(Patch {
+                face,
+                curve: Some(s.curves[curve]),
+                loops: vec![outline],
+            });
+        } else {
+            out.extend(group.into_iter().map(|face| Patch {
+                face,
+                curve: None,
+                loops: vec![s.faces[face].clone()],
+            }));
+        }
+    }
+    let mut left = HashMap::new();
+    for (i, p) in out.iter().enumerate() {
+        for l in &p.loops {
+            left.extend(sides(l).into_iter().map(|e| (e, i)));
+        }
+    }
+    (out, left)
+}
+
+/// Splits a loop into edges, as vertex runs that share their ends: all of a curved patch's
+/// border with one neighbour is one edge.
+fn runs(l: &[u32], own: usize, all: &[Patch], left: &HashMap<(u32, u32), usize>) -> Vec<Vec<u32>> {
+    let n = l.len();
+    let beside = |k: usize| left.get(&(l[(k + 1) % n], l[k % n])).copied();
+    // Whether the edge that ends in vertex `k` goes on after it.
+    let goes_on = |k: usize| {
+        let (a, b) = (beside(k + n - 1), beside(k));
+        let round = |p: usize| all[p].curve.is_some();
+        a == b && a.is_some_and(|p| round(p) || round(own))
+    };
+    let Some(first) = (0..n).find(|k| !goes_on(*k)) else {
+        return (0..n).map(|k| vec![l[k], l[(k + 1) % n]]).collect();
+    };
+    let mut out: Vec<Vec<u32>> = Vec::new();
+    for k in first..first + n {
+        let end = l[(k + 1) % n];
+        match out.last_mut() {
+            Some(run) if goes_on(k % n) => run.push(end),
+            _ => out.push(vec![l[k % n], end]),
+        }
+    }
+    out
+}
+
+/// The line or circle through a run of vertices on the border of `curves`.
+fn edge_geometry(w: &mut Writer, run: &[[f64; 3]], curves: impl Iterator<Item = Curve>) -> usize {
+    let d = sub(run[run.len() - 1], run[0]);
+    for c in curves {
+        let CurveShape::Cylinder(axis) = c.shape else {
+            continue;
+        };
+        if dot(d, axis).abs() > 1e-6 {
+            continue;
+        }
+        let from = c.radial(run[0]);
+        let turn = cross(from, c.radial(run[1]));
+        let axis = if dot(turn, axis) < 0.0 {
+            scale(axis, -1.0)
+        } else {
+            axis
+        };
+        let ax = frame(w, sub(run[0], from), axis, normalize(from));
+        return w.add(&format!("CIRCLE('',#{ax},{})", real(c.radius)));
+    }
+    let (p, u) = (point(w, run[0]), direction(w, normalize(d)));
+    let vec = w.add(&format!("VECTOR('',#{u},{})", real(dot(d, d).sqrt())));
+    w.add(&format!("LINE('',#{p},#{vec})"))
+}
+
+/// The surface of a patch and whether its normal points out of the solid.
+fn surface(w: &mut Writer, s: &Solid, p: &Patch) -> (usize, bool) {
+    let f = &s.faces[p.face];
+    let p0 = s.vertices[f[0] as usize];
+    let Some(c) = p.curve else {
+        let along = normalize(sub(s.vertices[f[1] as usize], p0));
+        let ax = frame(w, p0, s.face_normal(f), along);
+        return (w.add(&format!("PLANE('',#{ax})")), true);
+    };
+    // The seam goes on the far side, and a sphere's poles beside the patch.
+    let mean = p.loops[0].iter().fold([0.0; 3], |m, v| {
+        add(m, normalize(c.radial(s.vertices[*v as usize])))
+    });
+    let back = scale(normalize(mean), -1.0);
+    let (axis, kind) = match c.shape {
+        CurveShape::Cylinder(axis) => (axis, "CYLINDRICAL_SURFACE"),
+        CurveShape::Sphere => {
+            let least = (0..3)
+                .min_by(|a, b| back[*a].abs().total_cmp(&back[*b].abs()))
+                .unwrap_or(0);
+            let mut e = [0.0; 3];
+            e[least] = 1.0;
+            (normalize(cross(back, e)), "SPHERICAL_SURFACE")
+        }
+    };
+    let ax = frame(w, c.center, axis, back);
+    let id = w.add(&format!("{kind}('',#{ax},{})", real(c.radius)));
+    (id, !c.concave)
+}
+
+fn list(ids: &[usize]) -> String {
+    ids.iter()
+        .map(|i| format!("#{i}"))
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
 /// Writes a connected set of faces: a `MANIFOLD_SOLID_BREP` for a solid, an `OPEN_SHELL`
 /// for a sheet.
 fn write_shell(w: &mut Writer, s: &Solid, faces: &[usize]) -> usize {
-    let mut vert: HashMap<u32, usize> = HashMap::new();
-    let mut point: HashMap<u32, usize> = HashMap::new();
-    let mut edges: HashMap<(u32, u32), usize> = HashMap::new();
+    let (all, left) = patches(s, faces);
+    let at = |v: u32| s.vertices[v as usize];
+    let mut vertices: HashMap<u32, usize> = HashMap::new();
+    // By the patches on both sides and the end vertices, with the vertex it starts from.
+    let mut edges: HashMap<[usize; 4], (usize, u32)> = HashMap::new();
     let mut face_ids = Vec::new();
-    for &fi in faces {
-        let f = &s.faces[fi];
+    for (own, patch) in all.iter().enumerate() {
         let mut bounds = Vec::new();
-        for (li, f) in std::iter::once(f).chain(s.face_holes(fi)).enumerate() {
-            let mut oriented = Vec::with_capacity(f.len());
-            for k in 0..f.len() {
-                let (a, b) = (f[k], f[(k + 1) % f.len()]);
-                for v in [a, b] {
-                    vert.entry(v).or_insert_with(|| {
-                        let p = s.vertices[v as usize];
-                        let cp = w.add(&format!(
-                            "CARTESIAN_POINT('',({},{},{}))",
-                            real(p[0]),
-                            real(p[1]),
-                            real(p[2])
-                        ));
-                        point.insert(v, cp);
-
-                        w.add(&format!("VERTEX_POINT('',#{cp})"))
+        for (li, l) in patch.loops.iter().enumerate() {
+            let mut oriented = Vec::with_capacity(l.len());
+            for run in runs(l, own, &all, &left) {
+                let (a, b) = (run[0], run[run.len() - 1]);
+                let other = left.get(&(run[1], run[0])).copied().unwrap_or(own);
+                let key = [
+                    own.min(other),
+                    own.max(other),
+                    a.min(b) as usize,
+                    a.max(b) as usize,
+                ];
+                let (edge, from) = *edges.entry(key).or_insert_with(|| {
+                    let [va, vb] = [a, b].map(|v| {
+                        *vertices.entry(v).or_insert_with(|| {
+                            let p = point(w, at(v));
+                            w.add(&format!("VERTEX_POINT('',#{p})"))
+                        })
                     });
-                }
-                let key = (a.min(b), a.max(b));
-                let edge = if let Some(&e) = edges.get(&key) {
-                    e
-                } else {
-                    let (p, q) = (s.vertices[key.0 as usize], s.vertices[key.1 as usize]);
-                    let d = sub(q, p);
-                    let l = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
-                    let u = normalize(d);
-                    let dir = w.add(&format!(
-                        "DIRECTION('',({},{},{}))",
-                        real(u[0]),
-                        real(u[1]),
-                        real(u[2])
-                    ));
-                    let vec = w.add(&format!("VECTOR('',#{dir},{})", real(l)));
-                    let line = w.add(&format!("LINE('',#{},#{vec})", point[&key.0]));
-                    let e = w.add(&format!(
-                        "EDGE_CURVE('',#{},#{},#{line},.T.)",
-                        vert[&key.0], vert[&key.1]
-                    ));
-                    edges.insert(key, e);
-                    e
-                };
-                let sense = if a == key.0 { ".T." } else { ".F." };
+                    let points: Vec<[f64; 3]> = run.iter().map(|v| at(*v)).collect();
+                    let curves = [own, other].into_iter().filter_map(|p| all[p].curve);
+                    let g = edge_geometry(w, &points, curves);
+                    (w.add(&format!("EDGE_CURVE('',#{va},#{vb},#{g},.T.)")), a)
+                });
+                let sense = if a == from { ".T." } else { ".F." };
                 oriented.push(w.add(&format!("ORIENTED_EDGE('',*,*,#{edge},{sense})")));
             }
-            let list = oriented
-                .iter()
-                .map(|i| format!("#{i}"))
-                .collect::<Vec<_>>()
-                .join(",");
-            let lp = w.add(&format!("EDGE_LOOP('',({list}))"));
+            let lp = w.add(&format!("EDGE_LOOP('',({}))", list(&oriented)));
             let kind = if li == 0 {
                 "FACE_OUTER_BOUND"
             } else {
                 "FACE_BOUND"
             };
-            bounds.push(format!("#{}", w.add(&format!("{kind}('',#{lp},.T.)"))));
+            bounds.push(w.add(&format!("{kind}('',#{lp},.T.)")));
         }
-        let bound = bounds.join(",");
-        let n = s.face_normal(f);
-        let p0 = s.vertices[f[0] as usize];
-        let r = normalize(sub(s.vertices[f[1] as usize], p0));
-        let loc = w.add(&format!(
-            "CARTESIAN_POINT('',({},{},{}))",
-            real(p0[0]),
-            real(p0[1]),
-            real(p0[2])
-        ));
-        let nd = w.add(&format!(
-            "DIRECTION('',({},{},{}))",
-            real(n[0]),
-            real(n[1]),
-            real(n[2])
-        ));
-        let rd = w.add(&format!(
-            "DIRECTION('',({},{},{}))",
-            real(r[0]),
-            real(r[1]),
-            real(r[2])
-        ));
-        let ax = w.add(&format!("AXIS2_PLACEMENT_3D('',#{loc},#{nd},#{rd})"));
-        let plane = w.add(&format!("PLANE('',#{ax})"));
-        face_ids.push(w.add(&format!("ADVANCED_FACE('',({bound}),#{plane},.T.)")));
+        let (surface, out) = surface(w, s, patch);
+        let sense = if out { ".T." } else { ".F." };
+        face_ids.push(w.add(&format!(
+            "ADVANCED_FACE('',({}),#{surface},{sense})",
+            list(&bounds)
+        )));
     }
-    let list = face_ids
-        .iter()
-        .map(|i| format!("#{i}"))
-        .collect::<Vec<_>>()
-        .join(",");
+    let faces = list(&face_ids);
     if s.sheet {
-        return w.add(&format!("OPEN_SHELL('',({list}))"));
+        return w.add(&format!("OPEN_SHELL('',({faces}))"));
     }
-    let shell = w.add(&format!("CLOSED_SHELL('',({list}))"));
+    let shell = w.add(&format!("CLOSED_SHELL('',({faces}))"));
     w.add(&format!("MANIFOLD_SOLID_BREP({},#{shell})", text(&s.name)))
 }
 
@@ -499,5 +648,27 @@ mod tests {
         assert_eq!(real(1.0), "1.");
         assert_eq!(real(-0.0), "0.");
         assert_eq!(real(0.125), "0.125");
+    }
+    #[test]
+    fn rounded_edges_are_exact() {
+        let bar = Solid::rounded_bar(
+            "cap",
+            [0.8, 0.8, 0.8, 1.0],
+            Material::Metal,
+            [0.0; 3],
+            [1.0, 2.0, 1.0],
+            0.1,
+            [true, false],
+        );
+        let m = Model {
+            solids: vec![bar],
+            markings: Vec::new(),
+        };
+        let s = write(&m, &StepInfo::default());
+        // Six sides, eight rounded edges and four corners.
+        assert_eq!(s.matches("PLANE(").count(), 6);
+        assert_eq!(s.matches("CYLINDRICAL_SURFACE(").count(), 8);
+        assert_eq!(s.matches("SPHERICAL_SURFACE(").count(), 4);
+        assert_eq!(s.matches("ADVANCED_FACE(").count(), 18);
     }
 }

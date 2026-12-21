@@ -1,6 +1,7 @@
 //! Binary STL export (geometry only, millimetres).
 
 use crate::model::Model;
+use crate::solid::{cross, normalize, sub};
 
 /// Writes every solid as one binary STL.
 pub fn write(model: &Model, name: &str) -> Vec<u8> {
@@ -15,9 +16,10 @@ pub fn write(model: &Model, name: &str) -> Vec<u8> {
     out.extend_from_slice(&(count as u32).to_le_bytes());
     for m in &meshes {
         for t in m.indices.as_chunks::<3>().0 {
-            let nrm = m.normals[t[0] as usize];
-            for c in nrm {
-                out.extend_from_slice(&c.to_le_bytes());
+            // STL has one normal per triangle; the mesh's follow the curves.
+            let [a, b, c] = t.map(|i| m.positions[i as usize].map(f64::from));
+            for c in normalize(cross(sub(b, a), sub(c, a))) {
+                out.extend_from_slice(&(c as f32).to_le_bytes());
             }
             for &i in t {
                 for c in m.positions[i as usize] {
