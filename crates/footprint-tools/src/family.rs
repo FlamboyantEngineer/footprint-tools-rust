@@ -8,7 +8,7 @@ use crate::Error;
 use crate::dim::{Dim, Pick, Table};
 use crate::ipc::{Ipc, IpcOverrides, LeadFamily};
 use crate::package::{Body, BodyKind, Land, LandShape, Lead, Side};
-use crate::spec::{BodyOptions, Family, LandShapeSpec};
+use crate::spec::{BodyOptions, Corners, Family, LandShapeSpec, Settings};
 
 /// A lead position before the pin map.
 #[derive(Debug, Clone, PartialEq)]
@@ -52,7 +52,8 @@ impl Dims<'_> {
     fn key<'s>(&'s self, s: &'s str) -> &'s str {
         self.aliases.get(s).map_or(s, String::as_str)
     }
-    fn get(&self, s: &str) -> Option<Dim> {
+    /// The row a family symbol reads.
+    pub fn get(&self, s: &str) -> Option<Dim> {
         self.table.get(self.key(s)).copied()
     }
     fn need(&self, s: &str) -> Result<Dim, Error> {
@@ -76,6 +77,8 @@ pub struct Options<'a> {
     pub paste_margin: f64,
     /// Exposed pad options.
     pub exposed: &'a crate::spec::ExposedPad,
+    /// House style.
+    pub settings: &'a Settings,
 }
 
 /// Generates the positions of a family.
@@ -143,10 +146,15 @@ fn hundredths(v: f64) -> String {
     format!("{}", (v * 100.0).round() as i64)
 }
 
-fn land_shape(o: &Options, default: LandShape) -> LandShape {
-    match o.shape {
-        None => default,
-        Some(s) => shape_of(s),
+fn land_shape(o: &Options) -> LandShape {
+    o.shape.map_or_else(|| corners(o.settings.pads), shape_of)
+}
+
+/// The rectangle a corner setting asks for.
+pub fn corners(c: Corners) -> LandShape {
+    match c {
+        Corners::Rounded => LandShape::RoundRect(0.25),
+        Corners::Square => LandShape::Rect,
     }
 }
 
@@ -196,6 +204,7 @@ fn row_land(
         drill: None,
         paste: None,
         paste_margin,
+        mask_margin: None,
         side: Some(side),
     }
 }
@@ -265,7 +274,7 @@ fn gull_wing(d: &Dims, pick: Pick, o: &Options, sides: &[(Side, usize)]) -> Resu
         _ => body.z0,
     }
     .max(c.pick(pick) / 2.0 + 0.01);
-    let shape = land_shape(o, LandShape::RoundRect(0.25));
+    let shape = land_shape(o);
     let mut slots = Vec::new();
     let mut n = 0;
     for &(side, count) in sides {
@@ -367,7 +376,7 @@ fn no_lead(d: &Dims, pick: Pick, o: &Options, sides: &[(Side, usize)]) -> Result
         parting: body.z0,
         draft: 0.0,
     };
-    let shape = land_shape(o, LandShape::RoundRect(0.25));
+    let shape = land_shape(o);
     let mut slots = Vec::new();
     let mut n = 0;
     for &(side, count) in sides {
@@ -454,29 +463,50 @@ fn exposed_pad(
         [n(size[0]), n(size[1])]
     });
     let k = coverage.sqrt();
-    let (cw, ch) = (size[0] / grid[0] as f64, size[1] / grid[1] as f64);
+    let [cw, ch] = opt
+        .paste_pitch
+        .unwrap_or([size[0] / grid[0] as f64, size[1] / grid[1] as f64]);
+    let [ww, wh] = opt.paste_size.unwrap_or([cw * k, ch * k]);
     let mut paste = Vec::new();
     for j in 0..grid[1] {
         for i in 0..grid[0] {
-            let cx = -size[0] / 2.0 + cw * (i as f64 + 0.5);
-            let cy = -size[1] / 2.0 + ch * (j as f64 + 0.5);
-            let (hx, hy) = (cw * k / 2.0, ch * k / 2.0);
+            let cx = cw * (i as f64 - (grid[0] as f64 - 1.0) / 2.0);
+            let cy = ch * (j as f64 - (grid[1] as f64 - 1.0) / 2.0);
+            let (hx, hy) = (ww / 2.0, wh / 2.0);
             paste.push([[cx - hx, cy - hy], [cx + hx, cy + hy]]);
         }
     }
+    let center = opt.at.unwrap_or([0.0, 0.0]);
+    let short = size[0].min(size[1]);
+    let radius = match o.settings.exposed_pads {
+        Corners::Rounded => opt.radius.unwrap_or((0.25 * short).min(0.25)),
+        Corners::Square => 0.0,
+    };
+    let shape = if o.settings.exposed_pin1_corner {
+        LandShape::Chamfered {
+            chamfer: if chamfer > 0.0 {
+                chamfer
+            } else {
+                (0.2 * short).min(0.5)
+            },
+            corners: [true, false, false, false],
+            radius,
+        }
+    } else if radius > 0.0 {
+        LandShape::RoundRect((radius / short).min(0.5))
+    } else {
+        LandShape::Rect
+    };
     let land = Land {
         number,
-        center: [0.0, 0.0],
+        center,
         size,
         rotation: 0.0,
-        shape: if chamfer > 0.0 {
-            LandShape::Chamfered(chamfer, [true, false, false, false])
-        } else {
-            LandShape::Rect
-        },
+        shape,
         drill: None,
         paste: Some(paste),
         paste_margin: 0.0,
+        mask_margin: None,
         side: None,
     };
     let (px, py) = (e2.pick(pick) / 2.0, d2.pick(pick) / 2.0);
@@ -487,20 +517,22 @@ fn exposed_pad(
     };
     let lead = if chamfer > 0.0 {
         Lead::Prism {
-            ring: vec![
+            ring: [
                 [-px, -py],
                 [px, -py],
                 [px, py],
                 [-px + chamfer, py],
                 [-px, py - chamfer],
-            ],
+            ]
+            .map(|p| [p[0] + center[0], p[1] + center[1]])
+            .to_vec(),
             z0: 0.0,
             z1,
         }
     } else {
         Lead::Box {
-            min: [-px, -py, 0.0],
-            max: [px, py, z1],
+            min: [center[0] - px, center[1] - py, 0.0],
+            max: [center[0] + px, center[1] + py, z1],
         }
     };
     Ok(Some((land, lead)))
@@ -575,6 +607,7 @@ fn bga(d: &Dims, pick: Pick, o: &Options, rows: usize, cols: usize) -> Result<Ra
                     drill: None,
                     paste: None,
                     paste_margin: 0.0,
+                    mask_margin: None,
                     side: None,
                 },
                 lead: Some(Lead::Ball {
@@ -628,7 +661,7 @@ fn chip(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Raw, Error> {
     };
     let ipc = Ipc::new(fam, o.ipc);
     let pair = ipc.pair(&l, &band, &w);
-    let shape = land_shape(o, LandShape::RoundRect(0.25));
+    let shape = land_shape(o);
     let (lp, wp, tp, bp) = (l.pick(pick), w.pick(pick), t.pick(pick), band.pick(pick));
     let mut slots = Vec::new();
     for (i, side) in [Side::Left, Side::Right].into_iter().enumerate() {
@@ -692,7 +725,7 @@ fn molded_flat(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Raw, E
     let by = d.need("E")?;
     let ipc = Ipc::new(LeadFamily::Flat, o.ipc);
     let pair = ipc.pair(&span, &foot, &b);
-    let shape = land_shape(o, LandShape::RoundRect(0.25));
+    let shape = land_shape(o);
     let z0 = d.or("A1", Dim::basic(0.0)).pick(pick);
     let body = molded_body(d, pick, o, bx.pick(pick), by.pick(pick), z0);
     let mut slots = Vec::new();

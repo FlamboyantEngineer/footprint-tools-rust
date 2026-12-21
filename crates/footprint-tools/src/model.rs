@@ -199,7 +199,9 @@ fn place_markings(
         .map(|(t, _)| f64::from(font::line_width(t, &style(1.0, 0.0, false))))
         .fold(0.0, f64::max)
         .max(0.5);
-    let auto_h = (across * 0.55 / (n * 1.6))
+    // A chip's single line is printed large; molded bodies leave room around theirs.
+    let fill = if b.kind == BodyKind::Chip { 0.8 } else { 0.55 };
+    let auto_h = (across * fill / (n * 1.6))
         .min(usable_run / widest)
         .clamp(0.1, 1.2);
     let pitch = auto_h * 1.6;
@@ -328,38 +330,11 @@ fn rect_ring(x: f64, y: f64, chamfer: f64) -> Vec<[f64; 2]> {
     }
 }
 
-/// Insets a convex counter-clockwise polygon by `d`.
-fn inset(ring: &[[f64; 2]], d: f64) -> Vec<[f64; 2]> {
-    if d == 0.0 {
-        return ring.to_vec();
-    }
-    let n = ring.len();
-    let line = |i: usize| {
-        let (a, b) = (ring[i], ring[(i + 1) % n]);
-        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
-        let l = dx.hypot(dy);
-        let nrm = [-dy / l, dx / l]; // inward for counter-clockwise
-        ([a[0] + nrm[0] * d, a[1] + nrm[1] * d], [dx, dy])
-    };
-    (0..n)
-        .map(|i| {
-            let (p, r) = line((i + n - 1) % n);
-            let (q, s) = line(i);
-            let den = r[0] * s[1] - r[1] * s[0];
-            if den.abs() < 1e-12 {
-                return q;
-            }
-            let t = ((q[0] - p[0]) * s[1] - (q[1] - p[1]) * s[0]) / den;
-            [p[0] + r[0] * t, p[1] + r[1] * t]
-        })
-        .collect()
-}
-
 fn body_solids(b: &Body, color: Rgba) -> Vec<Solid> {
     let ring = rect_ring(b.x, b.y, b.pin1_chamfer);
     match b.kind {
         BodyKind::Molded { parting, draft } => {
-            let small = inset(&ring, draft);
+            let small = crate::plan::grow(&ring, -draft);
             let mut sections: Vec<(&[[f64; 2]], f64)> = Vec::new();
             if parting > b.z0 + 1e-6 {
                 sections.push((&small, b.z0));
@@ -605,7 +580,7 @@ mod tests {
 
     #[test]
     fn inset_square() {
-        let r = inset(&rect_ring(2.0, 2.0, 0.0), 0.1);
+        let r = crate::plan::grow(&rect_ring(2.0, 2.0, 0.0), -0.1);
         assert!((r[0][0] + 0.9).abs() < 1e-12 && (r[0][1] + 0.9).abs() < 1e-12);
     }
 }

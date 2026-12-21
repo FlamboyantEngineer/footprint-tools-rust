@@ -105,6 +105,10 @@ pub struct DrawOptions {
     pub silk_width: f64,
     /// Silkscreen to land clearance.
     pub silk_clearance: f64,
+    /// Cut the outline's pin 1 corner at 45 degrees.
+    pub pin1_corner: bool,
+    /// Mark pin 1: without it the drawings are symmetric.
+    pub polarized: bool,
 }
 
 impl Default for DrawOptions {
@@ -112,6 +116,8 @@ impl Default for DrawOptions {
         DrawOptions {
             silk_width: 0.12,
             silk_clearance: 0.2,
+            pin1_corner: true,
+            polarized: true,
         }
     }
 }
@@ -138,15 +144,15 @@ pub fn build(
 
     // Fabrication outline: the body with the pin 1 corner chamfered.
     let ch = (0.25 * body_max.x.min(body_max.y)).min(1.0);
+    let mut outline = vec![[bx, by], [bx, -by], [-bx, -by]];
+    if opt.polarized {
+        outline.extend([[-bx, by - ch], [-bx + ch, by]]);
+    } else {
+        outline.push([-bx, by]);
+    }
     draws.push(Draw::Polygon {
         layer: Layer::Fab,
-        points: vec![
-            [-bx + ch, by],
-            [bx, by],
-            [bx, -by],
-            [-bx, -by],
-            [-bx, by - ch],
-        ],
+        points: outline,
         width: FAB_WIDTH,
     });
 
@@ -155,17 +161,37 @@ pub fn build(
     let w = opt.silk_width;
     let (sx, sy) = (bx + w / 2.0, by + w / 2.0);
     let keep = opt.silk_clearance + w / 2.0;
-    let corners = [[-sx, sy], [sx, sy], [sx, -sy], [-sx, -sy]];
-    for i in 0..4 {
-        let (a, b) = (corners[i], corners[(i + 1) % 4]);
+    let mut line = |a, b| {
+        draws.push(Draw::Line {
+            layer: Layer::Silk,
+            a,
+            b,
+            width: w,
+        });
+    };
+    // The angled pin 1 corner: as large as the fabrication outline's, or as the lands leave
+    // room for.
+    let leg = if opt.pin1_corner && opt.polarized {
+        pin1_leg(sx, sy, ch, &lands, keep)
+    } else {
+        0.0
+    };
+    let (left, top) = ([-sx, sy - leg], [-sx + leg, sy]);
+    if leg > 0.0 {
+        line(left, top);
+    }
+    let sides = [
+        (top, [sx, sy]),
+        ([sx, sy], [sx, -sy]),
+        ([sx, -sy], [-sx, -sy]),
+        ([-sx, -sy], left),
+    ];
+    for (a, b) in sides {
         for (p, q) in clip_segment(a, b, &lands, keep) {
-            if dist(p, q) > 0.4f64.max(2.0 * w) {
-                draws.push(Draw::Line {
-                    layer: Layer::Silk,
-                    a: p,
-                    b: q,
-                    width: w,
-                });
+            // A stub that joins the angled corner is part of it, however short.
+            let joined = leg > 0.0 && (same(p, top) || same(q, left)) && dist(p, q) > 0.02;
+            if joined || dist(p, q) > 0.4f64.max(2.0 * w) {
+                line(p, q);
             }
         }
     }
@@ -204,13 +230,15 @@ pub fn build(
             [lb[0][0].min(-sx) - s, lb[1][1].max(sy) + s]
         }
     };
-    draws.push(Draw::Circle {
-        layer: Layer::Silk,
-        center: dot,
-        radius: dot_r,
-        width: 0.0,
-        filled: true,
-    });
+    if opt.polarized {
+        draws.push(Draw::Circle {
+            layer: Layer::Silk,
+            center: dot,
+            radius: dot_r,
+            width: 0.0,
+            filled: true,
+        });
+    }
 
     // Courtyard: lands, body and the pin 1 mark, plus the excess, on a 0.01 mm grid.
     let mut lo = [-bx, -by];
@@ -221,9 +249,11 @@ pub fn build(
             hi[k] = hi[k].max(b[1][k]);
         }
     }
-    for k in 0..2 {
-        lo[k] = lo[k].min(dot[k] - dot_r);
-        hi[k] = hi[k].max(dot[k] + dot_r);
+    if opt.polarized {
+        for k in 0..2 {
+            lo[k] = lo[k].min(dot[k] - dot_r);
+            hi[k] = hi[k].max(dot[k] + dot_r);
+        }
     }
     let ex = pkg.courtyard_excess;
     let cy = [
@@ -275,6 +305,28 @@ pub fn build(
         courtyard: cy,
         height: body_max.z1,
     }
+}
+
+/// The largest leg up to `most` of a 45 degree cut at the top left corner `(-x, y)` that
+/// stays `keep` away from the lands; 0 when even a small one does not.
+fn pin1_leg(x: f64, y: f64, most: f64, lands: &[Land], keep: f64) -> f64 {
+    let mut leg = most;
+    while leg >= 0.2 {
+        let (a, b) = ([-x, y - leg], [-x + leg, y]);
+        if let [(p, q)] = clip_segment(a, b, lands, keep).as_slice()
+            && same(*p, a)
+            && same(*q, b)
+        {
+            return leg;
+        }
+        leg -= 0.05;
+    }
+    0.0
+}
+
+/// Whether two points are the same place.
+fn same(a: [f64; 2], b: [f64; 2]) -> bool {
+    dist(a, b) < 1e-9
 }
 
 fn dist(a: [f64; 2], b: [f64; 2]) -> f64 {

@@ -1,4 +1,3 @@
-name = "SOT-223-3_TabPin2"
 jedec = "SOT-223"
 [values]
 part = "LDO33"

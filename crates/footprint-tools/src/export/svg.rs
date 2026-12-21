@@ -47,7 +47,19 @@ fn land_path(l: &Land, grow: f64) -> String {
             x - w / 2.0,
             y - h / 2.0
         ),
-        LandShape::Chamfered(c, corners) => {
+        LandShape::Polygon(p) => {
+            let pts = crate::plan::grow(p, grow)
+                .iter()
+                .map(|q| format!("{:.4},{:.4}", x + q[0], y - q[1]))
+                .collect::<Vec<_>>()
+                .join(" ");
+            format!("<polygon points=\"{pts}\"/>")
+        }
+        LandShape::Chamfered {
+            chamfer: c,
+            corners,
+            ..
+        } => {
             let (x0, y0, x1, y1) = (x - w / 2.0, y - h / 2.0, x + w / 2.0, y + h / 2.0);
             let c = c + grow * 0.4142;
             let mut p = Vec::new();
@@ -104,7 +116,7 @@ pub fn write(fp: &Footprint) -> String {
         "<g fill=\"none\" stroke=\"#3a7bd5\" stroke-width=\"0.02\" stroke-dasharray=\"0.08 0.05\">",
     );
     for l in &fp.lands {
-        s.push_str(&land_path(l, 0.05));
+        s.push_str(&land_path(l, l.mask_margin.unwrap_or(0.05)));
     }
     s.push_str("</g><g fill=\"#c83434\">");
     for l in &fp.lands {

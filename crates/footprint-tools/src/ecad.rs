@@ -44,10 +44,17 @@ fn pad_shape(l: &Land) -> PadShape {
         },
         LandShape::Oval => PadShape::Oval,
         LandShape::Circle => PadShape::Circle,
-        LandShape::Chamfered(c, corners) => PadShape::Chamfered {
-            chamfer: mm(*c),
+        LandShape::Chamfered {
+            chamfer,
+            corners,
+            radius,
+        } => PadShape::Chamfered {
+            chamfer: mm(*chamfer),
             corners: *corners,
-            corner_radius: 0,
+            corner_radius: mm(*radius),
+        },
+        LandShape::Polygon(p) => PadShape::Custom {
+            polygons: vec![Polygon::simple(contour(p))],
         },
     }
 }
@@ -78,6 +85,7 @@ pub fn pads(l: &Land) -> Vec<Pad> {
         copper: Some(if through { LayerSpan::THROUGH } else { TOP }),
         mask: if through { [true, true] } else { [true, false] },
         paste: [!through && l.paste.is_none(), false],
+        mask_margin: l.mask_margin.map(mm),
         paste_margin: (l.paste_margin != 0.0 && l.paste.is_none()).then(|| mm(l.paste_margin)),
         drill: l.drill.map(|d| Drill {
             diameter: mm(d),
