@@ -1,6 +1,5 @@
 # A 5x5 QFN-32 with two missing pins, a merged pair, renamed pins and a chamfered,
 # split-paste exposed pad with thermal vias.
-name = "QFN-30_5x5mm_P0.5mm_EP3.45mm_Odd"
 jedec = "QFN-32-5x5-0.5"
 
 [dims]

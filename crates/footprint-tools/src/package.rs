@@ -1,8 +1,11 @@
 //! A package resolved for one pick of the dimension table: lands for the footprint and
 //! abstract leads and body for the 3D model.
 
+use serde::{Deserialize, Serialize};
+
 /// Side of the body a lead leaves from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Side {
     /// −X.
     Left,
@@ -43,9 +46,18 @@ pub enum LandShape {
     Oval,
     /// Circle.
     Circle,
-    /// A rectangle with one chamfered corner (pin 1 of an exposed pad): the chamfer leg and
-    /// which corner (top-left, top-right, bottom-left, bottom-right).
-    Chamfered(f64, [bool; 4]),
+    /// A rectangle with chamfered corners (pin 1 of an exposed pad).
+    Chamfered {
+        /// Chamfer leg.
+        chamfer: f64,
+        /// Which corners: top-left, top-right, bottom-left, bottom-right.
+        corners: [bool; 4],
+        /// Radius of the other corners.
+        radius: f64,
+    },
+    /// A free-form outline, counter-clockwise, relative to the land centre. The centre lies
+    /// on the copper, and `size` is a box about it that is all copper.
+    Polygon(Vec<[f64; 2]>),
 }
 
 /// A footprint land.
@@ -68,6 +80,8 @@ pub struct Land {
     pub paste: Option<Vec<[[f64; 2]; 2]>>,
     /// Paste margin (negative shrinks).
     pub paste_margin: f64,
+    /// Solder mask margin; the board's own rule when absent. Negative for a mask-defined pad.
+    pub mask_margin: Option<f64>,
     /// Side the lead leaves from, when the land belongs to a lead row.
     pub side: Option<Side>,
 }
@@ -75,6 +89,17 @@ pub struct Land {
 impl Land {
     /// Axis-aligned bounds of the land (rotation taken into account).
     pub fn bounds(&self) -> [[f64; 2]; 2] {
+        if let LandShape::Polygon(p) = &self.shape {
+            let mut lo = [f64::INFINITY; 2];
+            let mut hi = [f64::NEG_INFINITY; 2];
+            for q in p {
+                for k in 0..2 {
+                    lo[k] = lo[k].min(self.center[k] + q[k]);
+                    hi[k] = hi[k].max(self.center[k] + q[k]);
+                }
+            }
+            return [lo, hi];
+        }
         let (s, c) = self.rotation.to_radians().sin_cos();
         let (hx, hy) = (self.size[0] / 2.0, self.size[1] / 2.0);
         let ex = (hx * c).abs() + (hy * s).abs();

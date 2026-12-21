@@ -30,8 +30,9 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::dim::{Table, Unit};
+use crate::dim::{Dim, Table, Unit};
 use crate::ipc::IpcOverrides;
+use crate::package::Side;
 use crate::solid::Rgba;
 
 /// A package specification.
@@ -62,7 +63,14 @@ pub struct Spec {
     pub body: BodyOptions,
     /// Pin 1 mark on the body top.
     pub pin1: Pin1Mark,
-    /// Markings printed or lasered on the body top.
+    /// Whether the part has a polarity or a pin 1 to mark. When absent, two-terminal
+    /// resistors, inductors, fuses and non-polarized capacitors have none (by their IPC
+    /// prefix, see [`Family::polarized`]) and everything else has.
+    pub polarized: Option<bool>,
+    /// Markings printed or lasered on the body top. A chip resistor of 0603 or larger
+    /// without any carries its resistance code, `{resistance_code}`, made from the values
+    /// `resistance` (`4.7k`, default `10k`) and `tolerance` (percent, default `1`); an empty
+    /// `resistance` leaves it blank.
     pub markings: Vec<Marking>,
     /// Values of the marking parameters (`part`, `date_code`, `lot`, …), overridable when
     /// generating.
@@ -107,7 +115,7 @@ pub enum Family {
     /// Symbols: `D` body length, `E` body width, `A` height, `L` lead span (tip to tip),
     /// `Lp` foot length, `b` lead width, `c` lead thickness.
     MoldedFlat {
-        /// IPC name prefix: `SODFL`, `DIOM`, `CAPM`, …
+        /// IPC name prefix: `SODFL`, `DIOM`, `CAPMP` (polarized, `CAPM` is not), …
         #[serde(default = "default_molded_prefix")]
         prefix: String,
     },
@@ -167,6 +175,20 @@ pub enum Family {
         #[serde(default)]
         prefix: String,
     },
+}
+
+impl Family {
+    /// Whether the part has a polarity or a pin 1. Only two-terminal resistors (`RES…`),
+    /// inductors (`IND…`), fuses (`FUS…`) and capacitors (`CAP…`) have none; the IPC prefix
+    /// of a polarized capacitor ends in `P`, as in `CAPMP`.
+    pub fn polarized(&self) -> bool {
+        let (Family::Chip { prefix } | Family::MoldedFlat { prefix }) = self else {
+            return true;
+        };
+        let plain = ["RES", "IND", "FUS"].iter().any(|p| prefix.starts_with(p))
+            || (prefix.starts_with("CAP") && (prefix == "CAP" || !prefix.ends_with('P')));
+        !plain
+    }
 }
 
 fn default_chip_prefix() -> String {
@@ -283,14 +305,45 @@ pub struct CustomPad {
     pub size: [f64; 2],
     /// Rotation, degrees counter-clockwise.
     pub rotation: f64,
-    /// Shape (rectangle when absent).
+    /// Shape; the pad corner setting decides between rounded and square when absent.
     pub shape: Option<LandShapeSpec>,
+    /// Land as a union of boxes `[x0, y0, x1, y1]` in footprint coordinates, for comb, L and
+    /// other free-form pads; replaces `at`, `size` and `shape`.
+    pub boxes: Vec<[f64; 4]>,
+    /// Corner radius of a rounded land (a quarter of the narrowest side when absent).
+    pub radius: Option<f64>,
+    /// Solder mask defined: the land as given is the mask opening, and the copper reaches
+    /// this far under the mask all around.
+    pub mask_defined: Option<f64>,
+    /// Bottom terminals of the 3D model, joined into one piece. They move with the picked
+    /// dimensions, unlike the land.
+    pub terminals: Vec<Terminal>,
     /// Drill diameter for a plated through-hole pad.
     pub drill: Option<f64>,
     /// No solder paste on this pad.
     pub no_paste: bool,
     /// The 3D lead under this pad: a box of the land size and this height, when set.
     pub lead_height: Option<f64>,
+}
+
+/// A flat terminal on the package bottom, running in from a body edge.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Terminal {
+    /// Body edge it runs in from.
+    pub edge: Side,
+    /// Centre along the edge: Y for the left and right edges, X for the top and bottom.
+    pub at: f64,
+    /// Width along the edge.
+    pub width: Dim,
+    /// Distance from the edge to the inner end.
+    pub length: Dim,
+    /// Distance from the edge to the outer end (0: flush with the edge).
+    #[serde(default)]
+    pub setback: f64,
+    /// Radius of the corners of the inner end; half the width gives a round end.
+    #[serde(default)]
+    pub radius: f64,
 }
 
 /// Exposed pad options.
@@ -303,26 +356,40 @@ pub struct ExposedPad {
     pub omit: bool,
     /// Land size override `[x, y]`; the nominal `E2` x `D2` otherwise.
     pub size: Option<[f64; 2]>,
+    /// Centre of the pad (the package centre when absent).
+    pub at: Option<[f64; 2]>,
+    /// Corner radius of a rounded land (a quarter of the shorter side up to 0.25 mm when
+    /// absent).
+    pub radius: Option<f64>,
     /// Paste windows `[columns, rows]`; one aperture of 50% area when absent.
     pub paste_grid: Option<[usize; 2]>,
+    /// Size `[x, y]` of each paste window; from `paste_coverage` when absent.
+    pub paste_size: Option<[f64; 2]>,
+    /// Pitch `[x, y]` of the paste windows; the pad divided evenly when absent.
+    pub paste_pitch: Option<[f64; 2]>,
     /// Paste coverage of the land area (default 0.5).
     pub paste_coverage: Option<f64>,
     /// Thermal vias.
     pub vias: Option<ViaGrid>,
-    /// Corner chamfer of the exposed pad at pin 1, as many datasheets draw it.
+    /// Corner chamfer of the exposed pad at pin 1, as many datasheets draw it. The 3D pad
+    /// always has it; the land follows [`Settings::exposed_pin1_corner`].
     pub chamfer: Option<f64>,
 }
 
-/// A grid of thermal vias in the exposed pad.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+/// Thermal vias in the exposed pad: a grid, or the positions a datasheet gives.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ViaGrid {
     /// Drill diameter.
     pub drill: f64,
     /// Pad (annular) diameter.
     pub diameter: f64,
-    /// Centre-to-centre pitch.
+    /// Centre-to-centre pitch of the grid.
+    #[serde(default)]
     pub pitch: f64,
+    /// Via centres from the pad centre, instead of a grid.
+    #[serde(default)]
+    pub positions: Vec<[f64; 2]>,
 }
 
 /// Body look.
@@ -426,7 +493,7 @@ pub struct Marking {
 pub struct FootprintOptions {
     /// IPC parameters.
     pub ipc: IpcOverrides,
-    /// Land shape for leads (round rectangles unless set).
+    /// Land shape for leads; the pad corner setting decides when absent.
     pub shape: Option<LandShapeSpec>,
     /// Silkscreen line width (default 0.12 mm).
     pub silk_width: Option<f64>,
@@ -436,4 +503,55 @@ pub struct FootprintOptions {
     pub tags: Vec<String>,
     /// Paste reduction of lead lands, a negative margin (none by default).
     pub paste_margin: Option<f64>,
+}
+
+/// How generated footprints are named when the spec gives no name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Naming {
+    /// IPC-7351: `QFN50P500X500X90-33N`.
+    #[default]
+    Ipc,
+    /// The KiCad library convention: `QFN-32-1EP_5x5mm_P0.5mm_EP3.45x3.45mm`.
+    Kicad,
+}
+
+/// Corners of rectangular pads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Corners {
+    /// Rounded, a quarter of the shorter side up to 0.25 mm.
+    #[default]
+    Rounded,
+    /// Square.
+    Square,
+}
+
+/// House style for every footprint, apart from what a datasheet says about one package. A
+/// shape or name the spec gives explicitly wins.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Settings {
+    /// Footprint names.
+    pub naming: Naming,
+    /// Corners of lead pads.
+    pub pads: Corners,
+    /// Corners of exposed pads.
+    pub exposed_pads: Corners,
+    /// Angled corner at pin 1 on the exposed pad's land.
+    pub exposed_pin1_corner: bool,
+    /// Angled corner at pin 1 on the silkscreen outline.
+    pub silk_pin1_corner: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            naming: Naming::Ipc,
+            pads: Corners::Rounded,
+            exposed_pads: Corners::Rounded,
+            exposed_pin1_corner: false,
+            silk_pin1_corner: true,
+        }
+    }
 }

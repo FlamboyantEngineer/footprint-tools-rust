@@ -13,10 +13,15 @@ use ecad_draw::board::{BoardOptions, board_drawing};
 use ecad_egui::{DrawingView, Highlight, MemoryModels, Scene3dData, Scene3dView, ViewPreset};
 use ecad_model::board::{Model3d, ModelFormat, ModelSource};
 use eframe::egui;
-use footprint_tools::{Pick, Spec, export, generate, jedec};
+use footprint_tools::spec::{Corners, Naming};
+use footprint_tools::{Pick, Settings, Spec, export, generate_with, jedec};
 
 /// Example specs shipped with the repository.
 pub const EXAMPLES: &[(&str, &str)] = &[
+    (
+        "TI VMA0023A, LQFN-CLIP",
+        include_str!("../../../examples/specs/ti-vma0023a.toml"),
+    ),
     (
         "QFN-32, odd pinout",
         include_str!("../../../examples/specs/qfn-odd.toml"),
@@ -32,6 +37,10 @@ pub const EXAMPLES: &[(&str, &str)] = &[
     (
         "SOT-223",
         include_str!("../../../examples/specs/sot223.toml"),
+    ),
+    (
+        "Resistor 1206",
+        "jedec = \"1206\"\n\n[values]\nresistance = \"4.7k\"\ntolerance = \"1\"\n",
     ),
     (
         "Capacitor 0603",
@@ -60,6 +69,7 @@ pub struct ViewerApp {
     source: String,
     spec_text: String,
     pick: Pick,
+    settings: Settings,
     values: BTreeMap<String, String>,
     status: Result<Shown, String>,
     notes: Vec<String>,
@@ -81,6 +91,7 @@ impl ViewerApp {
             source: String::new(),
             spec_text: String::new(),
             pick: Pick::Nom,
+            settings: Settings::default(),
             values: BTreeMap::new(),
             status: Err(String::new()),
             notes: Vec::new(),
@@ -121,13 +132,19 @@ impl ViewerApp {
         for (k, v) in &spec.values {
             self.values.entry(k.clone()).or_insert_with(|| v.clone());
         }
-        let g = match generate(&spec, self.pick, &self.values) {
+        let g = match generate_with(&spec, self.pick, &self.values, &self.settings) {
             Ok(g) => g,
             Err(e) => {
                 self.status = Err(e.to_string());
                 return;
             }
         };
+        // Values the generator filled in, to edit like the spec's own.
+        for key in ["resistance", "tolerance"] {
+            if let Some(v) = g.values.get(key) {
+                self.values.entry(key.into()).or_insert_with(|| v.clone());
+            }
+        }
         let wrl = export::wrl::write(&g.model);
         let model = Model3d {
             source: ModelSource::Embedded {
@@ -253,6 +270,36 @@ impl ViewerApp {
         self.load(name, text);
     }
 
+    fn settings_panel(&mut self, ui: &mut egui::Ui) {
+        let before = self.settings;
+        let s = &mut self.settings;
+        ui.add_space(6.0);
+        ui.label(egui::RichText::new("Settings").strong());
+        egui::Grid::new("settings").num_columns(2).show(ui, |ui| {
+            ui.label("Names");
+            ui.horizontal(|ui| {
+                ui.selectable_value(&mut s.naming, Naming::Ipc, "IPC-7351");
+                ui.selectable_value(&mut s.naming, Naming::Kicad, "KiCad");
+            });
+            ui.end_row();
+            for (label, corners) in [("Pads", &mut s.pads), ("Exposed pads", &mut s.exposed_pads)] {
+                ui.label(label);
+                ui.horizontal(|ui| {
+                    ui.selectable_value(corners, Corners::Rounded, "Rounded");
+                    ui.selectable_value(corners, Corners::Square, "Square");
+                });
+                ui.end_row();
+            }
+            ui.label("Angled pin 1 corner");
+            ui.horizontal(|ui| {
+                ui.checkbox(&mut s.silk_pin1_corner, "Silkscreen");
+                ui.checkbox(&mut s.exposed_pin1_corner, "Exposed pad");
+            });
+            ui.end_row();
+        });
+        self.dirty |= self.settings != before;
+    }
+
     fn side_panel(&mut self, ui: &mut egui::Ui) {
         ui.heading("Package");
         egui::ComboBox::from_id_salt("source")
@@ -288,6 +335,7 @@ impl ViewerApp {
                 }
             }
         });
+        self.settings_panel(ui);
         if !self.values.is_empty() {
             ui.add_space(6.0);
             ui.label(egui::RichText::new("Markings").strong());
@@ -389,6 +437,14 @@ impl eframe::App for ViewerApp {
             if let Some(v) = &mut self.view3d {
                 ui.scope_builder(egui::UiBuilder::new().max_rect(right), |ui| {
                     v.show(ui, &BTreeSet::new());
+                });
+                // Over the view's corner; added after it, so they take the clicks.
+                let corner = egui::Rect::from_min_max(right.min + egui::vec2(10.0, 8.0), right.max);
+                ui.scope_builder(egui::UiBuilder::new().max_rect(corner), |ui| {
+                    ui.horizontal(|ui| {
+                        ui.checkbox(&mut v.show_board, "PCB");
+                        ui.checkbox(&mut v.show_components, "Package");
+                    });
                 });
             }
         });

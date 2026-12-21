@@ -1,5 +1,4 @@
 # A custom TO-252 (DPAK) style package: two gull leads drawn as boxes and a big tab pad.
-name = "DPAK_Custom"
 family = { type = "custom", prefix = "TO252" }
 
 [dims]

@@ -3,9 +3,11 @@
 use std::collections::{BTreeMap, HashSet};
 
 use crate::Error;
-use crate::family::{Raw, Slot, bga_row_index, shape_of};
-use crate::package::{Land, LandShape, Lead, Pin, Side};
-use crate::spec::{CustomPad, LeadJoin, PadJoin, PinMap};
+use crate::dim::Pick;
+use crate::family::{Raw, Slot, bga_row_index, corners, shape_of};
+use crate::package::{Body, Land, LandShape, Lead, Pin, Side};
+use crate::plan;
+use crate::spec::{Corners, CustomPad, LeadJoin, PadJoin, PinMap, Settings, Terminal};
 
 /// Whether `id` is listed in `missing`, BGA ranges (`C3:F6`) included.
 fn listed(list: &[String], id: &str) -> bool {
@@ -43,11 +45,17 @@ fn bbox(lands: &[Land]) -> [[f64; 2]; 2] {
     [lo, hi]
 }
 
-/// Builds the pins from the family's positions.
+/// Builds the pins from the family's positions. `thickness` is that of bottom terminals.
 ///
 /// # Errors
 /// When the pin map names positions that do not exist or `numbers` has the wrong length.
-pub fn apply(raw: &Raw, map: &PinMap) -> Result<Vec<Pin>, Error> {
+pub fn apply(
+    raw: &Raw,
+    map: &PinMap,
+    pick: Pick,
+    thickness: f64,
+    settings: Settings,
+) -> Result<Vec<Pin>, Error> {
     let ids: HashSet<&str> = raw.slots.iter().map(|s| s.id.as_str()).collect();
     let check = |id: &str, what: &str| {
         if ids.contains(id) {
@@ -190,11 +198,11 @@ pub fn apply(raw: &Raw, map: &PinMap) -> Result<Vec<Pin>, Error> {
         }
     }
     for c in &map.extra {
-        pins.push(custom_pin(c));
+        pins.push(custom_pin(c, &raw.body, pick, thickness, settings)?);
     }
     if let Some((land, lead)) = &raw.exposed {
         let mut lands = vec![land.clone()];
-        if let Some(v) = map.exposed.vias {
+        if let Some(v) = &map.exposed.vias {
             lands.extend(thermal_vias(land, v));
         }
         pins.push(Pin {
@@ -206,8 +214,23 @@ pub fn apply(raw: &Raw, map: &PinMap) -> Result<Vec<Pin>, Error> {
     Ok(pins)
 }
 
-/// Plated holes on a grid inside the exposed pad, sharing its number, without paste.
-fn thermal_vias(ep: &Land, v: crate::spec::ViaGrid) -> Vec<Land> {
+/// Plated holes inside the exposed pad, at the given positions or on a grid, sharing its number, without paste.
+fn thermal_vias(ep: &Land, v: &crate::spec::ViaGrid) -> Vec<Land> {
+    let via = |x: f64, y: f64| Land {
+        number: ep.number.clone(),
+        center: [ep.center[0] + x, ep.center[1] + y],
+        size: [v.diameter, v.diameter],
+        rotation: 0.0,
+        shape: LandShape::Circle,
+        drill: Some(v.drill),
+        paste: Some(Vec::new()),
+        paste_margin: 0.0,
+        mask_margin: None,
+        side: None,
+    };
+    if !v.positions.is_empty() {
+        return v.positions.iter().map(|p| via(p[0], p[1])).collect();
+    }
     if v.pitch <= 0.0 || v.diameter <= 0.0 {
         return Vec::new();
     }
@@ -218,17 +241,7 @@ fn thermal_vias(ep: &Land, v: crate::spec::ViaGrid) -> Vec<Land> {
         for i in 0..nx {
             let x = (i as f64 - (nx as f64 - 1.0) / 2.0) * v.pitch;
             let y = (j as f64 - (ny as f64 - 1.0) / 2.0) * v.pitch;
-            out.push(Land {
-                number: ep.number.clone(),
-                center: [ep.center[0] + x, ep.center[1] + y],
-                size: [v.diameter, v.diameter],
-                rotation: 0.0,
-                shape: LandShape::Circle,
-                drill: Some(v.drill),
-                paste: Some(Vec::new()),
-                paste_margin: 0.0,
-                side: None,
-            });
+            out.push(via(x, y));
         }
     }
     out
@@ -254,26 +267,49 @@ fn fuse(members: &[&Slot]) -> Vec<Lead> {
     vec![first.with_along_width(f64::midpoint(lo, hi), hi - lo)]
 }
 
-fn custom_pin(c: &CustomPad) -> Pin {
-    let land = Land {
+fn custom_pin(
+    c: &CustomPad,
+    body: &Body,
+    pick: Pick,
+    thickness: f64,
+    settings: Settings,
+) -> Result<Pin, Error> {
+    let side = c.terminals.first().map(|t| t.edge);
+    let mut land = Land {
         number: c.number.clone(),
         center: c.at,
         size: c.size,
         rotation: c.rotation,
-        shape: c.shape.map_or(
-            if c.drill.is_some() {
-                LandShape::Circle
-            } else {
-                LandShape::Rect
-            },
-            shape_of,
-        ),
+        shape: match (c.shape, c.drill) {
+            (Some(s), _) => shape_of(s),
+            (None, Some(_)) => LandShape::Circle,
+            (None, None) => corners(settings.pads),
+        },
         drill: c.drill,
         paste: (c.no_paste || c.drill.is_some()).then(Vec::new),
         paste_margin: 0.0,
-        side: None,
+        mask_margin: None,
+        side,
     };
-    let leads = c
+    if let Some(first) = c.boxes.first() {
+        free_form(&mut land, c, *first, settings)?;
+    }
+    if land.size.iter().any(|v| *v <= 0.0) {
+        return Err(Error::Invalid(format!("pad {} has no size", c.number)));
+    }
+    if let (LandShape::RoundRect(k), Some(r)) = (&mut land.shape, c.radius) {
+        *k = (r / land.size[0].min(land.size[1])).clamp(0.0, 0.5);
+    }
+    if let Some(m) = c.mask_defined {
+        // The land given is the mask opening: grow the copper, and pull mask and paste back.
+        // A free-form land was grown before its corners were rounded.
+        if !matches!(land.shape, LandShape::Polygon(_)) {
+            land.size = land.size.map(|v| v + 2.0 * m);
+        }
+        land.mask_margin = Some(-m);
+        land.paste_margin = -m;
+    }
+    let mut leads: Vec<Lead> = c
         .lead_height
         .map(|h| {
             let b = land.bounds();
@@ -284,11 +320,103 @@ fn custom_pin(c: &CustomPad) -> Pin {
         })
         .into_iter()
         .collect();
-    Pin {
+    let bars: Vec<plan::Ring> = c.terminals.iter().map(|t| bar(t, body, pick)).collect();
+    leads.extend(plan::union(&bars).into_iter().filter_map(|shape| {
+        Some(Lead::Prism {
+            ring: shape.into_iter().next()?,
+            z0: 0.0,
+            z1: thickness,
+        })
+    }));
+    Ok(Pin {
         id: c.number.clone(),
         lands: vec![land],
         leads,
+    })
+}
+
+/// Makes `land` the union of the pad's boxes, centred on the first one.
+fn free_form(
+    land: &mut Land,
+    c: &CustomPad,
+    first: [f64; 4],
+    settings: Settings,
+) -> Result<(), Error> {
+    let [x0, y0, x1, y1] = first;
+    land.center = [f64::midpoint(x0, x1), f64::midpoint(y0, y1)];
+    land.size = [(x1 - x0).abs(), (y1 - y0).abs()];
+    land.rotation = 0.0;
+    if c.boxes.len() == 1 {
+        return Ok(());
     }
+    let rings: Vec<plan::Ring> = c.boxes.iter().map(|b| plan::rect(*b)).collect();
+    let shapes = plan::union(&rings);
+    let [shape] = shapes.as_slice() else {
+        return Err(Error::Invalid(format!(
+            "the boxes of pad {} are not joined",
+            c.number
+        )));
+    };
+    let [ring] = shape.as_slice() else {
+        return Err(Error::Invalid(format!(
+            "the boxes of pad {} enclose a hole",
+            c.number
+        )));
+    };
+    let radius = match settings.pads {
+        Corners::Square => 0.0,
+        Corners::Rounded => c.radius.unwrap_or_else(|| {
+            let narrow = c
+                .boxes
+                .iter()
+                .map(|b| (b[2] - b[0]).abs().min((b[3] - b[1]).abs()))
+                .fold(f64::INFINITY, f64::min);
+            (0.25 * narrow).min(0.25)
+        }),
+    };
+    land.shape = LandShape::Polygon(
+        plan::round(&plan::grow(ring, c.mask_defined.unwrap_or(0.0)), radius)
+            .into_iter()
+            .map(|p| [p[0] - land.center[0], p[1] - land.center[1]])
+            .collect(),
+    );
+    Ok(())
+}
+
+/// The plan outline of a terminal, reaching a hair past the body edge so it shows there.
+fn bar(t: &Terminal, body: &Body, pick: Pick) -> plan::Ring {
+    let edge = match t.edge {
+        Side::Left | Side::Right => body.x,
+        Side::Top | Side::Bottom => body.y,
+    } / 2.0;
+    let (o, a) = (t.edge.out(), t.edge.along());
+    // `at` is a coordinate; `along` may run against its axis.
+    let along = t.at * (a[0] + a[1]);
+    let half = t.width.pick(pick) / 2.0;
+    let outer = if t.setback > 0.0 {
+        edge - t.setback
+    } else {
+        edge + 0.005
+    };
+    let inner = edge - t.length.pick(pick);
+    let at = |s: f64, k: f64| {
+        [
+            o[0] * s + a[0] * (along + k * half),
+            o[1] * s + a[1] * (along + k * half),
+        ]
+    };
+    let corners = [
+        at(inner, 1.0),
+        at(inner, -1.0),
+        at(outer, -1.0),
+        at(outer, 1.0),
+    ];
+    let mut ring = Vec::new();
+    for (i, c) in corners.iter().enumerate() {
+        let r = if i < 2 { t.radius.min(half) } else { 0.0 };
+        plan::corner(&mut ring, corners[(i + 3) % 4], *c, corners[(i + 1) % 4], r);
+    }
+    ring
 }
 
 #[cfg(test)]

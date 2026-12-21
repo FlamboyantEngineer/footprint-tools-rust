@@ -1,5 +1,4 @@
 # Power SO-8: drain pins 5 to 8 fused into one lead frame and one land.
-name = "PowerSO-8_FusedDrain"
 description = "SO-8 power MOSFET, pins 5-8 fused drain"
 jedec = "MS-012-AA"
 
