@@ -192,7 +192,7 @@ fn place_markings(
     let usable_run = (run - 2.0 * draft_of(b)) * 0.8;
     let widest = filled
         .iter()
-        .map(|(t, _)| font::line_width(t, &style(1.0, 0.0, false)) as f64)
+        .map(|(t, _)| f64::from(font::line_width(t, &style(1.0, 0.0, false))))
         .fold(0.0, f64::max)
         .max(0.5);
     let auto_h = (across * 0.55 / (n * 1.6))

@@ -26,7 +26,7 @@ pub fn write(model: &Model, name: &str) -> Vec<u8> {
     let mut materials: Vec<Value> = Vec::new();
     let mut by_color: HashMap<([u32; 4], bool), usize> = HashMap::new();
     let mut push_view = |bin: &mut Vec<u8>, bytes: &[u8], target: u32| {
-        while bin.len() % 4 != 0 {
+        while !bin.len().is_multiple_of(4) {
             bin.push(0);
         }
         let off = bin.len();
@@ -84,7 +84,7 @@ pub fn write(model: &Model, name: &str) -> Vec<u8> {
         meshes.push(json!({"name": s.name, "primitives": [{"attributes": {"POSITION": base, "NORMAL": base + 1}, "indices": base + 2, "material": mat}]}));
         nodes.push(json!({"name": s.name, "mesh": meshes.len() - 1}));
     }
-    while bin.len() % 4 != 0 {
+    while !bin.len().is_multiple_of(4) {
         bin.push(0);
     }
     let children: Vec<usize> = (1..=nodes.len()).collect();
@@ -107,7 +107,7 @@ pub fn write(model: &Model, name: &str) -> Vec<u8> {
         "buffers": [{"byteLength": bin.len()}],
     });
     let mut js = serde_json::to_vec(&doc).unwrap_or_default();
-    while js.len() % 4 != 0 {
+    while !js.len().is_multiple_of(4) {
         js.push(b' ');
     }
     let total = 12 + 8 + js.len() + 8 + bin.len();

@@ -95,6 +95,7 @@ impl Solid {
 
     /// A sphere of `radius` about `center` cut by the planes `z0 < z1`, faceted with
     /// `segments` around and `rings` bands; the exact shape is kept for STEP.
+    #[allow(clippy::too_many_arguments)] // the look, the sphere, its cut planes and facets
     pub fn truncated_sphere(
         name: &str,
         color: Rgba,
@@ -204,6 +205,7 @@ impl Solid {
     /// A planar profile swept along a straight line. The profile is a simple polygon in the
     /// plane spanned by `u` and `v` (unit vectors, `u × v` pointing along the sweep), placed
     /// at `origin`; the sweep runs `length` along `u × v`.
+    #[allow(clippy::too_many_arguments)] // the look, the profile frame and the sweep
     pub fn sweep(
         name: &str,
         color: Rgba,
@@ -309,9 +311,17 @@ impl Solid {
     fn drop_degenerate(&mut self) {
         let verts = &self.vertices;
         for f in &mut self.faces {
-            f.dedup_by(|a, b| verts[*a as usize] == verts[*b as usize]);
-            while f.len() > 1 && verts[f[0] as usize] == verts[*f.last().unwrap() as usize] {
-                f.pop();
+            // Exact equality: the vertices are copies of one computed point.
+            let same = |a: u32, b: u32| {
+                verts[a as usize].map(f64::to_bits) == verts[b as usize].map(f64::to_bits)
+            };
+            f.dedup_by(|a, b| same(*a, *b));
+            while let (Some(&first), Some(&last)) = (f.first(), f.last()) {
+                if f.len() > 1 && same(first, last) {
+                    f.pop();
+                } else {
+                    break;
+                }
             }
         }
         self.faces
@@ -337,7 +347,7 @@ impl Solid {
                 *i = remap[*i as usize];
             }
             f.dedup();
-            if f.len() > 1 && f[0] == *f.last().unwrap() {
+            if f.len() > 1 && f.first() == f.last() {
                 f.pop();
             }
         }

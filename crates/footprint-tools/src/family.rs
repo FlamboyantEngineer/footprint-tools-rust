@@ -166,6 +166,7 @@ fn along_positions(n: usize, pitch: f64) -> impl Iterator<Item = f64> {
     (0..n).map(move |k| first + k as f64 * pitch)
 }
 
+#[allow(clippy::too_many_arguments)] // one land is placed from eight independent values
 fn row_land(
     number: String,
     side: Side,
@@ -181,10 +182,10 @@ fn row_land(
         o[0] * center_dist + a[0] * along,
         o[1] * center_dist + a[1] * along,
     ];
-    let size = if o[0] != 0.0 {
-        [len, width]
-    } else {
+    let size = if o[0] == 0.0 {
         [width, len]
+    } else {
+        [len, width]
     };
     Land {
         number,

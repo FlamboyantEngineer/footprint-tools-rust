@@ -24,6 +24,8 @@ pub mod ipc;
 pub mod jedec;
 pub mod model;
 pub mod package;
+#[cfg(feature = "pdf")]
+pub mod pdf;
 pub mod pinmap;
 pub mod solid;
 pub mod spec;

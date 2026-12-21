@@ -4,6 +4,7 @@
 //! fptool list
 //! fptool generate <spec.toml|spec.json> [options]
 //! fptool generate --jedec MS-012-AA [options]
+//! fptool extract <datasheet.pdf|table.txt> [--out spec.toml] [--page N] [--dump]
 //!   --out DIR          output directory (default: .)
 //!   --pick P           min, nom, max or all (default: all)
 //!   --format LIST      step,wrl,glb,stl,svg,json (default: all of them)
@@ -18,6 +19,7 @@
 //! their footprints.
 
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -47,8 +49,91 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
+        Some("extract") => match run_extract(&args[1..]) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("fptool: {e}");
+                ExitCode::FAILURE
+            }
+        },
         _ => usage(),
     }
+}
+
+/// Finds the dimension table in a datasheet and writes a draft spec.
+fn run_extract(args: &[String]) -> Result<(), String> {
+    let mut input = None;
+    let mut out = None;
+    let mut page_only = None;
+    let mut dump = false;
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--out" => out = Some(PathBuf::from(it.next().ok_or("--out needs a file")?)),
+            "--page" => {
+                page_only = Some(
+                    it.next()
+                        .and_then(|p| p.parse::<u32>().ok())
+                        .ok_or("--page needs a number")?,
+                );
+            }
+            "--dump" => dump = true,
+            p if !p.starts_with("--") => input = Some(PathBuf::from(p)),
+            other => return Err(format!("unknown option {other}")),
+        }
+    }
+    let input = input.ok_or("give a PDF or text file")?;
+    let bytes = std::fs::read(&input).map_err(|e| format!("{}: {e}", input.display()))?;
+    let mut pages = if bytes.starts_with(b"%PDF") {
+        footprint_tools::pdf::pages(bytes).map_err(|e| e.to_string())?
+    } else {
+        vec![footprint_tools::table::Page::from_text(
+            1,
+            &String::from_utf8_lossy(&bytes),
+        )]
+    };
+    if let Some(n) = page_only {
+        pages.retain(|p| p.number == n);
+    }
+    if dump {
+        for p in &pages {
+            println!("--- page {}\n{}", p.number, p.text());
+        }
+    }
+    let found = footprint_tools::table::extract(&pages)
+        .ok_or("no dimension table found (a MIN/NOM/MAX header with symbol rows)")?;
+    let document = input
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let (spec, notes) = footprint_tools::table::draft_spec(&found, &document);
+    println!(
+        "page {}: {} rows ({:?}), family {:?}, pins {:?}",
+        found.page,
+        found.rows.len(),
+        found.unit,
+        found.family_hint,
+        found.pins_hint
+    );
+    for r in &found.rows {
+        println!("  {:<4} {:<28} <- {}", r.symbol, r.dim.to_string(), r.text);
+    }
+    for n in &notes {
+        println!("note: {n}");
+    }
+    let mut text = String::new();
+    for n in &notes {
+        let _ = writeln!(text, "# CHECK: {n}");
+    }
+    text.push_str(&spec.to_toml());
+    match out {
+        Some(p) => {
+            std::fs::write(&p, text).map_err(|e| format!("{}: {e}", p.display()))?;
+            println!("draft spec: {}", p.display());
+        }
+        None => print!("{text}"),
+    }
+    Ok(())
 }
 
 fn run_generate(args: &[String]) -> Result<(), String> {
@@ -92,7 +177,7 @@ fn run_generate(args: &[String]) -> Result<(), String> {
                 formats = next()?
                     .split(',')
                     .map(|s| s.trim().to_ascii_lowercase())
-                    .collect()
+                    .collect();
             }
             "--set" => {
                 let v = next()?;

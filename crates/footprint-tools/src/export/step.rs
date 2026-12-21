@@ -3,7 +3,7 @@
 //!
 //! Each connected shell of a [`Solid`] becomes a `MANIFOLD_SOLID_BREP` named after the solid
 //! (`body`, `pin_1`, `marking_date_code`), so CAD tools list the parts and markings by name.
-//! Colours are `STYLED_ITEM`s on the solids, which KiCad, FreeCAD and the MCAD tools read.
+//! Colours are `STYLED_ITEM`s on the solids, which KiCad, `FreeCAD` and the MCAD tools read.
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -64,8 +64,6 @@ fn text(s: &str) -> String {
 
 /// Splits a solid's faces into connected shells.
 fn shells(s: &Solid) -> Vec<Vec<usize>> {
-    let n = s.vertices.len();
-    let mut parent: Vec<usize> = (0..n).collect();
     fn find(p: &mut [usize], mut x: usize) -> usize {
         while p[x] != x {
             p[x] = p[p[x]];
@@ -73,6 +71,8 @@ fn shells(s: &Solid) -> Vec<Vec<usize>> {
         }
         x
     }
+    let n = s.vertices.len();
+    let mut parent: Vec<usize> = (0..n).collect();
     for f in &s.faces {
         for w in f.windows(2) {
             let (a, b) = (
@@ -335,7 +335,7 @@ fn write_shell(w: &mut Writer, s: &Solid, faces: &[usize]) -> usize {
         for k in 0..f.len() {
             let (a, b) = (f[k], f[(k + 1) % f.len()]);
             for v in [a, b] {
-                if !vert.contains_key(&v) {
+                vert.entry(v).or_insert_with(|| {
                     let p = s.vertices[v as usize];
                     let cp = w.add(&format!(
                         "CARTESIAN_POINT('',({},{},{}))",
@@ -344,9 +344,9 @@ fn write_shell(w: &mut Writer, s: &Solid, faces: &[usize]) -> usize {
                         real(p[2])
                     ));
                     point.insert(v, cp);
-                    let vp = w.add(&format!("VERTEX_POINT('',#{cp})"));
-                    vert.insert(v, vp);
-                }
+
+                    w.add(&format!("VERTEX_POINT('',#{cp})"))
+                });
             }
             let key = (a.min(b), a.max(b));
             let edge = if let Some(&e) = edges.get(&key) {

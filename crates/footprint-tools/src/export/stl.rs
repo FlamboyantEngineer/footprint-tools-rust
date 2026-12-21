@@ -14,7 +14,7 @@ pub fn write(model: &Model, name: &str) -> Vec<u8> {
     out.extend_from_slice(&header);
     out.extend_from_slice(&(count as u32).to_le_bytes());
     for m in &meshes {
-        for t in m.indices.chunks_exact(3) {
+        for t in m.indices.as_chunks::<3>().0 {
             let nrm = m.normals[t[0] as usize];
             for c in nrm {
                 out.extend_from_slice(&c.to_le_bytes());

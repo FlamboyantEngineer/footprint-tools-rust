@@ -78,6 +78,8 @@ pub struct Dim {
     pub qualifier: Qualifier,
 }
 
+// serde passes the field by reference.
+#[allow(clippy::trivially_copy_pass_by_ref)]
 fn is_toleranced(q: &Qualifier) -> bool {
     *q == Qualifier::Toleranced
 }
@@ -136,7 +138,7 @@ impl Dim {
 
     /// The minimum: as given, else the nominal.
     pub fn minimum(&self) -> f64 {
-        self.min.unwrap_or_else(|| match (self.nom, self.max) {
+        self.min.unwrap_or(match (self.nom, self.max) {
             (Some(n), _) => n,
             (None, Some(b)) => b,
             (None, None) => 0.0,
@@ -145,7 +147,7 @@ impl Dim {
 
     /// The maximum: as given, else the nominal.
     pub fn maximum(&self) -> f64 {
-        self.max.unwrap_or_else(|| match (self.nom, self.min) {
+        self.max.unwrap_or(match (self.nom, self.min) {
             (Some(n), _) => n,
             (None, Some(a)) => a,
             (None, None) => 0.0,

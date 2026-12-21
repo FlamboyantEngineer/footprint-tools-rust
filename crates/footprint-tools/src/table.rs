@@ -1,1 +1,885 @@
-//! Reading dimension tables from datasheet text.
+//! Reading dimension tables from datasheets.
+//!
+//! A datasheet's package page holds a table of JEDEC-style symbols with minimum, nominal and
+//! maximum values, often twice (millimetres and inches). This module finds that table in
+//! positioned words, which come from a PDF page ([`crate::pdf`], feature `pdf`) or from pasted
+//! text ([`Page::from_text`], where character columns stand in for positions), and turns it into
+//! a draft [`Spec`]:
+//!
+//! 1. Words are grouped into lines by baseline.
+//! 2. A header line holds at least two of `MIN`, `NOM`, `MAX`; repeated groups are unit columns,
+//!    named by `MILLIMETERS`/`mm`/`INCHES`/`mils` words on that line or the lines above.
+//! 3. Each following line whose cells are numbers (or dashes, `BSC`, `REF`, `MAX`, …) becomes a
+//!    row of the symbol just before its first cell. Cells go to the header column nearest in x,
+//!    so blank cells need not be printed.
+//! 4. The page with the most known symbols wins; the millimetre group is preferred.
+//!
+//! The package family and pin count are guessed from the page text (`SOIC`, `QFN`, `32-PIN`,
+//! an `N` row, …). Everything guessed is listed in [`Extracted::notes`], to be checked before
+//! the spec is used.
+
+use std::collections::BTreeMap;
+
+use crate::dim::{Dim, Qualifier, Table, Unit};
+use crate::spec::{Family, Source, Spec};
+
+/// A word with its place on the page: x from the left, y from the top, in points (or in
+/// character cells for text).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Word {
+    /// The text.
+    pub text: String,
+    /// Left edge.
+    pub x0: f64,
+    /// Right edge.
+    pub x1: f64,
+    /// Baseline, from the top.
+    pub y: f64,
+    /// Font size.
+    pub size: f64,
+}
+
+impl Word {
+    fn center(&self) -> f64 {
+        f64::midpoint(self.x0, self.x1)
+    }
+}
+
+/// The words of one page.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Page {
+    /// Page number, from 1.
+    pub number: u32,
+    /// Words in reading order.
+    pub words: Vec<Word>,
+}
+
+impl Page {
+    /// A page from plain text, such as a table copied out of a datasheet. Each character is one
+    /// unit wide and each line ten units below the last, so aligned columns keep their places.
+    pub fn from_text(number: u32, text: &str) -> Page {
+        let mut words = Vec::new();
+        for (row, line) in text.lines().enumerate() {
+            let chars: Vec<char> = line.chars().collect();
+            let mut i = 0;
+            while i < chars.len() {
+                if chars[i].is_whitespace() || chars[i] == '|' {
+                    i += 1;
+                    continue;
+                }
+                let start = i;
+                while i < chars.len() && !chars[i].is_whitespace() && chars[i] != '|' {
+                    i += 1;
+                }
+                words.push(Word {
+                    text: chars[start..i].iter().collect(),
+                    x0: start as f64,
+                    x1: i as f64,
+                    y: row as f64 * 10.0,
+                    size: 10.0,
+                });
+            }
+        }
+        Page { number, words }
+    }
+
+    fn lines(&self) -> Vec<Vec<&Word>> {
+        let mut words: Vec<&Word> = self.words.iter().filter(|w| !w.text.is_empty()).collect();
+        words.sort_by(|a, b| a.y.total_cmp(&b.y).then(a.x0.total_cmp(&b.x0)));
+        let mut lines: Vec<Vec<&Word>> = Vec::new();
+        for w in words {
+            match lines.last_mut() {
+                Some(line) if (line[0].y - w.y).abs() <= 0.4 * line[0].size.min(w.size) => {
+                    line.push(w);
+                }
+                _ => lines.push(vec![w]),
+            }
+        }
+        for line in &mut lines {
+            line.sort_by(|a, b| a.x0.total_cmp(&b.x0));
+        }
+        lines
+    }
+
+    /// The page's text, one line per line.
+    pub fn text(&self) -> String {
+        self.lines()
+            .iter()
+            .map(|l| {
+                l.iter()
+                    .map(|w| w.text.as_str())
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+}
+
+/// One table row as found.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Row {
+    /// The datasheet's symbol.
+    pub symbol: String,
+    /// The value in the chosen unit, converted to millimetres.
+    pub dim: Dim,
+    /// The line's text, for checking.
+    pub text: String,
+}
+
+/// What [`extract`] found.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Extracted {
+    /// Page of the table.
+    pub page: u32,
+    /// Unit of the table group that was read.
+    pub unit: Unit,
+    /// Rows in table order, values in millimetres.
+    pub rows: Vec<Row>,
+    /// Package family keyword found on the page, such as `QFN`.
+    pub family_hint: Option<String>,
+    /// Pin, lead or ball count found on the page.
+    pub pins_hint: Option<usize>,
+    /// What was guessed and should be checked.
+    pub notes: Vec<String>,
+}
+
+impl Extracted {
+    /// The rows as a table in millimetres.
+    pub fn table(&self) -> Table {
+        Table::from_rows(self.rows.iter().map(|r| (r.symbol.as_str(), r.dim)))
+    }
+}
+
+/// Symbols that name package dimensions in JEDEC-style tables. Others are read but score
+/// nothing when pages are compared.
+const KNOWN: &[&str] = &[
+    "A", "A1", "A2", "A3", "b", "b1", "b2", "c", "c1", "D", "D1", "D2", "D3", "E", "E1", "E2",
+    "E3", "e", "e1", "eD", "eE", "H", "HD", "HE", "L", "L1", "L2", "L3", "Lp", "K", "W", "T", "t",
+    "Q", "R", "R1", "h", "ZD", "ZE", "SD", "SE", "N", "ND", "NE",
+];
+
+fn is_symbol(t: &str) -> bool {
+    let upper = t.to_ascii_uppercase();
+    if matches!(
+        upper.as_str(),
+        "MIN"
+            | "NOM"
+            | "MAX"
+            | "BSC"
+            | "REF"
+            | "TYP"
+            | "DIM"
+            | "MM"
+            | "IN"
+            | "INCH"
+            | "MIL"
+            | "MILS"
+            | "NOTE"
+            | "NOTES"
+    ) {
+        return false;
+    }
+    let mut chars = t.chars();
+    let letters: String = chars
+        .by_ref()
+        .take_while(char::is_ascii_alphabetic)
+        .collect();
+    let rest: String = t[letters.len()..].to_owned();
+    (1..=3).contains(&letters.len()) && rest.len() <= 2 && rest.chars().all(|c| c.is_ascii_digit())
+        || matches!(t, "θ" | "Θ" | "φ" | "α" | "β")
+}
+
+/// Kinds of value columns.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Col {
+    Min,
+    Nom,
+    Max,
+}
+
+#[derive(Debug, Clone)]
+struct Group {
+    unit: Option<Unit>,
+    cols: Vec<(Col, f64)>,
+}
+
+fn col_of(t: &str) -> Option<Col> {
+    match t.to_ascii_uppercase().trim_end_matches('.') {
+        "MIN" | "MINIMUM" => Some(Col::Min),
+        "NOM" | "NOMINAL" | "TYP" => Some(Col::Nom),
+        "MAX" | "MAXIMUM" => Some(Col::Max),
+        _ => None,
+    }
+}
+
+fn unit_of(t: &str) -> Option<Unit> {
+    let u = t.to_ascii_uppercase();
+    let u = u.trim_matches(|c: char| !c.is_ascii_alphabetic());
+    match u {
+        "MM" | "MILLIMETERS" | "MILLIMETER" | "MILLIMETRES" | "MILLIMETRE" => Some(Unit::Mm),
+        "IN" | "INCH" | "INCHES" => Some(Unit::In),
+        "MIL" | "MILS" => Some(Unit::Mil),
+        _ => None,
+    }
+}
+
+/// Splits a header line's MIN/NOM/MAX words into groups: a group ends when a kind repeats.
+fn header_groups(line: &[&Word]) -> Vec<Group> {
+    let mut groups: Vec<Group> = Vec::new();
+    for w in line {
+        let Some(col) = col_of(&w.text) else { continue };
+        match groups.last_mut() {
+            Some(g) if !g.cols.iter().any(|(c, _)| *c == col) => g.cols.push((col, w.center())),
+            _ => groups.push(Group {
+                unit: None,
+                cols: vec![(col, w.center())],
+            }),
+        }
+    }
+    groups.retain(|g| g.cols.len() >= 2);
+    groups
+}
+
+fn number(t: &str) -> Option<f64> {
+    let t = t.trim_end_matches(['.', ')', ',']).trim_start_matches('(');
+    let t = if let Some(r) = t.strip_prefix('.') {
+        format!("0.{r}")
+    } else {
+        t.replace(',', ".")
+    };
+    t.parse::<f64>().ok().filter(|v| v.is_finite())
+}
+
+fn is_dash(t: &str) -> bool {
+    matches!(t, "-" | "--" | "---" | "–" | "—" | "−")
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Qual {
+    Basic,
+    Reference,
+    MaxOnly,
+    MinOnly,
+}
+
+fn qual_of(t: &str) -> Option<Qual> {
+    match t.to_ascii_uppercase().trim_end_matches('.') {
+        "BSC" | "BASIC" | "TYP" => Some(Qual::Basic),
+        "REF" => Some(Qual::Reference),
+        "MAX" => Some(Qual::MaxOnly),
+        "MIN" => Some(Qual::MinOnly),
+        _ => None,
+    }
+}
+
+/// A parsed row before the group is chosen: per group, its cells.
+struct RawRow {
+    symbol: String,
+    groups: Vec<Dim>,
+    text: String,
+    angle: bool,
+}
+
+fn parse_row(line: &[&Word], groups: &[Group]) -> Option<RawRow> {
+    let first_cell = line
+        .iter()
+        .position(|w| number(&w.text).is_some() || is_dash(&w.text))?;
+    if first_cell == 0 {
+        return None;
+    }
+    let symbol = line[first_cell - 1]
+        .text
+        .trim_end_matches([':', '§', '*'])
+        .to_owned();
+    if !is_symbol(&symbol) {
+        return None;
+    }
+    let text = line
+        .iter()
+        .map(|w| w.text.as_str())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let mut cells: Vec<(f64, f64, Option<Qual>)> = Vec::new();
+    let mut angle = false;
+    for w in &line[first_cell..] {
+        let t = w.text.trim_end_matches('°');
+        if w.text.contains('°') {
+            angle = true;
+        }
+        if let Some(v) = number(t) {
+            cells.push((v, w.center(), None));
+        } else if is_dash(t) {
+        } else if let Some(q) = qual_of(t) {
+            if let Some(last) = cells.last_mut() {
+                last.2 = Some(q);
+            }
+        } else if t.starts_with('(') || t.chars().all(|c| c.is_ascii_digit()) {
+            // A note reference.
+        } else {
+            break;
+        }
+    }
+    if cells.is_empty() {
+        return None;
+    }
+    let dims = if groups.is_empty() {
+        // Without a header, cells are read in order: three per group, or the qualified ones.
+        vec![dim_from_sequence(&cells)]
+    } else {
+        groups
+            .iter()
+            .enumerate()
+            .map(|(gi, g)| {
+                let mine: Vec<&(f64, f64, Option<Qual>)> = cells
+                    .iter()
+                    .filter(|c| nearest_group(groups, c.1) == gi)
+                    .collect();
+                let mut d = Dim::default();
+                for c in &mine {
+                    let col = g
+                        .cols
+                        .iter()
+                        .min_by(|a, b| (a.1 - c.1).abs().total_cmp(&(b.1 - c.1).abs()))
+                        .map_or(Col::Nom, |x| x.0);
+                    match c.2 {
+                        Some(Qual::Basic) => {
+                            d.nom = Some(c.0);
+                            d.qualifier = Qualifier::Basic;
+                        }
+                        Some(Qual::Reference) => {
+                            d.nom = Some(c.0);
+                            d.qualifier = Qualifier::Reference;
+                        }
+                        Some(Qual::MaxOnly) => d.max = Some(c.0),
+                        Some(Qual::MinOnly) => d.min = Some(c.0),
+                        None => match col {
+                            Col::Min => d.min = Some(c.0),
+                            Col::Nom => d.nom = Some(c.0),
+                            Col::Max => d.max = Some(c.0),
+                        },
+                    }
+                }
+                d
+            })
+            .collect()
+    };
+    Some(RawRow {
+        symbol,
+        groups: dims,
+        text,
+        angle,
+    })
+}
+
+fn nearest_group(groups: &[Group], x: f64) -> usize {
+    let dist = |g: &Group| {
+        let lo = g.cols.iter().map(|c| c.1).fold(f64::INFINITY, f64::min);
+        let hi = g.cols.iter().map(|c| c.1).fold(f64::NEG_INFINITY, f64::max);
+        if x < lo {
+            lo - x
+        } else if x > hi {
+            x - hi
+        } else {
+            0.0
+        }
+    };
+    (0..groups.len())
+        .min_by(|&a, &b| dist(&groups[a]).total_cmp(&dist(&groups[b])))
+        .unwrap_or(0)
+}
+
+fn dim_from_sequence(cells: &[(f64, f64, Option<Qual>)]) -> Dim {
+    let text: Vec<String> = cells
+        .iter()
+        .take(3)
+        .map(|c| {
+            let q = match c.2 {
+                Some(Qual::Basic) => " BSC",
+                Some(Qual::Reference) => " REF",
+                Some(Qual::MaxOnly) => " MAX",
+                Some(Qual::MinOnly) => " MIN",
+                None => "",
+            };
+            format!("{}{q}", c.0)
+        })
+        .collect();
+    let first_qualified = cells.first().is_some_and(|c| c.2.is_some());
+    let joined = if first_qualified {
+        text[0].clone()
+    } else {
+        text.join(" ")
+    };
+    Dim::parse(&joined).unwrap_or_default()
+}
+
+/// The table on one page, if it has one.
+fn page_table(page: &Page) -> Option<(Extracted, usize)> {
+    let lines = page.lines();
+    let mut best: Option<(Extracted, usize)> = None;
+    let mut i = 0;
+    while i < lines.len() {
+        let mut groups = header_groups(&lines[i]);
+        if groups.is_empty() {
+            i += 1;
+            continue;
+        }
+        // Units named on the header line or up to three lines above it.
+        for back in 0..=3.min(i) {
+            let line = &lines[i - back];
+            if back > 0 && line.len() > 4 {
+                continue;
+            }
+            for w in line {
+                if let Some(u) = unit_of(&w.text) {
+                    let g = nearest_group(&groups, w.center());
+                    if groups[g].unit.is_none() {
+                        groups[g].unit = Some(u);
+                    }
+                }
+            }
+        }
+        let mut raw = Vec::new();
+        let mut misses = 0;
+        let mut j = i + 1;
+        while j < lines.len() && misses < 4 {
+            if !header_groups(&lines[j]).is_empty() {
+                break;
+            }
+            match parse_row(&lines[j], &groups) {
+                Some(r) => {
+                    raw.push(r);
+                    misses = 0;
+                }
+                None => misses += 1,
+            }
+            j += 1;
+        }
+        let found = choose(page, &groups, raw);
+        let score = found
+            .rows
+            .iter()
+            .filter(|r| KNOWN.contains(&r.symbol.as_str()))
+            .count();
+        if best.as_ref().is_none_or(|b| score > b.1) {
+            best = Some((found, score));
+        }
+        i = j;
+    }
+    if best.as_ref().is_none_or(|b| b.1 == 0) {
+        // No header: rows read in order.
+        let raw: Vec<RawRow> = lines.iter().filter_map(|l| parse_row(l, &[])).collect();
+        let found = choose(page, &[], raw);
+        let score = found
+            .rows
+            .iter()
+            .filter(|r| KNOWN.contains(&r.symbol.as_str()))
+            .count();
+        if score > best.as_ref().map_or(0, |b| b.1) {
+            best = Some((found, score));
+        }
+    }
+    best
+}
+
+/// Picks the unit group and converts the rows.
+fn choose(page: &Page, groups: &[Group], raw: Vec<RawRow>) -> Extracted {
+    let mut out = Extracted {
+        page: page.number,
+        ..Extracted::default()
+    };
+    let n = groups.len().max(1);
+    let gi = groups
+        .iter()
+        .position(|g| g.unit == Some(Unit::Mm))
+        .unwrap_or(0);
+    let mut unit = groups.get(gi).and_then(|g| g.unit);
+    if unit.is_none() {
+        // Guess from the pitch: 0.3 to 2.54 in millimetres, under 0.11 in inches.
+        let pitch = raw
+            .iter()
+            .find(|r| r.symbol == "e")
+            .and_then(|r| r.groups.get(gi))
+            .map(Dim::nominal);
+        let words = page.text().to_ascii_uppercase();
+        unit = Some(if words.contains("MILLIMET") || words.contains("IN MM") {
+            Unit::Mm
+        } else if let Some(p) = pitch.filter(|p| *p > 0.0 && *p < 0.15) {
+            out.notes
+                .push(format!("unit guessed as inches from the pitch e = {p}"));
+            Unit::In
+        } else if pitch.is_some_and(|p| p > 3.0) {
+            out.notes
+                .push("unit guessed as mils from the pitch".to_owned());
+            Unit::Mil
+        } else {
+            out.notes
+                .push("unit not named: millimetres assumed".to_owned());
+            Unit::Mm
+        });
+    }
+    let unit = unit.unwrap_or_default();
+    out.unit = unit;
+    if n > 1 {
+        out.notes.push(format!(
+            "the table has {n} unit groups; the {} group was read",
+            match unit {
+                Unit::Mm => "millimetre",
+                Unit::In => "inch",
+                Unit::Mil => "mil",
+            }
+        ));
+    }
+    for r in raw {
+        let Some(dim) = r.groups.get(gi).copied().filter(|d| !d.is_empty()) else {
+            continue;
+        };
+        if r.angle {
+            continue;
+        }
+        if matches!(r.symbol.as_str(), "N" | "ND" | "NE") {
+            if r.symbol == "N" {
+                out.pins_hint = Some(dim.nominal().round() as usize);
+            }
+            continue;
+        }
+        if out.rows.iter().any(|x| x.symbol == r.symbol) {
+            out.notes.push(format!(
+                "symbol {} appears twice; the first row was kept",
+                r.symbol
+            ));
+            continue;
+        }
+        out.rows.push(Row {
+            symbol: r.symbol,
+            dim: dim.scaled(unit.to_mm()),
+            text: r.text,
+        });
+    }
+    out
+}
+
+/// Family keywords, most specific first, with the family kind they mean.
+const FAMILIES: &[(&str, &str)] = &[
+    ("SOT-223", "sot223"),
+    ("SOT223", "sot223"),
+    ("SOT-23", "sot23"),
+    ("SOT23", "sot23"),
+    ("SC-70", "sc70"),
+    ("TSSOP", "dual"),
+    ("MSOP", "dual"),
+    ("SSOP", "dual"),
+    ("SOIC", "dual"),
+    ("SOP", "dual"),
+    ("LQFP", "quad"),
+    ("TQFP", "quad"),
+    ("QFP", "quad"),
+    ("VQFN", "noleadquad"),
+    ("WQFN", "noleadquad"),
+    ("UQFN", "noleadquad"),
+    ("QFN", "noleadquad"),
+    ("WSON", "noleaddual"),
+    ("VSON", "noleaddual"),
+    ("USON", "noleaddual"),
+    ("SON", "noleaddual"),
+    ("DFN", "noleaddual"),
+    ("BGA", "bga"),
+];
+
+fn family_hint(text: &str) -> Option<(&'static str, &'static str)> {
+    let upper = text.to_ascii_uppercase();
+    FAMILIES
+        .iter()
+        .filter_map(|(k, f)| upper.find(k).map(|at| (at, k.len(), *k, *f)))
+        // The first word on the page wins; at the same place the longer keyword.
+        .min_by(|a, b| a.0.cmp(&b.0).then(b.1.cmp(&a.1)))
+        .map(|(_, _, k, f)| (k, f))
+}
+
+/// A pin count from text such as `32-PIN`, `8 LEADS`, `QFN-32`, `SOIC8`, `64-BALL`.
+fn pins_from_text(text: &str, keyword: Option<&str>) -> Option<usize> {
+    let upper = text.to_ascii_uppercase();
+    let words: Vec<&str> = upper
+        .split(|c: char| c.is_whitespace() || c == ',' || c == '(' || c == ')')
+        .filter(|w| !w.is_empty())
+        .collect();
+    for (i, w) in words.iter().enumerate() {
+        let (num, rest) = w.split_at(w.find(|c: char| !c.is_ascii_digit()).unwrap_or(w.len()));
+        let rest = rest.trim_start_matches('-');
+        let unit = if rest.is_empty() {
+            words.get(i + 1).copied().unwrap_or("")
+        } else {
+            rest
+        };
+        if !num.is_empty()
+            && ["PIN", "LEAD", "LD", "BALL", "TERMINAL", "PAD"]
+                .iter()
+                .any(|k| unit.starts_with(k))
+        {
+            return num.parse().ok();
+        }
+        if let Some(k) = keyword
+            && let Some(tail) = w.strip_prefix(k)
+        {
+            let digits: String = tail
+                .trim_start_matches('-')
+                .chars()
+                .take_while(char::is_ascii_digit)
+                .collect();
+            if let Ok(n) = digits.parse::<usize>()
+                && n > 1
+            {
+                return Some(n);
+            }
+        }
+    }
+    None
+}
+
+/// Finds the dimension table in `pages`: the page with the most known symbols.
+pub fn extract(pages: &[Page]) -> Option<Extracted> {
+    let (mut best, _) = pages
+        .iter()
+        .filter_map(page_table)
+        .max_by_key(|(_, score)| *score)
+        .filter(|(_, score)| *score > 0)?;
+    let page = pages.iter().find(|p| p.number == best.page)?;
+    let text = page.text();
+    let all: String = pages.iter().map(Page::text).collect::<Vec<_>>().join("\n");
+    let hint = family_hint(&text).or_else(|| family_hint(&all));
+    best.family_hint = hint.map(|(k, _)| k.to_owned());
+    if best.pins_hint.is_none() {
+        best.pins_hint = pins_from_text(&text, hint.map(|h| h.0))
+            .or_else(|| pins_from_text(&all, hint.map(|h| h.0)));
+        if let Some(n) = best.pins_hint {
+            best.notes
+                .push(format!("pin count {n} read from the page text"));
+        }
+    }
+    Some(best)
+}
+
+/// A draft spec from what [`extract`] found. The family comes from the family keyword and pin
+/// count; when either is missing, `family` is left empty and a note says so.
+pub fn draft_spec(found: &Extracted, document: &str) -> (Spec, Vec<String>) {
+    let mut notes = found.notes.clone();
+    let table = found.table();
+    let pins = found.pins_hint;
+    let kind = found.family_hint.as_deref().and_then(|k| {
+        FAMILIES
+            .iter()
+            .find(|(f, _)| *f == k)
+            .map(|(_, kind)| *kind)
+    });
+    let mut spec = Spec {
+        source: Some(Source {
+            document: document.to_owned(),
+            page: Some(found.page),
+            ..Source::default()
+        }),
+        units: Unit::Mm,
+        dims: table.clone(),
+        ..Spec::default()
+    };
+    let quad = |n: usize| {
+        let side = n / 4;
+        (side * 4 == n).then_some((side, side))
+    };
+    spec.family = match (kind, pins) {
+        (Some("sot223"), _) => {
+            spec.jedec = Some("SOT-223".to_owned());
+            None
+        }
+        (Some("sot23"), Some(3) | None) => {
+            spec.jedec = Some("SOT-23".to_owned());
+            None
+        }
+        (Some("sot23"), Some(5)) => {
+            spec.jedec = Some("SOT-23-5".to_owned());
+            None
+        }
+        (Some("sot23" | "sc70" | "dual"), Some(n)) => Some(Family::GullWingDual { pins: n }),
+        (Some("noleaddual"), Some(n)) => Some(Family::NoLeadDual { pins: n }),
+        (Some("quad"), Some(n)) => quad(n).map(|(x, y)| Family::GullWingQuad {
+            pins_x: x,
+            pins_y: y,
+        }),
+        (Some("noleadquad"), Some(n)) => quad(n).map(|(x, y)| Family::NoLeadQuad {
+            pins_x: x,
+            pins_y: y,
+        }),
+        (Some("bga"), _) => {
+            let e = table.get("e").map(Dim::nominal).filter(|e| *e > 0.0);
+            let size = |s: &str| table.get(s).map(Dim::nominal);
+            // Balls along an axis: the ball span (D1/E1) over the pitch, else the body less a
+            // pitch.
+            let count = |span: &str, body: &str| {
+                let e = e?;
+                size(span)
+                    .map(|s| (s / e).round() as usize + 1)
+                    .or_else(|| size(body).map(|b| ((b - e) / e).round() as usize))
+            };
+            match (count("D1", "D"), count("E1", "E")) {
+                (Some(rows), Some(cols)) if rows > 0 && cols > 0 => {
+                    notes.push(format!(
+                        "ball matrix {rows} x {cols} derived from the pitch and body"
+                    ));
+                    Some(Family::Bga { rows, cols })
+                }
+                _ => None,
+            }
+        }
+        _ => None,
+    };
+    if spec.family.is_none() && spec.jedec.is_none() {
+        notes.push(format!(
+            "family not decided (keyword {:?}, pins {:?}): set `family` before generating",
+            found.family_hint, pins
+        ));
+    } else if let Some(j) = &spec.jedec {
+        notes.push(format!(
+            "outline {j} used for the layout; the table's rows override its dimensions"
+        ));
+    }
+    if matches!(spec.family, Some(Family::GullWingDual { .. }))
+        && table.get("E").is_some()
+        && table.get("E1").is_none()
+    {
+        notes.push(
+            "the table has E but no E1: check which is the lead span and which the body".into(),
+        );
+    }
+    let mut rows = BTreeMap::new();
+    for r in &found.rows {
+        rows.insert(r.symbol.clone(), r.text.clone());
+    }
+    spec.description = format!(
+        "Drafted from {document}, page {}{}",
+        found.page,
+        found
+            .family_hint
+            .as_deref()
+            .map(|k| format!(" ({k})"))
+            .unwrap_or_default()
+    );
+    (spec, notes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MICROCHIP: &str = "\
+8-Lead Plastic Small Outline (SN) - Narrow, 3.90 mm Body [SOIC]
+                      Units          MILLIMETERS
+        Dimension Limits       MIN       NOM       MAX
+Number of Pins           N               8
+Pitch                    e            1.27 BSC
+Overall Height           A        -         -       1.75
+Molded Package Thickness A2     1.25        -         -
+Standoff §               A1     0.10        -       0.25
+Overall Width            E            6.00 BSC
+Molded Package Width     E1           3.90 BSC
+Overall Length           D            4.90 BSC
+Chamfer (Optional)       h      0.25        -       0.50
+Foot Length              L      0.40        -       1.27
+Footprint                L1           1.04 REF
+Foot Angle               φ       0°         -        8°
+Lead Thickness           c      0.17        -       0.25
+Lead Width               b      0.31        -       0.51
+";
+
+    #[test]
+    fn microchip_style_single_unit_table() {
+        let found = extract(&[Page::from_text(1, MICROCHIP)]).unwrap();
+        let t = found.table();
+        assert_eq!(found.unit, Unit::Mm);
+        assert_eq!(found.pins_hint, Some(8));
+        assert_eq!(found.family_hint.as_deref(), Some("SOIC"));
+        assert_eq!(t.get("e").unwrap().nom, Some(1.27));
+        assert_eq!(t.get("e").unwrap().qualifier, Qualifier::Basic);
+        assert_eq!(t.get("A").unwrap().max, Some(1.75));
+        assert_eq!(t.get("A").unwrap().min, None);
+        assert_eq!(t.get("A2").unwrap().min, Some(1.25));
+        assert_eq!(t.get("A1").unwrap().min, Some(0.10));
+        assert_eq!(t.get("A1").unwrap().max, Some(0.25));
+        assert_eq!(t.get("L1").unwrap().qualifier, Qualifier::Reference);
+        assert!(t.get("φ").is_none(), "angles are skipped");
+        let b = t.get("b").unwrap();
+        assert_eq!((b.min, b.nom, b.max), (Some(0.31), None, Some(0.51)));
+        let (spec, _) = draft_spec(&found, "test.pdf");
+        assert_eq!(spec.family, Some(Family::GullWingDual { pins: 8 }));
+        let g = crate::generate(&spec, crate::Pick::Nom, &BTreeMap::new()).unwrap();
+        assert_eq!(g.footprint.lands.len(), 8);
+    }
+
+    const DUAL_UNIT: &str = "\
+32-PIN QFN 5x5 mm, 0.5 mm pitch
+          MILLIMETERS              INCHES
+ DIM    MIN    NOM    MAX     MIN    NOM    MAX
+  A     0.80   0.90   1.00    0.031  0.035  0.039
+  A1    0.00   0.02   0.05    0.000  0.001  0.002
+  A3       0.20 REF              0.008 REF
+  b     0.18   0.25   0.30    0.007  0.010  0.012
+  D        5.00 BSC              0.197 BSC
+  D2    3.40   3.50   3.60    0.134  0.138  0.142
+  E        5.00 BSC              0.197 BSC
+  E2    3.40   3.50   3.60    0.134  0.138  0.142
+  e        0.50 BSC              0.020 BSC
+  K     0.20                  0.008
+  L     0.30   0.40   0.50    0.012  0.016  0.020
+";
+
+    #[test]
+    fn dual_unit_table_reads_millimetres_and_blank_cells_by_column() {
+        let found = extract(&[Page::from_text(3, DUAL_UNIT)]).unwrap();
+        let t = found.table();
+        assert_eq!(found.page, 3);
+        assert_eq!(found.unit, Unit::Mm);
+        assert_eq!(found.pins_hint, Some(32));
+        assert_eq!(found.family_hint.as_deref(), Some("QFN"));
+        assert_eq!(t.get("A").unwrap().max, Some(1.00));
+        assert_eq!(t.get("D").unwrap().nom, Some(5.0));
+        assert_eq!(t.get("A3").unwrap().qualifier, Qualifier::Reference);
+        let k = t.get("K").unwrap();
+        assert_eq!((k.min, k.nom, k.max), (Some(0.20), None, None));
+        let (spec, _) = draft_spec(&found, "qfn.pdf");
+        assert_eq!(
+            spec.family,
+            Some(Family::NoLeadQuad {
+                pins_x: 8,
+                pins_y: 8
+            })
+        );
+        let g = crate::generate(&spec, crate::Pick::Max, &BTreeMap::new()).unwrap();
+        assert_eq!(
+            g.footprint.lands.len(),
+            33,
+            "32 terminals and the exposed pad"
+        );
+    }
+
+    #[test]
+    fn inch_only_tables_are_converted() {
+        let text = "\
+SOIC 8 LEADS             INCHES
+ DIM    MIN    MAX
+  A     0.053  0.069
+  A1    0.004  0.010
+  b     0.013  0.020
+  c     0.007  0.010
+  D     0.189  0.197
+  E     0.228  0.244
+  E1    0.150  0.157
+  e     0.050 BSC
+  L     0.016  0.050
+";
+        let found = extract(&[Page::from_text(1, text)]).unwrap();
+        assert_eq!(found.unit, Unit::In);
+        let t = found.table();
+        assert!((t.get("e").unwrap().nominal() - 1.27).abs() < 1e-9);
+        assert!((t.get("D").unwrap().minimum() - 4.8006).abs() < 1e-9);
+        let (spec, _) = draft_spec(&found, "x");
+        assert_eq!(spec.family, Some(Family::GullWingDual { pins: 8 }));
+    }
+}

@@ -12,6 +12,12 @@ ecad-draw = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 toml = { workspace = true }
+hayro-interpret = { version = "0.10", optional = true }
+
+[features]
+default = ["pdf"]
+# Reading dimension tables from datasheet PDFs.
+pdf = ["dep:hayro-interpret"]
 
 [lints]
 workspace = true
