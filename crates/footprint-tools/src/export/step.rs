@@ -176,7 +176,25 @@ pub fn write(model: &Model, info: &StepInfo) -> String {
 
     let mut items = vec![origin];
     let mut styled: Vec<(usize, Rgba)> = Vec::new();
+    // Flat marking ink: surface models, in a surface representation tied to the solids'.
+    let mut surfaces = Vec::new();
     for s in &model.solids {
+        if s.sheet {
+            let shells: Vec<String> = shells(s)
+                .iter()
+                .map(|f| format!("#{}", write_shell(&mut w, s, f)))
+                .collect();
+            if !shells.is_empty() {
+                let model = w.add(&format!(
+                    "SHELL_BASED_SURFACE_MODEL({},({}))",
+                    text(&s.name),
+                    shells.join(",")
+                ));
+                surfaces.push(model);
+                styled.push((model, s.color));
+            }
+            continue;
+        }
         if let Some(exact) = s.exact {
             let brep = write_exact(&mut w, &s.name, exact);
             items.push(brep);
@@ -199,6 +217,20 @@ pub fn write(model: &Model, info: &StepInfo) -> String {
         text(name)
     ));
     w.add(&format!("SHAPE_DEFINITION_REPRESENTATION(#{pds},#{rep})"));
+    if !surfaces.is_empty() {
+        let list = std::iter::once(origin)
+            .chain(surfaces)
+            .map(|i| format!("#{i}"))
+            .collect::<Vec<_>>()
+            .join(",");
+        let msr = w.add(&format!(
+            "MANIFOLD_SURFACE_SHAPE_REPRESENTATION({},({list}),#{ctx})",
+            text(name)
+        ));
+        w.add(&format!(
+            "SHAPE_REPRESENTATION_RELATIONSHIP('','',#{rep},#{msr})"
+        ));
+    }
 
     // Colours, one style per distinct colour.
     let mut styles: HashMap<[u32; 4], usize> = HashMap::new();
@@ -331,6 +363,8 @@ fn write_exact(w: &mut Writer, name: &str, e: Exact) -> usize {
     w.add(&format!("MANIFOLD_SOLID_BREP({},#{shell})", text(name)))
 }
 
+/// Writes a connected set of faces: a `MANIFOLD_SOLID_BREP` for a solid, an `OPEN_SHELL`
+/// for a sheet.
 fn write_shell(w: &mut Writer, s: &Solid, faces: &[usize]) -> usize {
     let mut vert: HashMap<u32, usize> = HashMap::new();
     let mut point: HashMap<u32, usize> = HashMap::new();
@@ -427,6 +461,9 @@ fn write_shell(w: &mut Writer, s: &Solid, faces: &[usize]) -> usize {
         .map(|i| format!("#{i}"))
         .collect::<Vec<_>>()
         .join(",");
+    if s.sheet {
+        return w.add(&format!("OPEN_SHELL('',({list}))"));
+    }
     let shell = w.add(&format!("CLOSED_SHELL('',({list}))"));
     w.add(&format!("MANIFOLD_SOLID_BREP({},#{shell})", text(&s.name)))
 }
