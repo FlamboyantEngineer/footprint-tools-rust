@@ -12,6 +12,9 @@ ecad-draw = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 toml = { workspace = true }
+# Same versions as ecad-draw: marking outlines (stroke union) and faces with holes.
+i_overlay = { version = "9.3.0", default-features = false }
+earcut = "0.4"
 hayro-interpret = { version = "0.10", optional = true }
 
 [features]

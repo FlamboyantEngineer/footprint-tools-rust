@@ -265,43 +265,38 @@ pub fn marking_strokes(m: &PlacedMarking, bold: bool) -> (Vec<Vec<[f64; 2]>>, f6
 }
 
 fn marking_solid(m: &PlacedMarking, bold: bool, color: Rgba, top: f64) -> Option<Solid> {
-    let (strokes, pen) = marking_strokes(m, bold);
-    let mut out: Option<Solid> = None;
-    for s in strokes {
-        for w in s.windows(2) {
-            let (p, q) = (w[0], w[1]);
-            let d = [q[0] - p[0], q[1] - p[1]];
-            let len = d[0].hypot(d[1]);
-            if len < 1e-9 {
-                continue;
-            }
-            let u = [d[0] / len, d[1] / len];
-            let n = [-u[1] * pen / 2.0, u[0] * pen / 2.0];
-            let e = [u[0] * pen / 2.0, u[1] * pen / 2.0];
-            let ring = [
-                [p[0] - e[0] - n[0], p[1] - e[1] - n[1]],
-                [q[0] + e[0] - n[0], q[1] + e[1] - n[1]],
-                [q[0] + e[0] + n[0], q[1] + e[1] + n[1]],
-                [p[0] - e[0] + n[0], p[1] - e[1] + n[1]],
-            ];
-            let seg = Solid::prism(
-                "",
-                color,
-                Material::Marking,
-                &ring,
-                top,
-                top + MARK_THICKNESS,
-            );
-            match &mut out {
-                None => out = Some(seg),
-                Some(acc) => append(acc, seg),
-            }
-        }
+    let polygons = marking_outline(m, bold);
+    if polygons.is_empty() {
+        return None;
     }
-    out.map(|mut s| {
-        s.name = format!("marking_{}", m.name);
-        s
-    })
+    let name = format!("marking_{}", m.name);
+    Some(Solid::region_prism(
+        &name,
+        color,
+        Material::Marking,
+        &polygons,
+        top,
+        top + MARK_THICKNESS,
+    ))
+}
+
+/// The ink of a placed marking as clean polygons (outline then holes): every stroke drawn
+/// with round caps and joins and all of them merged, the way board text is built in 3D.
+pub fn marking_outline(m: &PlacedMarking, bold: bool) -> Vec<Vec<Vec<[f64; 2]>>> {
+    use i_overlay::mesh::float::stroke::offset::StrokeOffset;
+    use i_overlay::mesh::float::style::{LineCap, LineJoin, StrokeStyle};
+    let (strokes, pen) = marking_strokes(m, bold);
+    // Round ends: 10° per arc segment is smooth at marking sizes and keeps faces few.
+    let arc = 10f64.to_radians();
+    let style = StrokeStyle::new(pen)
+        .line_join(LineJoin::Round(arc))
+        .start_cap(LineCap::Round(arc))
+        .end_cap(LineCap::Round(arc));
+    let paths: Vec<Vec<[f64; 2]>> = strokes.into_iter().filter(|s| !s.is_empty()).collect();
+    if paths.is_empty() {
+        return Vec::new();
+    }
+    paths.stroke(style, false)
 }
 
 /// Adds the shells of `b` to `a` (a solid may hold several disjoint shells).
@@ -569,6 +564,28 @@ fn lead_solid(name: &str, color: Rgba, lead: &Lead) -> Option<Solid> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn marking_ink_is_merged_outlines() {
+        let m = PlacedMarking {
+            name: "part".into(),
+            template: "O8".into(),
+            text: "O8".into(),
+            at: [0.0, 0.0],
+            height: 1.0,
+            rotation: 0.0,
+            parameters: Vec::new(),
+        };
+        let ink = marking_outline(&m, false);
+        // One piece per letter: "O" with one hole, "8" with two.
+        assert_eq!(ink.len(), 2, "{ink:?}");
+        let mut holes: Vec<usize> = ink.iter().map(|p| p.len() - 1).collect();
+        holes.sort_unstable();
+        assert_eq!(holes, [1, 2]);
+        let solid = marking_solid(&m, false, [1.0; 4], 1.0).expect("ink");
+        assert!(solid.is_closed());
+        assert!(solid.volume() > 0.0);
+    }
     use super::*;
 
     #[test]
