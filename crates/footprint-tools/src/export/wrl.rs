@@ -47,8 +47,12 @@ pub fn write(model: &Model) -> String {
             "DEF {def} Shape {{\n  appearance Appearance {{ material Material {{ diffuseColor {r:.4} {g:.4} {b:.4} specularColor {spec} {spec} {spec} shininess {shin} transparency {:.3} }} }}",
             1.0 - a
         );
-        out.push_str("  geometry IndexedFaceSet {\n    solid TRUE\n    convex FALSE\n    creaseAngle 0.5\n    coord Coordinate { point [\n");
-        // Weld the flat-shaded mesh back to the solid's vertices: VRML smooths by crease angle.
+        out.push_str("  geometry IndexedFaceSet {\n    solid TRUE\n    convex FALSE\n");
+        // VRML smooths by crease angle: only where there are curves, so that the slight fold
+        // around a moulded body stays an edge.
+        let crease = if s.curves.is_empty() { 0.0 } else { 0.5 };
+        let _ = writeln!(out, "    creaseAngle {crease}");
+        out.push_str("    coord Coordinate { point [\n");
         for v in &s.vertices {
             let _ = writeln!(
                 out,

@@ -35,6 +35,50 @@ pub struct Solid {
     pub sheet: bool,
     /// The exact surface the facets approximate, for exporters that can write it (STEP).
     pub exact: Option<Exact>,
+    /// The curved surfaces some faces are facets of; [`Self::face_curve`] tells which.
+    pub curves: Vec<Curve>,
+}
+
+/// A curved surface that a run of facets stands for. Meshes take their normals from it, so
+/// they shade smoothly, and STEP writes the facets as one exact face.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Curve {
+    /// Shape.
+    pub shape: CurveShape,
+    /// A point on the axis, or the sphere's centre.
+    pub center: P3,
+    /// Radius.
+    pub radius: f64,
+    /// The solid lies on the outside of the surface (the inside of a bend).
+    pub concave: bool,
+}
+
+/// Kind of curved surface.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum CurveShape {
+    /// A cylinder about this unit axis.
+    Cylinder(P3),
+    /// A sphere.
+    Sphere,
+}
+
+impl Curve {
+    /// From the axis or centre to `p`.
+    pub fn radial(&self, p: P3) -> P3 {
+        let d = sub(p, self.center);
+        match self.shape {
+            CurveShape::Cylinder(axis) => sub(d, scale(axis, dot(d, axis))),
+            CurveShape::Sphere => d,
+        }
+    }
+
+    /// The outward unit normal of the solid at `p`.
+    fn normal(&self, p: P3) -> P3 {
+        scale(
+            normalize(self.radial(p)),
+            if self.concave { -1.0 } else { 1.0 },
+        )
+    }
 }
 
 /// Exact geometry of a curved solid; its `faces` are the tessellation.
@@ -81,7 +125,7 @@ pub enum Material {
 pub struct Mesh {
     /// Vertex positions.
     pub positions: Vec<[f32; 3]>,
-    /// Vertex normals (flat shading: vertices are not shared between faces).
+    /// Vertex normals; vertices are not shared between faces.
     pub normals: Vec<[f32; 3]>,
     /// Triangles.
     pub indices: Vec<u32>,
@@ -98,6 +142,7 @@ impl Solid {
             holes: Vec::new(),
             sheet: false,
             exact: None,
+            curves: Vec::new(),
         }
     }
 
@@ -132,6 +177,12 @@ impl Solid {
         let refs: Vec<(&[[f64; 2]], f64)> =
             sections.iter().map(|(r, z)| (r.as_slice(), *z)).collect();
         let mut s = Self::loft(name, color, material, &refs);
+        s.curves.push(Curve {
+            shape: CurveShape::Sphere,
+            center,
+            radius,
+            concave: false,
+        });
         s.exact = Some(Exact::TruncatedSphere {
             center,
             radius,
@@ -268,6 +319,33 @@ impl Solid {
         for v in &mut s.vertices {
             *v = [v[2], v[0] + mid[0], v[1] + mid[1]];
         }
+        // The rounded edges along X, then at each rounded end its corners and edges.
+        let mut curve = |shape, center| {
+            s.curves.push(Curve {
+                shape,
+                center,
+                radius: r,
+                concave: false,
+            });
+        };
+        let (ys, zs) = ([min[1] + r, max[1] - r], [min[2] + r, max[2] - r]);
+        for (y, z) in ys.into_iter().flat_map(|y| zs.map(|z| (y, z))) {
+            curve(CurveShape::Cylinder([1.0, 0.0, 0.0]), [min[0], y, z]);
+        }
+        for x in [ends[0].then_some(min[0] + r), ends[1].then_some(max[0] - r)]
+            .into_iter()
+            .flatten()
+        {
+            for y in ys {
+                curve(CurveShape::Cylinder([0.0, 0.0, 1.0]), [x, y, min[2]]);
+                for z in zs {
+                    curve(CurveShape::Sphere, [x, y, z]);
+                }
+            }
+            for z in zs {
+                curve(CurveShape::Cylinder([0.0, 1.0, 0.0]), [x, min[1], z]);
+            }
+        }
         s
     }
 
@@ -309,6 +387,15 @@ impl Solid {
                 .push(vec![at(0, i), at(0, i + 1), at(1, i + 1), at(1, i)]);
         }
         s.faces.push((0..n).map(|i| at(1, i)).collect());
+        s.curves = crate::plan::arcs(&ring)
+            .into_iter()
+            .map(|a| Curve {
+                shape: CurveShape::Cylinder(w),
+                center: add(origin, add(scale(u, a.center[0]), scale(v, a.center[1]))),
+                radius: a.radius,
+                concave: a.concave,
+            })
+            .collect();
         s
     }
 
@@ -373,7 +460,17 @@ impl Solid {
         if signed_area(&r) < 0.0 {
             r.reverse();
         }
-        Self::loft(name, color, material, &[(&r, z0), (&r, z1)])
+        let mut s = Self::loft(name, color, material, &[(&r, z0), (&r, z1)]);
+        s.curves = crate::plan::arcs(&r)
+            .into_iter()
+            .map(|a| Curve {
+                shape: CurveShape::Cylinder([0.0, 0.0, 1.0]),
+                center: [a.center[0], a.center[1], z0],
+                radius: a.radius,
+                concave: a.concave,
+            })
+            .collect();
+        s
     }
 
     /// A flat horizontal surface at height `z` covering a region: polygons, each an outline
@@ -495,6 +592,20 @@ impl Solid {
         normalize(newell(&self.vertices, face))
     }
 
+    /// The curve that face `i` is a facet of, as an index into `curves`: all its corners lie
+    /// on the surface and it faces the same way.
+    pub fn face_curve(&self, i: usize) -> Option<usize> {
+        let f = &self.faces[i];
+        let n = self.face_normal(f);
+        self.curves.iter().position(|c| {
+            f.iter().all(|&k| {
+                let p = self.vertices[k as usize];
+                let d = c.radial(p);
+                (dot(d, d).sqrt() - c.radius).abs() < 1e-6 && dot(c.normal(p), n) > 0.8
+            })
+        })
+    }
+
     /// Bounding box.
     pub fn bounds(&self) -> (P3, P3) {
         let mut lo = [f64::INFINITY; 3];
@@ -536,18 +647,20 @@ impl Solid {
             .all(|(&(a, b), &n)| n == 1 && edges.get(&(b, a)) == Some(&1))
     }
 
-    /// The faces triangulated, flat-shaded.
+    /// The faces triangulated: flat faces with their own normal, facets of a curve with the
+    /// curve's, so that light runs smoothly over them and into the flat faces beside them.
     pub fn mesh(&self) -> Mesh {
         let mut m = Mesh::default();
         for (fi, f) in self.faces.iter().enumerate() {
-            let n = self.face_normal(f);
-            let n32 = [n[0] as f32, n[1] as f32, n[2] as f32];
+            let flat = self.face_normal(f);
+            let curve = self.face_curve(fi).map(|c| self.curves[c]);
             let base = m.positions.len() as u32;
             let corners = self.face_corners(fi);
             for &i in &corners {
                 let p = self.vertices[i as usize];
                 m.positions.push([p[0] as f32, p[1] as f32, p[2] as f32]);
-                m.normals.push(n32);
+                m.normals
+                    .push(curve.map_or(flat, |c| c.normal(p)).map(|v| v as f32));
             }
             for t in self.face_triangles_local(fi) {
                 m.indices.extend(t.iter().map(|&k| base + k));
@@ -828,5 +941,30 @@ mod tests {
         let s = Solid::loft("b", C, Material::Body, &[(&b, 0.0), (&a, 0.5), (&b, 1.0)]);
         assert!(s.is_closed());
         assert!(s.volume() > 0.0);
+    }
+    #[test]
+    fn curves_shade_smoothly_and_flats_stay_flat() {
+        let look = ([0.8; 4], Material::Metal);
+        let bar = Solid::rounded_bar(
+            "cap",
+            look.0,
+            look.1,
+            [0.0; 3],
+            [1.0, 2.0, 1.0],
+            0.1,
+            [true, true],
+        );
+        let flats = (0..bar.faces.len())
+            .filter(|i| bar.face_curve(*i).is_none())
+            .count();
+        assert_eq!(flats, 6);
+        // Wherever faces meet, their normals agree: the bar has no hard edge left.
+        let m = bar.mesh();
+        let mut at: HashMap<[u32; 3], [f32; 3]> = HashMap::new();
+        for (p, n) in m.positions.iter().zip(&m.normals) {
+            let first = *at.entry(p.map(f32::to_bits)).or_insert(*n);
+            let off = (0..3).map(|k| (first[k] - n[k]).abs()).fold(0.0, f32::max);
+            assert!(off < 1e-4, "{p:?}: {first:?} and {n:?}");
+        }
     }
 }

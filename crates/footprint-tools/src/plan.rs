@@ -96,6 +96,56 @@ pub fn round(ring: &[[f64; 2]], radii: &[f64]) -> Ring {
     out
 }
 
+/// A circular arc in an outline.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Arc {
+    /// Centre.
+    pub center: [f64; 2],
+    /// Radius.
+    pub radius: f64,
+    /// Bends inwards, in a counter-clockwise outline.
+    pub concave: bool,
+}
+
+/// The arcs a counter-clockwise outline approximates: runs of two or more edges of one length
+/// that turn by one angle, at most that of a 16-sided circle.
+pub fn arcs(ring: &[[f64; 2]]) -> Vec<Arc> {
+    let n = ring.len();
+    let edge = |i: usize| {
+        let (a, b) = (ring[i % n], ring[(i + 1) % n]);
+        [b[0] - a[0], b[1] - a[1]]
+    };
+    let length = |i: usize| edge(i)[0].hypot(edge(i)[1]);
+    // The turn from edge `i` to the next, where they can belong to one arc.
+    let turn = |i: usize| {
+        let (a, b) = (edge(i), edge(i + 1));
+        let t = (a[0] * b[1] - a[1] * b[0]).atan2(a[0] * b[0] + a[1] * b[1]);
+        let same = (length(i) - length(i + 1)).abs() < 1e-6;
+        (same && t.abs() > 1e-3 && t.abs() < std::f64::consts::TAU / 16.0 + 1e-3).then_some(t)
+    };
+    let turns: Vec<Option<f64>> = (0..n).map(turn).collect();
+    (0..n)
+        .filter_map(|i| {
+            let t = turns[i]?;
+            // Once per run: where it starts, or anywhere on a full circle.
+            let runs_on = |a: Option<f64>| a.is_some_and(|a| (a - t).abs() < 1e-4);
+            let full = i == 0 && turns.iter().all(|a| runs_on(*a));
+            if runs_on(turns[(i + n - 1) % n]) && !full {
+                return None;
+            }
+            let half = t / 2.0;
+            let (a, d) = (ring[i], edge(i));
+            // From the middle of the chord to the centre, to its left for a left turn.
+            let k = 0.5 / half.tan();
+            Some(Arc {
+                center: [a[0] + d[0] / 2.0 - d[1] * k, a[1] + d[1] / 2.0 + d[0] * k],
+                radius: length(i) / 2.0 / half.sin().abs(),
+                concave: t < 0.0,
+            })
+        })
+        .collect()
+}
+
 /// Appends the corner `b` between `a` and `c`, rounded to `radius`.
 pub fn corner(out: &mut Ring, a: [f64; 2], b: [f64; 2], c: [f64; 2], radius: f64) {
     let unit = |p: [f64; 2]| {

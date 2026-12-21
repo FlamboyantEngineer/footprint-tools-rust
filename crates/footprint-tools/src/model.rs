@@ -317,6 +317,7 @@ pub fn marking_outline(m: &PlacedMarking, bold: bool) -> Vec<Vec<Vec<[f64; 2]>>>
 pub fn append(a: &mut Solid, b: Solid) {
     let base = a.vertices.len() as u32;
     a.vertices.extend(b.vertices);
+    a.curves.extend(b.curves);
     a.faces.extend(
         b.faces
             .into_iter()
@@ -404,8 +405,14 @@ fn plan_box(
     )
 }
 
-/// Offsets a polyline both ways by `half` with mitred joints; returns the closed outline.
-fn thicken(line: &[[f64; 2]], half: f64) -> Vec<[f64; 2]> {
+/// A point of a lead's centre line and, on a bend, the line's direction there: how far it
+/// points down from level, radians.
+type LinePoint = ([f64; 2], Option<f64>);
+
+/// Offsets a line both ways by `half`: square to its direction on a bend, so that both sides
+/// are arcs too, and with mitred joints elsewhere. Returns the closed outline.
+fn thicken(points: &[LinePoint], half: f64) -> Vec<[f64; 2]> {
+    let line: Vec<[f64; 2]> = points.iter().map(|p| p.0).collect();
     let n = line.len();
     let normal = |i: usize| {
         let (a, b) = (line[i], line[i + 1]);
@@ -416,7 +423,9 @@ fn thicken(line: &[[f64; 2]], half: f64) -> Vec<[f64; 2]> {
     let offset = |k: f64| -> Vec<[f64; 2]> {
         (0..n)
             .map(|i| {
-                let m = if i == 0 {
+                let m = if let Some(down) = points[i].1 {
+                    [down.sin(), down.cos()]
+                } else if i == 0 {
                     normal(0)
                 } else if i == n - 1 {
                     normal(n - 2)
@@ -442,12 +451,12 @@ fn thicken(line: &[[f64; 2]], half: f64) -> Vec<[f64; 2]> {
 /// The centre line of a gull-wing lead in its own plane: level out of the body, down from the
 /// corner `a` to the corner `b`, and along the board to the tip, each bend an arc of a
 /// 16-sided circle.
-fn lead_line(start: f64, a: [f64; 2], b: [f64; 2], tip: f64, t: f64) -> Vec<[f64; 2]> {
+fn lead_line(start: f64, a: [f64; 2], b: [f64; 2], tip: f64, t: f64) -> Vec<LinePoint> {
     let (run, drop) = (b[0] - a[0], a[1] - b[1]);
     let slope = drop.atan2(run);
-    let mut line = vec![[start, a[1]]];
+    let mut line = vec![([start, a[1]], None)];
     if slope.abs() < 1e-3 {
-        line.push([tip, b[1]]);
+        line.push(([tip, b[1]], None));
         return line;
     }
     // The bends meet halfway down the slope at most, and leave some of the level parts.
@@ -458,28 +467,31 @@ fn lead_line(start: f64, a: [f64; 2], b: [f64; 2], tip: f64, t: f64) -> Vec<[f64
     let radius = (1.25 * t).min(room / half);
     // A tighter bend than this would fold the inner face over: keep the plain corner.
     let bends = if radius > 0.55 * t {
-        (slope.abs() / (std::f64::consts::TAU / 16.0)).ceil() as usize
+        ((slope.abs() / (std::f64::consts::TAU / 16.0)).ceil() as usize).max(2)
     } else {
         0
     };
     let cut = radius * half;
     // Both arcs turn between level and the slope; the lower one mirrors the upper.
-    let arc: Vec<[f64; 2]> = (0..=bends)
+    let arc: Vec<LinePoint> = (0..=bends)
         .map(|k| {
             let turn = slope * k as f64 / bends.max(1) as f64;
-            [
-                radius * turn.abs().sin() - cut,
-                -radius * (1.0 - turn.cos()) * slope.signum(),
-            ]
+            let across = radius * turn.abs().sin() - cut;
+            let down = -radius * (1.0 - turn.cos()) * slope.signum();
+            ([across, down], Some(turn))
         })
         .collect();
     if bends == 0 {
-        line.extend([a, b]);
+        line.extend([(a, None), (b, None)]);
     } else {
-        line.extend(arc.iter().map(|p| [a[0] + p[0], a[1] + p[1]]));
-        line.extend(arc.iter().rev().map(|p| [b[0] - p[0], b[1] - p[1]]));
+        line.extend(arc.iter().map(|(p, d)| ([a[0] + p[0], a[1] + p[1]], *d)));
+        line.extend(
+            arc.iter()
+                .rev()
+                .map(|(p, d)| ([b[0] - p[0], b[1] - p[1]], *d)),
+        );
     }
-    line.push([tip, b[1]]);
+    line.push(([tip, b[1]], None));
     line
 }
 
@@ -645,7 +657,7 @@ mod tests {
             .windows(3)
             .map(|w| {
                 let d = |a: [f64; 2], b: [f64; 2]| (b[1] - a[1]).atan2(b[0] - a[0]);
-                (d(w[1], w[2]) - d(w[0], w[1])).abs().to_degrees()
+                (d(w[1].0, w[2].0) - d(w[0].0, w[1].0)).abs().to_degrees()
             })
             .collect();
         assert!(turn.len() >= 8, "{turn:?}");
@@ -653,6 +665,13 @@ mod tests {
         // Down and back to level.
         let slope = (0.75f64).atan2(0.35).to_degrees();
         assert!((turn.iter().sum::<f64>() - 2.0 * slope).abs() < 1e-9);
+        // Both faces of both bends are arcs, the inner ones hollow.
+        let lead = thicken(&line, 0.1);
+        let mut ring = lead.clone();
+        ring.reverse();
+        let arcs = crate::plan::arcs(&ring);
+        assert_eq!(arcs.len(), 4, "{arcs:?}");
+        assert_eq!(arcs.iter().filter(|a| a.concave).count(), 2);
         // No room for a bend: plain corners.
         assert_eq!(lead_line(1.7, [1.71, 0.3], [2.4, 0.1], 3.0, 0.2).len(), 4);
     }
