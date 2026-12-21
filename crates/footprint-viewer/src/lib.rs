@@ -396,6 +396,10 @@ impl eframe::App for ViewerApp {
 
 /// Starts the previewer in the page's `<canvas id="footprint-viewer">`. A `?spec=` query names
 /// the first spec (an example title or a JEDEC id).
+///
+/// # Panics
+///
+/// When the page has no window, document or such canvas.
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen::prelude::wasm_bindgen(start)]
 pub fn start() {
