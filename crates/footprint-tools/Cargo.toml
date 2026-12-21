@@ -22,5 +22,13 @@ default = ["pdf"]
 # Reading dimension tables from datasheet PDFs.
 pdf = ["dep:hayro-interpret"]
 
+[dev-dependencies]
+# Reads the reference boards of the explicit tests.
+ecad-model = { workspace = true, features = ["serde"] }
+
 [lints]
 workspace = true
+
+[[test]]
+name = "explicit"
+path = "tests/explicit/main.rs"
