@@ -12,6 +12,7 @@ use std::sync::Arc;
 use ecad_draw::board::{BoardOptions, board_drawing};
 use ecad_egui::{DrawingView, Highlight, MemoryModels, Scene3dData, Scene3dView, ViewPreset};
 use ecad_model::board::{Model3d, ModelFormat, ModelSource};
+use eframe::egui;
 use footprint_tools::{Pick, Spec, export, generate, jedec};
 
 /// Example specs shipped with the repository.

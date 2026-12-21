@@ -21,14 +21,13 @@ ecad-draw = { workspace = true }
 ecad-egui = { workspace = true, features = ["liberation-fonts"] }
 pcb-scene3d = { workspace = true }
 rusty-components = { workspace = true }
-eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts"] }
-egui = "0.38"
-log = "0.4"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts", "x11", "wayland"] }
+eframe = { workspace = true, features = ["x11", "wayland"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+eframe = { workspace = true }
+log = "0.4"
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
 web-sys = { version = "0.3", features = ["Window", "Document", "HtmlCanvasElement", "Element", "Location", "UrlSearchParams"] }
