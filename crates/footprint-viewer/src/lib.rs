@@ -389,6 +389,14 @@ impl eframe::App for ViewerApp {
                 ui.scope_builder(egui::UiBuilder::new().max_rect(right), |ui| {
                     v.show(ui, &BTreeSet::new());
                 });
+                // Over the view's corner; added after it, so they take the clicks.
+                let corner = egui::Rect::from_min_max(right.min + egui::vec2(10.0, 8.0), right.max);
+                ui.scope_builder(egui::UiBuilder::new().max_rect(corner), |ui| {
+                    ui.horizontal(|ui| {
+                        ui.checkbox(&mut v.show_board, "PCB");
+                        ui.checkbox(&mut v.show_components, "Package");
+                    });
+                });
             }
         });
     }
