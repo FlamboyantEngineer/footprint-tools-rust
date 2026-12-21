@@ -265,18 +265,15 @@ impl ViewerApp {
     pub fn open_bytes(&mut self, name: &str, bytes: Vec<u8>) {
         if bytes.starts_with(b"%PDF") {
             let found = footprint_tools::pdf::pages(bytes)
-                .ok()
-                .and_then(|p| footprint_tools::table::extract(&p));
+                .map_err(|e| e.to_string())
+                .and_then(|p| footprint_tools::drawing::draft(&p, name));
             match found {
-                Some(found) => {
-                    let (spec, notes) = footprint_tools::table::draft_spec(&found, name);
+                Ok((spec, notes)) => {
                     self.load(name, spec.to_toml());
                     self.notes = notes;
                     self.show_editor = true;
                 }
-                None => {
-                    self.status = Err(format!("{name}: no dimension table found"));
-                }
+                Err(e) => self.status = Err(format!("{name}: {e}")),
             }
             return;
         }

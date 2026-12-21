@@ -45,6 +45,19 @@ impl Word {
     }
 }
 
+/// A drawn line that is not black: drawings colour metal, mask and stencil outlines.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Stroke {
+    /// Points from the top left of the page; curves are flattened.
+    pub points: Vec<[f64; 2]>,
+    /// Red, green, blue.
+    pub color: [u8; 3],
+    /// Line width.
+    pub width: f64,
+    /// Drawn with a dash pattern.
+    pub dashed: bool,
+}
+
 /// The words of one page.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Page {
@@ -52,6 +65,8 @@ pub struct Page {
     pub number: u32,
     /// Words in reading order.
     pub words: Vec<Word>,
+    /// Coloured lines, for [`crate::drawing`].
+    pub strokes: Vec<Stroke>,
 }
 
 impl Page {
@@ -80,7 +95,11 @@ impl Page {
                 });
             }
         }
-        Page { number, words }
+        Page {
+            number,
+            words,
+            strokes: Vec::new(),
+        }
     }
 
     fn lines(&self) -> Vec<Vec<&Word>> {

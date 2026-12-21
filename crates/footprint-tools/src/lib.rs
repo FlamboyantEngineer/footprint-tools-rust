@@ -16,6 +16,7 @@
 //! and the KiCad and Altium writers.
 
 pub mod dim;
+pub mod drawing;
 pub mod ecad;
 pub mod export;
 pub mod family;

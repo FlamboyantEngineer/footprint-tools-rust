@@ -1,4 +1,5 @@
-//! Positioned words from PDF pages (feature `pdf`), for [`crate::table::extract`].
+//! Positioned words and coloured lines from PDF pages (feature `pdf`), for
+//! [`crate::table::extract`] and [`crate::drawing::read`].
 //!
 //! Pages are interpreted with `hayro-interpret`; every glyph with a Unicode value becomes a
 //! character at its origin, and characters on one baseline are joined into words where the
@@ -8,13 +9,13 @@
 use hayro_interpret::font::GlyphRun;
 use hayro_interpret::hayro_cmap::BfString;
 use hayro_interpret::hayro_syntax::Pdf;
-use hayro_interpret::kurbo::{Affine, BezPath, Point, Rect, Vec2};
+use hayro_interpret::kurbo::{Affine, BezPath, ParamCurve, PathSeg, Point, Rect, Vec2};
 use hayro_interpret::{
     BlendMode, ClipPath, Context, Device, DrawMode, DrawProps, Image, ImageDrawProps,
-    InterpreterCache, InterpreterSettings, SoftMask, interpret_page,
+    InterpreterCache, InterpreterSettings, Paint, SoftMask, interpret_page,
 };
 
-use crate::table::{Page, Word};
+use crate::table::{Page, Stroke, Word};
 
 /// A character at its origin, y from the top.
 #[derive(Debug, Clone)]
@@ -27,10 +28,57 @@ struct Char {
 
 struct Collector {
     chars: Vec<Char>,
+    strokes: Vec<Stroke>,
 }
 
+/// Straight pieces of a flattened curve.
+const PIECES: usize = 8;
+
 impl Device<'_> for Collector {
-    fn draw_path(&mut self, _: &BezPath, _: DrawProps<'_>, _: &DrawMode) {}
+    fn draw_path(&mut self, path: &BezPath, props: DrawProps<'_>, mode: &DrawMode) {
+        let (DrawMode::Stroke(pen) | DrawMode::FillAndStroke(_, pen)) = mode else {
+            return;
+        };
+        let Paint::Color(color) = &props.paint else {
+            return;
+        };
+        let [r, g, b, _] = color.to_rgba().to_rgba8();
+        // Black lines are dimensions and frames, by far the most of a drawing.
+        if r.max(g).max(b) - r.min(g).min(b) < 60 {
+            return;
+        }
+        let place = |p: Point| {
+            let p = props.transform * p;
+            [p.x, p.y]
+        };
+        let mut points: Vec<[f64; 2]> = Vec::new();
+        let mut lines = Vec::new();
+        for segment in path.segments() {
+            let start = place(segment.eval(0.0));
+            if points.last() != Some(&start) {
+                lines.push(std::mem::replace(&mut points, vec![start]));
+            }
+            let pieces = if matches!(segment, PathSeg::Line(_)) {
+                1
+            } else {
+                PIECES
+            };
+            points.extend((1..=pieces).map(|k| place(segment.eval(k as f64 / pieces as f64))));
+        }
+        lines.push(points);
+        let scale = props.transform.determinant().abs().sqrt();
+        self.strokes.extend(
+            lines
+                .into_iter()
+                .filter(|l| l.len() > 1)
+                .map(|points| Stroke {
+                    points,
+                    color: [r, g, b],
+                    width: f64::from(pen.line_width) * scale,
+                    dashed: !pen.dash_array.is_empty(),
+                }),
+        );
+    }
     fn push_clip_path(&mut self, _: &ClipPath) {}
     fn push_transparency_group(
         &mut self,
@@ -154,11 +202,15 @@ pub fn pages(bytes: Vec<u8>) -> Result<Vec<Page>, crate::Error> {
             pdf.xref(),
             InterpreterSettings::default(),
         );
-        let mut collector = Collector { chars: Vec::new() };
+        let mut collector = Collector {
+            chars: Vec::new(),
+            strokes: Vec::new(),
+        };
         interpret_page(page, &mut context, &mut collector);
         out.push(Page {
             number: i as u32 + 1,
             words: words(collector.chars),
+            strokes: collector.strokes,
         });
     }
     Ok(out)

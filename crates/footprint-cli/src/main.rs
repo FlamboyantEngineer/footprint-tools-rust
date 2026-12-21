@@ -111,23 +111,27 @@ fn run_extract(args: &[String]) -> Result<(), String> {
             println!("--- page {}\n{}", p.number, p.text());
         }
     }
-    let found = footprint_tools::table::extract(&pages)
-        .ok_or("no dimension table found (a MIN/NOM/MAX header with symbol rows)")?;
     let document = input
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let (spec, notes) = footprint_tools::table::draft_spec(&found, &document);
-    println!(
-        "page {}: {} rows ({:?}), family {:?}, pins {:?}",
-        found.page,
-        found.rows.len(),
-        found.unit,
-        found.family_hint,
-        found.pins_hint
-    );
-    for r in &found.rows {
-        println!("  {:<4} {:<28} <- {}", r.symbol, r.dim.to_string(), r.text);
+    let (spec, notes) = footprint_tools::drawing::draft(&pages, &document)?;
+    println!("{}", spec.description);
+    // The rows a table gave, to compare with the datasheet; a drawing gives none.
+    if spec.pins.extra.is_empty()
+        && let Some(found) = footprint_tools::table::extract(&pages)
+    {
+        println!(
+            "page {}: {} rows ({:?}), family {:?}, pins {:?}",
+            found.page,
+            found.rows.len(),
+            found.unit,
+            found.family_hint,
+            found.pins_hint
+        );
+        for r in &found.rows {
+            println!("  {:<4} {:<28} <- {}", r.symbol, r.dim.to_string(), r.text);
+        }
     }
     for n in &notes {
         println!("note: {n}");
