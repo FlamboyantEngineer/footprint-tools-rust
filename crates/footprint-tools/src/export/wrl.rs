@@ -48,10 +48,10 @@ pub fn write(model: &Model) -> String {
             1.0 - a
         );
         out.push_str("  geometry IndexedFaceSet {\n    solid TRUE\n    convex FALSE\n");
-        // VRML smooths by crease angle: only where there are curves, so that the slight fold
-        // around a moulded body stays an edge.
-        let crease = if s.curves.is_empty() { 0.0 } else { 0.5 };
-        let _ = writeln!(out, "    creaseAngle {crease}");
+        // Curved parts carry their normals. Readers that know only the crease angle smooth by
+        // it; elsewhere it stays 0, so that the slight fold around a moulded body is an edge.
+        let curved = !s.curves.is_empty();
+        let _ = writeln!(out, "    creaseAngle {}", if curved { 0.5 } else { 0.0 });
         out.push_str("    coord Coordinate { point [\n");
         for v in &s.vertices {
             let _ = writeln!(
@@ -63,7 +63,11 @@ pub fn write(model: &Model) -> String {
             );
         }
         out.push_str("    ] }\n    coordIndex [\n");
+        let mut normals = String::new();
+        let mut normal_index = String::new();
+        let mut count = 0;
         for (fi, f) in s.faces.iter().enumerate() {
+            let normal = s.shading(fi);
             // VRML faces have no inner loops: a face with holes goes as triangles.
             let polys = if s.face_holes(fi).is_empty() {
                 vec![f.clone()]
@@ -74,11 +78,73 @@ pub fn write(model: &Model) -> String {
                 out.push_str("      ");
                 for i in poly {
                     let _ = write!(out, "{i},");
+                    if curved {
+                        let [x, y, z] = normal(s.vertices[i as usize]);
+                        let _ = writeln!(normals, "      {x:.4} {y:.4} {z:.4},");
+                        let _ = write!(normal_index, "{count},");
+                        count += 1;
+                    }
                 }
                 out.push_str("-1,\n");
+                normal_index.push_str("-1,");
             }
         }
-        out.push_str("    ]\n  }\n}\n");
+        out.push_str("    ]\n");
+        if curved {
+            let _ = writeln!(
+                out,
+                "    normal Normal {{ vector [\n{normals}    ] }}\n    normalIndex [{normal_index}]"
+            );
+        }
+        out.push_str("  }\n}\n");
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use crate::{Pick, Spec, generate};
+
+    /// Every corner of a curved part names a normal of unit length.
+    #[test]
+    fn curved_parts_carry_a_normal_per_corner() {
+        let spec = Spec::from_toml("jedec = \"SOT-223\"").unwrap();
+        let part = generate(&spec, Pick::Nom, &BTreeMap::new()).unwrap();
+        let text = super::write(&part.model);
+        let numbers = |s: &str| -> Vec<f64> {
+            s.split([',', ' ', '\n'])
+                .filter_map(|n| n.parse().ok())
+                .collect()
+        };
+        let mut curved = 0;
+        for shape in text.split("coordIndex [").skip(1) {
+            let Some((_, rest)) = shape.split_once("vector [") else {
+                continue;
+            };
+            curved += 1;
+            let (vectors, rest) = rest.split_once(']').unwrap();
+            let vectors = numbers(vectors);
+            for n in vectors.chunks(3) {
+                let length = n.iter().map(|v| v * v).sum::<f64>().sqrt();
+                assert!((length - 1.0).abs() < 1e-3, "{n:?}");
+            }
+            let index = numbers(
+                rest.split_once("normalIndex [")
+                    .unwrap()
+                    .1
+                    .split(']')
+                    .next()
+                    .unwrap(),
+            );
+            let points = numbers(shape.split(']').next().unwrap());
+            assert_eq!(index.len(), points.len());
+            for (i, p) in index.iter().zip(&points) {
+                assert_eq!(*i < 0.0, *p < 0.0);
+                assert!(*i < vectors.len() as f64 / 3.0);
+            }
+        }
+        assert!(curved > 0);
+    }
 }

@@ -606,6 +606,13 @@ impl Solid {
         })
     }
 
+    /// The normal of face `i` at a point on it: the curve's for a facet of one.
+    pub fn shading(&self, i: usize) -> impl Fn(P3) -> P3 {
+        let flat = self.face_normal(&self.faces[i]);
+        let curve = self.face_curve(i).map(|c| self.curves[c]);
+        move |p| curve.map_or(flat, |c| c.normal(p))
+    }
+
     /// Bounding box.
     pub fn bounds(&self) -> (P3, P3) {
         let mut lo = [f64::INFINITY; 3];
@@ -651,16 +658,14 @@ impl Solid {
     /// curve's, so that light runs smoothly over them and into the flat faces beside them.
     pub fn mesh(&self) -> Mesh {
         let mut m = Mesh::default();
-        for (fi, f) in self.faces.iter().enumerate() {
-            let flat = self.face_normal(f);
-            let curve = self.face_curve(fi).map(|c| self.curves[c]);
+        for fi in 0..self.faces.len() {
+            let normal = self.shading(fi);
             let base = m.positions.len() as u32;
             let corners = self.face_corners(fi);
             for &i in &corners {
                 let p = self.vertices[i as usize];
                 m.positions.push([p[0] as f32, p[1] as f32, p[2] as f32]);
-                m.normals
-                    .push(curve.map_or(flat, |c| c.normal(p)).map(|v| v as f32));
+                m.normals.push(normal(p).map(|v| v as f32));
             }
             for t in self.face_triangles_local(fi) {
                 m.indices.extend(t.iter().map(|&k| base + k));
