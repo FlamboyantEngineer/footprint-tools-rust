@@ -1,0 +1,436 @@
+//! The footprint-tools previewer: a package spec, its footprint in 2D and its 3D model side by
+//! side, regenerated as the spec, the dimension pick or a marking value changes.
+//!
+//! The 2D view is `ecad-egui`'s board canvas (GPU layers) and the 3D view its OpenGL / WebGL 2
+//! scene, so footprints look exactly as they will in the PCB viewers. Specs come from the
+//! built-in examples, the JEDEC outline table, the spec editor, or a dropped file: a `.toml` or
+//! `.json` spec, or a datasheet PDF whose dimension table becomes a draft spec.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+
+use ecad_draw::board::{BoardOptions, board_drawing};
+use ecad_egui::{DrawingView, Highlight, MemoryModels, Scene3dData, Scene3dView, ViewPreset};
+use ecad_model::board::{Model3d, ModelFormat, ModelSource};
+use footprint_tools::{Pick, Spec, export, generate, jedec};
+
+/// Example specs shipped with the repository.
+pub const EXAMPLES: &[(&str, &str)] = &[
+    (
+        "QFN-32, odd pinout",
+        include_str!("../../../examples/specs/qfn-odd.toml"),
+    ),
+    (
+        "Power SO-8, fused drain",
+        include_str!("../../../examples/specs/power-so8-fused.toml"),
+    ),
+    (
+        "BGA 12x12, depopulated",
+        include_str!("../../../examples/specs/bga-depop.toml"),
+    ),
+    (
+        "SOT-223",
+        include_str!("../../../examples/specs/sot223.toml"),
+    ),
+    (
+        "Capacitor 0603",
+        include_str!("../../../examples/specs/cap-0603.toml"),
+    ),
+    (
+        "DPAK, custom pads",
+        include_str!("../../../examples/specs/dpak-custom.toml"),
+    ),
+];
+
+/// Files read in the background: name and bytes.
+type Inbox = Arc<std::sync::Mutex<Vec<(String, Vec<u8>)>>>;
+
+/// What the last generation produced.
+struct Shown {
+    name: String,
+    ipc_name: String,
+    pads: usize,
+    body: [f64; 3],
+    rows: Vec<(String, String, f64)>,
+}
+
+/// The previewer.
+pub struct ViewerApp {
+    source: String,
+    spec_text: String,
+    pick: Pick,
+    values: BTreeMap<String, String>,
+    status: Result<Shown, String>,
+    notes: Vec<String>,
+    view2d: Option<DrawingView>,
+    view3d: Option<Scene3dView>,
+    dirty: bool,
+    show_editor: bool,
+    /// Files read in the background (dropped files on the web).
+    inbox: Inbox,
+}
+
+impl ViewerApp {
+    /// A previewer showing the first example, or the spec named by `initial` (an example title
+    /// or a JEDEC outline id).
+    pub fn new(cc: &eframe::CreationContext<'_>, initial: Option<&str>) -> Self {
+        rusty_components::theme::install(&cc.egui_ctx, rusty_components::theme::Flavor::default());
+        cc.egui_ctx.set_theme(egui::Theme::Dark);
+        let mut app = Self {
+            source: String::new(),
+            spec_text: String::new(),
+            pick: Pick::Nom,
+            values: BTreeMap::new(),
+            status: Err(String::new()),
+            notes: Vec::new(),
+            view2d: None,
+            view3d: None,
+            dirty: true,
+            show_editor: false,
+            inbox: Arc::default(),
+        };
+        let initial = initial.unwrap_or(EXAMPLES[0].0);
+        if let Some((title, text)) = EXAMPLES.iter().find(|(t, _)| *t == initial) {
+            app.load(title, text.to_string());
+        } else if jedec::find(initial).is_some() {
+            app.load(initial, format!("jedec = \"{initial}\"\n"));
+        } else {
+            app.load(EXAMPLES[0].0, EXAMPLES[0].1.to_string());
+        }
+        app
+    }
+
+    fn load(&mut self, source: &str, text: String) {
+        source.clone_into(&mut self.source);
+        self.spec_text = text;
+        self.values.clear();
+        self.notes.clear();
+        self.dirty = true;
+    }
+
+    fn regenerate(&mut self) {
+        self.dirty = false;
+        let spec = match Spec::from_toml(&self.spec_text) {
+            Ok(s) => s,
+            Err(e) => {
+                self.status = Err(e.to_string());
+                return;
+            }
+        };
+        for (k, v) in &spec.values {
+            self.values.entry(k.clone()).or_insert_with(|| v.clone());
+        }
+        let g = match generate(&spec, self.pick, &self.values) {
+            Ok(g) => g,
+            Err(e) => {
+                self.status = Err(e.to_string());
+                return;
+            }
+        };
+        let wrl = export::wrl::write(&g.model);
+        let model = Model3d {
+            source: ModelSource::Embedded {
+                name: "model.wrl".to_owned(),
+                data: Arc::from(wrl.into_bytes()),
+            },
+            format: ModelFormat::Wrl,
+            ..Model3d::from_path("model.wrl")
+        };
+        let board = footprint_tools::ecad::preview_board(&g.footprint, vec![model], 1.0);
+        let drawing = Arc::new(board_drawing(&board, &BoardOptions::default()));
+        if let Some(v) = &mut self.view2d {
+            v.set_drawing(drawing);
+        } else {
+            let mut v = DrawingView::new(drawing);
+            v.set_gpu(true);
+            self.view2d = Some(v);
+        }
+        let scene = pcb_scene3d::build_scene(&board, &pcb_scene3d::SceneOptions::default());
+        let data = Arc::new(Scene3dData::from_scene(
+            &scene,
+            &board,
+            &mut MemoryModels::default(),
+        ));
+        if let Some(v) = &mut self.view3d {
+            v.set_data(data);
+        } else {
+            let mut v = Scene3dView::new(data);
+            v.camera.preset(ViewPreset::Iso);
+            self.view3d = Some(v);
+        }
+        let rows = spec
+            .resolved()
+            .map(|(_, table, _)| {
+                table
+                    .0
+                    .iter()
+                    .map(|(k, d)| (k.clone(), d.to_string(), d.pick(self.pick)))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let b = &g.package.body;
+        self.status = Ok(Shown {
+            name: g.footprint.name.clone(),
+            ipc_name: g.package.ipc_name.clone(),
+            pads: g.footprint.lands.len(),
+            body: [b.x, b.y, b.z1 - b.z0],
+            rows,
+        });
+    }
+
+    fn dropped(&mut self, ctx: &egui::Context) {
+        let files = ctx.input(|i| i.raw.dropped_files.clone());
+        for f in files {
+            let name = f
+                .path()
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            #[cfg(not(target_arch = "wasm32"))]
+            match f.bytes() {
+                Ok(bytes) => self.open_bytes(&name, bytes),
+                Err(e) => self.status = Err(format!("{name}: {e}")),
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                // Browsers read dropped files asynchronously.
+                let inbox = self.inbox.clone();
+                let ctx = ctx.clone();
+                wasm_bindgen_futures::spawn_local(async move {
+                    if let Ok(bytes) = f.bytes_async().await {
+                        inbox
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .push((name, bytes));
+                        ctx.request_repaint();
+                    }
+                });
+            }
+        }
+        let arrived = std::mem::take(
+            &mut *self
+                .inbox
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        );
+        for (name, bytes) in arrived {
+            self.open_bytes(&name, bytes);
+        }
+    }
+
+    /// Opens a spec or a datasheet.
+    pub fn open_bytes(&mut self, name: &str, bytes: Vec<u8>) {
+        if bytes.starts_with(b"%PDF") {
+            let found = footprint_tools::pdf::pages(bytes)
+                .ok()
+                .and_then(|p| footprint_tools::table::extract(&p));
+            match found {
+                Some(found) => {
+                    let (spec, notes) = footprint_tools::table::draft_spec(&found, name);
+                    self.load(name, spec.to_toml());
+                    self.notes = notes;
+                    self.show_editor = true;
+                }
+                None => {
+                    self.status = Err(format!("{name}: no dimension table found"));
+                }
+            }
+            return;
+        }
+        let text = String::from_utf8_lossy(&bytes).into_owned();
+        let text = if name.to_ascii_lowercase().ends_with(".json") {
+            match Spec::from_json(&text) {
+                Ok(s) => s.to_toml(),
+                Err(e) => {
+                    self.status = Err(e.to_string());
+                    return;
+                }
+            }
+        } else {
+            text
+        };
+        self.load(name, text);
+    }
+
+    fn side_panel(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Package");
+        egui::ComboBox::from_id_salt("source")
+            .selected_text(self.source.clone())
+            .width(ui.available_width())
+            .show_ui(ui, |ui| {
+                ui.label(egui::RichText::new("Examples").strong());
+                for (title, text) in EXAMPLES {
+                    if ui.selectable_label(self.source == *title, *title).clicked() {
+                        self.load(title, (*text).to_owned());
+                    }
+                }
+                ui.separator();
+                ui.label(egui::RichText::new("JEDEC and EIA outlines").strong());
+                for o in jedec::all() {
+                    let label = format!("{}  {}", o.id, o.description);
+                    if ui.selectable_label(self.source == o.id, label).clicked() {
+                        self.load(&o.id, format!("jedec = \"{}\"\n", o.id));
+                    }
+                }
+            });
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            ui.label("Dimensions");
+            for pick in Pick::ALL {
+                if ui
+                    .selectable_label(self.pick == pick, pick.name())
+                    .clicked()
+                    && self.pick != pick
+                {
+                    self.pick = pick;
+                    self.dirty = true;
+                }
+            }
+        });
+        if !self.values.is_empty() {
+            ui.add_space(6.0);
+            ui.label(egui::RichText::new("Markings").strong());
+            egui::Grid::new("values").num_columns(2).show(ui, |ui| {
+                for (k, v) in &mut self.values {
+                    ui.label(k.as_str());
+                    if ui.text_edit_singleline(v).changed() {
+                        self.dirty = true;
+                    }
+                    ui.end_row();
+                }
+            });
+        }
+        ui.add_space(6.0);
+        match &self.status {
+            Ok(s) => {
+                ui.label(egui::RichText::new(&s.name).strong());
+                if s.ipc_name != s.name {
+                    ui.label(&s.ipc_name);
+                }
+                ui.label(format!(
+                    "{} pads, body {:.2} x {:.2} x {:.2} mm",
+                    s.pads, s.body[0], s.body[1], s.body[2]
+                ));
+                ui.add_space(4.0);
+                egui::Grid::new("dims")
+                    .striped(true)
+                    .num_columns(3)
+                    .show(ui, |ui| {
+                        ui.label("");
+                        ui.label("min nom max");
+                        ui.label(self.pick.name());
+                        ui.end_row();
+                        for (k, d, v) in &s.rows {
+                            ui.monospace(k);
+                            ui.monospace(d);
+                            ui.monospace(format!("{v:.3}"));
+                            ui.end_row();
+                        }
+                    });
+            }
+            Err(e) if !e.is_empty() => {
+                ui.colored_label(ui.visuals().error_fg_color, e);
+            }
+            Err(_) => {}
+        }
+        for n in &self.notes {
+            ui.colored_label(ui.visuals().warn_fg_color, format!("Check: {n}"));
+        }
+        ui.add_space(6.0);
+        ui.checkbox(&mut self.show_editor, "Edit spec");
+        ui.label(
+            egui::RichText::new("Drop a spec (.toml, .json) or a datasheet PDF here.")
+                .small()
+                .weak(),
+        );
+    }
+}
+
+impl eframe::App for ViewerApp {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        self.dropped(&ctx);
+        if self.dirty {
+            self.regenerate();
+        }
+        egui::Panel::left("side")
+            .resizable(true)
+            .default_size(330.0)
+            .show(ui, |ui| {
+                egui::ScrollArea::vertical().show(ui, |ui| self.side_panel(ui));
+            });
+        if self.show_editor {
+            egui::Panel::bottom("editor")
+                .resizable(true)
+                .default_size(240.0)
+                .show(ui, |ui| {
+                    egui::ScrollArea::vertical().show(ui, |ui| {
+                        let edit = egui::TextEdit::multiline(&mut self.spec_text)
+                            .code_editor()
+                            .desired_width(f32::INFINITY);
+                        if ui.add(edit).changed() {
+                            self.dirty = true;
+                        }
+                    });
+                });
+        }
+        egui::CentralPanel::default().show(ui, |ui| {
+            let rect = ui.available_rect_before_wrap();
+            let half = rect.width() / 2.0;
+            let left = egui::Rect::from_min_size(rect.min, egui::vec2(half - 2.0, rect.height()));
+            let right =
+                egui::Rect::from_min_max(egui::pos2(rect.min.x + half + 2.0, rect.min.y), rect.max);
+            if let Some(v) = &mut self.view2d {
+                ui.scope_builder(egui::UiBuilder::new().max_rect(left), |ui| {
+                    v.show(ui, &Highlight::default(), &[]);
+                });
+            }
+            if let Some(v) = &mut self.view3d {
+                ui.scope_builder(egui::UiBuilder::new().max_rect(right), |ui| {
+                    v.show(ui, &BTreeSet::new());
+                });
+            }
+        });
+    }
+}
+
+/// Starts the previewer in the page's `<canvas id="footprint-viewer">`. A `?spec=` query names
+/// the first spec (an example title or a JEDEC id).
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen(start)]
+pub fn start() {
+    use wasm_bindgen::JsCast;
+    eframe::WebLogger::init(log::LevelFilter::Warn).ok();
+    wasm_bindgen_futures::spawn_local(async {
+        let window = web_sys::window().expect("a window");
+        let document = window.document().expect("a document");
+        let initial = window
+            .location()
+            .search()
+            .ok()
+            .and_then(|q| web_sys::UrlSearchParams::new_with_str(&q).ok())
+            .and_then(|p| p.get("spec"));
+        let canvas = document
+            .get_element_by_id("footprint-viewer")
+            .expect("a canvas with id footprint-viewer")
+            .dyn_into::<web_sys::HtmlCanvasElement>()
+            .expect("a canvas");
+        let options = eframe::WebOptions {
+            depth_buffer: 24,
+            ..Default::default()
+        };
+        let result = eframe::WebRunner::new()
+            .start(
+                canvas,
+                options,
+                Box::new(move |cc| Ok(Box::new(ViewerApp::new(cc, initial.as_deref())))),
+            )
+            .await;
+        if let Some(loading) = document.get_element_by_id("loading") {
+            match result {
+                Ok(()) => loading.remove(),
+                Err(e) => loading.set_inner_html(&format!("<p>Could not start: {e:?}</p>")),
+            }
+        }
+    });
+}

@@ -1,0 +1,37 @@
+[package]
+name = "footprint-viewer"
+description = "Previewer for footprint-tools: the footprint in 2D and the 3D model side by side, native and web"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "fpview"
+path = "src/main.rs"
+
+[dependencies]
+footprint-tools = { workspace = true }
+ecad-model = { workspace = true }
+ecad-draw = { workspace = true }
+ecad-egui = { workspace = true, features = ["liberation-fonts"] }
+pcb-scene3d = { workspace = true }
+rusty-components = { workspace = true }
+eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts"] }
+egui = "0.38"
+log = "0.4"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts", "x11", "wayland"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = ["Window", "Document", "HtmlCanvasElement", "Element", "Location", "UrlSearchParams"] }
+
+[lints]
+workspace = true

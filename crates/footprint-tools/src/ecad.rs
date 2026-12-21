@@ -229,3 +229,29 @@ pub fn to_board(fp: &Footprint, models: Vec<Model3d>) -> Board {
     }
     board
 }
+
+/// The footprint on a small two-layer board for previews: the board outline is the courtyard's
+/// extent (or the pads') grown by `margin_mm`, 1.6 mm thick.
+pub fn preview_board(fp: &Footprint, models: Vec<Model3d>, margin_mm: f64) -> Board {
+    let mut board = to_board(fp, models);
+    let mut bbox = ecad_model::geometry::BBox::default();
+    for g in &board.graphics {
+        if g.layer == Layer::Courtyard(Side::Top) {
+            bbox.union(&g.shape.bbox());
+        }
+    }
+    if bbox.is_empty() {
+        for p in &board.pads {
+            bbox.include(p.position);
+        }
+    }
+    let m = mm(margin_mm);
+    if !bbox.is_empty() {
+        board.outlines.push(Contour::rect(
+            Point::new(bbox.min.x - m, bbox.min.y - m),
+            Point::new(bbox.max.x + m, bbox.max.y + m),
+        ));
+    }
+    board.thickness = mm(1.6);
+    board
+}

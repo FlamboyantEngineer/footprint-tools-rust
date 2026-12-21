@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/footprint-tools", "crates/footprint-cli"]
+members = ["crates/footprint-tools", "crates/footprint-cli", "crates/footprint-viewer"]
 
 [workspace.package]
 version = "0.1.0"
@@ -16,6 +16,9 @@ footprint-tools = { path = "crates/footprint-tools", version = "0.1.0" }
 kicad-tools = { path = "../kicad-tools-rust", version = "0.1.0" }
 altium-tools = { path = "../altium-tools-rust", version = "0.1.0" }
 ecad-draw = { path = "../pcb-viewer-rust/crates/ecad-draw", version = "0.1.0" }
+ecad-egui = { path = "../pcb-viewer-rust/crates/ecad-egui", version = "0.1.0" }
+pcb-scene3d = { path = "../pcb-viewer-rust/crates/pcb-scene3d", version = "0.1.0" }
+rusty-components = { path = "../rusty-components/crates/components", version = "0.1.0", default-features = false, features = ["geist", "fallback-fonts"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = { version = "0.9", default-features = false, features = ["parse", "display", "serde", "std"] }
@@ -45,3 +48,11 @@ similar_names = "allow"
 many_single_char_names = "allow"
 too_many_lines = "allow"
 struct_excessive_bools = "allow"
+
+# The web build: small and fast enough for the 3D view.
+[profile.web]
+inherits = "release"
+opt-level = "s"
+lto = "thin"
+codegen-units = 1
+strip = "debuginfo"
