@@ -22,7 +22,26 @@ fptool extract datasheet.pdf --out draft.toml       # dimension table -> draft s
 fptool generate a.toml b.toml --jedec SOT-23 --kicad lib --altium lib
 fptool generate examples/specs/qfn-odd.toml --out out --set date_code=2451
 fptool generate --jedec MS-012-AA --pick nom --format step,wrl
+fptool generate --jedec 0805 --set resistance=4.7k --set tolerance=1
+fptool generate --jedec MS-012-AA --kicad lib --naming kicad --pads square
 ```
+
+House style settings apply to every spec (`Settings` in the library, a panel in the previewer):
+
+| Option | Values | Default |
+| --- | --- | --- |
+| `--naming` | `ipc` (IPC-7351), `kicad` | `ipc` |
+| `--pads` | `rounded`, `square` | `rounded` |
+| `--exposed-pads` | `rounded`, `square` | `rounded` |
+| `--exposed-pin1-corner` (angled corner on the exposed pad) | `yes`, `no` | `no` |
+| `--silk-pin1-corner` (angled corner on the silkscreen outline) | `yes`, `no` | `yes` |
+
+A spec's own `name` or pad `shape` wins over the settings.
+
+Chip resistors of 0603 and larger carry their resistance code: four characters at 1 % and
+tighter (EIA-96 on 0603), three above. Set `resistance` (default `10k`, empty for a blank part)
+and `tolerance` (default `1`). Two-terminal resistors, inductors, fuses and non-polarized
+capacitors get no polarity marks; `polarized = true` or `false` in a spec overrides that.
 
 The ecosystem crates are used from sibling checkouts: `pcb-viewer-rust` (`ecad-model`,
 `ecad-draw`, `ecad-egui`, `pcb-scene3d`), `kicad-tools-rust` and `altium-tools-rust` (the

@@ -1,5 +1,4 @@
 # 0.8 mm pitch BGA, 12 x 12 grid with the centre 4 x 4 and two corner balls depopulated.
-name = "BGA-126_10x10mm_P0.8mm_Depop"
 family = { type = "bga", rows = 12, cols = 12 }
 
 [dims]

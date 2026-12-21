@@ -23,10 +23,13 @@ pub mod footprint;
 pub mod ipc;
 pub mod jedec;
 pub mod model;
+mod naming;
 pub mod package;
 #[cfg(feature = "pdf")]
 pub mod pdf;
 pub mod pinmap;
+pub mod plan;
+mod resistance;
 pub mod solid;
 pub mod spec;
 pub mod table;
@@ -38,7 +41,7 @@ pub use dim::{Dim, Pick, Table};
 pub use footprint::Footprint;
 pub use model::Model;
 pub use package::Package;
-pub use spec::Spec;
+pub use spec::{Settings, Spec};
 
 /// Errors of spec reading and generation.
 #[derive(Debug, Clone, PartialEq)]
@@ -142,8 +145,8 @@ pub struct Generated {
     pub values: BTreeMap<String, String>,
 }
 
-/// Generates the footprint and the model of a spec for one pick. `values` override the spec's
-/// marking parameters.
+/// Generates the footprint and the model of a spec for one pick in the default house style.
+/// `values` override the spec's marking parameters.
 ///
 /// # Errors
 /// When the spec is incomplete or inconsistent.
@@ -151,6 +154,19 @@ pub fn generate(
     spec: &Spec,
     pick: Pick,
     values: &BTreeMap<String, String>,
+) -> Result<Generated, Error> {
+    generate_with(spec, pick, values, &Settings::default())
+}
+
+/// Like [`generate`], with the house style `settings`.
+///
+/// # Errors
+/// When the spec is incomplete or inconsistent.
+pub fn generate_with(
+    spec: &Spec,
+    pick: Pick,
+    values: &BTreeMap<String, String>,
+    settings: &Settings,
 ) -> Result<Generated, Error> {
     let (family, table, pinmap) = spec.resolved()?;
     let dims = family::Dims {
@@ -163,9 +179,11 @@ pub fn generate(
         shape: spec.footprint.shape,
         paste_margin: spec.footprint.paste_margin.unwrap_or(0.0),
         exposed: &pinmap.exposed,
+        settings,
     };
     let raw = family::generate(&family, &dims, pick, &opts)?;
-    let pins = pinmap::apply(&raw, &pinmap)?;
+    let terminal = table.value_or("A3", pick, 0.2);
+    let pins = pinmap::apply(&raw, &pinmap, pick, terminal, *settings)?;
     if pins.is_empty() {
         return Err(Error::Invalid("the package has no pads".into()));
     }
@@ -199,10 +217,12 @@ pub fn generate(
     } else {
         family::generate(&family, &dims, Pick::Max, &opts)?.body
     };
-    let name = if spec.name.is_empty() {
-        ipc_name.clone()
-    } else {
+    let name = if !spec.name.is_empty() {
         spec.name.clone()
+    } else if settings.naming == spec::Naming::Kicad {
+        naming::kicad(spec, &family, &dims, &package)
+    } else {
+        ipc_name.clone()
     };
     let mut description = spec.description.clone();
     if description.is_empty() {
@@ -215,9 +235,12 @@ pub fn generate(
     if let Some(j) = &spec.jedec {
         tags.push(j.clone());
     }
+    let polarized = spec.polarized.unwrap_or_else(|| family.polarized());
     let draw = footprint::DrawOptions {
         silk_width: spec.footprint.silk_width.unwrap_or(0.12),
         silk_clearance: spec.footprint.silk_clearance.unwrap_or(0.2),
+        pin1_corner: settings.silk_pin1_corner,
+        polarized,
     };
     let fp = footprint::build(&name, &description, &tags, &package, &body_max, draw);
     let mut all_values = spec.values.clone();
@@ -228,12 +251,32 @@ pub fn generate(
         all_values.insert(k.clone(), v.clone());
     }
     let palette = palette(spec, &family);
-    // Passives carry no pin 1 mark unless the spec asks for one.
-    let pin1 = match (&family, &spec.pin1) {
-        (spec::Family::Chip { .. }, p) if *p == spec::Pin1Mark::default() => spec::Pin1Mark::None,
-        (_, p) => p.clone(),
+    // A part without polarity carries no pin 1 mark unless the spec describes one.
+    let pin1 = if !polarized && spec.pin1 == spec::Pin1Mark::default() {
+        spec::Pin1Mark::None
+    } else {
+        spec.pin1.clone()
     };
-    let model = model::build(&package, &pin1, &spec.markings, &all_values, palette);
+    let mut markings = spec.markings.clone();
+    let mut code = None;
+    if let Some(small) = resistor_size(&family, &dims) {
+        for (key, value) in [("resistance", "10k"), ("tolerance", "1")] {
+            all_values
+                .entry(key.into())
+                .or_insert_with(|| value.to_owned());
+        }
+        code = resistance_code(&all_values, small)?;
+        if code.is_some() && markings.is_empty() {
+            markings.push(spec::Marking {
+                name: "resistance".into(),
+                text: "{resistance_code}".into(),
+                ..spec::Marking::default()
+            });
+        }
+    }
+    let mut fields = all_values.clone();
+    fields.extend(code.map(|c| ("resistance_code".into(), c)));
+    let model = model::build(&package, &pin1, &markings, &fields, palette);
     Ok(Generated {
         package,
         footprint: fp,
@@ -241,6 +284,41 @@ pub fn generate(
         pick,
         values: all_values,
     })
+}
+
+/// Whether a chip resistor is a small one (0603), or `None` for other parts and for
+/// resistors too small to print on.
+fn resistor_size(family: &spec::Family, dims: &family::Dims) -> Option<bool> {
+    let spec::Family::Chip { prefix } = family else {
+        return None;
+    };
+    let length = dims.get("L")?.nominal();
+    (prefix.starts_with("RES") && length > 1.45).then_some(length < 1.8)
+}
+
+/// The code printed for the values `resistance` and `tolerance`; `None` when the resistance
+/// is left empty.
+fn resistance_code(
+    values: &BTreeMap<String, String>,
+    small: bool,
+) -> Result<Option<String>, Error> {
+    let get = |k: &str| values.get(k).map_or("", |v| v.trim());
+    let text = get("resistance");
+    if text.is_empty() {
+        return Ok(None);
+    }
+    let ohms = resistance::parse(text)
+        .ok_or_else(|| Error::Invalid(format!("{text:?} is not a resistance")))?;
+    let tolerance = get("tolerance");
+    let percent = tolerance
+        .trim_start_matches('±')
+        .trim_end_matches('%')
+        .trim()
+        .parse::<f64>()
+        .map_err(|_| Error::Invalid(format!("{tolerance:?} is not a tolerance in percent")))?;
+    resistance::code(ohms, percent, small)
+        .map(Some)
+        .ok_or_else(|| Error::Invalid(format!("no resistor code exists for {text}")))
 }
 
 fn palette(spec: &Spec, family: &spec::Family) -> model::Palette {
