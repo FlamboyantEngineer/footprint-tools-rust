@@ -170,11 +170,19 @@ pub fn apply(
                 if let Some(s) = o.size {
                     l.size = s;
                 }
-                if let Some(w) = o.land_width {
-                    match l.side {
-                        Some(Side::Left | Side::Right) => l.size[1] = w,
-                        Some(Side::Top | Side::Bottom) => l.size[0] = w,
-                        None => {}
+                let across = match l.side {
+                    Some(Side::Left | Side::Right) => Some(1),
+                    Some(Side::Top | Side::Bottom) => Some(0),
+                    None => None,
+                };
+                if let Some(k) = across {
+                    if let Some(w) = o.land_width {
+                        l.size[k] = w;
+                    } else if let (Some(w), Some(usual), None) =
+                        (o.lead_width, raw.lead_width, o.size)
+                    {
+                        // The same side fillets as the other leads.
+                        l.size[k] += w - usual;
                     }
                 }
                 if let Some(d) = o.offset {

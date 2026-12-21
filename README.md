@@ -3,7 +3,8 @@
 Generates PCB footprints and 3D package models from dimension tables: JEDEC and EIA outlines
 built in, or a datasheet's own table. Every dimension has a minimum, nominal and maximum, and
 every model is exported for each pick, so one spec yields the least-material, nominal and
-most-material models over one IPC-7351B footprint.
+most-material models over one IPC-7352 footprint at the density level
+you choose.
 
 - `crates/footprint-tools` (`footprint-tools`): the library (spec format, families, pin map, IPC land math, solids,
   markings, STEP/VRML/GLB/STL/SVG export).
@@ -35,7 +36,8 @@ House style settings apply to every spec (`Settings` in the library, a panel in 
 
 | Option | Values | Default |
 | --- | --- | --- |
-| `--naming` | `ipc` (IPC-7351), `kicad` | `ipc` |
+| `--density` (IPC-7352 density level) | `A` (most material), `B` (nominal), `C` (least), `all` | `B` |
+| `--naming` | `ipc`, `kicad` | `ipc` |
 | `--pads` | `rounded`, `square` | `rounded` |
 | `--exposed-pads` | `rounded`, `square` | `rounded` |
 | `--paste` (solder paste openings) | `rounded`, `square` | `rounded` |
@@ -44,6 +46,9 @@ House style settings apply to every spec (`Settings` in the library, a panel in 
 | `--markings` (direction on two-row packages) | `along`, `across` | `along` |
 | `--vias` (in exposed pads) | `package` (those in the spec), `always`, `never` | `package` |
 | `--via-drill`, `--via-diameter` | millimetres | the spec's |
+
+The density level sets the solder fillets and the courtyard of calculated lands. Lands a drawing
+gives (`pins.extra`, or `footprint.drawn` for a family's rows) are used as drawn at every level.
 
 A spec's own `name`, pad `shape` or `body.marking_direction` (it differs between
 manufacturers) wins over the settings.

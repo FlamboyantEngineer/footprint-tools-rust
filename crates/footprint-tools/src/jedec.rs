@@ -23,6 +23,8 @@ pub struct Outline {
     rows: Vec<(&'static str, Dim)>,
     numbers: Vec<&'static str>,
     overrides: Vec<(&'static str, PadOverride)>,
+    /// The body carries a pin 1 mark. Three leads, or a tab, tell the orientation without.
+    pub pin1_mark: bool,
 }
 
 impl Outline {
@@ -81,6 +83,7 @@ fn outline(
         rows,
         numbers: Vec::new(),
         overrides: Vec::new(),
+        pin1_mark: true,
     }
 }
 
@@ -277,6 +280,8 @@ pub fn all() -> Vec<Outline> {
                  numbers: Vec<&'static str>,
                  rows: Vec<(&'static str, Dim)>| {
         let mut o = outline(id, std, desc, Family::GullWingDual { pins: 6 }, rows);
+        // Single leads facing pairs: the outline has no pin 1 identifier.
+        o.pin1_mark = !matches!(id, "SOT-23" | "SC-70" | "SOT-223");
         o.numbers = numbers;
         o
     };
@@ -374,7 +379,6 @@ pub fn all() -> Vec<Outline> {
     sot223.overrides = vec![(
         "5",
         PadOverride {
-            land_width: Some(3.4),
             lead_width: Some(3.0),
             ..PadOverride::default()
         },

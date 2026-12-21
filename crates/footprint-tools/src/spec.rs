@@ -31,7 +31,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::dim::{Dim, Table, Unit};
-use crate::ipc::IpcOverrides;
+use crate::ipc::{Density, IpcOverrides};
 use crate::package::Side;
 use crate::solid::Rgba;
 
@@ -39,7 +39,7 @@ use crate::solid::Rgba;
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Spec {
-    /// Footprint and model name. Empty: the IPC-7351 name.
+    /// Footprint and model name. Empty: the IPC name.
     pub name: String,
     /// One-line description.
     pub description: String,
@@ -61,8 +61,10 @@ pub struct Spec {
     pub pins: PinMap,
     /// Body look.
     pub body: BodyOptions,
-    /// Pin 1 mark on the body top.
-    pub pin1: Pin1Mark,
+    /// Pin 1 mark on the body top. When absent, a dot, except on parts without polarity and
+    /// on the three-lead and tabbed outlines whose leads already tell pin 1 (SOT-23, SC-70,
+    /// SOT-223), which carry none.
+    pub pin1: Option<Pin1Mark>,
     /// Whether the part has a polarity or a pin 1 to mark. When absent, two-terminal
     /// resistors, inductors, fuses and non-polarized capacitors have none (by their IPC
     /// prefix, see [`Family::polarized`]) and everything else has.
@@ -95,7 +97,7 @@ pub struct Source {
 
 /// Package families.
 ///
-/// Every family puts pin 1 at the top left (IPC-7351 level A orientation) and numbers pins
+/// Every family puts pin 1 at the top left (IPC level A orientation) and numbers pins
 /// counter-clockwise seen from the top; the X extent of the package is `E`/`E1` and the Y
 /// extent `D`/`D1`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -275,7 +277,8 @@ pub struct PadOverride {
     pub shape: Option<LandShapeSpec>,
     /// Land width across the lead (along the row), keeping the IPC land length.
     pub land_width: Option<f64>,
-    /// Lead width in the 3D model (a wide SOT-223 tab).
+    /// Width of a lead unlike the others (a wide SOT-223 tab). Its land follows with the same
+    /// side fillets unless `size` or `land_width` is given.
     pub lead_width: Option<f64>,
 }
 
@@ -501,6 +504,9 @@ pub struct Marking {
 pub struct FootprintOptions {
     /// IPC parameters.
     pub ipc: IpcOverrides,
+    /// The lands as the datasheet draws them. They replace the IPC calculation, so the
+    /// footprint is the same at every density level.
+    pub drawn: Option<DrawnLands>,
     /// Land shape for leads; the pad corner setting decides when absent.
     pub shape: Option<LandShapeSpec>,
     /// Silkscreen line width (default 0.12 mm).
@@ -513,11 +519,29 @@ pub struct FootprintOptions {
     pub paste_margin: Option<f64>,
 }
 
+/// A datasheet's own land pattern for the leads of a family.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DrawnLands {
+    /// Outer edge to outer edge of opposite lands, across X.
+    pub outer: f64,
+    /// Inner edge to inner edge, across X.
+    pub inner: f64,
+    /// Land width, along the row.
+    pub width: f64,
+    /// Outer edge to outer edge across Y, of a four-sided package (`outer` when absent).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outer_y: Option<f64>,
+    /// Inner edge to inner edge across Y (`inner` when absent).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inner_y: Option<f64>,
+}
+
 /// How generated footprints are named when the spec gives no name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Naming {
-    /// IPC-7351: `QFN50P500X500X90-33N`.
+    /// The IPC convention: `QFN50P500X500X90-33N`.
     #[default]
     Ipc,
     /// The KiCad library convention: `QFN-32-1EP_5x5mm_P0.5mm_EP3.45x3.45mm`.
@@ -564,6 +588,9 @@ pub enum Vias {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
+    /// IPC-7352 density level of calculated lands: larger or smaller fillets and courtyards.
+    /// Lands a drawing gives stay as drawn.
+    pub density: Density,
     /// Footprint names.
     pub naming: Naming,
     /// Corners of lead pads.
@@ -590,6 +617,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Settings {
+            density: Density::B,
             naming: Naming::Ipc,
             pads: Corners::Rounded,
             exposed_pads: Corners::Rounded,

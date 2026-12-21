@@ -3,7 +3,7 @@
 //! A [`Spec`] describes a package the way its datasheet does: a family (chip, gull-wing,
 //! no-lead, BGA or custom), the dimension table with minimum, nominal and maximum values, the
 //! pin map (missing, merged and renumbered pins, the exposed pad) and the body markings.
-//! [`generate`] turns it into a [`Footprint`] (IPC-7351B lands, silkscreen, fabrication drawing
+//! [`generate`] turns it into a [`Footprint`] (IPC-7352 lands, silkscreen, fabrication drawing
 //! and courtyard) and a [`Model`] built from the chosen [`Pick`] of every dimension, so the
 //! same spec yields the least-material, nominal and most-material models.
 //!
@@ -146,6 +146,14 @@ pub struct Generated {
     pub values: BTreeMap<String, String>,
 }
 
+impl Spec {
+    /// Whether the lands come from a drawing and so are the same at every density level.
+    pub fn lands_are_drawn(&self) -> bool {
+        self.footprint.drawn.is_some()
+            || (self.jedec.is_none() && matches!(self.family, Some(spec::Family::Custom { .. })))
+    }
+}
+
 /// Generates the footprint and the model of a spec for one pick in the default house style.
 /// `values` override the spec's marking parameters.
 ///
@@ -174,8 +182,20 @@ pub fn generate_with(
         table: &table,
         aliases: &spec.aliases,
     };
+    // What a drawing gives does not change with the density level.
+    let drawn = spec.lands_are_drawn();
+    let density = spec.footprint.ipc.density.unwrap_or(if drawn {
+        ipc::Density::default()
+    } else {
+        settings.density
+    });
+    let ipc = ipc::IpcOverrides {
+        density: Some(density),
+        ..spec.footprint.ipc
+    };
     let opts = family::Options {
-        ipc: &spec.footprint.ipc,
+        ipc: &ipc,
+        drawn: spec.footprint.drawn.as_ref(),
         body: &spec.body,
         shape: spec.footprint.shape,
         paste_margin: spec.footprint.paste_margin.unwrap_or(0.0),
@@ -194,15 +214,10 @@ pub fn generate_with(
         format!(
             "{}{}",
             raw.ipc_stem.replace("{n}", &numbered.to_string()),
-            spec.footprint.ipc.density.suffix()
+            density.suffix()
         )
     } else {
-        format!(
-            "{}-{}{}",
-            raw.ipc_stem,
-            numbered,
-            spec.footprint.ipc.density.suffix()
-        )
+        format!("{}-{}{}", raw.ipc_stem, numbered, density.suffix())
     };
     let package = Package {
         pins,
@@ -220,19 +235,26 @@ pub fn generate_with(
     } else {
         family::generate(&family, &dims, Pick::Max, &opts)?.body
     };
+    // The IPC name ends in the density level; other names tell when it is not the nominal one.
+    let level = if density == ipc::Density::B {
+        String::new()
+    } else {
+        format!("_Density{density:?}")
+    };
     let name = if !spec.name.is_empty() {
-        spec.name.clone()
+        spec.name.clone() + &level
     } else if settings.naming == spec::Naming::Kicad {
-        naming::kicad(spec, &family, &dims, &package)
+        naming::kicad(spec, &family, &dims, &package) + &level
     } else {
         ipc_name.clone()
     };
     let mut description = spec.description.clone();
     if description.is_empty() {
-        description = format!(
-            "{ipc_name}, IPC-7351B density {:?}",
-            spec.footprint.ipc.density
-        );
+        description = if drawn {
+            format!("{ipc_name}, lands as drawn")
+        } else {
+            format!("{ipc_name}, IPC-7352 density level {density:?}")
+        };
     }
     let mut tags = spec.footprint.tags.clone();
     if let Some(j) = &spec.jedec {
@@ -254,11 +276,15 @@ pub fn generate_with(
         all_values.insert(k.clone(), v.clone());
     }
     let palette = palette(spec, &family);
-    // A part without polarity carries no pin 1 mark unless the spec describes one.
-    let pin1 = if !polarized && spec.pin1 == spec::Pin1Mark::default() {
-        spec::Pin1Mark::None
-    } else {
-        spec.pin1.clone()
+    let marked = spec
+        .jedec
+        .as_ref()
+        .and_then(|id| jedec::find(id))
+        .is_none_or(|o| o.pin1_mark);
+    let pin1 = match &spec.pin1 {
+        Some(mark) => mark.clone(),
+        None if polarized && marked => spec::Pin1Mark::default(),
+        None => spec::Pin1Mark::None,
     };
     let mut markings = spec.markings.clone();
     let mut code = None;
