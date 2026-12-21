@@ -27,6 +27,9 @@ pub struct Solid {
     pub vertices: Vec<P3>,
     /// Faces as vertex indices, counter-clockwise seen from outside.
     pub faces: Vec<Vec<u32>>,
+    /// Inner loops (holes) of the faces, by face index, clockwise seen from outside. Shorter
+    /// than `faces` when the last faces have none; most solids have none at all.
+    pub holes: Vec<Vec<Vec<u32>>>,
     /// The exact surface the facets approximate, for exporters that can write it (STEP).
     pub exact: Option<Exact>,
 }
@@ -89,6 +92,7 @@ impl Solid {
             material,
             vertices: Vec::new(),
             faces: Vec::new(),
+            holes: Vec::new(),
             exact: None,
         }
     }
@@ -307,6 +311,90 @@ impl Solid {
         Self::loft(name, color, material, &[(&r, z0), (&r, z1)])
     }
 
+    /// A vertical prism of a region: polygons, each an outline with any number of holes
+    /// (any winding), between `z0` and `z1`. Each polygon becomes one shell whose top and
+    /// bottom are single faces with inner loops, so STEP gets one clean planar face per
+    /// letter rather than a stack of overlapping pieces.
+    pub fn region_prism(
+        name: &str,
+        color: Rgba,
+        material: Material,
+        polygons: &[Vec<Vec<[f64; 2]>>],
+        z0: f64,
+        z1: f64,
+    ) -> Self {
+        let mut s = Solid::new(name, color, material);
+        for polygon in polygons {
+            let mut loops = Vec::new();
+            for (k, ring) in polygon.iter().enumerate() {
+                if ring.len() < 3 {
+                    continue;
+                }
+                let mut r = ring.clone();
+                // Outline counter-clockwise from above, holes clockwise.
+                if (signed_area(&r) < 0.0) == (k == 0) {
+                    r.reverse();
+                }
+                let n = r.len();
+                let base = s.vertices.len() as u32;
+                s.vertices.extend(r.iter().map(|p| [p[0], p[1], z0]));
+                s.vertices.extend(r.iter().map(|p| [p[0], p[1], z1]));
+                let at =
+                    |top: bool, i: usize| base + (i % n) as u32 + if top { n as u32 } else { 0 };
+                for i in 0..n {
+                    s.faces.push(vec![
+                        at(false, i),
+                        at(false, i + 1),
+                        at(true, i + 1),
+                        at(true, i),
+                    ]);
+                }
+                loops.push((
+                    (0..n).rev().map(|i| at(false, i)).collect::<Vec<_>>(),
+                    (0..n).map(|i| at(true, i)).collect::<Vec<_>>(),
+                ));
+            }
+            let mut it = loops.into_iter();
+            let Some((bottom, top)) = it.next() else {
+                continue;
+            };
+            let (bottom_holes, top_holes): (Vec<_>, Vec<_>) = it.unzip();
+            s.holes.resize(s.faces.len(), Vec::new());
+            s.faces.push(bottom);
+            s.holes.push(bottom_holes);
+            s.faces.push(top);
+            s.holes.push(top_holes);
+        }
+        s
+    }
+
+    /// The inner loops of face `i`.
+    pub fn face_holes(&self, i: usize) -> &[Vec<u32>] {
+        self.holes.get(i).map_or(&[], Vec::as_slice)
+    }
+
+    /// Every loop of every face: outlines and holes.
+    pub fn loops(&self) -> impl Iterator<Item = &Vec<u32>> {
+        self.faces.iter().chain(self.holes.iter().flatten())
+    }
+
+    /// Keeps the faces (and their holes) for which `keep` is true.
+    fn retain_faces(&mut self, keep: impl Fn(&[u32]) -> bool) {
+        let mut holes = std::mem::take(&mut self.holes);
+        holes.resize(self.faces.len(), Vec::new());
+        let (faces, holes): (Vec<_>, Vec<_>) = std::mem::take(&mut self.faces)
+            .into_iter()
+            .zip(holes)
+            .filter(|(f, _)| keep(f))
+            .unzip();
+        self.faces = faces;
+        self.holes = if holes.iter().all(Vec::is_empty) {
+            Vec::new()
+        } else {
+            holes
+        };
+    }
+
     /// Removes repeated vertices inside faces (a zero inset makes two sections coincide).
     fn drop_degenerate(&mut self) {
         let verts = &self.vertices;
@@ -324,8 +412,8 @@ impl Solid {
                 }
             }
         }
-        self.faces
-            .retain(|f| f.len() >= 3 && polygon_area3(verts, f) > 1e-12);
+        let verts = self.vertices.clone();
+        self.retain_faces(|f| f.len() >= 3 && polygon_area3(&verts, f) > 1e-12);
         self.merge_vertices();
     }
 
@@ -342,7 +430,7 @@ impl Solid {
             });
             remap.push(id);
         }
-        for f in &mut self.faces {
+        for f in self.faces.iter_mut().chain(self.holes.iter_mut().flatten()) {
             for i in f.iter_mut() {
                 *i = remap[*i as usize];
             }
@@ -351,7 +439,10 @@ impl Solid {
                 f.pop();
             }
         }
-        self.faces.retain(|f| f.len() >= 3);
+        for h in &mut self.holes {
+            h.retain(|l| l.len() >= 3);
+        }
+        self.retain_faces(|f| f.len() >= 3);
         self.vertices = out;
     }
 
@@ -376,7 +467,7 @@ impl Solid {
     /// Enclosed volume (divergence theorem), positive for an outward-oriented shell.
     pub fn volume(&self) -> f64 {
         let mut v = 0.0;
-        for f in &self.faces {
+        for f in self.loops() {
             let a = self.vertices[f[0] as usize];
             for i in 1..f.len() - 1 {
                 let b = self.vertices[f[i] as usize];
@@ -390,7 +481,7 @@ impl Solid {
     /// Whether every edge is used once in each direction (a closed, oriented 2-manifold).
     pub fn is_closed(&self) -> bool {
         let mut edges: HashMap<(u32, u32), i32> = HashMap::new();
-        for f in &self.faces {
+        for f in self.loops() {
             for i in 0..f.len() {
                 let (a, b) = (f[i], f[(i + 1) % f.len()]);
                 *edges.entry((a, b)).or_default() += 1;
@@ -404,20 +495,77 @@ impl Solid {
     /// The faces triangulated, flat-shaded.
     pub fn mesh(&self) -> Mesh {
         let mut m = Mesh::default();
-        for f in &self.faces {
+        for (fi, f) in self.faces.iter().enumerate() {
             let n = self.face_normal(f);
             let n32 = [n[0] as f32, n[1] as f32, n[2] as f32];
             let base = m.positions.len() as u32;
-            for &i in f {
+            let corners = self.face_corners(fi);
+            for &i in &corners {
                 let p = self.vertices[i as usize];
                 m.positions.push([p[0] as f32, p[1] as f32, p[2] as f32]);
                 m.normals.push(n32);
             }
-            for t in triangulate(&self.vertices, f, n) {
+            for t in self.face_triangles_local(fi) {
                 m.indices.extend(t.iter().map(|&k| base + k));
             }
         }
         m
+    }
+
+    /// The corners of face `i`: its outline, then each hole.
+    fn face_corners(&self, i: usize) -> Vec<u32> {
+        let mut c = self.faces[i].clone();
+        for h in self.face_holes(i) {
+            c.extend(h);
+        }
+        c
+    }
+
+    /// Triangles of face `i` as positions in [`Self::face_corners`].
+    fn face_triangles_local(&self, i: usize) -> Vec<[u32; 3]> {
+        let f = &self.faces[i];
+        let n = self.face_normal(f);
+        let holes = self.face_holes(i);
+        if holes.is_empty() {
+            return triangulate(&self.vertices, f, n);
+        }
+        let corners = self.face_corners(i);
+        let (u, w) = plane_axes(n);
+        let data = corners.iter().map(|&k| {
+            let p = self.vertices[k as usize];
+            [dot(p, u), dot(p, w)]
+        });
+        let mut starts = Vec::with_capacity(holes.len());
+        let mut at = f.len() as u32;
+        for h in holes {
+            starts.push(at);
+            at += h.len() as u32;
+        }
+        let mut tris: Vec<u32> = Vec::new();
+        earcut::Earcut::new().earcut(data, &starts, &mut tris);
+        let mut out: Vec<[u32; 3]> = tris.as_chunks::<3>().0.to_vec();
+        // Earcut winds as it likes: make each triangle counter-clockwise about `n`.
+        let pos = |k: u32| self.vertices[corners[k as usize] as usize];
+        for t in &mut out {
+            if dot(
+                cross(sub(pos(t[1]), pos(t[0])), sub(pos(t[2]), pos(t[0]))),
+                n,
+            ) < 0.0
+            {
+                t.swap(1, 2);
+            }
+        }
+        out
+    }
+
+    /// Triangles of face `i` as vertex indices (faces with holes need them in formats that
+    /// cannot hold inner loops).
+    pub fn face_triangles(&self, i: usize) -> Vec<[u32; 3]> {
+        let corners = self.face_corners(i);
+        self.face_triangles_local(i)
+            .into_iter()
+            .map(|t| t.map(|k| corners[k as usize]))
+            .collect()
     }
 }
 
@@ -446,6 +594,17 @@ fn newell(v: &[P3], f: &[u32]) -> P3 {
         n[2] += (a[0] - b[0]) * (a[1] + b[1]);
     }
     n
+}
+
+/// Two unit vectors spanning the plane normal to `n`, right-handed about `n`.
+fn plane_axes(n: P3) -> (P3, P3) {
+    let a = if n[0].abs() < 0.9 {
+        [1.0, 0.0, 0.0]
+    } else {
+        [0.0, 1.0, 0.0]
+    };
+    let u = normalize(cross(a, n));
+    (u, cross(n, u))
 }
 
 /// Ear-clipping triangulation of a planar face; returns local corner indices.
@@ -581,6 +740,34 @@ mod tests {
         assert!(l.volume() > 0.0);
         let mesh = l.mesh();
         assert_eq!(mesh.indices.len() / 3, 2 * 4 + 6 * 2);
+    }
+
+    #[test]
+    fn region_prism_keeps_holes_in_one_face() {
+        let outer = vec![[0.0, 0.0], [4.0, 0.0], [4.0, 4.0], [0.0, 4.0]];
+        let hole = vec![[1.0, 1.0], [1.0, 3.0], [3.0, 3.0], [3.0, 1.0]];
+        let s = Solid::region_prism(
+            "w",
+            [1.0; 4],
+            Material::Marking,
+            &[vec![outer, hole]],
+            0.0,
+            0.5,
+        );
+        assert!(s.is_closed());
+        assert!((s.volume() - 6.0).abs() < 1e-9, "{}", s.volume());
+        // 8 walls, a top and a bottom, each with one hole.
+        assert_eq!(s.faces.len(), 10);
+        assert_eq!(s.loops().count(), 12);
+        let m = s.mesh();
+        let mut area = 0.0;
+        for t in m.indices.as_chunks::<3>().0 {
+            let [a, b, c] = t.map(|k| m.positions[k as usize].map(f64::from));
+            let n = cross(sub(b, a), sub(c, a));
+            area += dot(n, n).sqrt() / 2.0;
+        }
+        // Top and bottom 12 each, outer walls 16 x 0.5, inner walls 8 x 0.5.
+        assert!((area - (24.0 + 8.0 + 4.0)).abs() < 1e-6, "{area}");
     }
 
     #[test]

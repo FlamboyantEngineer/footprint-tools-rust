@@ -59,12 +59,20 @@ pub fn write(model: &Model) -> String {
             );
         }
         out.push_str("    ] }\n    coordIndex [\n");
-        for f in &s.faces {
-            out.push_str("      ");
-            for i in f {
-                let _ = write!(out, "{i},");
+        for (fi, f) in s.faces.iter().enumerate() {
+            // VRML faces have no inner loops: a face with holes goes as triangles.
+            let polys = if s.face_holes(fi).is_empty() {
+                vec![f.clone()]
+            } else {
+                s.face_triangles(fi).into_iter().map(Vec::from).collect()
+            };
+            for poly in polys {
+                out.push_str("      ");
+                for i in poly {
+                    let _ = write!(out, "{i},");
+                }
+                out.push_str("-1,\n");
             }
-            out.push_str("-1,\n");
         }
         out.push_str("    ]\n  }\n}\n");
     }

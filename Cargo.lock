@@ -766,9 +766,11 @@ dependencies = [
 name = "footprint-tools"
 version = "0.1.0"
 dependencies = [
+ "earcut",
  "ecad-draw",
  "ecad-model",
  "hayro-interpret",
+ "i_overlay",
  "serde",
  "serde_json",
  "toml",

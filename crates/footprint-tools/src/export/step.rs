@@ -73,13 +73,20 @@ fn shells(s: &Solid) -> Vec<Vec<usize>> {
     }
     let n = s.vertices.len();
     let mut parent: Vec<usize> = (0..n).collect();
-    for f in &s.faces {
+    let mut join = |a: u32, b: u32| {
+        let (a, b) = (find(&mut parent, a as usize), find(&mut parent, b as usize));
+        parent[a] = b;
+    };
+    for (i, f) in s.faces.iter().enumerate() {
         for w in f.windows(2) {
-            let (a, b) = (
-                find(&mut parent, w[0] as usize),
-                find(&mut parent, w[1] as usize),
-            );
-            parent[a] = b;
+            join(w[0], w[1]);
+        }
+        // A hole belongs to its face's shell.
+        for h in s.face_holes(i) {
+            join(f[0], h[0]);
+            for w in h.windows(2) {
+                join(w[0], w[1]);
+            }
         }
     }
     let mut groups: HashMap<usize, Vec<usize>> = HashMap::new();
@@ -331,56 +338,65 @@ fn write_shell(w: &mut Writer, s: &Solid, faces: &[usize]) -> usize {
     let mut face_ids = Vec::new();
     for &fi in faces {
         let f = &s.faces[fi];
-        let mut oriented = Vec::with_capacity(f.len());
-        for k in 0..f.len() {
-            let (a, b) = (f[k], f[(k + 1) % f.len()]);
-            for v in [a, b] {
-                vert.entry(v).or_insert_with(|| {
-                    let p = s.vertices[v as usize];
-                    let cp = w.add(&format!(
-                        "CARTESIAN_POINT('',({},{},{}))",
-                        real(p[0]),
-                        real(p[1]),
-                        real(p[2])
-                    ));
-                    point.insert(v, cp);
+        let mut bounds = Vec::new();
+        for (li, f) in std::iter::once(f).chain(s.face_holes(fi)).enumerate() {
+            let mut oriented = Vec::with_capacity(f.len());
+            for k in 0..f.len() {
+                let (a, b) = (f[k], f[(k + 1) % f.len()]);
+                for v in [a, b] {
+                    vert.entry(v).or_insert_with(|| {
+                        let p = s.vertices[v as usize];
+                        let cp = w.add(&format!(
+                            "CARTESIAN_POINT('',({},{},{}))",
+                            real(p[0]),
+                            real(p[1]),
+                            real(p[2])
+                        ));
+                        point.insert(v, cp);
 
-                    w.add(&format!("VERTEX_POINT('',#{cp})"))
-                });
+                        w.add(&format!("VERTEX_POINT('',#{cp})"))
+                    });
+                }
+                let key = (a.min(b), a.max(b));
+                let edge = if let Some(&e) = edges.get(&key) {
+                    e
+                } else {
+                    let (p, q) = (s.vertices[key.0 as usize], s.vertices[key.1 as usize]);
+                    let d = sub(q, p);
+                    let l = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+                    let u = normalize(d);
+                    let dir = w.add(&format!(
+                        "DIRECTION('',({},{},{}))",
+                        real(u[0]),
+                        real(u[1]),
+                        real(u[2])
+                    ));
+                    let vec = w.add(&format!("VECTOR('',#{dir},{})", real(l)));
+                    let line = w.add(&format!("LINE('',#{},#{vec})", point[&key.0]));
+                    let e = w.add(&format!(
+                        "EDGE_CURVE('',#{},#{},#{line},.T.)",
+                        vert[&key.0], vert[&key.1]
+                    ));
+                    edges.insert(key, e);
+                    e
+                };
+                let sense = if a == key.0 { ".T." } else { ".F." };
+                oriented.push(w.add(&format!("ORIENTED_EDGE('',*,*,#{edge},{sense})")));
             }
-            let key = (a.min(b), a.max(b));
-            let edge = if let Some(&e) = edges.get(&key) {
-                e
+            let list = oriented
+                .iter()
+                .map(|i| format!("#{i}"))
+                .collect::<Vec<_>>()
+                .join(",");
+            let lp = w.add(&format!("EDGE_LOOP('',({list}))"));
+            let kind = if li == 0 {
+                "FACE_OUTER_BOUND"
             } else {
-                let (p, q) = (s.vertices[key.0 as usize], s.vertices[key.1 as usize]);
-                let d = sub(q, p);
-                let l = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
-                let u = normalize(d);
-                let dir = w.add(&format!(
-                    "DIRECTION('',({},{},{}))",
-                    real(u[0]),
-                    real(u[1]),
-                    real(u[2])
-                ));
-                let vec = w.add(&format!("VECTOR('',#{dir},{})", real(l)));
-                let line = w.add(&format!("LINE('',#{},#{vec})", point[&key.0]));
-                let e = w.add(&format!(
-                    "EDGE_CURVE('',#{},#{},#{line},.T.)",
-                    vert[&key.0], vert[&key.1]
-                ));
-                edges.insert(key, e);
-                e
+                "FACE_BOUND"
             };
-            let sense = if a == key.0 { ".T." } else { ".F." };
-            oriented.push(w.add(&format!("ORIENTED_EDGE('',*,*,#{edge},{sense})")));
+            bounds.push(format!("#{}", w.add(&format!("{kind}('',#{lp},.T.)"))));
         }
-        let list = oriented
-            .iter()
-            .map(|i| format!("#{i}"))
-            .collect::<Vec<_>>()
-            .join(",");
-        let lp = w.add(&format!("EDGE_LOOP('',({list}))"));
-        let bound = w.add(&format!("FACE_OUTER_BOUND('',#{lp},.T.)"));
+        let bound = bounds.join(",");
         let n = s.face_normal(f);
         let p0 = s.vertices[f[0] as usize];
         let r = normalize(sub(s.vertices[f[1] as usize], p0));
@@ -404,7 +420,7 @@ fn write_shell(w: &mut Writer, s: &Solid, faces: &[usize]) -> usize {
         ));
         let ax = w.add(&format!("AXIS2_PLACEMENT_3D('',#{loc},#{nd},#{rd})"));
         let plane = w.add(&format!("PLANE('',#{ax})"));
-        face_ids.push(w.add(&format!("ADVANCED_FACE('',(#{bound}),#{plane},.T.)")));
+        face_ids.push(w.add(&format!("ADVANCED_FACE('',({bound}),#{plane},.T.)")));
     }
     let list = face_ids
         .iter()
