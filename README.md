@@ -33,10 +33,15 @@ House style settings apply to every spec (`Settings` in the library, a panel in 
 | `--naming` | `ipc` (IPC-7351), `kicad` | `ipc` |
 | `--pads` | `rounded`, `square` | `rounded` |
 | `--exposed-pads` | `rounded`, `square` | `rounded` |
+| `--paste` (solder paste openings) | `rounded`, `square` | `rounded` |
 | `--exposed-pin1-corner` (angled corner on the exposed pad) | `yes`, `no` | `no` |
 | `--silk-pin1-corner` (angled corner on the silkscreen outline) | `yes`, `no` | `yes` |
+| `--markings` (direction on two-row packages) | `along`, `across` | `along` |
+| `--vias` (in exposed pads) | `package` (those in the spec), `always`, `never` | `package` |
+| `--via-drill`, `--via-diameter` | millimetres | the spec's |
 
-A spec's own `name` or pad `shape` wins over the settings.
+A spec's own `name`, pad `shape` or `body.marking_direction` (it differs between
+manufacturers) wins over the settings.
 
 Chip resistors of 0603 and larger carry their resistance code: four characters at 1 % and
 tighter (EIA-96 on 0603), three above. Set `resistance` (default `10k`, empty for a blank part)

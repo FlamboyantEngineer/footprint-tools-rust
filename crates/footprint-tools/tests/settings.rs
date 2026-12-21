@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use footprint_tools::footprint::{Draw, Layer};
 use footprint_tools::package::LandShape;
-use footprint_tools::spec::{Corners, Naming};
+use footprint_tools::spec::{Corners, MarkingDirection, Naming, Vias};
 use footprint_tools::{Generated, Pick, Settings, Spec, generate_with};
 
 fn spec(text: &str) -> Spec {
@@ -41,8 +41,10 @@ fn defaults_and_their_opposites() {
         naming: Naming::Kicad,
         pads: Corners::Square,
         exposed_pads: Corners::Square,
+        paste: Corners::Square,
         exposed_pin1_corner: true,
         silk_pin1_corner: false,
+        ..Settings::default()
     };
     let g = make(&qfn, other);
     let (pad, exposed) = shapes(&g);
@@ -89,13 +91,28 @@ fn free_form_pads_of_the_ti_example() {
             .find(|l| l.number == n)
             .expect("land")
     };
-    // The comb's mask opening is the drawing's outline; the copper reaches 0.05 mm further.
+    // The comb is a mask opening over one plate of metal that reaches 0.05 mm further.
     let comb = land("7");
-    assert_eq!(comb.mask_margin, Some(-0.05));
     let b = comb.bounds();
     for (got, want) in b.iter().flatten().zip([-1.75, -2.75, -0.1, -1.9]) {
         assert!((got - want).abs() < 1e-9, "{b:?}");
     }
+    let LandShape::Polygon(metal) = &comb.shape else {
+        panic!("{:?}", comb.shape);
+    };
+    // Four round corners: a plate, not the teeth.
+    assert_eq!(metal.len(), 4 * 5);
+    let open = comb.opening(comb.mask.as_ref().expect("mask opening"));
+    let b = open.bounds();
+    for (got, want) in b.iter().flatten().zip([-1.7, -2.7, -0.15, -1.95]) {
+        assert!((got - want).abs() < 1e-9, "{b:?}");
+    }
+    // Mask and paste share the opening, so the library gets the plate and one more pad.
+    let pads = footprint_tools::ecad::pads(comb);
+    assert_eq!(pads.len(), 2);
+    assert_eq!((pads[0].mask[0], pads[0].paste[0]), (false, false));
+    assert_eq!((pads[1].mask[0], pads[1].paste[0]), (true, true));
+    assert!(pads[1].copper.is_none());
     assert_eq!(land("6").mask_margin, None);
     // Terminals follow the pick: pin 1 is 0.35, 0.45 and 0.55 long, on a body 5.9 to 6.1 wide.
     for (pick, inner) in [
@@ -136,7 +153,7 @@ fn parts_without_polarity_have_no_marks() {
         let c = g.footprint.courtyard;
         assert!((c[0][0] + c[1][0]).abs() < 1e-9 && (c[0][1] + c[1][1]).abs() < 1e-9);
         assert!(g.footprint.draws.iter().any(
-            |d| matches!(d, Draw::Polygon { layer: Layer::Fab, points, .. } if points.len() == 4)
+            |d| matches!(d, Draw::Polygon { layer: Layer::Fab, points, .. } if points.len() == 4 && points[0][0] > 1.05)
         ));
     }
     let led = "jedec = \"0805\"\nfamily = { type = \"chip\", prefix = \"LEDC\" }";
@@ -183,4 +200,110 @@ fn turned_markings_fit_the_body() {
         let body = &g.package.body;
         assert!(hi[0] - lo[0] < 0.9 * body.x && hi[1] - lo[1] < 0.9 * body.y);
     }
+}
+
+#[test]
+fn paste_corners_are_their_own_setting() {
+    let shapes = |pads, paste| {
+        let s = Settings {
+            pads,
+            paste,
+            ..Settings::default()
+        };
+        let g = make(&spec("jedec = \"QFN-32-5x5-0.5\""), s);
+        let l = &g.footprint.lands;
+        let own = l[0].paste.as_ref().map(|p| p[0].clone());
+        let window = l[l.len() - 1].paste.as_ref().expect("windows")[0].clone();
+        (own, window.shape, l[0].size)
+    };
+    let round = |s: &LandShape| matches!(s, LandShape::RoundRect(_));
+    // Pads and paste alike: the pad's own opening is used.
+    let (own, window, _) = shapes(Corners::Rounded, Corners::Rounded);
+    assert!(own.is_none() && round(&window));
+    let (own, window, _) = shapes(Corners::Square, Corners::Square);
+    assert!(own.is_none() && window == LandShape::Rect);
+    // Otherwise the pad gets an opening of its size with the other corners.
+    let (own, window, size) = shapes(Corners::Square, Corners::Rounded);
+    let own = own.expect("opening");
+    assert!(round(&own.shape) && (own.size[0] - size[0]).abs() < 1e-9 && round(&window));
+    let (own, window, _) = shapes(Corners::Rounded, Corners::Square);
+    assert!(own.expect("opening").shape == LandShape::Rect && window == LandShape::Rect);
+
+    // A free-form, mask-defined pad: the square opening is the drawing's outline.
+    let s = Settings {
+        paste: Corners::Square,
+        ..Settings::default()
+    };
+    let g = make(
+        &spec(include_str!("../../../examples/specs/ti-vma0023a.toml")),
+        s,
+    );
+    let comb = g.footprint.lands.iter().find(|l| l.number == "7");
+    let comb = comb.expect("comb");
+    let open = comb.opening(&comb.paste.as_ref().expect("opening")[0]);
+    assert!(matches!(&open.shape, LandShape::Polygon(p) if p.len() == 16));
+    assert!((open.bounds()[0][0] + 1.7).abs() < 1e-9);
+}
+
+#[test]
+fn marking_direction_by_setting_and_by_package() {
+    let rotation = |jedec: &str, own: &str, markings| {
+        let text = format!("jedec = \"{jedec}\"\n{own}\n[[markings]]\ntext = \"AB1234\"");
+        let s = Settings {
+            markings,
+            ..Settings::default()
+        };
+        make(&spec(&text), s).model.markings[0].rotation.round() as i32
+    };
+    let (along, across) = (MarkingDirection::Along, MarkingDirection::Across);
+    assert_eq!(rotation("MS-012-AA", "", along), 270);
+    assert_eq!(rotation("MS-012-AA", "", across), 0);
+    // The package's own direction wins; square packages have only one.
+    let own = "[body]\nmarking_direction = \"across\"";
+    assert_eq!(rotation("MS-012-AA", own, along), 0);
+    assert_eq!(rotation("QFN-32-5x5-0.5", "", along), 0);
+}
+
+#[test]
+fn vias_are_optional_and_resizable() {
+    let vias = |text: &str, s: Settings| -> Vec<(f64, f64)> {
+        let g = make(&spec(text), s);
+        let lands = g.footprint.lands.iter();
+        lands
+            .filter_map(|l| l.drill.map(|d| (d, l.size[0])))
+            .collect()
+    };
+    let ti = include_str!("../../../examples/specs/ti-vma0023a.toml");
+    let plain = "jedec = \"QFN-32-5x5-0.5\"";
+    let with = |vias, via_drill, via_diameter| Settings {
+        vias,
+        via_drill,
+        via_diameter,
+        ..Settings::default()
+    };
+    let near = |v: &[(f64, f64)], n: usize, want: (f64, f64)| {
+        v.len() == n
+            && v.iter()
+                .all(|v| (v.0 - want.0).abs() < 1e-9 && (v.1 - want.1).abs() < 1e-9)
+    };
+    assert!(near(&vias(ti, Settings::default()), 12, (0.2, 0.4)));
+    assert_eq!(vias(ti, with(Vias::Never, None, None)), []);
+    assert!(near(
+        &vias(ti, with(Vias::Package, Some(0.3), None)),
+        12,
+        (0.3, 0.5)
+    ));
+    assert!(near(
+        &vias(ti, with(Vias::Package, Some(0.25), Some(0.6))),
+        12,
+        (0.25, 0.6)
+    ));
+    assert_eq!(vias(plain, Settings::default()), []);
+    assert!(near(
+        &vias(plain, with(Vias::Always, None, None)),
+        9,
+        (0.3, 0.6)
+    ));
+    let bad = with(Vias::Package, Some(0.5), Some(0.4));
+    assert!(generate_with(&spec(ti), Pick::Nom, &BTreeMap::new(), &bad).is_err());
 }

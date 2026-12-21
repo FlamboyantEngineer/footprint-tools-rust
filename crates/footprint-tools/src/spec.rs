@@ -312,9 +312,15 @@ pub struct CustomPad {
     pub boxes: Vec<[f64; 4]>,
     /// Corner radius of a rounded land (a quarter of the narrowest side when absent).
     pub radius: Option<f64>,
+    /// Corners of `boxes` with another radius: `[x, y, radius]`.
+    pub corner_radii: Vec<[f64; 3]>,
     /// Solder mask defined: the land as given is the mask opening, and the copper reaches
     /// this far under the mask all around.
     pub mask_defined: Option<f64>,
+    /// Solder mask defined, with copper of another shape than the opening: the copper as a
+    /// union of boxes `[x0, y0, x1, y1]`, such as one plate under a comb of openings. The land
+    /// as given is the mask opening. Replaces `mask_defined`; needs `boxes`.
+    pub metal: Vec<[f64; 4]>,
     /// Bottom terminals of the 3D model, joined into one piece. They move with the picked
     /// dimensions, unlike the land.
     pub terminals: Vec<Terminal>,
@@ -402,6 +408,9 @@ pub struct BodyOptions {
     pub lead_color: Option<Color>,
     /// Marking colour.
     pub marking_color: Option<Color>,
+    /// Reading direction of the markings on a two-row package, when this manufacturer's
+    /// differs from the setting.
+    pub marking_direction: Option<MarkingDirection>,
     /// Mold draft: how much the top and bottom faces are inset from the parting line.
     pub draft: Option<f64>,
     /// Chamfer of the body corner at pin 1 (seen from the top).
@@ -478,8 +487,7 @@ pub struct Marking {
     /// Cap height; fitted to the body when absent.
     pub height: Option<f64>,
     /// Reading direction, degrees counter-clockwise; the package's reading direction when
-    /// absent (along X for square bodies, down Y for two-row packages, whose datasheet
-    /// marking drawings show the leads top and bottom).
+    /// absent (along X for square bodies; for two-row packages see [`MarkingDirection`]).
     pub rotation: Option<f64>,
     /// Bold pen.
     pub bold: bool,
@@ -516,6 +524,17 @@ pub enum Naming {
     Kicad,
 }
 
+/// Which way markings read on a two-row package (SOIC, TSSOP, SON). Manufacturers differ.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MarkingDirection {
+    /// Along the rows of pins: upright with the leads at the top and bottom.
+    #[default]
+    Along,
+    /// Across, from one row to the other: upright with pin 1 at the top left.
+    Across,
+}
+
 /// Corners of rectangular pads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -527,9 +546,22 @@ pub enum Corners {
     Square,
 }
 
+/// Whether exposed pads get thermal vias.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Vias {
+    /// Those the spec describes.
+    #[default]
+    Package,
+    /// Those the spec describes, or a grid on exposed pads without any.
+    Always,
+    /// None.
+    Never,
+}
+
 /// House style for every footprint, apart from what a datasheet says about one package. A
 /// shape or name the spec gives explicitly wins.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
     /// Footprint names.
@@ -538,10 +570,21 @@ pub struct Settings {
     pub pads: Corners,
     /// Corners of exposed pads.
     pub exposed_pads: Corners,
+    /// Corners of the solder paste openings of rectangular pads, whatever the pads' own are.
+    pub paste: Corners,
     /// Angled corner at pin 1 on the exposed pad's land.
     pub exposed_pin1_corner: bool,
     /// Angled corner at pin 1 on the silkscreen outline.
     pub silk_pin1_corner: bool,
+    /// Reading direction of markings on two-row packages.
+    pub markings: MarkingDirection,
+    /// Thermal vias in exposed pads.
+    pub vias: Vias,
+    /// Via drill diameter instead of the spec's.
+    pub via_drill: Option<f64>,
+    /// Via pad diameter instead of the spec's; when only the drill is given, the ring around
+    /// it stays as wide.
+    pub via_diameter: Option<f64>,
 }
 
 impl Default for Settings {
@@ -550,8 +593,13 @@ impl Default for Settings {
             naming: Naming::Ipc,
             pads: Corners::Rounded,
             exposed_pads: Corners::Rounded,
+            paste: Corners::Rounded,
             exposed_pin1_corner: false,
             silk_pin1_corner: true,
+            markings: MarkingDirection::Along,
+            vias: Vias::Package,
+            via_drill: None,
+            via_diameter: None,
         }
     }
 }

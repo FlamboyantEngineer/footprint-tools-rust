@@ -10,7 +10,7 @@ use ecad_model::geometry::{
 use ecad_model::layer::{Layer, LayerSpan, Side};
 
 use crate::footprint::{self, Draw, FieldRole, Footprint};
-use crate::package::{Land, LandShape};
+use crate::package::{Aperture, Land, LandShape};
 
 fn pt(p: [f64; 2]) -> Point {
     Point::from_mm(p[0], p[1])
@@ -64,12 +64,11 @@ const TOP: LayerSpan = LayerSpan {
     to: Layer::TOP_COPPER,
 };
 
-/// The pads of a land: the land itself and, for split paste, one paste-only aperture per
-/// window.
+/// The pads of a land: the land itself and a pad without copper for every mask or paste
+/// opening of its own shape.
 pub fn pads(l: &Land) -> Vec<Pad> {
     let mut out = Vec::new();
     let through = l.drill.is_some();
-    let split = l.paste.as_ref().is_some_and(|p| !p.is_empty());
     out.push(Pad {
         component: Some(0),
         number: l.number.clone(),
@@ -83,7 +82,10 @@ pub fn pads(l: &Land) -> Vec<Pad> {
         shape: pad_shape(l),
         size: size(l.size),
         copper: Some(if through { LayerSpan::THROUGH } else { TOP }),
-        mask: if through { [true, true] } else { [true, false] },
+        mask: match (through, &l.mask) {
+            (true, _) => [true, true],
+            (false, mask) => [mask.is_none(), false],
+        },
         paste: [!through && l.paste.is_none(), false],
         mask_margin: l.mask_margin.map(mm),
         paste_margin: (l.paste_margin != 0.0 && l.paste.is_none()).then(|| mm(l.paste_margin)),
@@ -94,24 +96,35 @@ pub fn pads(l: &Land) -> Vec<Pad> {
         }),
         ..Pad::default()
     });
-    if split {
-        for r in l.paste.iter().flatten() {
-            let c = [
-                l.center[0] + f64::midpoint(r[0][0], r[1][0]),
-                l.center[1] + f64::midpoint(r[0][1], r[1][1]),
-            ];
-            out.push(Pad {
-                component: Some(0),
-                number: String::new(),
-                kind: PadKind::Smd,
-                position: pt(c),
-                shape: PadShape::Rect,
-                size: size([r[1][0] - r[0][0], r[1][1] - r[0][1]]),
-                copper: None,
-                mask: [false, false],
-                paste: [true, false],
-                ..Pad::default()
-            });
+    let mut aperture = |a: &Aperture, mask: bool, paste: bool| {
+        let o = l.opening(a);
+        out.push(Pad {
+            component: Some(0),
+            number: String::new(),
+            kind: PadKind::Smd,
+            position: pt(o.center),
+            rotation: o.rotation,
+            shape: pad_shape(&o),
+            size: size(o.size),
+            copper: None,
+            mask: [mask, false],
+            paste: [paste, false],
+            mask_margin: mask.then_some(0),
+            ..Pad::default()
+        });
+    };
+    let openings = l.paste.as_deref().unwrap_or_default();
+    // Mask and paste of one shape make one pad.
+    let shared = l
+        .mask
+        .as_ref()
+        .filter(|m| openings == std::slice::from_ref(*m));
+    if let Some(m) = &l.mask {
+        aperture(m, true, shared.is_some());
+    }
+    if shared.is_none() {
+        for a in openings {
+            aperture(a, false, true);
         }
     }
     out

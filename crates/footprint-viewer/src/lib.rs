@@ -9,11 +9,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use ecad_draw::LayerKind;
 use ecad_draw::board::{BoardOptions, board_drawing};
 use ecad_egui::{DrawingView, Highlight, MemoryModels, Scene3dData, Scene3dView, ViewPreset};
 use ecad_model::board::{Model3d, ModelFormat, ModelSource};
 use eframe::egui;
-use footprint_tools::spec::{Corners, Naming};
+use footprint_tools::spec::{Corners, MarkingDirection, Naming, Vias};
 use footprint_tools::{Pick, Settings, Spec, export, generate_with, jedec};
 
 /// Example specs shipped with the repository.
@@ -47,6 +48,10 @@ pub const EXAMPLES: &[(&str, &str)] = &[
         include_str!("../../../examples/specs/cap-0603.toml"),
     ),
     (
+        "SOIC-8, marked",
+        "jedec = \"MS-012-AA\"\n\n[values]\npart = \"AB1234\"\ndate_code = \"2451\"\nlot = \"A7K\"\n\n[[markings]]\nname = \"part\"\ntext = \"{part}\"\n[[markings]]\nname = \"date_code\"\ntext = \"{date_code} {lot}\"\n",
+    ),
+    (
         "DPAK, custom pads",
         include_str!("../../../examples/specs/dpak-custom.toml"),
     ),
@@ -76,6 +81,10 @@ pub struct ViewerApp {
     view2d: Option<DrawingView>,
     view3d: Option<Scene3dView>,
     dirty: bool,
+    /// Fit the views to the next footprint: another one was chosen.
+    refit: bool,
+    /// Layers over the 2D view that start hidden: kind, label, shown.
+    extra_layers: [(LayerKind, &'static str, bool); 3],
     show_editor: bool,
     /// Files read in the background (dropped files on the web).
     inbox: Inbox,
@@ -98,6 +107,12 @@ impl ViewerApp {
             view2d: None,
             view3d: None,
             dirty: true,
+            refit: true,
+            extra_layers: [
+                (LayerKind::SolderMask, "Solder mask", false),
+                (LayerKind::SolderPaste, "Solder paste", false),
+                (LayerKind::Fabrication, "Fabrication", false),
+            ],
             show_editor: false,
             inbox: Arc::default(),
         };
@@ -117,6 +132,7 @@ impl ViewerApp {
         self.spec_text = text;
         self.values.clear();
         self.notes.clear();
+        self.refit = true;
         self.dirty = true;
     }
 
@@ -175,6 +191,15 @@ impl ViewerApp {
             let mut v = Scene3dView::new(data);
             v.camera.preset(ViewPreset::Iso);
             self.view3d = Some(v);
+        }
+        if std::mem::take(&mut self.refit) {
+            if let Some(v) = &mut self.view2d {
+                v.fit();
+            }
+            if let Some(v) = &mut self.view3d {
+                v.camera.preset(ViewPreset::Iso);
+                v.fit();
+            }
         }
         let rows = spec
             .resolved()
@@ -282,11 +307,56 @@ impl ViewerApp {
                 ui.selectable_value(&mut s.naming, Naming::Kicad, "KiCad");
             });
             ui.end_row();
-            for (label, corners) in [("Pads", &mut s.pads), ("Exposed pads", &mut s.exposed_pads)] {
+            for (label, corners) in [
+                ("Pads", &mut s.pads),
+                ("Exposed pads", &mut s.exposed_pads),
+                ("Solder paste", &mut s.paste),
+            ] {
                 ui.label(label);
                 ui.horizontal(|ui| {
                     ui.selectable_value(corners, Corners::Rounded, "Rounded");
                     ui.selectable_value(corners, Corners::Square, "Square");
+                });
+                ui.end_row();
+            }
+            ui.label("Markings");
+            ui.horizontal(|ui| {
+                ui.selectable_value(&mut s.markings, MarkingDirection::Along, "Along");
+                ui.selectable_value(&mut s.markings, MarkingDirection::Across, "Across");
+            });
+            ui.end_row();
+            ui.label("Exposed pad vias");
+            ui.horizontal(|ui| {
+                ui.selectable_value(&mut s.vias, Vias::Package, "As drawn");
+                ui.selectable_value(&mut s.vias, Vias::Always, "Always");
+                ui.selectable_value(&mut s.vias, Vias::Never, "None");
+            });
+            ui.end_row();
+            if s.vias != Vias::Never {
+                ui.label("Via size");
+                ui.horizontal(|ui| {
+                    let mut own = s.via_drill.is_some();
+                    if ui.checkbox(&mut own, "Custom").changed() {
+                        (s.via_drill, s.via_diameter) = if own {
+                            (Some(0.3), Some(0.6))
+                        } else {
+                            (None, None)
+                        };
+                    }
+                    if let (Some(drill), Some(diameter)) = (&mut s.via_drill, &mut s.via_diameter) {
+                        let size = |v: &mut f64, least: f64, tip: &str, ui: &mut egui::Ui| {
+                            ui.add(
+                                egui::DragValue::new(v)
+                                    .speed(0.01)
+                                    .range(least..=3.0)
+                                    .fixed_decimals(2),
+                            )
+                            .on_hover_text(tip);
+                        };
+                        size(drill, 0.05, "Drill diameter, mm", ui);
+                        ui.label("in");
+                        size(diameter, *drill + 0.05, "Pad diameter, mm", ui);
+                    }
                 });
                 ui.end_row();
             }
@@ -430,8 +500,21 @@ impl eframe::App for ViewerApp {
             let right =
                 egui::Rect::from_min_max(egui::pos2(rect.min.x + half + 2.0, rect.min.y), rect.max);
             if let Some(v) = &mut self.view2d {
+                for (kind, _, shown) in &self.extra_layers {
+                    let layers = v.drawing().layers.iter().filter(|l| l.kind == *kind);
+                    let keys: Vec<String> = layers.map(|l| l.key.clone()).collect();
+                    v.visible.extend(keys.into_iter().map(|k| (k, *shown)));
+                }
                 ui.scope_builder(egui::UiBuilder::new().max_rect(left), |ui| {
                     v.show(ui, &Highlight::default(), &[]);
+                });
+                let corner = egui::Rect::from_min_max(left.min + egui::vec2(10.0, 8.0), left.max);
+                ui.scope_builder(egui::UiBuilder::new().max_rect(corner), |ui| {
+                    ui.horizontal(|ui| {
+                        for (_, label, shown) in &mut self.extra_layers {
+                            ui.checkbox(shown, *label);
+                        }
+                    });
                 });
             }
             if let Some(v) = &mut self.view3d {

@@ -183,7 +183,7 @@ pub fn generate_with(
     };
     let raw = family::generate(&family, &dims, pick, &opts)?;
     let terminal = table.value_or("A3", pick, 0.2);
-    let pins = pinmap::apply(&raw, &pinmap, pick, terminal, *settings)?;
+    let pins = pinmap::apply(&raw, &pinmap, pick, terminal, settings)?;
     if pins.is_empty() {
         return Err(Error::Invalid("the package has no pads".into()));
     }
@@ -208,7 +208,9 @@ pub fn generate_with(
         body: raw.body.clone(),
         courtyard_excess: raw.courtyard,
         ipc_name: ipc_name.clone(),
-        reads_down: raw.reads_down,
+        reads_down: raw.reads_down
+            && spec.body.marking_direction.unwrap_or(settings.markings)
+                == spec::MarkingDirection::Along,
         pitch: raw.pitch,
     };
     // The footprint outlines the largest body.

@@ -116,7 +116,10 @@ pub fn write(fp: &Footprint) -> String {
         "<g fill=\"none\" stroke=\"#3a7bd5\" stroke-width=\"0.02\" stroke-dasharray=\"0.08 0.05\">",
     );
     for l in &fp.lands {
-        s.push_str(&land_path(l, l.mask_margin.unwrap_or(0.05)));
+        s.push_str(&match &l.mask {
+            Some(m) => land_path(&l.opening(m), 0.0),
+            None => land_path(l, l.mask_margin.unwrap_or(0.05)),
+        });
     }
     s.push_str("</g><g fill=\"#c83434\">");
     for l in &fp.lands {
@@ -125,16 +128,9 @@ pub fn write(fp: &Footprint) -> String {
     s.push_str("</g><g fill=\"#d9d9d9\" fill-opacity=\"0.45\">");
     for l in &fp.lands {
         match &l.paste {
-            Some(rects) => {
-                for r in rects {
-                    let _ = write!(
-                        s,
-                        "<rect x=\"{:.4}\" y=\"{:.4}\" width=\"{:.4}\" height=\"{:.4}\"/>",
-                        l.center[0] + r[0][0],
-                        -(l.center[1] + r[1][1]),
-                        r[1][0] - r[0][0],
-                        r[1][1] - r[0][1]
-                    );
+            Some(openings) => {
+                for a in openings {
+                    s.push_str(&land_path(&l.opening(a), 0.0));
                 }
             }
             None if l.drill.is_none() => s.push_str(&land_path(l, l.paste_margin)),

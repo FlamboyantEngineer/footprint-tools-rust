@@ -16,8 +16,13 @@
 //!   --naming N         footprint names: ipc (IPC-7351, default) or kicad
 //!   --pads C           lead pad corners: rounded (default) or square
 //!   --exposed-pads C   exposed pad corners: rounded (default) or square
+//!   --paste C          solder paste opening corners: rounded (default) or square
 //!   --exposed-pin1-corner yes|no   angled pin 1 corner on the exposed pad (default: no)
 //!   --silk-pin1-corner yes|no      angled pin 1 corner on the silkscreen (default: yes)
+//!   --markings D       markings on two-row packages: along the pin rows (default) or across
+//!   --vias V           exposed pad vias: package (those in the spec, default), always or never
+//!   --via-drill MM     via drill diameter
+//!   --via-diameter MM  via pad diameter
 //! ```
 //!
 //! Several spec files and `--jedec` ids can be given at once; the libraries then hold all of
@@ -29,12 +34,12 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use footprint_tools::export::{self, safe_name};
-use footprint_tools::spec::{Corners, Naming};
+use footprint_tools::spec::{Corners, MarkingDirection, Naming, Vias};
 use footprint_tools::{Pick, Settings, Spec, generate_with, jedec};
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage:\n  fptool list\n  fptool generate <spec.toml|spec.json> | --jedec ID [--out DIR] [--pick min|nom|max|all] [--format step,wrl,glb,stl,svg,json] [--set KEY=VALUE]... [--kicad DIR] [--altium DIR] [--lib NAME] [--naming ipc|kicad] [--pads rounded|square] [--exposed-pads rounded|square] [--exposed-pin1-corner yes|no] [--silk-pin1-corner yes|no]"
+        "usage:\n  fptool list\n  fptool generate <spec.toml|spec.json> | --jedec ID [--out DIR] [--pick min|nom|max|all] [--format step,wrl,glb,stl,svg,json] [--set KEY=VALUE]... [--kicad DIR] [--altium DIR] [--lib NAME] [--naming ipc|kicad] [--pads rounded|square] [--exposed-pads rounded|square] [--paste rounded|square] [--exposed-pin1-corner yes|no] [--silk-pin1-corner yes|no] [--markings along|across] [--vias package|always|never] [--via-drill MM] [--via-diameter MM]"
     );
     ExitCode::from(2)
 }
@@ -189,6 +194,24 @@ fn run_generate(args: &[String]) -> Result<(), String> {
             }
             "--pads" => settings.pads = corners(a, &next()?)?,
             "--exposed-pads" => settings.exposed_pads = corners(a, &next()?)?,
+            "--paste" => settings.paste = corners(a, &next()?)?,
+            "--vias" => {
+                settings.vias = match next()?.as_str() {
+                    "package" => Vias::Package,
+                    "always" => Vias::Always,
+                    "never" => Vias::Never,
+                    v => return Err(format!("--vias takes package, always or never, not {v:?}")),
+                };
+            }
+            "--via-drill" => settings.via_drill = Some(millimetres(a, &next()?)?),
+            "--via-diameter" => settings.via_diameter = Some(millimetres(a, &next()?)?),
+            "--markings" => {
+                settings.markings = match next()?.as_str() {
+                    "along" => MarkingDirection::Along,
+                    "across" => MarkingDirection::Across,
+                    v => return Err(format!("--markings takes along or across, not {v:?}")),
+                };
+            }
             "--exposed-pin1-corner" => settings.exposed_pin1_corner = yes_no(a, &next()?)?,
             "--silk-pin1-corner" => settings.silk_pin1_corner = yes_no(a, &next()?)?,
             "--format" => {
@@ -211,13 +234,13 @@ fn run_generate(args: &[String]) -> Result<(), String> {
     }
     std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
     for spec in &specs {
-        write_outputs(spec, &values, settings, &out, &picks, &formats)?;
+        write_outputs(spec, &values, &settings, &out, &picks, &formats)?;
         if let Some(dir) = &kicad {
-            write_kicad(spec, &values, settings, dir, &lib)?;
+            write_kicad(spec, &values, &settings, dir, &lib)?;
         }
     }
     if let Some(dir) = &altium {
-        write_altium(&specs, &values, settings, dir, &lib)?;
+        write_altium(&specs, &values, &settings, dir, &lib)?;
     }
     Ok(())
 }
@@ -228,6 +251,13 @@ fn corners(option: &str, v: &str) -> Result<Corners, String> {
         "square" => Ok(Corners::Square),
         _ => Err(format!("{option} takes rounded or square, not {v:?}")),
     }
+}
+
+fn millimetres(option: &str, v: &str) -> Result<f64, String> {
+    v.parse()
+        .ok()
+        .filter(|v: &f64| v.is_finite() && *v > 0.0)
+        .ok_or_else(|| format!("{option} takes a size in millimetres, not {v:?}"))
 }
 
 fn yes_no(option: &str, v: &str) -> Result<bool, String> {
@@ -242,14 +272,14 @@ fn yes_no(option: &str, v: &str) -> Result<bool, String> {
 fn write_outputs(
     spec: &Spec,
     values: &BTreeMap<String, String>,
-    settings: Settings,
+    settings: &Settings,
     out: &Path,
     picks: &[Pick],
     formats: &[String],
 ) -> Result<(), String> {
     let mut report = Vec::new();
     for (i, pick) in picks.iter().enumerate() {
-        let g = generate_with(spec, *pick, values, &settings).map_err(|e| e.to_string())?;
+        let g = generate_with(spec, *pick, values, settings).map_err(|e| e.to_string())?;
         let stem = safe_name(&g.footprint.name);
         let file = |ext: &str| out.join(format!("{stem}_{}.{ext}", pick.name()));
         let write = |p: PathBuf, bytes: &[u8]| {
@@ -301,7 +331,7 @@ fn write_outputs(
         );
     }
     if formats.iter().any(|f| f == "json") {
-        let stem = generate_with(spec, Pick::Nom, values, &settings)
+        let stem = generate_with(spec, Pick::Nom, values, settings)
             .map(|g| safe_name(&g.footprint.name))
             .map_err(|e| e.to_string())?;
         let p = out.join(format!("{stem}.json"));
@@ -332,7 +362,7 @@ fn read_spec(path: &Path) -> Result<Spec, String> {
 fn write_kicad(
     spec: &Spec,
     values: &BTreeMap<String, String>,
-    settings: Settings,
+    settings: &Settings,
     dir: &Path,
     lib: &str,
 ) -> Result<(), String> {
@@ -343,7 +373,7 @@ fn write_kicad(
     }
     let mut name = String::new();
     for pick in Pick::ALL {
-        let g = generate_with(spec, pick, values, &settings).map_err(|e| e.to_string())?;
+        let g = generate_with(spec, pick, values, settings).map_err(|e| e.to_string())?;
         name = safe_name(&g.footprint.name);
         let suffix = if pick == Pick::Nom {
             String::new()
@@ -388,7 +418,7 @@ fn write_kicad(
 fn write_altium(
     specs: &[Spec],
     values: &BTreeMap<String, String>,
-    settings: Settings,
+    settings: &Settings,
     dir: &Path,
     lib: &str,
 ) -> Result<(), String> {
@@ -397,7 +427,7 @@ fn write_altium(
     let mut boards = Vec::new();
     for spec in specs {
         for pick in Pick::ALL {
-            let g = generate_with(spec, pick, values, &settings).map_err(|e| e.to_string())?;
+            let g = generate_with(spec, pick, values, settings).map_err(|e| e.to_string())?;
             let name = safe_name(&g.footprint.name);
             let suffix = if pick == Pick::Nom {
                 String::new()

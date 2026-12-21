@@ -210,6 +210,67 @@ impl Solid {
         s
     }
 
+    /// A box whose edges along X are rounded to `radius`, and at the ends asked for (`-x`,
+    /// `+x`) its outer edges and corners too, as facets of a 16-sided circle.
+    pub fn rounded_bar(
+        name: &str,
+        color: Rgba,
+        material: Material,
+        min: P3,
+        max: P3,
+        radius: f64,
+        ends: [bool; 2],
+    ) -> Self {
+        const STEPS: usize = 4;
+        let quarter = |k: usize| k as f64 / STEPS as f64 * std::f64::consts::FRAC_PI_2;
+        let (hy, hz) = ((max[1] - min[1]) / 2.0, (max[2] - min[2]) / 2.0);
+        let r = radius.min(hy).min(hz);
+        if r < 1e-6 {
+            return Solid::cuboid(name, color, material, min, max);
+        }
+        // The section with corners of radius `rk` about fixed centres, in the Y-Z plane.
+        let section = |rk: f64| -> Vec<[f64; 2]> {
+            [[1.0, 1.0], [-1.0, 1.0], [-1.0, -1.0], [1.0, -1.0]]
+                .iter()
+                .enumerate()
+                .flat_map(|(q, c)| {
+                    (0..=STEPS).map(move |k| {
+                        let (s, o) =
+                            (q as f64 * std::f64::consts::FRAC_PI_2 + quarter(k)).sin_cos();
+                        [c[0] * (hy - r) + rk * o, c[1] * (hz - r) + rk * s]
+                    })
+                })
+                .collect()
+        };
+        // From a flat end face out to the full section.
+        let cap: Vec<(Vec<[f64; 2]>, f64)> = (0..=STEPS)
+            .map(|k| {
+                let rk = if k == 0 { 0.0 } else { r * quarter(k).sin() };
+                (section(rk), r * (1.0 - quarter(k).cos()))
+            })
+            .collect();
+        let mut sections = Vec::new();
+        if ends[0] {
+            sections.extend(cap.iter().map(|(s, x)| (s.clone(), min[0] + x)));
+        } else {
+            sections.push((section(r), min[0]));
+        }
+        if ends[1] {
+            sections.extend(cap.iter().rev().map(|(s, x)| (s.clone(), max[0] - x)));
+        } else {
+            sections.push((section(r), max[0]));
+        }
+        let views: Vec<(&[[f64; 2]], f64)> =
+            sections.iter().map(|(s, x)| (s.as_slice(), *x)).collect();
+        let mut s = Solid::loft(name, color, material, &views);
+        // Lofted upwards: turn it so that up becomes +X, keeping its handedness.
+        let mid = [f64::midpoint(min[1], max[1]), f64::midpoint(min[2], max[2])];
+        for v in &mut s.vertices {
+            *v = [v[2], v[0] + mid[0], v[1] + mid[1]];
+        }
+        s
+    }
+
     /// A planar profile swept along a straight line. The profile is a simple polygon in the
     /// plane spanned by `u` and `v` (unit vectors, `u × v` pointing along the sweep), placed
     /// at `origin`; the sweep runs `length` along `u × v`.
@@ -688,6 +749,21 @@ mod tests {
     use super::*;
 
     const C: Rgba = [0.5, 0.5, 0.5, 1.0];
+
+    #[test]
+    fn rounded_bar_is_closed_and_keeps_its_size() {
+        let (min, max) = ([-1.0, -0.6, 0.0], [-0.6, 0.6, 0.5]);
+        for ends in [[true, false], [false, true], [false, false], [true, true]] {
+            let s = Solid::rounded_bar("c", [1.0; 4], Material::Metal, min, max, 0.06, ends);
+            assert!(s.is_closed(), "{ends:?}");
+            let (lo, hi) = s.bounds();
+            for k in 0..3 {
+                assert!((lo[k] - min[k]).abs() < 1e-9 && (hi[k] - max[k]).abs() < 1e-9);
+            }
+            // A little less than the box.
+            assert!(s.volume() < 0.24 && s.volume() > 0.225, "{}", s.volume());
+        }
+    }
 
     #[test]
     fn primitives_are_closed_and_outward() {

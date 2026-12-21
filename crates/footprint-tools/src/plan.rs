@@ -79,12 +79,9 @@ pub fn grow(ring: &[[f64; 2]], d: f64) -> Ring {
         .collect()
 }
 
-/// Rounds every corner, inner corners too, to `radius` or as much as half its shorter edge
-/// allows.
-pub fn round(ring: &[[f64; 2]], radius: f64) -> Ring {
-    if radius <= 0.0 {
-        return ring.to_vec();
-    }
+/// Rounds every corner, inner corners too, to its radius in `radii` or as much as half its
+/// shorter edge allows.
+pub fn round(ring: &[[f64; 2]], radii: &[f64]) -> Ring {
     let n = ring.len();
     let mut out = Vec::with_capacity(n * (QUARTER + 1));
     for i in 0..n {
@@ -93,7 +90,7 @@ pub fn round(ring: &[[f64; 2]], radius: f64) -> Ring {
             ring[(i + n - 1) % n],
             ring[i],
             ring[(i + 1) % n],
-            radius,
+            radii[i],
         );
     }
     out
@@ -159,7 +156,7 @@ mod tests {
         let perimeter = 2.0 * 3.0 + 2.0 * 1.0 + 2.0 * 0.7;
         let grown = signed_area(&grow(ring, 0.05));
         assert!((grown - area - 0.05 * perimeter - 4.0 * 0.0025).abs() < 1e-9);
-        let rounded = round(ring, 0.05);
+        let rounded = round(ring, &[0.05; 10]);
         assert_eq!(rounded.len(), 50);
         // Outer corners lose what inner corners gain, four more outer than inner.
         assert!(signed_area(&rounded) < area);

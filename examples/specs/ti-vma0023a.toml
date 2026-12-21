@@ -94,12 +94,14 @@ boxes = [
   [-2.8, -2.7, -2.5, -1.875],
 ]
 radius = 0.05
+corner_radii = [[-2.8, -2.125, 0.1]]
 terminals = [
   { edge = "left", at = -2.0, width = [0.2, 0.25, 0.3], length = [0.4, 0.5, 0.6] },
   { edge = "bottom", at = -2.65, width = [0.25, 0.3, 0.35], length = 0.625 },
 ]
 
-# Comb of four teeth, solder mask defined.
+# Comb of four teeth, solder mask defined over one
+# plate of metal.
 [[pins.extra]]
 number = "7"
 boxes = [
@@ -110,7 +112,8 @@ boxes = [
   [-0.35, -2.7, -0.15, -2.0],
 ]
 radius = 0.05
-mask_defined = 0.05
+corner_radii = [[-1.7, -1.95, 0.125], [-0.15, -1.95, 0.125]]
+metal = [[-1.75, -2.75, -0.1, -1.9]]
 terminals = [
   { edge = "bottom", at = -0.925, width = [1.5, 1.55, 1.6], length = [0.45, 0.55, 0.65], setback = 0.25, radius = 0.125 },
   { edge = "bottom", at = -1.6, width = [0.15, 0.2, 0.25], length = 0.4 },
@@ -137,7 +140,8 @@ terminals = [
   { edge = "bottom", at = 1.275, width = [0.2, 0.25, 0.3], length = [0.45, 0.55, 0.65], radius = 0.125 },
 ]
 
-# Two teeth and an arm to the right edge, solder mask defined.
+# Two teeth and an arm to the right edge, solder mask defined over one
+# plate of metal.
 [[pins.extra]]
 number = "10"
 boxes = [
@@ -146,7 +150,8 @@ boxes = [
   [2.15, -2.7, 2.4, -2.0],
 ]
 radius = 0.05
-mask_defined = 0.05
+corner_radii = [[1.65, -1.85, 0.125]]
+metal = [[1.6, -2.75, 3.25, -1.8]]
 terminals = [
   { edge = "right", at = -2.05, width = [0.35, 0.4, 0.45], length = 1.35, radius = 0.125 },
   { edge = "bottom", at = 1.775, width = [0.2, 0.25, 0.3], length = 0.4 },
@@ -215,6 +220,7 @@ boxes = [
   [2.225, 1.9, 2.475, 2.7],
 ]
 radius = 0.05
+corner_radii = [[2.225, 1.9, 0.125], [2.475, 2.15, 0.1]]
 terminals = [
   { edge = "right", at = 2.025, width = [0.2, 0.25, 0.3], length = 0.775, radius = 0.125 },
   { edge = "top", at = 2.35, width = [0.2, 0.25, 0.3], length = 0.475 },
@@ -256,7 +262,8 @@ terminals = [
   { edge = "top", at = 0.35, width = [0.2, 0.25, 0.3], length = [0.3, 0.4, 0.5], radius = 0.125 },
 ]
 
-# Comb of four teeth and an arm to the left edge, solder mask defined.
+# Comb of four teeth and an arm to the left edge, solder mask defined over one
+# plate of metal.
 [[pins.extra]]
 number = "22"
 boxes = [
@@ -268,7 +275,7 @@ boxes = [
   [-2.75, 2.0, -2.5, 2.7],
 ]
 radius = 0.05
-mask_defined = 0.05
+metal = [[-3.25, 1.875, -0.95, 2.75]]
 terminals = [
   { edge = "top", at = -1.875, width = [1.7, 1.75, 1.8], length = [0.475, 0.575, 0.675], setback = 0.25 },
   { edge = "left", at = 2.05, width = [0.2, 0.25, 0.3], length = 1.0 },
