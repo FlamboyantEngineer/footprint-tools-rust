@@ -1,0 +1,32 @@
+//! `fpview [spec.toml|datasheet.pdf|EXAMPLE|JEDEC-ID]`: the footprint-tools previewer.
+
+#[cfg(not(target_arch = "wasm32"))]
+fn main() -> eframe::Result {
+    let arg = std::env::args().nth(1);
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title("Footprint previewer")
+            .with_inner_size([1400.0, 860.0]),
+        depth_buffer: 24,
+        multisampling: 4,
+        ..Default::default()
+    };
+    eframe::run_native(
+        "footprint-viewer",
+        options,
+        Box::new(move |cc| {
+            let file = arg.as_deref().filter(|a| std::path::Path::new(a).is_file());
+            let mut app =
+                footprint_viewer::ViewerApp::new(cc, arg.as_deref().filter(|_| file.is_none()));
+            if let Some(path) = file
+                && let Ok(bytes) = std::fs::read(path)
+            {
+                app.open_bytes(path, bytes);
+            }
+            Ok(Box::new(app))
+        }),
+    )
+}
+
+#[cfg(target_arch = "wasm32")]
+fn main() {}

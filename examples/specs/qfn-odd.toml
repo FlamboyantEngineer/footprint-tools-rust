@@ -1,0 +1,38 @@
+# A 5x5 QFN-32 with two missing pins, a merged pair, renamed pins and a chamfered,
+# split-paste exposed pad with thermal vias.
+name = "QFN-30_5x5mm_P0.5mm_EP3.45mm_Odd"
+jedec = "QFN-32-5x5-0.5"
+
+[dims]
+# The datasheet table: these rows replace the JEDEC defaults.
+A = "0.80 0.85 0.90"
+b = [0.20, 0.25, 0.30]
+D2 = "3.35 3.45 3.55"
+E2 = "3.35 3.45 3.55"
+
+[pins]
+missing = ["8", "9"]
+merge = [{ pins = ["15", "16"], number = "15", leads = "fused" }]
+rename = { "1" = "VIN", "32" = "GND" }
+
+[pins.exposed]
+number = "33"
+chamfer = 0.4
+paste_grid = [3, 3]
+paste_coverage = 0.55
+vias = { drill = 0.3, diameter = 0.6, pitch = 1.1 }
+
+[values]
+part = "ACME42"
+date_code = "YYWW"
+lot = "LLLL"
+
+[[markings]]
+name = "logo"
+text = "ACME"
+[[markings]]
+name = "part"
+text = "{part}"
+[[markings]]
+name = "date_code"
+text = "{date_code}"

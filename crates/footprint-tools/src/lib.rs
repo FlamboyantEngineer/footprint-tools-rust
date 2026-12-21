@@ -1,0 +1,258 @@
+//! Generates PCB footprints and 3D package models from dimension tables.
+//!
+//! A [`Spec`] describes a package the way its datasheet does: a family (chip, gull-wing,
+//! no-lead, BGA or custom), the dimension table with minimum, nominal and maximum values, the
+//! pin map (missing, merged and renumbered pins, the exposed pad) and the body markings.
+//! [`generate`] turns it into a [`Footprint`] (IPC-7351B lands, silkscreen, fabrication drawing
+//! and courtyard) and a [`Model`] built from the chosen [`Pick`] of every dimension, so the
+//! same spec yields the least-material, nominal and most-material models.
+//!
+//! Built-in JEDEC and EIA outlines ([`jedec`]) give the dimensions of common packages; a
+//! datasheet table read from a PDF ([`table`]) overrides them row by row.
+//!
+//! Exports: STEP AP214 with exact planar B-rep faces and named, coloured solids
+//! ([`export::step`]), VRML for KiCad ([`export::wrl`]), binary glTF ([`export::glb`]) and STL
+//! ([`export::stl`]); [`ecad`] converts a footprint into an `ecad-model` board for the viewers
+//! and the KiCad and Altium writers.
+
+pub mod dim;
+pub mod ecad;
+pub mod export;
+pub mod family;
+pub mod footprint;
+pub mod ipc;
+pub mod jedec;
+pub mod model;
+pub mod package;
+#[cfg(feature = "pdf")]
+pub mod pdf;
+pub mod pinmap;
+pub mod solid;
+pub mod spec;
+pub mod table;
+
+use std::collections::BTreeMap;
+use std::fmt;
+
+pub use dim::{Dim, Pick, Table};
+pub use footprint::Footprint;
+pub use model::Model;
+pub use package::Package;
+pub use spec::Spec;
+
+/// Errors of spec reading and generation.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Error {
+    /// The family needs a dimension the table lacks.
+    MissingDimension(String),
+    /// The spec does not make sense.
+    Invalid(String),
+    /// The spec file does not parse.
+    Parse(String),
+    /// An unknown JEDEC outline.
+    UnknownOutline(String),
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Error::MissingDimension(s) => write!(f, "the dimension table has no row {s:?}"),
+            Error::Invalid(s) => write!(f, "invalid spec: {s}"),
+            Error::Parse(s) => write!(f, "cannot read the spec: {s}"),
+            Error::UnknownOutline(s) => write!(f, "no built-in outline {s:?}"),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+impl Spec {
+    /// Reads a TOML spec.
+    ///
+    /// # Errors
+    /// When the text is not a valid spec.
+    pub fn from_toml(text: &str) -> Result<Spec, Error> {
+        toml::from_str(text).map_err(|e| Error::Parse(e.to_string()))
+    }
+
+    /// Reads a JSON spec.
+    ///
+    /// # Errors
+    /// When the text is not a valid spec.
+    pub fn from_json(text: &str) -> Result<Spec, Error> {
+        serde_json::from_str(text).map_err(|e| Error::Parse(e.to_string()))
+    }
+
+    /// Writes the spec as TOML.
+    pub fn to_toml(&self) -> String {
+        toml::to_string(self).unwrap_or_default()
+    }
+
+    /// The family, table and pin map after the JEDEC outline has filled the gaps, in
+    /// millimetres.
+    ///
+    /// # Errors
+    /// When the outline is unknown or no family is given.
+    pub fn resolved(&self) -> Result<(spec::Family, Table, spec::PinMap), Error> {
+        let mut table = self.dims.to_mm(self.units);
+        let mut family = self.family.clone();
+        let mut pins = self.pins.clone();
+        if let Some(id) = &self.jedec {
+            let o = jedec::find(id).ok_or_else(|| Error::UnknownOutline(id.clone()))?;
+            // A datasheet table names its rows under its own symbols: map them back before
+            // filling, so an aliased row is not filled twice.
+            let mut defaults = o.table();
+            for (family_sym, sheet_sym) in &self.aliases {
+                if let Some(d) = defaults.0.remove(family_sym) {
+                    defaults.0.entry(sheet_sym.clone()).or_insert(d);
+                }
+            }
+            table.fill_from(&defaults);
+            if family.is_none() || family == Some(o.family()) {
+                let base = o.pins();
+                if pins.numbers.is_empty() {
+                    pins.numbers = base.numbers;
+                }
+                for (k, v) in base.overrides {
+                    pins.overrides.entry(k).or_insert(v);
+                }
+            }
+            if family.is_none() {
+                family = Some(o.family());
+            }
+        }
+        let family =
+            family.ok_or_else(|| Error::Invalid("no family and no jedec outline".into()))?;
+        Ok((family, table, pins))
+    }
+}
+
+/// Everything generated from a spec for one pick.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Generated {
+    /// The resolved package.
+    pub package: Package,
+    /// The footprint (the same for every pick).
+    pub footprint: Footprint,
+    /// The 3D model of this pick.
+    pub model: Model,
+    /// The pick.
+    pub pick: Pick,
+    /// Marking parameter values used.
+    pub values: BTreeMap<String, String>,
+}
+
+/// Generates the footprint and the model of a spec for one pick. `values` override the spec's
+/// marking parameters.
+///
+/// # Errors
+/// When the spec is incomplete or inconsistent.
+pub fn generate(
+    spec: &Spec,
+    pick: Pick,
+    values: &BTreeMap<String, String>,
+) -> Result<Generated, Error> {
+    let (family, table, pinmap) = spec.resolved()?;
+    let dims = family::Dims {
+        table: &table,
+        aliases: &spec.aliases,
+    };
+    let opts = family::Options {
+        ipc: &spec.footprint.ipc,
+        body: &spec.body,
+        shape: spec.footprint.shape,
+        paste_margin: spec.footprint.paste_margin.unwrap_or(0.0),
+        exposed: &pinmap.exposed,
+    };
+    let raw = family::generate(&family, &dims, pick, &opts)?;
+    let pins = pinmap::apply(&raw, &pinmap)?;
+    if pins.is_empty() {
+        return Err(Error::Invalid("the package has no pads".into()));
+    }
+    let numbered =
+        pins.iter().filter(|p| p.id != "EP").count() + usize::from(raw.exposed.is_some());
+    let ipc_name = if raw.ipc_stem.contains("{n}") {
+        format!(
+            "{}{}",
+            raw.ipc_stem.replace("{n}", &numbered.to_string()),
+            spec.footprint.ipc.density.suffix()
+        )
+    } else {
+        format!(
+            "{}-{}{}",
+            raw.ipc_stem,
+            numbered,
+            spec.footprint.ipc.density.suffix()
+        )
+    };
+    let package = Package {
+        pins,
+        body: raw.body.clone(),
+        courtyard_excess: raw.courtyard,
+        ipc_name: ipc_name.clone(),
+        reads_down: raw.reads_down,
+        pitch: raw.pitch,
+    };
+    // The footprint outlines the largest body.
+    let body_max = if pick == Pick::Max {
+        raw.body.clone()
+    } else {
+        family::generate(&family, &dims, Pick::Max, &opts)?.body
+    };
+    let name = if spec.name.is_empty() {
+        ipc_name.clone()
+    } else {
+        spec.name.clone()
+    };
+    let mut description = spec.description.clone();
+    if description.is_empty() {
+        description = format!(
+            "{ipc_name}, IPC-7351B density {:?}",
+            spec.footprint.ipc.density
+        );
+    }
+    let mut tags = spec.footprint.tags.clone();
+    if let Some(j) = &spec.jedec {
+        tags.push(j.clone());
+    }
+    let draw = footprint::DrawOptions {
+        silk_width: spec.footprint.silk_width.unwrap_or(0.12),
+        silk_clearance: spec.footprint.silk_clearance.unwrap_or(0.2),
+    };
+    let fp = footprint::build(&name, &description, &tags, &package, &body_max, draw);
+    let mut all_values = spec.values.clone();
+    all_values
+        .entry("part".into())
+        .or_insert_with(|| name.clone());
+    for (k, v) in values {
+        all_values.insert(k.clone(), v.clone());
+    }
+    let palette = palette(spec, &family);
+    // Passives carry no pin 1 mark unless the spec asks for one.
+    let pin1 = match (&family, &spec.pin1) {
+        (spec::Family::Chip { .. }, p) if *p == spec::Pin1Mark::default() => spec::Pin1Mark::None,
+        (_, p) => p.clone(),
+    };
+    let model = model::build(&package, &pin1, &spec.markings, &all_values, palette);
+    Ok(Generated {
+        package,
+        footprint: fp,
+        model,
+        pick,
+        values: all_values,
+    })
+}
+
+fn palette(spec: &Spec, family: &spec::Family) -> model::Palette {
+    let c = |o: &Option<spec::Color>| o.as_ref().and_then(spec::Color::rgba);
+    let body_default = match family {
+        spec::Family::Chip { prefix } if prefix.starts_with("CAP") => model::colors::CERAMIC,
+        spec::Family::Chip { .. } => model::colors::RESISTOR,
+        _ => model::colors::MOLD,
+    };
+    model::Palette {
+        body: c(&spec.body.color).unwrap_or(body_default),
+        lead: c(&spec.body.lead_color).unwrap_or(model::colors::TIN),
+        mark: c(&spec.body.marking_color).unwrap_or(model::colors::MARK),
+    }
+}

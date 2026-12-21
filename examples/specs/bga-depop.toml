@@ -1,0 +1,29 @@
+# 0.8 mm pitch BGA, 12 x 12 grid with the centre 4 x 4 and two corner balls depopulated.
+name = "BGA-126_10x10mm_P0.8mm_Depop"
+family = { type = "bga", rows = 12, cols = 12 }
+
+[dims]
+A = "1.40 MAX"
+A1 = [0.25, 0.30, 0.35]
+b = [0.35, 0.40, 0.45]
+D = "10.00 BSC"
+E = "10.00 BSC"
+e = "0.80 BSC"
+
+[pins]
+missing = ["E5:H8", "A12", "M1"]
+
+[values]
+part = "XC7A12"
+date_code = "2451"
+lot = "A1B2C3"
+
+[[markings]]
+name = "part"
+text = "{part}"
+[[markings]]
+name = "lot"
+text = "{lot}"
+[[markings]]
+name = "date_code"
+text = "{date_code}"

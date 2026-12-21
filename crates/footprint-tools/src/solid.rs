@@ -1,0 +1,594 @@
+//! Polyhedral solids: closed shells of planar polygon faces, in millimetres, Z up from the
+//! board surface.
+//!
+//! Every model part is built from a few primitives (a loft between parallel polygons, a
+//! profile swept along a straight line, a faceted sphere) so each solid is a closed,
+//! consistently oriented shell: STEP writes it as a B-rep with exact planar faces, mesh
+//! formats triangulate the faces.
+
+use std::collections::HashMap;
+
+/// A point or vector in millimetres.
+pub type P3 = [f64; 3];
+
+/// sRGB colour with alpha, components in `[0, 1]`.
+pub type Rgba = [f32; 4];
+
+/// A closed polyhedral solid.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Solid {
+    /// Name, written to the STEP solid and mesh node (`body`, `pin_1`, `marking_date_code`).
+    pub name: String,
+    /// Colour.
+    pub color: Rgba,
+    /// What the solid is, for materials (metal leads shine, the body does not).
+    pub material: Material,
+    /// Shared vertices.
+    pub vertices: Vec<P3>,
+    /// Faces as vertex indices, counter-clockwise seen from outside.
+    pub faces: Vec<Vec<u32>>,
+    /// The exact surface the facets approximate, for exporters that can write it (STEP).
+    pub exact: Option<Exact>,
+}
+
+/// Exact geometry of a curved solid; its `faces` are the tessellation.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Exact {
+    /// A sphere cut flat at two heights (a solder ball between the board and the substrate).
+    TruncatedSphere {
+        /// Sphere centre.
+        center: P3,
+        /// Radius.
+        radius: f64,
+        /// Lower cut.
+        z0: f64,
+        /// Upper cut.
+        z1: f64,
+    },
+    /// A vertical cylinder.
+    Cylinder {
+        /// Centre of the base.
+        center: P3,
+        /// Radius.
+        radius: f64,
+        /// Height.
+        height: f64,
+    },
+}
+
+/// Surface kind of a solid.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Material {
+    /// Plastic or ceramic body.
+    #[default]
+    Body,
+    /// Metal leads, terminals and balls.
+    Metal,
+    /// Marking ink or laser mark on the body.
+    Marking,
+    /// Substrate (BGA laminate).
+    Substrate,
+}
+
+/// A triangle mesh.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Mesh {
+    /// Vertex positions.
+    pub positions: Vec<[f32; 3]>,
+    /// Vertex normals (flat shading: vertices are not shared between faces).
+    pub normals: Vec<[f32; 3]>,
+    /// Triangles.
+    pub indices: Vec<u32>,
+}
+
+impl Solid {
+    fn new(name: &str, color: Rgba, material: Material) -> Self {
+        Solid {
+            name: name.to_owned(),
+            color,
+            material,
+            vertices: Vec::new(),
+            faces: Vec::new(),
+            exact: None,
+        }
+    }
+
+    /// A sphere of `radius` about `center` cut by the planes `z0 < z1`, faceted with
+    /// `segments` around and `rings` bands; the exact shape is kept for STEP.
+    #[allow(clippy::too_many_arguments)] // the look, the sphere, its cut planes and facets
+    pub fn truncated_sphere(
+        name: &str,
+        color: Rgba,
+        material: Material,
+        center: P3,
+        radius: f64,
+        z: (f64, f64),
+        segments: usize,
+        rings: usize,
+    ) -> Self {
+        let lo = (z.0 - center[2]).clamp(-radius * 0.999, radius * 0.999);
+        let hi = (z.1 - center[2]).clamp(lo + 1e-6, radius * 0.999);
+        let (a0, a1) = ((lo / radius).asin(), (hi / radius).asin());
+        let mut sections: Vec<(Vec<[f64; 2]>, f64)> = Vec::new();
+        for k in 0..=rings {
+            let a = a0 + (a1 - a0) * k as f64 / rings as f64;
+            let (r, h) = (radius * a.cos(), radius * a.sin());
+            let ring = (0..segments)
+                .map(|i| {
+                    let t = std::f64::consts::TAU * i as f64 / segments as f64;
+                    [center[0] + r * t.cos(), center[1] + r * t.sin()]
+                })
+                .collect();
+            sections.push((ring, center[2] + h));
+        }
+        let refs: Vec<(&[[f64; 2]], f64)> =
+            sections.iter().map(|(r, z)| (r.as_slice(), *z)).collect();
+        let mut s = Self::loft(name, color, material, &refs);
+        s.exact = Some(Exact::TruncatedSphere {
+            center,
+            radius,
+            z0: center[2] + lo,
+            z1: center[2] + hi,
+        });
+        s
+    }
+
+    /// A vertical cylinder, faceted with `segments`; the exact shape is kept for STEP.
+    pub fn cylinder(
+        name: &str,
+        color: Rgba,
+        material: Material,
+        center: P3,
+        radius: f64,
+        height: f64,
+        segments: usize,
+    ) -> Self {
+        let ring: Vec<[f64; 2]> = (0..segments)
+            .map(|i| {
+                let t = std::f64::consts::TAU * i as f64 / segments as f64;
+                [center[0] + radius * t.cos(), center[1] + radius * t.sin()]
+            })
+            .collect();
+        let mut s = Self::prism(name, color, material, &ring, center[2], center[2] + height);
+        s.exact = Some(Exact::Cylinder {
+            center,
+            radius,
+            height,
+        });
+        s
+    }
+
+    /// A box between two corners.
+    pub fn cuboid(name: &str, color: Rgba, material: Material, min: P3, max: P3) -> Self {
+        let ring = [
+            [min[0], min[1]],
+            [max[0], min[1]],
+            [max[0], max[1]],
+            [min[0], max[1]],
+        ];
+        Self::loft(name, color, material, &[(&ring, min[2]), (&ring, max[2])])
+    }
+
+    /// A solid lofted through parallel horizontal sections of the same polygon count, bottom
+    /// first. Each section is a polygon (counter-clockwise from above) at a height; the
+    /// sections must be similar so each side face is planar (an inset or a scaled copy of
+    /// the same convex polygon, or the same polygon).
+    pub fn loft(
+        name: &str,
+        color: Rgba,
+        material: Material,
+        sections: &[(&[[f64; 2]], f64)],
+    ) -> Self {
+        let mut s = Solid::new(name, color, material);
+        let n = sections[0].0.len();
+        for (ring, z) in sections {
+            debug_assert_eq!(ring.len(), n);
+            for p in *ring {
+                s.vertices.push([p[0], p[1], *z]);
+            }
+        }
+        let at = |k: usize, i: usize| (k * n + i % n) as u32;
+        // Bottom faces down: reverse winding.
+        s.faces.push((0..n).rev().map(|i| at(0, i)).collect());
+        for k in 0..sections.len() - 1 {
+            for i in 0..n {
+                s.faces
+                    .push(vec![at(k, i), at(k, i + 1), at(k + 1, i + 1), at(k + 1, i)]);
+            }
+        }
+        let top = sections.len() - 1;
+        s.faces.push((0..n).map(|i| at(top, i)).collect());
+        s.drop_degenerate();
+        s
+    }
+
+    /// A planar profile swept along a straight line. The profile is a simple polygon in the
+    /// plane spanned by `u` and `v` (unit vectors, `u × v` pointing along the sweep), placed
+    /// at `origin`; the sweep runs `length` along `u × v`.
+    #[allow(clippy::too_many_arguments)] // the look, the profile frame and the sweep
+    pub fn sweep(
+        name: &str,
+        color: Rgba,
+        material: Material,
+        profile: &[[f64; 2]],
+        origin: P3,
+        u: P3,
+        v: P3,
+        length: f64,
+    ) -> Self {
+        let mut ring = profile.to_vec();
+        if signed_area(&ring) < 0.0 {
+            ring.reverse();
+        }
+        let w = cross(u, v);
+        let n = ring.len();
+        let mut s = Solid::new(name, color, material);
+        for k in 0..2 {
+            let off = length * f64::from(k);
+            for p in &ring {
+                s.vertices.push(add(
+                    origin,
+                    add(scale(u, p[0]), add(scale(v, p[1]), scale(w, off))),
+                ));
+            }
+        }
+        let at = |k: usize, i: usize| (k * n + i % n) as u32;
+        // The profile is counter-clockwise about +w: the first cap faces -w.
+        s.faces.push((0..n).rev().map(|i| at(0, i)).collect());
+        for i in 0..n {
+            s.faces
+                .push(vec![at(0, i), at(0, i + 1), at(1, i + 1), at(1, i)]);
+        }
+        s.faces.push((0..n).map(|i| at(1, i)).collect());
+        s
+    }
+
+    /// A faceted sphere (`segments` around, `rings` from pole to pole).
+    pub fn sphere(
+        name: &str,
+        color: Rgba,
+        material: Material,
+        center: P3,
+        radius: f64,
+        segments: usize,
+        rings: usize,
+    ) -> Self {
+        let mut s = Solid::new(name, color, material);
+        s.vertices.push([center[0], center[1], center[2] - radius]);
+        for r in 1..rings {
+            let phi =
+                std::f64::consts::PI * (r as f64 / rings as f64) - std::f64::consts::FRAC_PI_2;
+            let (z, rr) = (radius * phi.sin(), radius * phi.cos());
+            for i in 0..segments {
+                let a = std::f64::consts::TAU * i as f64 / segments as f64;
+                s.vertices.push([
+                    center[0] + rr * a.cos(),
+                    center[1] + rr * a.sin(),
+                    center[2] + z,
+                ]);
+            }
+        }
+        s.vertices.push([center[0], center[1], center[2] + radius]);
+        let top = (s.vertices.len() - 1) as u32;
+        let ring = |r: usize, i: usize| (1 + (r - 1) * segments + i % segments) as u32;
+        for i in 0..segments {
+            s.faces.push(vec![0, ring(1, i + 1), ring(1, i)]);
+        }
+        for r in 1..rings - 1 {
+            for i in 0..segments {
+                s.faces.push(vec![
+                    ring(r, i),
+                    ring(r, i + 1),
+                    ring(r + 1, i + 1),
+                    ring(r + 1, i),
+                ]);
+            }
+        }
+        for i in 0..segments {
+            s.faces
+                .push(vec![ring(rings - 1, i), ring(rings - 1, i + 1), top]);
+        }
+        s
+    }
+
+    /// A vertical prism of a convex or simple polygon (counter-clockwise from above).
+    pub fn prism(
+        name: &str,
+        color: Rgba,
+        material: Material,
+        ring: &[[f64; 2]],
+        z0: f64,
+        z1: f64,
+    ) -> Self {
+        let mut r = ring.to_vec();
+        if signed_area(&r) < 0.0 {
+            r.reverse();
+        }
+        Self::loft(name, color, material, &[(&r, z0), (&r, z1)])
+    }
+
+    /// Removes repeated vertices inside faces (a zero inset makes two sections coincide).
+    fn drop_degenerate(&mut self) {
+        let verts = &self.vertices;
+        for f in &mut self.faces {
+            // Exact equality: the vertices are copies of one computed point.
+            let same = |a: u32, b: u32| {
+                verts[a as usize].map(f64::to_bits) == verts[b as usize].map(f64::to_bits)
+            };
+            f.dedup_by(|a, b| same(*a, *b));
+            while let (Some(&first), Some(&last)) = (f.first(), f.last()) {
+                if f.len() > 1 && same(first, last) {
+                    f.pop();
+                } else {
+                    break;
+                }
+            }
+        }
+        self.faces
+            .retain(|f| f.len() >= 3 && polygon_area3(verts, f) > 1e-12);
+        self.merge_vertices();
+    }
+
+    /// Welds vertices at the same position so every edge is shared by exactly two faces.
+    pub fn merge_vertices(&mut self) {
+        let key = |p: &P3| [p[0].to_bits(), p[1].to_bits(), p[2].to_bits()];
+        let mut map: HashMap<[u64; 3], u32> = HashMap::new();
+        let mut remap = Vec::with_capacity(self.vertices.len());
+        let mut out = Vec::new();
+        for p in &self.vertices {
+            let id = *map.entry(key(p)).or_insert_with(|| {
+                out.push(*p);
+                (out.len() - 1) as u32
+            });
+            remap.push(id);
+        }
+        for f in &mut self.faces {
+            for i in f.iter_mut() {
+                *i = remap[*i as usize];
+            }
+            f.dedup();
+            if f.len() > 1 && f.first() == f.last() {
+                f.pop();
+            }
+        }
+        self.faces.retain(|f| f.len() >= 3);
+        self.vertices = out;
+    }
+
+    /// Face normal (unit, outward).
+    pub fn face_normal(&self, face: &[u32]) -> P3 {
+        normalize(newell(&self.vertices, face))
+    }
+
+    /// Bounding box.
+    pub fn bounds(&self) -> (P3, P3) {
+        let mut lo = [f64::INFINITY; 3];
+        let mut hi = [f64::NEG_INFINITY; 3];
+        for v in &self.vertices {
+            for k in 0..3 {
+                lo[k] = lo[k].min(v[k]);
+                hi[k] = hi[k].max(v[k]);
+            }
+        }
+        (lo, hi)
+    }
+
+    /// Enclosed volume (divergence theorem), positive for an outward-oriented shell.
+    pub fn volume(&self) -> f64 {
+        let mut v = 0.0;
+        for f in &self.faces {
+            let a = self.vertices[f[0] as usize];
+            for i in 1..f.len() - 1 {
+                let b = self.vertices[f[i] as usize];
+                let c = self.vertices[f[i + 1] as usize];
+                v += dot(a, cross(b, c)) / 6.0;
+            }
+        }
+        v
+    }
+
+    /// Whether every edge is used once in each direction (a closed, oriented 2-manifold).
+    pub fn is_closed(&self) -> bool {
+        let mut edges: HashMap<(u32, u32), i32> = HashMap::new();
+        for f in &self.faces {
+            for i in 0..f.len() {
+                let (a, b) = (f[i], f[(i + 1) % f.len()]);
+                *edges.entry((a, b)).or_default() += 1;
+            }
+        }
+        edges
+            .iter()
+            .all(|(&(a, b), &n)| n == 1 && edges.get(&(b, a)) == Some(&1))
+    }
+
+    /// The faces triangulated, flat-shaded.
+    pub fn mesh(&self) -> Mesh {
+        let mut m = Mesh::default();
+        for f in &self.faces {
+            let n = self.face_normal(f);
+            let n32 = [n[0] as f32, n[1] as f32, n[2] as f32];
+            let base = m.positions.len() as u32;
+            for &i in f {
+                let p = self.vertices[i as usize];
+                m.positions.push([p[0] as f32, p[1] as f32, p[2] as f32]);
+                m.normals.push(n32);
+            }
+            for t in triangulate(&self.vertices, f, n) {
+                m.indices.extend(t.iter().map(|&k| base + k));
+            }
+        }
+        m
+    }
+}
+
+/// Signed area of a 2D ring, positive counter-clockwise.
+pub fn signed_area(ring: &[[f64; 2]]) -> f64 {
+    let mut a = 0.0;
+    for i in 0..ring.len() {
+        let (p, q) = (ring[i], ring[(i + 1) % ring.len()]);
+        a += p[0] * q[1] - q[0] * p[1];
+    }
+    a / 2.0
+}
+
+fn polygon_area3(v: &[P3], f: &[u32]) -> f64 {
+    let n = newell(v, f);
+    dot(n, n).sqrt() / 2.0
+}
+
+fn newell(v: &[P3], f: &[u32]) -> P3 {
+    let mut n = [0.0; 3];
+    for i in 0..f.len() {
+        let a = v[f[i] as usize];
+        let b = v[f[(i + 1) % f.len()] as usize];
+        n[0] += (a[1] - b[1]) * (a[2] + b[2]);
+        n[1] += (a[2] - b[2]) * (a[0] + b[0]);
+        n[2] += (a[0] - b[0]) * (a[1] + b[1]);
+    }
+    n
+}
+
+/// Ear-clipping triangulation of a planar face; returns local corner indices.
+fn triangulate(v: &[P3], f: &[u32], n: P3) -> Vec<[u32; 3]> {
+    // Project on the plane most aligned with the normal, keeping counter-clockwise order.
+    let ax = (0..3)
+        .max_by(|&a, &b| n[a].abs().total_cmp(&n[b].abs()))
+        .unwrap_or(2);
+    let (i, j) = match ax {
+        0 => (1, 2),
+        1 => (2, 0),
+        _ => (0, 1),
+    };
+    let flip = n[ax] < 0.0;
+    let pts: Vec<[f64; 2]> = f
+        .iter()
+        .map(|&k| {
+            let p = v[k as usize];
+            if flip { [p[j], p[i]] } else { [p[i], p[j]] }
+        })
+        .collect();
+    let mut idx: Vec<u32> = (0..f.len() as u32).collect();
+    let mut out = Vec::with_capacity(f.len().saturating_sub(2));
+    let cross2 = |a: [f64; 2], b: [f64; 2], c: [f64; 2]| {
+        (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+    };
+    let mut guard = 0;
+    while idx.len() > 3 && guard < 10_000 {
+        guard += 1;
+        let m = idx.len();
+        let mut clipped = false;
+        for k in 0..m {
+            let (a, b, c) = (idx[(k + m - 1) % m], idx[k], idx[(k + 1) % m]);
+            let (pa, pb, pc) = (pts[a as usize], pts[b as usize], pts[c as usize]);
+            if cross2(pa, pb, pc) <= 1e-15 {
+                continue;
+            }
+            let inside = idx.iter().any(|&q| {
+                if q == a || q == b || q == c {
+                    return false;
+                }
+                let p = pts[q as usize];
+                cross2(pa, pb, p) > 0.0 && cross2(pb, pc, p) > 0.0 && cross2(pc, pa, p) > 0.0
+            });
+            if !inside {
+                out.push([a, b, c]);
+                idx.remove(k);
+                clipped = true;
+                break;
+            }
+        }
+        if !clipped {
+            // Degenerate remainder: fan it.
+            for k in 1..idx.len() - 1 {
+                out.push([idx[0], idx[k], idx[k + 1]]);
+            }
+            return out;
+        }
+    }
+    if idx.len() == 3 {
+        out.push([idx[0], idx[1], idx[2]]);
+    }
+    out
+}
+
+/// `a + b`.
+pub fn add(a: P3, b: P3) -> P3 {
+    [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
+}
+/// `a - b`.
+pub fn sub(a: P3, b: P3) -> P3 {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+/// `k a`.
+pub fn scale(a: P3, k: f64) -> P3 {
+    [a[0] * k, a[1] * k, a[2] * k]
+}
+/// Dot product.
+pub fn dot(a: P3, b: P3) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+/// Cross product.
+pub fn cross(a: P3, b: P3) -> P3 {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+/// Unit vector (zero stays zero).
+pub fn normalize(a: P3) -> P3 {
+    let l = dot(a, a).sqrt();
+    if l > 0.0 { scale(a, 1.0 / l) } else { a }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const C: Rgba = [0.5, 0.5, 0.5, 1.0];
+
+    #[test]
+    fn primitives_are_closed_and_outward() {
+        let b = Solid::cuboid("b", C, Material::Body, [0.0; 3], [1.0, 2.0, 3.0]);
+        assert!(b.is_closed());
+        assert!((b.volume() - 6.0).abs() < 1e-9);
+        let s = Solid::sphere("s", C, Material::Metal, [0.0; 3], 1.0, 12, 8);
+        assert!(s.is_closed());
+        let t = Solid::truncated_sphere("t", C, Material::Metal, [0.0; 3], 1.0, (-0.8, 0.7), 16, 6);
+        assert!(t.is_closed() && t.volume() > 0.0);
+        let c = Solid::cylinder("c", C, Material::Marking, [0.0; 3], 1.0, 0.1, 24);
+        assert!(c.is_closed() && (c.volume() - 0.1 * std::f64::consts::PI).abs() < 0.01);
+        assert!(s.volume() > 3.0 && s.volume() < 4.19);
+        let l = Solid::sweep(
+            "l",
+            C,
+            Material::Metal,
+            &[
+                [0.0, 0.0],
+                [2.0, 0.0],
+                [2.0, 1.0],
+                [1.0, 1.0],
+                [1.0, 2.0],
+                [0.0, 2.0],
+            ],
+            [0.0; 3],
+            [1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0],
+            0.5,
+        );
+        assert!(l.is_closed());
+        assert!((l.volume().abs() - 1.5).abs() < 1e-9);
+        assert!(l.volume() > 0.0);
+        let mesh = l.mesh();
+        assert_eq!(mesh.indices.len() / 3, 2 * 4 + 6 * 2);
+    }
+
+    #[test]
+    fn loft_with_draft_is_closed() {
+        let a = [[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]];
+        let b = [[-0.9, -0.9], [0.9, -0.9], [0.9, 0.9], [-0.9, 0.9]];
+        let s = Solid::loft("b", C, Material::Body, &[(&b, 0.0), (&a, 0.5), (&b, 1.0)]);
+        assert!(s.is_closed());
+        assert!(s.volume() > 0.0);
+    }
+}

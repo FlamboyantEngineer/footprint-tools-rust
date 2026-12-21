@@ -1,0 +1,5 @@
+name = "C_0603_1608Metric"
+jedec = "0603"
+family = { type = "chip", prefix = "CAPC" }
+[dims]
+T = [0.70, 0.80, 0.90]

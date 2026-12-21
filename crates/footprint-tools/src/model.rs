@@ -1,0 +1,588 @@
+//! The 3D model: body, leads, pin 1 mark and markings as named solids.
+
+use std::collections::BTreeMap;
+
+use ecad_draw::Anchor;
+use ecad_draw::font::{self, Metrics, StrokeStyle};
+use ecad_model::geometry::{HAlign, VAlign};
+
+use crate::package::{Body, BodyKind, Lead, Package};
+use crate::solid::{Material, Rgba, Solid};
+use crate::spec::{Marking, Pin1Mark};
+
+/// Default colours.
+pub mod colors {
+    use crate::solid::Rgba;
+    /// Black epoxy mold compound.
+    pub const MOLD: Rgba = [0.09, 0.09, 0.10, 1.0];
+    /// Matte tin leads.
+    pub const TIN: Rgba = [0.80, 0.80, 0.82, 1.0];
+    /// Solder balls.
+    pub const SOLDER: Rgba = [0.72, 0.73, 0.75, 1.0];
+    /// BGA laminate.
+    pub const LAMINATE: Rgba = [0.24, 0.30, 0.20, 1.0];
+    /// Ceramic capacitor body.
+    pub const CERAMIC: Rgba = [0.70, 0.60, 0.44, 1.0];
+    /// Thick-film resistor body.
+    pub const RESISTOR: Rgba = [0.07, 0.07, 0.07, 1.0];
+    /// Laser marking.
+    pub const MARK: Rgba = [0.82, 0.82, 0.80, 1.0];
+    /// Pin 1 dimple.
+    pub const DIMPLE: Rgba = [0.30, 0.30, 0.32, 1.0];
+}
+
+/// Thickness of marking ink and the pin 1 mark above the body top.
+pub const MARK_THICKNESS: f64 = 0.01;
+
+/// A marking line as placed on the model.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlacedMarking {
+    /// Name.
+    pub name: String,
+    /// Template as the spec writes it.
+    pub template: String,
+    /// Text after the parameters were filled in.
+    pub text: String,
+    /// Centre on the body top.
+    pub at: [f64; 2],
+    /// Cap height.
+    pub height: f64,
+    /// Reading direction, degrees.
+    pub rotation: f64,
+    /// Parameters the template uses.
+    pub parameters: Vec<String>,
+}
+
+/// A 3D model.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Model {
+    /// Named solids.
+    pub solids: Vec<Solid>,
+    /// Markings placed on the body.
+    pub markings: Vec<PlacedMarking>,
+}
+
+impl Model {
+    /// Bounds of every solid.
+    pub fn bounds(&self) -> ([f64; 3], [f64; 3]) {
+        let mut lo = [f64::INFINITY; 3];
+        let mut hi = [f64::NEG_INFINITY; 3];
+        for s in &self.solids {
+            let (a, b) = s.bounds();
+            for k in 0..3 {
+                lo[k] = lo[k].min(a[k]);
+                hi[k] = hi[k].max(b[k]);
+            }
+        }
+        (lo, hi)
+    }
+}
+
+/// Colours of one model.
+#[derive(Debug, Clone, Copy)]
+pub struct Palette {
+    /// Body.
+    pub body: Rgba,
+    /// Leads.
+    pub lead: Rgba,
+    /// Markings.
+    pub mark: Rgba,
+}
+
+/// Fills `{name}` fields from `values`; unknown fields stay as written.
+pub fn fill(template: &str, values: &BTreeMap<String, String>) -> (String, Vec<String>) {
+    let mut out = String::new();
+    let mut params = Vec::new();
+    let mut rest = template;
+    while let Some(i) = rest.find('{') {
+        out.push_str(&rest[..i]);
+        let tail = &rest[i + 1..];
+        let Some(j) = tail.find('}') else {
+            out.push_str(&rest[i..]);
+            rest = "";
+            break;
+        };
+        let key = &tail[..j];
+        params.push(key.to_owned());
+        match values.get(key) {
+            Some(v) => out.push_str(v),
+            None => out.push_str(&rest[i..=i + 1 + j]),
+        }
+        rest = &tail[j + 1..];
+    }
+    out.push_str(rest);
+    (out, params)
+}
+
+/// Builds the model.
+pub fn build(
+    pkg: &Package,
+    pin1: &Pin1Mark,
+    markings: &[Marking],
+    values: &BTreeMap<String, String>,
+    palette: Palette,
+) -> Model {
+    let mut solids = body_solids(&pkg.body, palette.body);
+    for (number, lead) in pkg.leads() {
+        let name = format!("pin_{number}");
+        let color = if matches!(lead, Lead::Ball { .. }) {
+            colors::SOLDER
+        } else {
+            palette.lead
+        };
+        if let Some(s) = lead_solid(&name, color, lead) {
+            solids.push(s);
+        }
+    }
+    let b = &pkg.body;
+    let top = b.z1;
+    if let Pin1Mark::Dot { diameter, at } = pin1 {
+        let d = diameter.unwrap_or_else(|| (0.12 * b.x.min(b.y)).clamp(0.25, 1.0));
+        let inset = 0.5 * d + 0.08 * b.x.min(b.y) + b.pin1_chamfer * 0.5 + draft_of(b);
+        let c = at.unwrap_or([-b.x / 2.0 + inset, b.y / 2.0 - inset]);
+        solids.push(Solid::cylinder(
+            "pin1_mark",
+            colors::DIMPLE,
+            Material::Marking,
+            [c[0], c[1], top],
+            d / 2.0,
+            MARK_THICKNESS,
+            32,
+        ));
+    }
+    let placed = place_markings(pkg, markings, values);
+    for (m, spec) in placed.iter().zip(markings) {
+        let color = spec
+            .color
+            .as_ref()
+            .and_then(crate::spec::Color::rgba)
+            .unwrap_or(palette.mark);
+        if let Some(s) = marking_solid(m, spec.bold, color, top) {
+            solids.push(s);
+        }
+    }
+    Model {
+        solids,
+        markings: placed,
+    }
+}
+
+fn draft_of(b: &Body) -> f64 {
+    match b.kind {
+        BodyKind::Molded { draft, .. } => draft,
+        _ => 0.0,
+    }
+}
+
+fn place_markings(
+    pkg: &Package,
+    markings: &[Marking],
+    values: &BTreeMap<String, String>,
+) -> Vec<PlacedMarking> {
+    let b = &pkg.body;
+    let default_rot = if pkg.reads_down { 270.0 } else { 0.0 };
+    let filled: Vec<(String, Vec<String>)> =
+        markings.iter().map(|m| fill(&m.text, values)).collect();
+    let n = markings.len().max(1) as f64;
+    let (run, across) = if pkg.reads_down {
+        (b.y, b.x)
+    } else {
+        (b.x, b.y)
+    };
+    let usable_run = (run - 2.0 * draft_of(b)) * 0.8;
+    let widest = filled
+        .iter()
+        .map(|(t, _)| f64::from(font::line_width(t, &style(1.0, 0.0, false))))
+        .fold(0.0, f64::max)
+        .max(0.5);
+    let auto_h = (across * 0.55 / (n * 1.6))
+        .min(usable_run / widest)
+        .clamp(0.1, 1.2);
+    let pitch = auto_h * 1.6;
+    markings
+        .iter()
+        .zip(filled)
+        .enumerate()
+        .map(|(i, (m, (text, parameters)))| {
+            let rotation = m.rotation.unwrap_or(default_rot);
+            let local = m.at.unwrap_or([0.0, ((n - 1.0) / 2.0 - i as f64) * pitch]);
+            let (s, c) = rotation.to_radians().sin_cos();
+            let at = if m.at.is_some() {
+                local
+            } else {
+                [local[0] * c - local[1] * s, local[0] * s + local[1] * c]
+            };
+            PlacedMarking {
+                name: if m.name.is_empty() {
+                    format!("line_{}", i + 1)
+                } else {
+                    m.name.clone()
+                },
+                template: m.text.clone(),
+                text,
+                at,
+                height: m.height.unwrap_or(auto_h),
+                rotation,
+                parameters,
+            }
+        })
+        .collect()
+}
+
+fn style(height: f32, rotation: f32, bold: bool) -> StrokeStyle {
+    StrokeStyle {
+        height,
+        width: 0.0,
+        thickness: if bold { height * 0.2 } else { height * 0.14 },
+        bold,
+        italic: false,
+        mirrored: false,
+        rotation,
+        anchor: Anchor {
+            h: HAlign::Center,
+            v: VAlign::Middle,
+        },
+        metrics: Metrics::KiCad,
+        fit: 0.0,
+        line_spacing: 1.0,
+    }
+}
+
+/// The strokes of a placed marking, as polylines on the body top, and the pen width.
+pub fn marking_strokes(m: &PlacedMarking, bold: bool) -> (Vec<Vec<[f64; 2]>>, f64) {
+    let st = style(m.height as f32, m.rotation as f32, bold);
+    let laid = font::layout(&m.text, [m.at[0] as f32, m.at[1] as f32], &st);
+    let strokes = laid
+        .strokes
+        .iter()
+        .map(|s| {
+            s.iter()
+                .map(|p| [f64::from(p[0]), f64::from(p[1])])
+                .collect()
+        })
+        .collect();
+    (strokes, f64::from(laid.pen))
+}
+
+fn marking_solid(m: &PlacedMarking, bold: bool, color: Rgba, top: f64) -> Option<Solid> {
+    let (strokes, pen) = marking_strokes(m, bold);
+    let mut out: Option<Solid> = None;
+    for s in strokes {
+        for w in s.windows(2) {
+            let (p, q) = (w[0], w[1]);
+            let d = [q[0] - p[0], q[1] - p[1]];
+            let len = d[0].hypot(d[1]);
+            if len < 1e-9 {
+                continue;
+            }
+            let u = [d[0] / len, d[1] / len];
+            let n = [-u[1] * pen / 2.0, u[0] * pen / 2.0];
+            let e = [u[0] * pen / 2.0, u[1] * pen / 2.0];
+            let ring = [
+                [p[0] - e[0] - n[0], p[1] - e[1] - n[1]],
+                [q[0] + e[0] - n[0], q[1] + e[1] - n[1]],
+                [q[0] + e[0] + n[0], q[1] + e[1] + n[1]],
+                [p[0] - e[0] + n[0], p[1] - e[1] + n[1]],
+            ];
+            let seg = Solid::prism(
+                "",
+                color,
+                Material::Marking,
+                &ring,
+                top,
+                top + MARK_THICKNESS,
+            );
+            match &mut out {
+                None => out = Some(seg),
+                Some(acc) => append(acc, seg),
+            }
+        }
+    }
+    out.map(|mut s| {
+        s.name = format!("marking_{}", m.name);
+        s
+    })
+}
+
+/// Adds the shells of `b` to `a` (a solid may hold several disjoint shells).
+pub fn append(a: &mut Solid, b: Solid) {
+    let base = a.vertices.len() as u32;
+    a.vertices.extend(b.vertices);
+    a.faces.extend(
+        b.faces
+            .into_iter()
+            .map(|f| f.into_iter().map(|i| i + base).collect()),
+    );
+}
+
+fn rect_ring(x: f64, y: f64, chamfer: f64) -> Vec<[f64; 2]> {
+    let (hx, hy) = (x / 2.0, y / 2.0);
+    if chamfer > 0.0 {
+        vec![
+            [-hx, -hy],
+            [hx, -hy],
+            [hx, hy],
+            [-hx + chamfer, hy],
+            [-hx, hy - chamfer],
+        ]
+    } else {
+        vec![[-hx, -hy], [hx, -hy], [hx, hy], [-hx, hy]]
+    }
+}
+
+/// Insets a convex counter-clockwise polygon by `d`.
+fn inset(ring: &[[f64; 2]], d: f64) -> Vec<[f64; 2]> {
+    if d == 0.0 {
+        return ring.to_vec();
+    }
+    let n = ring.len();
+    let line = |i: usize| {
+        let (a, b) = (ring[i], ring[(i + 1) % n]);
+        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+        let l = dx.hypot(dy);
+        let nrm = [-dy / l, dx / l]; // inward for counter-clockwise
+        ([a[0] + nrm[0] * d, a[1] + nrm[1] * d], [dx, dy])
+    };
+    (0..n)
+        .map(|i| {
+            let (p, r) = line((i + n - 1) % n);
+            let (q, s) = line(i);
+            let den = r[0] * s[1] - r[1] * s[0];
+            if den.abs() < 1e-12 {
+                return q;
+            }
+            let t = ((q[0] - p[0]) * s[1] - (q[1] - p[1]) * s[0]) / den;
+            [p[0] + r[0] * t, p[1] + r[1] * t]
+        })
+        .collect()
+}
+
+fn body_solids(b: &Body, color: Rgba) -> Vec<Solid> {
+    let ring = rect_ring(b.x, b.y, b.pin1_chamfer);
+    match b.kind {
+        BodyKind::Molded { parting, draft } => {
+            let small = inset(&ring, draft);
+            let mut sections: Vec<(&[[f64; 2]], f64)> = Vec::new();
+            if parting > b.z0 + 1e-6 {
+                sections.push((&small, b.z0));
+                sections.push((&ring, parting));
+            } else {
+                sections.push((&ring, b.z0));
+            }
+            sections.push((&small, b.z1));
+            vec![Solid::loft("body", color, Material::Body, &sections)]
+        }
+        BodyKind::Chip => vec![Solid::cuboid(
+            "body",
+            color,
+            Material::Body,
+            [-b.x / 2.0, -b.y / 2.0, b.z0],
+            [b.x / 2.0, b.y / 2.0, b.z1],
+        )],
+        BodyKind::Bga { substrate } => {
+            let mid = b.z0 + substrate;
+            vec![
+                Solid::prism(
+                    "substrate",
+                    colors::LAMINATE,
+                    Material::Substrate,
+                    &ring,
+                    b.z0,
+                    mid,
+                ),
+                Solid::prism("body", color, Material::Body, &ring, mid, b.z1),
+            ]
+        }
+    }
+}
+
+fn plan_box(
+    side_out: [f64; 2],
+    along_v: [f64; 2],
+    s0: f64,
+    s1: f64,
+    along: f64,
+    width: f64,
+) -> ([f64; 2], [f64; 2]) {
+    let pts = [
+        [
+            side_out[0] * s0 + along_v[0] * (along - width / 2.0),
+            side_out[1] * s0 + along_v[1] * (along - width / 2.0),
+        ],
+        [
+            side_out[0] * s1 + along_v[0] * (along + width / 2.0),
+            side_out[1] * s1 + along_v[1] * (along + width / 2.0),
+        ],
+    ];
+    (
+        [pts[0][0].min(pts[1][0]), pts[0][1].min(pts[1][1])],
+        [pts[0][0].max(pts[1][0]), pts[0][1].max(pts[1][1])],
+    )
+}
+
+/// Offsets a polyline both ways by `half` with mitred joints; returns the closed outline.
+fn thicken(line: &[[f64; 2]], half: f64) -> Vec<[f64; 2]> {
+    let n = line.len();
+    let normal = |i: usize| {
+        let (a, b) = (line[i], line[i + 1]);
+        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+        let l = dx.hypot(dy);
+        [-dy / l, dx / l]
+    };
+    let offset = |k: f64| -> Vec<[f64; 2]> {
+        (0..n)
+            .map(|i| {
+                let m = if i == 0 {
+                    normal(0)
+                } else if i == n - 1 {
+                    normal(n - 2)
+                } else {
+                    let (a, b) = (normal(i - 1), normal(i));
+                    let s = [a[0] + b[0], a[1] + b[1]];
+                    let l = s[0].hypot(s[1]);
+                    let u = [s[0] / l, s[1] / l];
+                    let c = u[0] * b[0] + u[1] * b[1];
+                    [u[0] / c, u[1] / c]
+                };
+                [line[i][0] + m[0] * half * k, line[i][1] + m[1] * half * k]
+            })
+            .collect()
+    };
+    let mut ring = offset(1.0);
+    let mut lower = offset(-1.0);
+    lower.reverse();
+    ring.extend(lower);
+    ring
+}
+
+fn lead_solid(name: &str, color: Rgba, lead: &Lead) -> Option<Solid> {
+    let m = Material::Metal;
+    Some(match lead {
+        Lead::GullWing {
+            side,
+            along,
+            width,
+            tip,
+            foot,
+            thickness,
+            exit_z,
+            edge,
+        } => {
+            let t = *thickness;
+            let start = edge - (0.25f64).min(edge * 0.2);
+            let heel = (tip - foot).max(*edge + 2.0 * t);
+            let mut shoulder = edge + (heel - edge) * 0.3;
+            shoulder = shoulder.min(heel - t).max(*edge + 0.01);
+            let bend = 0.6 * t;
+            let line = [
+                [start, *exit_z],
+                [shoulder - bend, *exit_z],
+                [shoulder + bend * 0.4, exit_z - bend * 0.6],
+                [heel - bend * 0.4, t / 2.0 + bend * 0.6],
+                [heel + bend, t / 2.0],
+                [*tip, t / 2.0],
+            ];
+            let profile = thicken(&line, t / 2.0);
+            let o = side.out();
+            let a = side.along();
+            let origin = [
+                a[0] * (along + width / 2.0),
+                a[1] * (along + width / 2.0),
+                0.0,
+            ];
+            Solid::sweep(
+                name,
+                color,
+                m,
+                &profile,
+                origin,
+                [o[0], o[1], 0.0],
+                [0.0, 0.0, 1.0],
+                *width,
+            )
+        }
+        Lead::Flat {
+            side,
+            along,
+            width,
+            tip,
+            foot,
+            thickness,
+            edge,
+            ..
+        } => {
+            let s0 = (tip - foot).min(edge - 0.2 * edge.min(*foot));
+            let (lo, hi) = plan_box(side.out(), side.along(), s0, *tip, *along, *width);
+            Solid::cuboid(
+                name,
+                color,
+                m,
+                [lo[0], lo[1], 0.0],
+                [hi[0], hi[1], *thickness],
+            )
+        }
+        Lead::NoLead {
+            side,
+            along,
+            width,
+            length,
+            thickness,
+            edge,
+        } => {
+            let (lo, hi) = plan_box(
+                side.out(),
+                side.along(),
+                edge - length,
+                edge + 0.005,
+                *along,
+                *width,
+            );
+            Solid::cuboid(
+                name,
+                color,
+                m,
+                [lo[0], lo[1], 0.0],
+                [hi[0], hi[1], *thickness],
+            )
+        }
+        Lead::Ball {
+            at,
+            diameter,
+            height,
+        } => {
+            // The ball sits on the board, flattened a little where it was reflowed onto the
+            // package land, and reaches up to the substrate at `height`.
+            let r = diameter / 2.0;
+            let top = height.min(diameter * 0.95);
+            let center = [at[0], at[1], top - r * 0.94];
+            Solid::truncated_sphere(name, color, m, center, r, (0.0, top), 16, 6)
+        }
+        Lead::Box { min, max } => {
+            if (0..3).any(|k| max[k] - min[k] <= 0.0) {
+                return None;
+            }
+            Solid::cuboid(name, color, m, *min, *max)
+        }
+        Lead::Prism { ring, z0, z1 } => Solid::prism(name, color, m, ring, *z0, *z1),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fills_known_fields_and_keeps_placeholders() {
+        let mut v = BTreeMap::new();
+        v.insert("part".to_owned(), "AB123".to_owned());
+        let (t, p) = fill("{part}-{YYWW}", &v);
+        assert_eq!(t, "AB123-{YYWW}");
+        assert_eq!(p, vec!["part", "YYWW"]);
+    }
+
+    #[test]
+    fn inset_square() {
+        let r = inset(&rect_ring(2.0, 2.0, 0.0), 0.1);
+        assert!((r[0][0] + 0.9).abs() < 1e-12 && (r[0][1] + 0.9).abs() < 1e-12);
+    }
+}

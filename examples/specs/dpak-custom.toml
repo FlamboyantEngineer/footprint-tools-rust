@@ -1,0 +1,24 @@
+# A custom TO-252 (DPAK) style package: two gull leads drawn as boxes and a big tab pad.
+name = "DPAK_Custom"
+family = { type = "custom", prefix = "TO252" }
+
+[dims]
+A = [2.18, 2.29, 2.39]
+A1 = [0.0, 0.05, 0.10]
+D = [6.00, 6.10, 6.20]
+E = [6.40, 6.55, 6.70]
+
+[[pins.extra]]
+number = "1"
+at = [-2.28, -4.55]
+size = [1.2, 2.2]
+lead_height = 0.5
+[[pins.extra]]
+number = "3"
+at = [2.28, -4.55]
+size = [1.2, 2.2]
+lead_height = 0.5
+[[pins.extra]]
+number = "2"
+at = [0.0, 1.9]
+size = [6.4, 5.8]

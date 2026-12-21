@@ -1,0 +1,257 @@
+//! Conversion to `ecad-model`: a board holding the footprint as one component at the origin,
+//! the form the KiCad and Altium writers and the viewers take.
+
+use ecad_model::board::{
+    Board, Component, Drill, Graphic, Model3d, Pad, PadKind, PadShape, TextRole,
+};
+use ecad_model::geometry::{
+    Contour, HAlign, Point, Polygon, Shape, Size, Stroke, Text, TextStyle, VAlign, mm,
+};
+use ecad_model::layer::{Layer, LayerSpan, Side};
+
+use crate::footprint::{self, Draw, FieldRole, Footprint};
+use crate::package::{Land, LandShape};
+
+fn pt(p: [f64; 2]) -> Point {
+    Point::from_mm(p[0], p[1])
+}
+
+fn size(s: [f64; 2]) -> Size {
+    Size {
+        width: mm(s[0]),
+        height: mm(s[1]),
+    }
+}
+
+fn layer(l: footprint::Layer) -> Layer {
+    match l {
+        footprint::Layer::Silk => Layer::Silkscreen(Side::Top),
+        footprint::Layer::Fab => Layer::Fabrication(Side::Top),
+        footprint::Layer::Courtyard => Layer::Courtyard(Side::Top),
+    }
+}
+
+/// Corner radius of a round-rectangle land: the ratio of the shorter side, capped at 0.25 mm.
+pub fn corner_radius(land: &Land, ratio: f64) -> f64 {
+    (ratio * land.size[0].min(land.size[1])).min(0.25)
+}
+
+fn pad_shape(l: &Land) -> PadShape {
+    match &l.shape {
+        LandShape::Rect => PadShape::Rect,
+        LandShape::RoundRect(k) => PadShape::RoundRect {
+            corner_radius: mm(corner_radius(l, *k)),
+        },
+        LandShape::Oval => PadShape::Oval,
+        LandShape::Circle => PadShape::Circle,
+        LandShape::Chamfered(c, corners) => PadShape::Chamfered {
+            chamfer: mm(*c),
+            corners: *corners,
+            corner_radius: 0,
+        },
+    }
+}
+
+const TOP: LayerSpan = LayerSpan {
+    from: Layer::TOP_COPPER,
+    to: Layer::TOP_COPPER,
+};
+
+/// The pads of a land: the land itself and, for split paste, one paste-only aperture per
+/// window.
+pub fn pads(l: &Land) -> Vec<Pad> {
+    let mut out = Vec::new();
+    let through = l.drill.is_some();
+    let split = l.paste.as_ref().is_some_and(|p| !p.is_empty());
+    out.push(Pad {
+        component: Some(0),
+        number: l.number.clone(),
+        kind: if through {
+            PadKind::ThroughHole
+        } else {
+            PadKind::Smd
+        },
+        position: pt(l.center),
+        rotation: l.rotation,
+        shape: pad_shape(l),
+        size: size(l.size),
+        copper: Some(if through { LayerSpan::THROUGH } else { TOP }),
+        mask: if through { [true, true] } else { [true, false] },
+        paste: [!through && l.paste.is_none(), false],
+        paste_margin: (l.paste_margin != 0.0 && l.paste.is_none()).then(|| mm(l.paste_margin)),
+        drill: l.drill.map(|d| Drill {
+            diameter: mm(d),
+            plated: true,
+            ..Drill::default()
+        }),
+        ..Pad::default()
+    });
+    if split {
+        for r in l.paste.iter().flatten() {
+            let c = [
+                l.center[0] + f64::midpoint(r[0][0], r[1][0]),
+                l.center[1] + f64::midpoint(r[0][1], r[1][1]),
+            ];
+            out.push(Pad {
+                component: Some(0),
+                number: String::new(),
+                kind: PadKind::Smd,
+                position: pt(c),
+                shape: PadShape::Rect,
+                size: size([r[1][0] - r[0][0], r[1][1] - r[0][1]]),
+                copper: None,
+                mask: [false, false],
+                paste: [true, false],
+                ..Pad::default()
+            });
+        }
+    }
+    out
+}
+
+fn contour(points: &[[f64; 2]]) -> Contour {
+    let pts: Vec<Point> = points.iter().copied().map(pt).collect();
+    Contour::from_points(&pts)
+}
+
+/// The footprint as a board with one component at the origin. `models` are attached to the
+/// component as given.
+pub fn to_board(fp: &Footprint, models: Vec<Model3d>) -> Board {
+    let mut board = Board {
+        copper_layer_count: 2,
+        ..Board::default()
+    };
+    let mut component = Component {
+        designator: "REF**".into(),
+        value: fp.name.clone(),
+        footprint: fp.name.clone(),
+        height: Some(mm(fp.height)),
+        models,
+        ..Component::default()
+    };
+    if !fp.description.is_empty() {
+        component
+            .properties
+            .insert("description".into(), fp.description.clone());
+    }
+    if !fp.tags.is_empty() {
+        component
+            .properties
+            .insert("tags".into(), fp.tags.join(" "));
+    }
+    board.components.push(component);
+    for l in &fp.lands {
+        board.pads.extend(pads(l));
+    }
+    for d in &fp.draws {
+        let (l, shape, width, filled) = match d {
+            Draw::Line {
+                layer: l,
+                a,
+                b,
+                width,
+            } => (
+                *l,
+                Shape::Line {
+                    start: pt(*a),
+                    end: pt(*b),
+                },
+                *width,
+                false,
+            ),
+            Draw::Circle {
+                layer: l,
+                center,
+                radius,
+                width,
+                filled,
+            } => (
+                *l,
+                Shape::Circle {
+                    center: pt(*center),
+                    radius: mm(*radius),
+                },
+                *width,
+                *filled,
+            ),
+            Draw::Polygon {
+                layer: l,
+                points,
+                width,
+            } => (
+                *l,
+                Shape::Polygon(Polygon::simple(contour(points))),
+                *width,
+                false,
+            ),
+        };
+        board.graphics.push(Graphic {
+            layer: layer(l),
+            shape,
+            stroke: Stroke {
+                width: mm(width),
+                ..Stroke::default()
+            },
+            filled,
+            component: Some(0),
+            net: None,
+            clear: false,
+            keepout: None,
+        });
+    }
+    for f in &fp.fields {
+        let role = match f.role {
+            FieldRole::Reference => TextRole::Designator,
+            FieldRole::Value => TextRole::Value,
+            FieldRole::FabReference => TextRole::Plain,
+        };
+        board.texts.push(ecad_model::board::BoardText {
+            layer: layer(f.layer),
+            text: Text {
+                text: f.text.clone(),
+                position: pt(f.at),
+                rotation: 0.0,
+                style: TextStyle {
+                    height: mm(f.height),
+                    width: mm(f.height),
+                    thickness: mm(f.height * 0.15),
+                    h_align: HAlign::Center,
+                    v_align: VAlign::Middle,
+                    ..TextStyle::default()
+                },
+                visible: true,
+            },
+            role,
+            component: Some(0),
+            knockout: false,
+            frame: None,
+        });
+    }
+    board
+}
+
+/// The footprint on a small two-layer board for previews: the board outline is the courtyard's
+/// extent (or the pads') grown by `margin_mm`, 1.6 mm thick.
+pub fn preview_board(fp: &Footprint, models: Vec<Model3d>, margin_mm: f64) -> Board {
+    let mut board = to_board(fp, models);
+    let mut bbox = ecad_model::geometry::BBox::default();
+    for g in &board.graphics {
+        if g.layer == Layer::Courtyard(Side::Top) {
+            bbox.union(&g.shape.bbox());
+        }
+    }
+    if bbox.is_empty() {
+        for p in &board.pads {
+            bbox.include(p.position);
+        }
+    }
+    let m = mm(margin_mm);
+    if !bbox.is_empty() {
+        board.outlines.push(Contour::rect(
+            Point::new(bbox.min.x - m, bbox.min.y - m),
+            Point::new(bbox.max.x + m, bbox.max.y + m),
+        ));
+    }
+    board.thickness = mm(1.6);
+    board
+}
