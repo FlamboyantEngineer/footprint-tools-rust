@@ -18,13 +18,18 @@ most-material models over one IPC-7351B footprint.
 
 ```sh
 fptool list
-fptool extract datasheet.pdf --out draft.toml       # dimension table -> draft spec
+fptool extract datasheet.pdf --out draft.toml       # table or scale drawing -> draft spec
 fptool generate a.toml b.toml --jedec SOT-23 --kicad lib --altium lib
 fptool generate examples/specs/qfn-odd.toml --out out --set date_code=2451
 fptool generate --jedec MS-012-AA --pick nom --format step,wrl
 fptool generate --jedec 0805 --set resistance=4.7k --set tolerance=1
 fptool generate --jedec MS-012-AA --kicad lib --naming kicad --pads square
 ```
+
+`extract` reads a table with a MIN/NOM/MAX header, or a drawing in Texas Instruments' style that
+prints its dimensions in place: a package outline, example board layout and example stencil to
+scale, for packages whose terminals show in the bottom view (QFN, SON and the like). It lists what
+to check in the draft; scanned pages cannot be read.
 
 House style settings apply to every spec (`Settings` in the library, a panel in the previewer):
 
