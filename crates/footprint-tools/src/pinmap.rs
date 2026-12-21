@@ -5,9 +5,11 @@ use std::collections::{BTreeMap, HashSet};
 use crate::Error;
 use crate::dim::Pick;
 use crate::family::{Raw, Slot, bga_row_index, corners, shape_of};
-use crate::package::{Body, Land, LandShape, Lead, Pin, Side};
+use crate::package::{Aperture, Body, Land, LandShape, Lead, Pin, Side};
 use crate::plan;
-use crate::spec::{Corners, CustomPad, LeadJoin, PadJoin, PinMap, Settings, Terminal};
+use crate::spec::{
+    Corners, CustomPad, LeadJoin, PadJoin, PinMap, Settings, Terminal, ViaGrid, Vias,
+};
 
 /// Whether `id` is listed in `missing`, BGA ranges (`C3:F6`) included.
 fn listed(list: &[String], id: &str) -> bool {
@@ -54,7 +56,7 @@ pub fn apply(
     map: &PinMap,
     pick: Pick,
     thickness: f64,
-    settings: Settings,
+    settings: &Settings,
 ) -> Result<Vec<Pin>, Error> {
     let ids: HashSet<&str> = raw.slots.iter().map(|s| s.id.as_str()).collect();
     let check = |id: &str, what: &str| {
@@ -202,8 +204,8 @@ pub fn apply(
     }
     if let Some((land, lead)) = &raw.exposed {
         let mut lands = vec![land.clone()];
-        if let Some(v) = &map.exposed.vias {
-            lands.extend(thermal_vias(land, v));
+        if let Some(v) = vias(map.exposed.vias.as_ref(), settings)? {
+            lands.extend(thermal_vias(land, &v));
         }
         pins.push(Pin {
             id: "EP".into(),
@@ -211,11 +213,55 @@ pub fn apply(
             leads: vec![lead.clone()],
         });
     }
+    for l in pins.iter_mut().flat_map(|p| &mut p.lands) {
+        own_paste(l, settings.paste);
+    }
     Ok(pins)
 }
 
+/// Gives a rectangular land a paste opening of its own when the corners asked for differ from
+/// the land's.
+fn own_paste(l: &mut Land, paste: Corners) {
+    let differs = matches!(
+        (&l.shape, paste),
+        (LandShape::Rect, Corners::Rounded) | (LandShape::RoundRect(_), Corners::Square)
+    );
+    if differs && l.paste.is_none() && l.drill.is_none() {
+        l.paste = Some(vec![Aperture {
+            center: [0.0, 0.0],
+            size: l.size.map(|v| v + 2.0 * l.paste_margin),
+            shape: corners(paste),
+        }]);
+    }
+}
+
+/// The thermal vias to place: the spec's as the settings change them.
+fn vias(own: Option<&ViaGrid>, settings: &Settings) -> Result<Option<ViaGrid>, Error> {
+    let mut v = match (settings.vias, own) {
+        (Vias::Never, _) | (Vias::Package, None) => return Ok(None),
+        (_, Some(v)) => v.clone(),
+        (Vias::Always, None) => ViaGrid {
+            drill: 0.3,
+            diameter: 0.6,
+            pitch: 1.1,
+            positions: Vec::new(),
+        },
+    };
+    let ring = v.diameter - v.drill;
+    v.drill = settings.via_drill.unwrap_or(v.drill);
+    v.diameter = settings.via_diameter.unwrap_or(v.drill + ring);
+    if v.drill > 0.0 && v.diameter > v.drill {
+        Ok(Some(v))
+    } else {
+        Err(Error::Invalid(format!(
+            "a via of {} mm with a {} mm drill has no ring",
+            v.diameter, v.drill
+        )))
+    }
+}
+
 /// Plated holes inside the exposed pad, at the given positions or on a grid, sharing its number, without paste.
-fn thermal_vias(ep: &Land, v: &crate::spec::ViaGrid) -> Vec<Land> {
+fn thermal_vias(ep: &Land, v: &ViaGrid) -> Vec<Land> {
     let via = |x: f64, y: f64| Land {
         number: ep.number.clone(),
         center: [ep.center[0] + x, ep.center[1] + y],
@@ -225,6 +271,7 @@ fn thermal_vias(ep: &Land, v: &crate::spec::ViaGrid) -> Vec<Land> {
         drill: Some(v.drill),
         paste: Some(Vec::new()),
         paste_margin: 0.0,
+        mask: None,
         mask_margin: None,
         side: None,
     };
@@ -272,7 +319,7 @@ fn custom_pin(
     body: &Body,
     pick: Pick,
     thickness: f64,
-    settings: Settings,
+    settings: &Settings,
 ) -> Result<Pin, Error> {
     let side = c.terminals.first().map(|t| t.edge);
     let mut land = Land {
@@ -288,9 +335,16 @@ fn custom_pin(
         drill: c.drill,
         paste: (c.no_paste || c.drill.is_some()).then(Vec::new),
         paste_margin: 0.0,
+        mask: None,
         mask_margin: None,
         side,
     };
+    if !c.metal.is_empty() && c.boxes.is_empty() {
+        return Err(Error::Invalid(format!(
+            "pad {} gives metal but no boxes for the mask opening",
+            c.number
+        )));
+    }
     if let Some(first) = c.boxes.first() {
         free_form(&mut land, c, *first, settings)?;
     }
@@ -300,7 +354,7 @@ fn custom_pin(
     if let (LandShape::RoundRect(k), Some(r)) = (&mut land.shape, c.radius) {
         *k = (r / land.size[0].min(land.size[1])).clamp(0.0, 0.5);
     }
-    if let Some(m) = c.mask_defined {
+    if let Some(m) = c.mask_defined.filter(|_| c.metal.is_empty()) {
         // The land given is the mask opening: grow the copper, and pull mask and paste back.
         // A free-form land was grown before its corners were rounded.
         if !matches!(land.shape, LandShape::Polygon(_)) {
@@ -335,51 +389,118 @@ fn custom_pin(
     })
 }
 
+/// The single outline of a union of boxes.
+fn joined(boxes: &[[f64; 4]], number: &str) -> Result<plan::Ring, Error> {
+    let rings: Vec<plan::Ring> = boxes.iter().map(|b| plan::rect(*b)).collect();
+    let shapes = plan::union(&rings);
+    let [shape] = shapes.as_slice() else {
+        return Err(Error::Invalid(format!(
+            "the boxes of pad {number} are not joined"
+        )));
+    };
+    let [ring] = shape.as_slice() else {
+        return Err(Error::Invalid(format!(
+            "the boxes of pad {number} enclose a hole"
+        )));
+    };
+    Ok(ring.clone())
+}
+
 /// Makes `land` the union of the pad's boxes, centred on the first one.
 fn free_form(
     land: &mut Land,
     c: &CustomPad,
     first: [f64; 4],
-    settings: Settings,
+    settings: &Settings,
 ) -> Result<(), Error> {
-    let [x0, y0, x1, y1] = first;
-    land.center = [f64::midpoint(x0, x1), f64::midpoint(y0, y1)];
-    land.size = [(x1 - x0).abs(), (y1 - y0).abs()];
-    land.rotation = 0.0;
-    if c.boxes.len() == 1 {
+    let place = |b: [f64; 4]| {
+        (
+            [f64::midpoint(b[0], b[2]), f64::midpoint(b[1], b[3])],
+            [(b[2] - b[0]).abs(), (b[3] - b[1]).abs()],
+        )
+    };
+    let (center, size) = place(first);
+    (land.center, land.size, land.rotation) = (center, size, 0.0);
+    if c.boxes.len() == 1 && c.metal.is_empty() {
         return Ok(());
     }
-    let rings: Vec<plan::Ring> = c.boxes.iter().map(|b| plan::rect(*b)).collect();
-    let shapes = plan::union(&rings);
-    let [shape] = shapes.as_slice() else {
-        return Err(Error::Invalid(format!(
-            "the boxes of pad {} are not joined",
-            c.number
-        )));
-    };
-    let [ring] = shape.as_slice() else {
-        return Err(Error::Invalid(format!(
-            "the boxes of pad {} enclose a hole",
-            c.number
-        )));
-    };
-    let radius = match settings.pads {
-        Corners::Square => 0.0,
-        Corners::Rounded => c.radius.unwrap_or_else(|| {
-            let narrow = c
-                .boxes
+    let ring = joined(&c.boxes, &c.number)?;
+    let radius = c.radius.unwrap_or_else(|| {
+        let narrow = c
+            .boxes
+            .iter()
+            .map(|b| (b[2] - b[0]).abs().min((b[3] - b[1]).abs()))
+            .fold(f64::INFINITY, f64::min);
+        (0.25 * narrow).min(0.25)
+    });
+    let near = |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).abs().max((a[1] - b[1]).abs());
+    // The radius at each corner of the opening.
+    let radii: Vec<f64> = ring
+        .iter()
+        .map(|p| {
+            c.corner_radii
                 .iter()
-                .map(|b| (b[2] - b[0]).abs().min((b[3] - b[1]).abs()))
-                .fold(f64::INFINITY, f64::min);
-            (0.25 * narrow).min(0.25)
-        }),
+                .find(|r| near([r[0], r[1]], *p) < 1e-3)
+                .map_or(radius, |r| r[2])
+        })
+        .collect();
+    let about = |center: [f64; 2], ring: &[[f64; 2]], radii: &[f64], corners| {
+        let ring = match corners {
+            Corners::Square => ring.to_vec(),
+            Corners::Rounded => plan::round(ring, radii),
+        };
+        LandShape::Polygon(
+            ring.into_iter()
+                .map(|p| [p[0] - center[0], p[1] - center[1]])
+                .collect(),
+        )
     };
-    land.shape = LandShape::Polygon(
-        plan::round(&plan::grow(ring, c.mask_defined.unwrap_or(0.0)), radius)
-            .into_iter()
-            .map(|p| [p[0] - land.center[0], p[1] - land.center[1]])
-            .collect(),
+    let opening = |corners| about(center, &ring, &radii, corners);
+    if let Some(plate) = c.metal.first() {
+        let metal = joined(&c.metal, &c.number)?;
+        // A corner over one of the opening's keeps an even band around it.
+        let over: Vec<Option<(f64, f64)>> = metal
+            .iter()
+            .map(|p| {
+                ring.iter()
+                    .zip(&radii)
+                    .map(|(q, r)| (near(*p, *q), *r))
+                    .min_by(|a, b| a.0.total_cmp(&b.0))
+                    .filter(|(d, _)| *d < 0.15)
+            })
+            .collect();
+        let band = over.iter().flatten().map(|o| o.0).fold(0.0, f64::max);
+        let metal_radii: Vec<f64> = over
+            .iter()
+            .map(|o| o.map_or(radius + band, |(d, r)| r + d))
+            .collect();
+        (land.center, land.size) = place(*plate);
+        land.shape = about(land.center, &metal, &metal_radii, settings.pads);
+        let aperture = |corners| Aperture {
+            center: [center[0] - land.center[0], center[1] - land.center[1]],
+            size,
+            shape: opening(corners),
+        };
+        land.mask = Some(aperture(settings.pads));
+        if land.paste.is_none() {
+            land.paste = Some(vec![aperture(settings.paste)]);
+        }
+        return Ok(());
+    }
+    // Growing moves every corner by the margin and keeps the radii.
+    land.shape = about(
+        center,
+        &plan::grow(&ring, c.mask_defined.unwrap_or(0.0)),
+        &radii,
+        settings.pads,
     );
+    if settings.paste != settings.pads && land.paste.is_none() {
+        land.paste = Some(vec![Aperture {
+            center: [0.0, 0.0],
+            size,
+            shape: opening(settings.paste),
+        }]);
+    }
     Ok(())
 }
 

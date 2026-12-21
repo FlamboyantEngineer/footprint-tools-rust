@@ -1,6 +1,6 @@
 //! The footprint: lands, silkscreen, fabrication drawing and courtyard.
 
-use crate::package::{Body, Land, Package, Side};
+use crate::package::{Body, BodyKind, Land, Package, Side};
 
 /// A layer of footprint artwork.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -144,11 +144,16 @@ pub fn build(
 
     // Fabrication outline: the body with the pin 1 corner chamfered.
     let ch = (0.25 * body_max.x.min(body_max.y)).min(1.0);
-    let mut outline = vec![[bx, by], [bx, -by], [-bx, -by]];
+    // A chip's end caps belong to its outline.
+    let fx = match body_max.kind {
+        BodyKind::Chip { cap, .. } => bx + cap,
+        _ => bx,
+    };
+    let mut outline = vec![[fx, by], [fx, -by], [-fx, -by]];
     if opt.polarized {
-        outline.extend([[-bx, by - ch], [-bx + ch, by]]);
+        outline.extend([[-fx, by - ch], [-fx + ch, by]]);
     } else {
-        outline.push([-bx, by]);
+        outline.push([-fx, by]);
     }
     draws.push(Draw::Polygon {
         layer: Layer::Fab,
