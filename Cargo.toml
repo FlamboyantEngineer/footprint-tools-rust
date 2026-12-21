@@ -14,6 +14,7 @@ license = "MIT OR Apache-2.0"
 ecad-model = { path = "../pcb-viewer-rust/crates/ecad-model", version = "0.1.0" }
 footprint-tools = { path = "crates/footprint-tools", version = "0.1.0" }
 kicad-tools = { path = "../kicad-tools-rust", version = "0.1.0" }
+altium-tools = { path = "../altium-tools-rust", version = "0.1.0" }
 ecad-draw = { path = "../pcb-viewer-rust/crates/ecad-draw", version = "0.1.0" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

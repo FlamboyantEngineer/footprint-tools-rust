@@ -66,7 +66,11 @@ pub fn pads(l: &Land) -> Vec<Pad> {
     out.push(Pad {
         component: Some(0),
         number: l.number.clone(),
-        kind: if through { PadKind::ThroughHole } else { PadKind::Smd },
+        kind: if through {
+            PadKind::ThroughHole
+        } else {
+            PadKind::Smd
+        },
         position: pt(l.center),
         rotation: l.rotation,
         shape: pad_shape(l),
@@ -131,7 +135,9 @@ pub fn to_board(fp: &Footprint, models: Vec<Model3d>) -> Board {
             .insert("description".into(), fp.description.clone());
     }
     if !fp.tags.is_empty() {
-        component.properties.insert("tags".into(), fp.tags.join(" "));
+        component
+            .properties
+            .insert("tags".into(), fp.tags.join(" "));
     }
     board.components.push(component);
     for l in &fp.lands {
@@ -139,7 +145,12 @@ pub fn to_board(fp: &Footprint, models: Vec<Model3d>) -> Board {
     }
     for d in &fp.draws {
         let (l, shape, width, filled) = match d {
-            Draw::Line { layer: l, a, b, width } => (
+            Draw::Line {
+                layer: l,
+                a,
+                b,
+                width,
+            } => (
                 *l,
                 Shape::Line {
                     start: pt(*a),
@@ -163,9 +174,16 @@ pub fn to_board(fp: &Footprint, models: Vec<Model3d>) -> Board {
                 *width,
                 *filled,
             ),
-            Draw::Polygon { layer: l, points, width } => {
-                (*l, Shape::Polygon(Polygon::simple(contour(points))), *width, false)
-            }
+            Draw::Polygon {
+                layer: l,
+                points,
+                width,
+            } => (
+                *l,
+                Shape::Polygon(Polygon::simple(contour(points))),
+                *width,
+                false,
+            ),
         };
         board.graphics.push(Graphic {
             layer: layer(l),

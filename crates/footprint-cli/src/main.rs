@@ -9,8 +9,13 @@
 //!   --format LIST      step,wrl,glb,stl,svg,json (default: all of them)
 //!   --set KEY=VALUE    marking parameter, repeatable (date_code=2451)
 //!   --kicad DIR        also write a KiCad library: DIR/LIB.pretty and DIR/LIB.3dshapes
+//!   --altium DIR       also write an Altium library: DIR/LIB.PcbLib with the nominal model
+//!                      embedded, min/nom/max STEP files in DIR/LIB.3dshapes
 //!   --lib NAME         library name (default: footprint-tools)
 //! ```
+//!
+//! Several spec files and `--jedec` ids can be given at once; the libraries then hold all of
+//! their footprints.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -47,7 +52,7 @@ fn main() -> ExitCode {
 }
 
 fn run_generate(args: &[String]) -> Result<(), String> {
-    let mut spec: Option<Spec> = None;
+    let mut specs: Vec<Spec> = Vec::new();
     let mut out = PathBuf::from(".");
     let mut picks = Pick::ALL.to_vec();
     let mut formats: Vec<String> = ["step", "wrl", "glb", "stl", "svg", "json"]
@@ -55,6 +60,7 @@ fn run_generate(args: &[String]) -> Result<(), String> {
         .to_vec();
     let mut values = BTreeMap::new();
     let mut kicad: Option<PathBuf> = None;
+    let mut altium: Option<PathBuf> = None;
     let mut lib = "footprint-tools".to_owned();
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -66,7 +72,7 @@ fn run_generate(args: &[String]) -> Result<(), String> {
         match a.as_str() {
             "--out" => out = PathBuf::from(next()?),
             "--jedec" => {
-                spec = Some(Spec {
+                specs.push(Spec {
                     jedec: Some(next()?),
                     ..Spec::default()
                 });
@@ -80,6 +86,7 @@ fn run_generate(args: &[String]) -> Result<(), String> {
                 };
             }
             "--kicad" => kicad = Some(PathBuf::from(next()?)),
+            "--altium" => altium = Some(PathBuf::from(next()?)),
             "--lib" => lib = next()?,
             "--format" => {
                 formats = next()?
@@ -92,21 +99,43 @@ fn run_generate(args: &[String]) -> Result<(), String> {
                 let (k, val) = v.split_once('=').ok_or("--set takes KEY=VALUE")?;
                 values.insert(k.to_owned(), val.to_owned());
             }
-            path if !path.starts_with("--") => spec = Some(read_spec(Path::new(path))?),
+            path if !path.starts_with("--") => specs.push(read_spec(Path::new(path))?),
             other => return Err(format!("unknown option {other}")),
         }
     }
-    let spec = spec.ok_or("give a spec file or --jedec ID")?;
+    if specs.is_empty() {
+        return Err("give a spec file or --jedec ID".to_owned());
+    }
     std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
+    for spec in &specs {
+        write_outputs(spec, &values, &out, &picks, &formats)?;
+        if let Some(dir) = &kicad {
+            write_kicad(spec, &values, dir, &lib)?;
+        }
+    }
+    if let Some(dir) = &altium {
+        write_altium(&specs, &values, dir, &lib)?;
+    }
+    Ok(())
+}
+
+/// Writes the model and footprint files of one spec into `out`.
+fn write_outputs(
+    spec: &Spec,
+    values: &BTreeMap<String, String>,
+    out: &Path,
+    picks: &[Pick],
+    formats: &[String],
+) -> Result<(), String> {
     let mut report = Vec::new();
     for (i, pick) in picks.iter().enumerate() {
-        let g = generate(&spec, *pick, &values).map_err(|e| e.to_string())?;
+        let g = generate(spec, *pick, values).map_err(|e| e.to_string())?;
         let stem = safe_name(&g.footprint.name);
         let file = |ext: &str| out.join(format!("{stem}_{}.{ext}", pick.name()));
         let write = |p: PathBuf, bytes: &[u8]| {
             std::fs::write(&p, bytes).map_err(|e| format!("{}: {e}", p.display()))
         };
-        for f in &formats {
+        for f in formats {
             match f.as_str() {
                 "step" => {
                     let info = export::step::StepInfo {
@@ -151,11 +180,8 @@ fn run_generate(args: &[String]) -> Result<(), String> {
             g.model.solids.len()
         );
     }
-    if let Some(dir) = &kicad {
-        write_kicad(&spec, &values, dir, &lib)?;
-    }
     if formats.iter().any(|f| f == "json") {
-        let stem = generate(&spec, Pick::Nom, &values)
+        let stem = generate(spec, Pick::Nom, values)
             .map(|g| safe_name(&g.footprint.name))
             .map_err(|e| e.to_string())?;
         let p = out.join(format!("{stem}.json"));
@@ -183,7 +209,12 @@ fn read_spec(path: &Path) -> Result<Spec, String> {
 
 /// Writes the footprint to `DIR/LIB.pretty` and the min, nominal and max STEP and VRML models
 /// to `DIR/LIB.3dshapes`; the footprint points at the nominal STEP.
-fn write_kicad(spec: &Spec, values: &BTreeMap<String, String>, dir: &Path, lib: &str) -> Result<(), String> {
+fn write_kicad(
+    spec: &Spec,
+    values: &BTreeMap<String, String>,
+    dir: &Path,
+    lib: &str,
+) -> Result<(), String> {
     let pretty = dir.join(format!("{lib}.pretty"));
     let shapes = dir.join(format!("{lib}.3dshapes"));
     for d in [&pretty, &shapes] {
@@ -193,7 +224,11 @@ fn write_kicad(spec: &Spec, values: &BTreeMap<String, String>, dir: &Path, lib: 
     for pick in Pick::ALL {
         let g = generate(spec, pick, values).map_err(|e| e.to_string())?;
         name = safe_name(&g.footprint.name);
-        let suffix = if pick == Pick::Nom { String::new() } else { format!("_{}", pick.name()) };
+        let suffix = if pick == Pick::Nom {
+            String::new()
+        } else {
+            format!("_{}", pick.name())
+        };
         let info = export::step::StepInfo {
             name: format!("{}{suffix}", g.footprint.name),
             description: g.footprint.description.clone(),
@@ -205,7 +240,10 @@ fn write_kicad(spec: &Spec, values: &BTreeMap<String, String>, dir: &Path, lib: 
         std::fs::write(&wrl, export::wrl::write(&g.model)).map_err(|e| e.to_string())?;
         if pick == Pick::Nom {
             let model = ecad_model::board::Model3d {
-                source: ecad_model::board::ModelSource::Embedded { name: format!("{name}.step"), data: std::sync::Arc::from(&[][..]) },
+                source: ecad_model::board::ModelSource::Embedded {
+                    name: format!("{name}.step"),
+                    data: std::sync::Arc::from(&[][..]),
+                },
                 format: ecad_model::board::ModelFormat::Step,
                 ..ecad_model::board::Model3d::from_path("x.step")
             };
@@ -214,11 +252,73 @@ fn write_kicad(spec: &Spec, values: &BTreeMap<String, String>, dir: &Path, lib: 
                 tags: Vec::new(),
                 model_paths: vec![format!("${{KIPRJMOD}}/{lib}.3dshapes/{name}.step")],
             };
-            let text = kicad_tools::write::footprint(&board, &options).map_err(|e| e.to_string())?;
+            let text =
+                kicad_tools::write::footprint(&board, &options).map_err(|e| e.to_string())?;
             let p = pretty.join(format!("{name}.kicad_mod"));
             std::fs::write(&p, text).map_err(|e| format!("{}: {e}", p.display()))?;
         }
     }
     println!("KiCad library: {}/{name}.kicad_mod", pretty.display());
+    Ok(())
+}
+
+/// Writes every spec's footprint into `DIR/LIB.PcbLib` with its nominal STEP model embedded,
+/// and the min, nominal and max STEP files to `DIR/LIB.3dshapes`.
+fn write_altium(
+    specs: &[Spec],
+    values: &BTreeMap<String, String>,
+    dir: &Path,
+    lib: &str,
+) -> Result<(), String> {
+    let shapes = dir.join(format!("{lib}.3dshapes"));
+    std::fs::create_dir_all(&shapes).map_err(|e| format!("{}: {e}", shapes.display()))?;
+    let mut boards = Vec::new();
+    for spec in specs {
+        for pick in Pick::ALL {
+            let g = generate(spec, pick, values).map_err(|e| e.to_string())?;
+            let name = safe_name(&g.footprint.name);
+            let suffix = if pick == Pick::Nom {
+                String::new()
+            } else {
+                format!("_{}", pick.name())
+            };
+            let info = export::step::StepInfo {
+                name: format!("{}{suffix}", g.footprint.name),
+                description: g.footprint.description.clone(),
+                timestamp: String::new(),
+            };
+            let step = export::step::write(&g.model, &info);
+            let p = shapes.join(format!("{name}{suffix}.step"));
+            std::fs::write(&p, &step).map_err(|e| format!("{}: {e}", p.display()))?;
+            if pick == Pick::Nom {
+                let model = ecad_model::board::Model3d {
+                    source: ecad_model::board::ModelSource::Embedded {
+                        name: format!("{name}.step"),
+                        data: std::sync::Arc::from(step.into_bytes()),
+                    },
+                    format: ecad_model::board::ModelFormat::Step,
+                    ..ecad_model::board::Model3d::from_path("x.step")
+                };
+                boards.push(footprint_tools::ecad::to_board(&g.footprint, vec![model]));
+            }
+        }
+    }
+    let file = format!("{lib}.PcbLib");
+    let written = altium_tools::write::pcblib(
+        &boards,
+        &altium_tools::write::LibraryOptions {
+            file_name: file.clone(),
+        },
+    );
+    for d in &written.diagnostics {
+        eprintln!("fptool: Altium: {}", d.message);
+    }
+    let p = dir.join(&file);
+    std::fs::write(&p, &written.bytes).map_err(|e| format!("{}: {e}", p.display()))?;
+    println!(
+        "Altium library: {} ({} footprints)",
+        p.display(),
+        boards.len()
+    );
     Ok(())
 }
