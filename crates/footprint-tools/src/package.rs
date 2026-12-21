@@ -60,6 +60,17 @@ pub enum LandShape {
     Polygon(Vec<[f64; 2]>),
 }
 
+/// A solder paste or mask opening, turned with its land.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Aperture {
+    /// Centre, relative to the land centre.
+    pub center: [f64; 2],
+    /// Size `[x, y]` before rotation.
+    pub size: [f64; 2],
+    /// Shape.
+    pub shape: LandShape,
+}
+
 /// A footprint land.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Land {
@@ -75,11 +86,13 @@ pub struct Land {
     pub shape: LandShape,
     /// Plated drill diameter for a through-hole pad.
     pub drill: Option<f64>,
-    /// Solder paste apertures in footprint coordinates; `None` means one aperture the size of
-    /// the land shrunk by `paste_margin`, `Some(empty)` means no paste.
-    pub paste: Option<Vec<[[f64; 2]; 2]>>,
+    /// Solder paste apertures; `None` means one aperture of the land's own shape, shrunk by
+    /// `paste_margin`, `Some(empty)` means no paste.
+    pub paste: Option<Vec<Aperture>>,
     /// Paste margin (negative shrinks).
     pub paste_margin: f64,
+    /// Solder mask opening of another shape than the land, for a mask-defined pad.
+    pub mask: Option<Aperture>,
     /// Solder mask margin; the board's own rule when absent. Negative for a mask-defined pad.
     pub mask_margin: Option<f64>,
     /// Side the lead leaves from, when the land belongs to a lead row.
@@ -87,6 +100,28 @@ pub struct Land {
 }
 
 impl Land {
+    /// The opening as a land of its own, for drawing.
+    #[must_use]
+    pub fn opening(&self, a: &Aperture) -> Land {
+        let (s, c) = self.rotation.to_radians().sin_cos();
+        Land {
+            number: String::new(),
+            center: [
+                self.center[0] + a.center[0] * c - a.center[1] * s,
+                self.center[1] + a.center[0] * s + a.center[1] * c,
+            ],
+            size: a.size,
+            rotation: self.rotation,
+            shape: a.shape.clone(),
+            drill: None,
+            paste: None,
+            paste_margin: 0.0,
+            mask: None,
+            mask_margin: None,
+            side: None,
+        }
+    }
+
     /// Axis-aligned bounds of the land (rotation taken into account).
     pub fn bounds(&self) -> [[f64; 2]; 2] {
         if let LandShape::Polygon(p) = &self.shape {
@@ -151,6 +186,17 @@ pub enum Lead {
         edge: f64,
         /// Height of the body bottom.
         body_bottom: f64,
+    },
+    /// The metal end cap of a chip, a box with its outer edges and corners rounded.
+    EndCap {
+        /// The end of the chip, left or right.
+        side: Side,
+        /// Lower corner.
+        min: [f64; 3],
+        /// Upper corner.
+        max: [f64; 3],
+        /// Edge radius.
+        radius: f64,
     },
     /// A bottom termination (QFN, DFN).
     NoLead {
@@ -243,7 +289,12 @@ pub enum BodyKind {
         draft: f64,
     },
     /// A ceramic chip body between end caps.
-    Chip,
+    Chip {
+        /// Radius of its long edges.
+        radius: f64,
+        /// Length of the end caps beyond the body.
+        cap: f64,
+    },
     /// A BGA: laminate substrate under a mold cap.
     Bga {
         /// Substrate thickness.

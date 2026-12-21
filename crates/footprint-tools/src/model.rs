@@ -6,7 +6,7 @@ use ecad_draw::Anchor;
 use ecad_draw::font::{self, Metrics, StrokeStyle};
 use ecad_model::geometry::{HAlign, VAlign};
 
-use crate::package::{Body, BodyKind, Lead, Package};
+use crate::package::{Body, BodyKind, Lead, Package, Side};
 use crate::solid::{Material, Rgba, Solid};
 use crate::spec::{Marking, Pin1Mark};
 
@@ -205,7 +205,11 @@ fn place_markings(
         .fold(0.0, f64::max)
         .max(0.5);
     // A chip's single line is printed large; molded bodies leave room around theirs.
-    let fill = if b.kind == BodyKind::Chip { 0.8 } else { 0.55 };
+    let fill = if matches!(b.kind, BodyKind::Chip { .. }) {
+        0.8
+    } else {
+        0.55
+    };
     let auto_h = (across * fill / (n * 1.6))
         .min(usable_run / widest)
         .clamp(0.1, 1.2);
@@ -350,12 +354,14 @@ fn body_solids(b: &Body, color: Rgba) -> Vec<Solid> {
             sections.push((&small, b.z1));
             vec![Solid::loft("body", color, Material::Body, &sections)]
         }
-        BodyKind::Chip => vec![Solid::cuboid(
+        BodyKind::Chip { radius, .. } => vec![Solid::rounded_bar(
             "body",
             color,
             Material::Body,
             [-b.x / 2.0, -b.y / 2.0, b.z0],
             [b.x / 2.0, b.y / 2.0, b.z1],
+            radius,
+            [false, false],
         )],
         BodyKind::Bga { substrate } => {
             let mid = b.z0 + substrate;
@@ -433,6 +439,50 @@ fn thicken(line: &[[f64; 2]], half: f64) -> Vec<[f64; 2]> {
     ring
 }
 
+/// The centre line of a gull-wing lead in its own plane: level out of the body, down from the
+/// corner `a` to the corner `b`, and along the board to the tip, each bend an arc of a
+/// 16-sided circle.
+fn lead_line(start: f64, a: [f64; 2], b: [f64; 2], tip: f64, t: f64) -> Vec<[f64; 2]> {
+    let (run, drop) = (b[0] - a[0], a[1] - b[1]);
+    let slope = drop.atan2(run);
+    let mut line = vec![[start, a[1]]];
+    if slope.abs() < 1e-3 {
+        line.push([tip, b[1]]);
+        return line;
+    }
+    // The bends meet halfway down the slope at most, and leave some of the level parts.
+    let room = (0.48 * run.hypot(drop))
+        .min(0.9 * (a[0] - start))
+        .min(0.6 * (tip - b[0]));
+    let half = (slope.abs() / 2.0).tan();
+    let radius = (1.25 * t).min(room / half);
+    // A tighter bend than this would fold the inner face over: keep the plain corner.
+    let bends = if radius > 0.55 * t {
+        (slope.abs() / (std::f64::consts::TAU / 16.0)).ceil() as usize
+    } else {
+        0
+    };
+    let cut = radius * half;
+    // Both arcs turn between level and the slope; the lower one mirrors the upper.
+    let arc: Vec<[f64; 2]> = (0..=bends)
+        .map(|k| {
+            let turn = slope * k as f64 / bends.max(1) as f64;
+            [
+                radius * turn.abs().sin() - cut,
+                -radius * (1.0 - turn.cos()) * slope.signum(),
+            ]
+        })
+        .collect();
+    if bends == 0 {
+        line.extend([a, b]);
+    } else {
+        line.extend(arc.iter().map(|p| [a[0] + p[0], a[1] + p[1]]));
+        line.extend(arc.iter().rev().map(|p| [b[0] - p[0], b[1] - p[1]]));
+    }
+    line.push([tip, b[1]]);
+    line
+}
+
 fn lead_solid(name: &str, color: Rgba, lead: &Lead) -> Option<Solid> {
     let m = Material::Metal;
     Some(match lead {
@@ -451,15 +501,7 @@ fn lead_solid(name: &str, color: Rgba, lead: &Lead) -> Option<Solid> {
             let heel = (tip - foot).max(*edge + 2.0 * t);
             let mut shoulder = edge + (heel - edge) * 0.3;
             shoulder = shoulder.min(heel - t).max(*edge + 0.01);
-            let bend = 0.6 * t;
-            let line = [
-                [start, *exit_z],
-                [shoulder - bend, *exit_z],
-                [shoulder + bend * 0.4, exit_z - bend * 0.6],
-                [heel - bend * 0.4, t / 2.0 + bend * 0.6],
-                [heel + bend, t / 2.0],
-                [*tip, t / 2.0],
-            ];
+            let line = lead_line(start, [shoulder, *exit_z], [heel, t / 2.0], *tip, t);
             let profile = thicken(&line, t / 2.0);
             let o = side.out();
             let a = side.along();
@@ -541,6 +583,18 @@ fn lead_solid(name: &str, color: Rgba, lead: &Lead) -> Option<Solid> {
             }
             Solid::cuboid(name, color, m, *min, *max)
         }
+        Lead::EndCap {
+            side,
+            min,
+            max,
+            radius,
+        } => {
+            if (0..3).any(|k| max[k] - min[k] <= 0.0) {
+                return None;
+            }
+            let left = *side == Side::Left;
+            Solid::rounded_bar(name, color, m, *min, *max, *radius, [left, !left])
+        }
         Lead::Prism { ring, z0, z1 } => Solid::prism(name, color, m, ring, *z0, *z1),
     })
 }
@@ -581,6 +635,26 @@ mod tests {
         let (t, p) = fill("{part}-{YYWW}", &v);
         assert_eq!(t, "AB123-{YYWW}");
         assert_eq!(p, vec!["part", "YYWW"]);
+    }
+
+    #[test]
+    fn gull_wing_bends_are_sixteenths_of_a_circle() {
+        // An SOIC lead: level, down a slope, level.
+        let line = lead_line(1.7, [2.05, 0.85], [2.4, 0.1], 3.0, 0.2);
+        let turn: Vec<f64> = line
+            .windows(3)
+            .map(|w| {
+                let d = |a: [f64; 2], b: [f64; 2]| (b[1] - a[1]).atan2(b[0] - a[0]);
+                (d(w[1], w[2]) - d(w[0], w[1])).abs().to_degrees()
+            })
+            .collect();
+        assert!(turn.len() >= 8, "{turn:?}");
+        assert!(turn.iter().all(|t| *t <= 22.5 + 1e-9), "{turn:?}");
+        // Down and back to level.
+        let slope = (0.75f64).atan2(0.35).to_degrees();
+        assert!((turn.iter().sum::<f64>() - 2.0 * slope).abs() < 1e-9);
+        // No room for a bend: plain corners.
+        assert_eq!(lead_line(1.7, [1.71, 0.3], [2.4, 0.1], 3.0, 0.2).len(), 4);
     }
 
     #[test]

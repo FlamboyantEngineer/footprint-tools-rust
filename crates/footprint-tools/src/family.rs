@@ -7,7 +7,7 @@
 use crate::Error;
 use crate::dim::{Dim, Pick, Table};
 use crate::ipc::{Ipc, IpcOverrides, LeadFamily};
-use crate::package::{Body, BodyKind, Land, LandShape, Lead, Side};
+use crate::package::{Aperture, Body, BodyKind, Land, LandShape, Lead, Side};
 use crate::spec::{BodyOptions, Corners, Family, LandShapeSpec, Settings};
 
 /// A lead position before the pin map.
@@ -204,6 +204,7 @@ fn row_land(
         drill: None,
         paste: None,
         paste_margin,
+        mask: None,
         mask_margin: None,
         side: Some(side),
     }
@@ -472,8 +473,14 @@ fn exposed_pad(
         for i in 0..grid[0] {
             let cx = cw * (i as f64 - (grid[0] as f64 - 1.0) / 2.0);
             let cy = ch * (j as f64 - (grid[1] as f64 - 1.0) / 2.0);
-            let (hx, hy) = (ww / 2.0, wh / 2.0);
-            paste.push([[cx - hx, cy - hy], [cx + hx, cy + hy]]);
+            paste.push(Aperture {
+                center: [cx, cy],
+                size: [ww, wh],
+                shape: match (o.settings.paste, opt.radius) {
+                    (Corners::Rounded, Some(r)) => LandShape::RoundRect((r / ww.min(wh)).min(0.5)),
+                    (c, _) => corners(c),
+                },
+            });
         }
     }
     let center = opt.at.unwrap_or([0.0, 0.0]);
@@ -506,6 +513,7 @@ fn exposed_pad(
         drill: None,
         paste: Some(paste),
         paste_margin: 0.0,
+        mask: None,
         mask_margin: None,
         side: None,
     };
@@ -607,6 +615,7 @@ fn bga(d: &Dims, pick: Pick, o: &Options, rows: usize, cols: usize) -> Result<Ra
                     drill: None,
                     paste: None,
                     paste_margin: 0.0,
+                    mask: None,
                     mask_margin: None,
                     side: None,
                 },
@@ -663,6 +672,8 @@ fn chip(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Raw, Error> {
     let pair = ipc.pair(&l, &band, &w);
     let shape = land_shape(o);
     let (lp, wp, tp, bp) = (l.pick(pick), w.pick(pick), t.pick(pick), band.pick(pick));
+    // The barrel-finished edges of a chip, seen as slightly rounded.
+    let radius = (0.12 * wp.min(tp)).min(0.1).min(bp / 2.0);
     let mut slots = Vec::new();
     for (i, side) in [Side::Left, Side::Right].into_iter().enumerate() {
         let id = (i + 1).to_string();
@@ -684,7 +695,9 @@ fn chip(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Raw, Error> {
                 shape.clone(),
                 o.paste_margin,
             ),
-            lead: Some(Lead::Box {
+            lead: Some(Lead::EndCap {
+                side,
+                radius,
                 min: [x0, -wp / 2.0, 0.0],
                 max: [x1, wp / 2.0, tp],
             }),
@@ -696,7 +709,10 @@ fn chip(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Raw, Error> {
         y: wp - 2.0 * inset,
         z0: inset,
         z1: tp - inset,
-        kind: BodyKind::Chip,
+        kind: BodyKind::Chip {
+            radius: (radius - inset).max(0.0),
+            cap: bp,
+        },
         pin1_chamfer: 0.0,
     };
     let stem = format!(
