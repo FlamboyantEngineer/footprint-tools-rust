@@ -1,14 +1,14 @@
 //! Family generators: from a dimension table to lead positions with their lands and leads.
 //!
-//! Lands come from the toleranced table through IPC-7351B ([`crate::ipc`]) and do not depend on
-//! the pick; leads and the body use the picked values, so the min, nominal and max models
+//! Lands come from the toleranced table through IPC-7352 ([`crate::ipc`]), or as a
+//! datasheet draws them, and do not depend on the pick; leads and the body use the picked values, so the min, nominal and max models
 //! share one footprint.
 
 use crate::Error;
 use crate::dim::{Dim, Pick, Table};
-use crate::ipc::{Ipc, IpcOverrides, LeadFamily};
+use crate::ipc::{Ipc, IpcOverrides, LandPair, LeadFamily};
 use crate::package::{Aperture, Body, BodyKind, Land, LandShape, Lead, Side};
-use crate::spec::{BodyOptions, Corners, Family, LandShapeSpec, Settings};
+use crate::spec::{BodyOptions, Corners, DrawnLands, Family, LandShapeSpec, Settings};
 
 /// A lead position before the pin map.
 #[derive(Debug, Clone, PartialEq)]
@@ -38,6 +38,8 @@ pub struct Raw {
     pub reads_down: bool,
     /// Pitch.
     pub pitch: Option<f64>,
+    /// Nominal width of the leads in a row.
+    pub lead_width: Option<f64>,
 }
 
 /// Reads table symbols through the spec's aliases.
@@ -75,10 +77,33 @@ pub struct Options<'a> {
     pub shape: Option<LandShapeSpec>,
     /// Paste margin for lead lands.
     pub paste_margin: f64,
+    /// Lands a datasheet draws, instead of the IPC calculation.
+    pub drawn: Option<&'a DrawnLands>,
     /// Exposed pad options.
     pub exposed: &'a crate::spec::ExposedPad,
     /// House style.
     pub settings: &'a Settings,
+}
+
+impl Options<'_> {
+    /// The lands across a lead span, on the left and right or (`vertical`) at the top and
+    /// bottom.
+    fn lands(&self, ipc: &Ipc, span: &Dim, term: &Dim, width: &Dim, vertical: bool) -> LandPair {
+        let Some(d) = self.drawn else {
+            return ipc.pair(span, term, width);
+        };
+        let [z, g] = if vertical {
+            [d.outer_y.unwrap_or(d.outer), d.inner_y.unwrap_or(d.inner)]
+        } else {
+            [d.outer, d.inner]
+        };
+        LandPair {
+            z,
+            g,
+            x: d.width,
+            courtyard: ipc.goals.courtyard,
+        }
+    }
 }
 
 /// Generates the positions of a family.
@@ -256,9 +281,9 @@ fn gull_wing(d: &Dims, pick: Pick, o: &Options, sides: &[(Side, usize)]) -> Resu
         LeadFamily::GullWingFine
     };
     let ipc = Ipc::new(fam, o.ipc);
-    let pair_x = ipc.pair(&span_x, &l, &b);
+    let pair_x = o.lands(&ipc, &span_x, &l, &b, false);
     let pair_y = if quad {
-        ipc.pair(&span_y, &l, &b)
+        o.lands(&ipc, &span_y, &l, &b, true)
     } else {
         pair_x
     };
@@ -325,7 +350,9 @@ fn gull_wing(d: &Dims, pick: Pick, o: &Options, sides: &[(Side, usize)]) -> Resu
             hundredths(height)
         )
     } else {
-        let prefix = if body_x.nominal() < 2.0 {
+        // Small-outline transistors: narrow bodies, and the SOT-223 with few, widely spaced leads.
+        let few = sides.iter().map(|s| s.1).sum::<usize>() <= 6;
+        let prefix = if body_x.nominal() < 2.0 || (few && pitch > 1.5) {
             "SOT"
         } else if pitch >= 1.27 {
             "SOIC"
@@ -348,6 +375,7 @@ fn gull_wing(d: &Dims, pick: Pick, o: &Options, sides: &[(Side, usize)]) -> Resu
         ipc_stem: stem,
         reads_down: !quad,
         pitch: Some(pitch),
+        lead_width: Some(b.nominal()),
     })
 }
 
@@ -362,8 +390,14 @@ fn no_lead(d: &Dims, pick: Pick, o: &Options, sides: &[(Side, usize)]) -> Result
     let ex = d.need("E")?;
     let dy = d.need("D")?;
     let ipc = Ipc::new(LeadFamily::NoLead, o.ipc);
-    let pair_x = ipc.pair(&ex, &l, &b);
-    let pair_y = ipc.pair(&dy, &l, &b);
+    let mut pair_x = o.lands(&ipc, &ex, &l, &b, false);
+    let mut pair_y = o.lands(&ipc, &dy, &l, &b, true);
+    if let (None, Some(size)) = (o.drawn, exposed_size(d, o)) {
+        let at = o.exposed.at.unwrap_or([0.0, 0.0]);
+        for (pair, k) in [(&mut pair_x, 0), (&mut pair_y, 1)] {
+            pair.keep_heels_from(size[k] / 2.0 + at[k].abs());
+        }
+    }
     let mut body = molded_body(
         d,
         pick,
@@ -434,7 +468,17 @@ fn no_lead(d: &Dims, pick: Pick, o: &Options, sides: &[(Side, usize)]) -> Result
         ipc_stem: stem,
         reads_down,
         pitch: Some(pitch),
+        lead_width: Some(b.nominal()),
     })
+}
+
+/// Land size of the exposed pad, when there is one.
+fn exposed_size(d: &Dims, o: &Options) -> Option<[f64; 2]> {
+    if o.exposed.omit {
+        return None;
+    }
+    let (d2, e2) = (d.get("D2")?, d.get("E2")?);
+    Some(o.exposed.size.unwrap_or([e2.nominal(), d2.nominal()]))
 }
 
 fn exposed_pad(
@@ -446,13 +490,9 @@ fn exposed_pad(
     no_lead: bool,
 ) -> Result<Option<(Land, Lead)>, Error> {
     let opt = o.exposed;
-    if opt.omit {
-        return Ok(None);
-    }
-    let (Some(d2), Some(e2)) = (d.get("D2"), d.get("E2")) else {
+    let (Some(size), Some(d2), Some(e2)) = (exposed_size(d, o), d.get("D2"), d.get("E2")) else {
         return Ok(None);
     };
-    let size = opt.size.unwrap_or([e2.nominal(), d2.nominal()]);
     if size[0] <= 0.0 || size[1] <= 0.0 {
         return Err(Error::Invalid("exposed pad size must be positive".into()));
     }
@@ -591,8 +631,8 @@ fn bga(d: &Dims, pick: Pick, o: &Options, rows: usize, cols: usize) -> Result<Ra
     let bx = d.need("E")?;
     let by = d.need("D")?;
     let ipc = Ipc::new(LeadFamily::NoLead, o.ipc);
-    let land_d = ipc.ball_land(&ball, o.ipc.ball_land_ratio);
-    let courtyard = o.ipc.courtyard.unwrap_or(match o.ipc.density {
+    let land_d = ipc.ball_land(&ball, o.ipc);
+    let courtyard = o.ipc.courtyard.unwrap_or(match ipc.density {
         crate::ipc::Density::A => 2.0,
         crate::ipc::Density::B => 1.0,
         crate::ipc::Density::C => 0.5,
@@ -655,6 +695,7 @@ fn bga(d: &Dims, pick: Pick, o: &Options, rows: usize, cols: usize) -> Result<Ra
         ipc_stem: stem,
         reads_down: false,
         pitch: Some(px),
+        lead_width: None,
     })
 }
 
@@ -669,7 +710,7 @@ fn chip(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Raw, Error> {
         LeadFamily::Chip
     };
     let ipc = Ipc::new(fam, o.ipc);
-    let pair = ipc.pair(&l, &band, &w);
+    let pair = o.lands(&ipc, &l, &band, &w, false);
     let shape = land_shape(o);
     let (lp, wp, tp, bp) = (l.pick(pick), w.pick(pick), t.pick(pick), band.pick(pick));
     // The barrel-finished edges of a chip, seen as slightly rounded.
@@ -729,6 +770,7 @@ fn chip(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Raw, Error> {
         ipc_stem: stem,
         reads_down: false,
         pitch: None,
+        lead_width: None,
     })
 }
 
@@ -739,8 +781,15 @@ fn molded_flat(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Raw, E
     let c = d.or("c", Dim::range(0.1, 0.2));
     let bx = d.need("D")?;
     let by = d.need("E")?;
-    let ipc = Ipc::new(LeadFamily::Flat, o.ipc);
-    let pair = ipc.pair(&span, &foot, &b);
+    // IPC names flat-lead diodes `SODFL`; the molded-body prefixes (`CAPM`, `DIOM`, `INDM`)
+    // have their leads folded under.
+    let fam = if prefix.starts_with("SO") {
+        LeadFamily::Flat
+    } else {
+        LeadFamily::InwardL
+    };
+    let ipc = Ipc::new(fam, o.ipc);
+    let pair = o.lands(&ipc, &span, &foot, &b, false);
     let shape = land_shape(o);
     let z0 = d.or("A1", Dim::basic(0.0)).pick(pick);
     let body = molded_body(d, pick, o, bx.pick(pick), by.pick(pick), z0);
@@ -786,6 +835,7 @@ fn molded_flat(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Raw, E
         ipc_stem: stem,
         reads_down: false,
         pitch: None,
+        lead_width: None,
     })
 }
 
@@ -812,5 +862,6 @@ fn custom(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Raw, Error>
         ipc_stem: stem,
         reads_down: false,
         pitch: None,
+        lead_width: None,
     })
 }

@@ -14,6 +14,7 @@ use ecad_draw::board::{BoardOptions, board_drawing};
 use ecad_egui::{DrawingView, Highlight, MemoryModels, Scene3dData, Scene3dView, ViewPreset};
 use ecad_model::board::{Model3d, ModelFormat, ModelSource};
 use eframe::egui;
+use footprint_tools::ipc::Density;
 use footprint_tools::spec::{Corners, MarkingDirection, Naming, Vias};
 use footprint_tools::{Pick, Settings, Spec, export, generate_with, jedec};
 
@@ -76,6 +77,8 @@ pub struct ViewerApp {
     pick: Pick,
     settings: Settings,
     values: BTreeMap<String, String>,
+    /// Why the density level setting has no effect on the spec shown.
+    fixed_lands: Option<&'static str>,
     status: Result<Shown, String>,
     notes: Vec<String>,
     view2d: Option<DrawingView>,
@@ -102,6 +105,7 @@ impl ViewerApp {
             pick: Pick::Nom,
             settings: Settings::default(),
             values: BTreeMap::new(),
+            fixed_lands: None,
             status: Err(String::new()),
             notes: Vec::new(),
             view2d: None,
@@ -144,6 +148,15 @@ impl ViewerApp {
                 self.status = Err(e.to_string());
                 return;
             }
+        };
+        self.fixed_lands = if spec.lands_are_drawn() {
+            Some("As drawn")
+        } else {
+            spec.footprint.ipc.density.map(|d| match d {
+                Density::A => "A, set by the spec",
+                Density::B => "B, set by the spec",
+                Density::C => "C, set by the spec",
+            })
         };
         for (k, v) in &spec.values {
             self.values.entry(k.clone()).or_insert_with(|| v.clone());
@@ -298,9 +311,23 @@ impl ViewerApp {
         ui.add_space(6.0);
         ui.label(egui::RichText::new("Settings").strong());
         egui::Grid::new("settings").num_columns(2).show(ui, |ui| {
+            ui.label("Density level");
+            ui.horizontal(|ui| {
+                // A drawing's lands, or a level the spec asks for, do not follow the setting.
+                if let Some(why) = self.fixed_lands {
+                    ui.label(why);
+                    return;
+                }
+                for d in Density::ALL {
+                    let tip = format!("IPC-7352 level {d:?}: {} material", d.name());
+                    ui.selectable_value(&mut s.density, d, format!("{d:?} {}", d.name()))
+                        .on_hover_text(tip);
+                }
+            });
+            ui.end_row();
             ui.label("Names");
             ui.horizontal(|ui| {
-                ui.selectable_value(&mut s.naming, Naming::Ipc, "IPC-7351");
+                ui.selectable_value(&mut s.naming, Naming::Ipc, "IPC");
                 ui.selectable_value(&mut s.naming, Naming::Kicad, "KiCad");
             });
             ui.end_row();

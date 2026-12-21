@@ -339,7 +339,7 @@ pub struct Package {
     pub body: Body,
     /// The IPC lead family used for lands.
     pub courtyard_excess: f64,
-    /// IPC-7351 style name.
+    /// IPC style name.
     pub ipc_name: String,
     /// Whether text on the body reads down the Y axis (two-row packages).
     pub reads_down: bool,

@@ -1,4 +1,4 @@
-//! IPC-7351B land pattern calculation.
+//! IPC-7352 land pattern calculation (the successor of IPC-7351B, with the same equations).
 //!
 //! A land pair is sized from the package's toleranced dimensions and three solder fillet goals,
 //! toe (`Jt`), heel (`Jh`) and side (`Js`), chosen by lead type and density level:
@@ -14,14 +14,14 @@
 //! `F` the board fabrication tolerance and `P` the placement accuracy. Lands are rounded:
 //! `Z` up, `G` down and `X` up to the round-off grid.
 //!
-//! The fillet goals below are the IPC-7351B tables for each lead family. Every value can be
-//! overridden per spec ([`IpcOverrides`]).
+//! Each lead family has its table of fillet goals for the three density levels. Every value
+//! can be overridden per spec ([`IpcOverrides`]).
 
 use serde::{Deserialize, Serialize};
 
 use crate::dim::Dim;
 
-/// IPC density level.
+/// IPC-7352 density level.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum Density {
     /// Most material: largest lands, for hand soldering and low density.
@@ -37,6 +37,25 @@ pub enum Density {
 }
 
 impl Density {
+    /// Every level, from the largest lands to the smallest.
+    pub const ALL: [Density; 3] = [Density::A, Density::B, Density::C];
+
+    /// What the level aims at: `most`, `nominal` or `least` material.
+    pub fn name(self) -> &'static str {
+        match self {
+            Density::A => "most",
+            Density::B => "nominal",
+            Density::C => "least",
+        }
+    }
+
+    /// The level called `A`, `B` or `C`, or by its [`Self::name`].
+    pub fn parse(s: &str) -> Option<Density> {
+        Density::ALL
+            .into_iter()
+            .find(|d| s.eq_ignore_ascii_case(d.name()) || s.eq_ignore_ascii_case(&format!("{d:?}")))
+    }
+
     /// IPC name suffix: `M`, `N` or `L`.
     pub fn suffix(self) -> char {
         match self {
@@ -70,8 +89,12 @@ pub enum LeadFamily {
     NoLead,
     /// J-leads.
     JLead,
-    /// Flat (molded body) leads, such as SOD-123F, SMA.
+    /// Flat leads of a molded body, such as SOD-123F.
     Flat,
+    /// L-shaped leads folded inwards under a molded body: tantalum capacitors, molded
+    /// inductors, SMA and SMB diodes. The fillet that counts is on the outer face, which the
+    /// IPC table calls the heel; here it is the toe, as for every other family.
+    InwardL,
 }
 
 /// Toe, heel and side fillet goals and the courtyard excess, per density A, B, C.
@@ -88,7 +111,7 @@ pub struct Goals {
 }
 
 impl LeadFamily {
-    /// The IPC-7351B fillet goals.
+    /// The IPC-7352 fillet goals.
     pub fn goals(self, d: Density) -> Goals {
         // [toe, heel, side, courtyard] for A, B, C.
         let t: [[f64; 4]; 3] = match self {
@@ -108,9 +131,9 @@ impl LeadFamily {
                 [0.15, 0.00, -0.05, 0.10],
             ],
             LeadFamily::ChipSmall => [
-                [0.20, 0.00, 0.05, 0.20],
-                [0.15, 0.00, 0.00, 0.15],
-                [0.10, 0.00, 0.00, 0.10],
+                [0.30, 0.00, 0.05, 0.20],
+                [0.20, 0.00, 0.00, 0.15],
+                [0.10, 0.00, -0.05, 0.10],
             ],
             LeadFamily::NoLead => [
                 [0.40, 0.00, -0.04, 0.50],
@@ -125,7 +148,12 @@ impl LeadFamily {
             LeadFamily::Flat => [
                 [0.30, 0.00, 0.05, 0.20],
                 [0.20, 0.00, 0.00, 0.15],
-                [0.10, 0.00, -0.05, 0.10],
+                [0.10, 0.00, 0.00, 0.10],
+            ],
+            LeadFamily::InwardL => [
+                [0.55, 0.10, 0.05, 0.50],
+                [0.35, 0.00, 0.03, 0.25],
+                [0.15, 0.00, 0.01, 0.10],
             ],
         };
         let r = t[d.idx()];
@@ -142,8 +170,8 @@ impl LeadFamily {
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct IpcOverrides {
-    /// Density level.
-    pub density: Density,
+    /// Density level; the house style's ([`crate::Settings::density`]) when absent.
+    pub density: Option<Density>,
     /// Toe fillet override.
     pub toe: Option<f64>,
     /// Heel fillet override.
@@ -158,8 +186,11 @@ pub struct IpcOverrides {
     pub placement: Option<f64>,
     /// Land round-off grid (default 0.01 mm).
     pub round_off: Option<f64>,
-    /// BGA land diameter as a fraction of the nominal ball (default by density:
-    /// 0.85, 0.80, 0.75).
+    /// Balls that keep their shape in reflow (high-lead, copper core): their lands are larger
+    /// than the ball instead of smaller.
+    pub non_collapsible_balls: bool,
+    /// BGA land diameter as a fraction of the nominal ball (default by density: 0.85, 0.80,
+    /// 0.75, or 1.15, 1.10, 1.05 for non-collapsible balls).
     pub ball_land_ratio: Option<f64>,
 }
 
@@ -181,7 +212,8 @@ pub struct Ipc {
 impl Ipc {
     /// Parameters for a lead family under the spec's overrides.
     pub fn new(family: LeadFamily, o: &IpcOverrides) -> Self {
-        let mut g = family.goals(o.density);
+        let density = o.density.unwrap_or_default();
+        let mut g = family.goals(density);
         if let Some(v) = o.toe {
             g.toe = v;
         }
@@ -199,7 +231,7 @@ impl Ipc {
             f: o.fabrication.unwrap_or(0.05),
             p: o.placement.unwrap_or(0.025),
             round: o.round_off.unwrap_or(0.01).max(1e-6),
-            density: o.density,
+            density,
         }
     }
 
@@ -243,12 +275,17 @@ impl Ipc {
     }
 
     /// Land diameter for a BGA ball.
-    pub fn ball_land(&self, ball: &Dim, ratio: Option<f64>) -> f64 {
-        let k = ratio.unwrap_or(match self.density {
-            Density::A => 0.85,
-            Density::B => 0.80,
-            Density::C => 0.75,
-        });
+    pub fn ball_land(&self, ball: &Dim, o: &IpcOverrides) -> f64 {
+        let k = o
+            .ball_land_ratio
+            .unwrap_or(match (self.density, o.non_collapsible_balls) {
+                (Density::A, false) => 0.85,
+                (Density::B, false) => 0.80,
+                (Density::C, false) => 0.75,
+                (Density::A, true) => 1.15,
+                (Density::B, true) => 1.10,
+                (Density::C, true) => 1.05,
+            });
         self.round_near(ball.nominal() * k)
     }
 
@@ -271,6 +308,16 @@ pub struct LandPair {
 }
 
 impl LandPair {
+    /// Least clearance between lead lands and an exposed pad's land, as in the KiCad
+    /// libraries.
+    pub const EXPOSED_CLEARANCE: f64 = 0.2;
+
+    /// Pulls the inner ends of the lands back to keep [`Self::EXPOSED_CLEARANCE`] from an
+    /// exposed pad that reaches `half` from the package centre.
+    pub fn keep_heels_from(&mut self, half: f64) {
+        self.g = self.g.max(2.0 * (half + Self::EXPOSED_CLEARANCE));
+    }
+
     /// Land length along the lead.
     pub fn length(&self) -> f64 {
         (self.z - self.g) / 2.0

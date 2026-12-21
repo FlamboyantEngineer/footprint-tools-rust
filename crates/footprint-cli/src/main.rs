@@ -13,7 +13,9 @@
 //!   --altium DIR       also write an Altium library: DIR/LIB.PcbLib with the nominal model
 //!                      embedded, min/nom/max STEP files in DIR/LIB.3dshapes
 //!   --lib NAME         library name (default: footprint-tools)
-//!   --naming N         footprint names: ipc (IPC-7351, default) or kicad
+//!   --density D        IPC-7352 density level: A (most material), B (nominal, default), C (least)
+//!                      or all, for a footprint of each
+//!   --naming N         footprint names: ipc (default) or kicad
 //!   --pads C           lead pad corners: rounded (default) or square
 //!   --exposed-pads C   exposed pad corners: rounded (default) or square
 //!   --paste C          solder paste opening corners: rounded (default) or square
@@ -34,12 +36,13 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use footprint_tools::export::{self, safe_name};
+use footprint_tools::ipc::Density;
 use footprint_tools::spec::{Corners, MarkingDirection, Naming, Vias};
 use footprint_tools::{Pick, Settings, Spec, generate_with, jedec};
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage:\n  fptool list\n  fptool generate <spec.toml|spec.json> | --jedec ID [--out DIR] [--pick min|nom|max|all] [--format step,wrl,glb,stl,svg,json] [--set KEY=VALUE]... [--kicad DIR] [--altium DIR] [--lib NAME] [--naming ipc|kicad] [--pads rounded|square] [--exposed-pads rounded|square] [--paste rounded|square] [--exposed-pin1-corner yes|no] [--silk-pin1-corner yes|no] [--markings along|across] [--vias package|always|never] [--via-drill MM] [--via-diameter MM]"
+        "usage:\n  fptool list\n  fptool generate <spec.toml|spec.json> | --jedec ID [--out DIR] [--pick min|nom|max|all] [--format step,wrl,glb,stl,svg,json] [--set KEY=VALUE]... [--kicad DIR] [--altium DIR] [--lib NAME] [--density A|B|C|all] [--naming ipc|kicad] [--pads rounded|square] [--exposed-pads rounded|square] [--paste rounded|square] [--exposed-pin1-corner yes|no] [--silk-pin1-corner yes|no] [--markings along|across] [--vias package|always|never] [--via-drill MM] [--via-diameter MM]"
     );
     ExitCode::from(2)
 }
@@ -163,6 +166,7 @@ fn run_generate(args: &[String]) -> Result<(), String> {
     let mut altium: Option<PathBuf> = None;
     let mut lib = "footprint-tools".to_owned();
     let mut settings = Settings::default();
+    let mut densities = vec![Density::B];
     let mut it = args.iter();
     while let Some(a) = it.next() {
         let mut next = || {
@@ -194,6 +198,17 @@ fn run_generate(args: &[String]) -> Result<(), String> {
                     "ipc" => Naming::Ipc,
                     "kicad" => Naming::Kicad,
                     v => return Err(format!("--naming takes ipc or kicad, not {v:?}")),
+                };
+            }
+            "--density" => {
+                let v = next()?;
+                densities = if v == "all" {
+                    Density::ALL.to_vec()
+                } else {
+                    vec![
+                        Density::parse(&v)
+                            .ok_or_else(|| format!("--density takes A, B, C or all, not {v:?}"))?,
+                    ]
                 };
             }
             "--pads" => settings.pads = corners(a, &next()?)?,
@@ -237,14 +252,29 @@ fn run_generate(args: &[String]) -> Result<(), String> {
         return Err("give a spec file or --jedec ID".to_owned());
     }
     std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
+    // One footprint per density level, or one alone where the level makes no difference.
+    let mut jobs: Vec<(&Spec, Settings)> = Vec::new();
     for spec in &specs {
-        write_outputs(spec, &values, &settings, &out, &picks, &formats)?;
+        let fixed = spec.lands_are_drawn() || spec.footprint.ipc.density.is_some();
+        for density in densities
+            .iter()
+            .take(if fixed { 1 } else { densities.len() })
+        {
+            let settings = Settings {
+                density: *density,
+                ..settings
+            };
+            jobs.push((spec, settings));
+        }
+    }
+    for (spec, settings) in &jobs {
+        write_outputs(spec, &values, settings, &out, &picks, &formats)?;
         if let Some(dir) = &kicad {
-            write_kicad(spec, &values, &settings, dir, &lib)?;
+            write_kicad(spec, &values, settings, dir, &lib)?;
         }
     }
     if let Some(dir) = &altium {
-        write_altium(&specs, &values, &settings, dir, &lib)?;
+        write_altium(&jobs, &values, dir, &lib)?;
     }
     Ok(())
 }
@@ -420,16 +450,15 @@ fn write_kicad(
 /// Writes every spec's footprint into `DIR/LIB.PcbLib` with its nominal STEP model embedded,
 /// and the min, nominal and max STEP files to `DIR/LIB.3dshapes`.
 fn write_altium(
-    specs: &[Spec],
+    jobs: &[(&Spec, Settings)],
     values: &BTreeMap<String, String>,
-    settings: &Settings,
     dir: &Path,
     lib: &str,
 ) -> Result<(), String> {
     let shapes = dir.join(format!("{lib}.3dshapes"));
     std::fs::create_dir_all(&shapes).map_err(|e| format!("{}: {e}", shapes.display()))?;
     let mut boards = Vec::new();
-    for spec in specs {
+    for (spec, settings) in jobs {
         for pick in Pick::ALL {
             let g = generate_with(spec, pick, values, settings).map_err(|e| e.to_string())?;
             let name = safe_name(&g.footprint.name);

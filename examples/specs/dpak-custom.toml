@@ -1,5 +1,7 @@
 # A custom TO-252 (DPAK) style package: two gull leads drawn as boxes and a big tab pad.
 family = { type = "custom", prefix = "TO252" }
+# The tab tells the orientation: no dot on the body.
+pin1 = { kind = "none" }
 
 [dims]
 A = [2.18, 2.29, 2.39]
