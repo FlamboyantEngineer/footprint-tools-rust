@@ -469,7 +469,6 @@ dependencies = [
  "ecad-model",
  "egui",
  "egui_glow",
- "glow",
  "pcb-scene3d",
  "rusty-components",
 ]
@@ -477,9 +476,6 @@ dependencies = [
 [[package]]
 name = "ecad-model"
 version = "0.1.0"
-dependencies = [
- "serde",
-]
 
 [[package]]
 name = "ecolor"
@@ -784,7 +780,6 @@ dependencies = [
  "ecad-egui",
  "ecad-model",
  "eframe",
- "egui",
  "footprint-tools",
  "log",
  "pcb-scene3d",

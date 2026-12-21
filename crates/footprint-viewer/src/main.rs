@@ -4,7 +4,7 @@
 fn main() -> eframe::Result {
     let arg = std::env::args().nth(1);
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
+        viewport: eframe::egui::ViewportBuilder::default()
             .with_title("Footprint previewer")
             .with_inner_size([1400.0, 860.0]),
         depth_buffer: 24,
