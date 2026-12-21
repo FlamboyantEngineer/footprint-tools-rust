@@ -12,6 +12,9 @@ most-material models over one IPC-7351B footprint.
   2D and the 3D model side by side, using the PCB viewer's GPU canvas and 3D view. Pick a spec,
   min/nom/max, edit markings or the spec itself, or drop a spec or datasheet PDF on it.
   `scripts/build-web.sh` builds the web version into `dist/web`.
+  On Windows, `scripts\demo-web.cmd` (double-click it, or run it from any folder) builds the
+  web version, serves it on http://localhost:8000 and opens the browser; it needs Rust and
+  Python on the PATH and the sibling checkouts below.
 
 ```sh
 fptool list

@@ -30,6 +30,9 @@ pub struct Solid {
     /// Inner loops (holes) of the faces, by face index, clockwise seen from outside. Shorter
     /// than `faces` when the last faces have none; most solids have none at all.
     pub holes: Vec<Vec<Vec<u32>>>,
+    /// A one-sided surface (marking ink) rather than a closed solid: its faces face up and
+    /// enclose nothing. STEP writes it as a surface model, not a solid.
+    pub sheet: bool,
     /// The exact surface the facets approximate, for exporters that can write it (STEP).
     pub exact: Option<Exact>,
 }
@@ -93,6 +96,7 @@ impl Solid {
             vertices: Vec::new(),
             faces: Vec::new(),
             holes: Vec::new(),
+            sheet: false,
             exact: None,
         }
     }
@@ -311,19 +315,18 @@ impl Solid {
         Self::loft(name, color, material, &[(&r, z0), (&r, z1)])
     }
 
-    /// A vertical prism of a region: polygons, each an outline with any number of holes
-    /// (any winding), between `z0` and `z1`. Each polygon becomes one shell whose top and
-    /// bottom are single faces with inner loops, so STEP gets one clean planar face per
-    /// letter rather than a stack of overlapping pieces.
-    pub fn region_prism(
+    /// A flat horizontal surface at height `z` covering a region: polygons, each an outline
+    /// with any number of holes (any winding). Each polygon is one upward face with inner
+    /// loops, so a letter is a single clean face rather than a stack of pieces.
+    pub fn region_face(
         name: &str,
         color: Rgba,
         material: Material,
         polygons: &[Vec<Vec<[f64; 2]>>],
-        z0: f64,
-        z1: f64,
+        z: f64,
     ) -> Self {
         let mut s = Solid::new(name, color, material);
+        s.sheet = true;
         for polygon in polygons {
             let mut loops = Vec::new();
             for (k, ring) in polygon.iter().enumerate() {
@@ -335,35 +338,15 @@ impl Solid {
                 if (signed_area(&r) < 0.0) == (k == 0) {
                     r.reverse();
                 }
-                let n = r.len();
                 let base = s.vertices.len() as u32;
-                s.vertices.extend(r.iter().map(|p| [p[0], p[1], z0]));
-                s.vertices.extend(r.iter().map(|p| [p[0], p[1], z1]));
-                let at =
-                    |top: bool, i: usize| base + (i % n) as u32 + if top { n as u32 } else { 0 };
-                for i in 0..n {
-                    s.faces.push(vec![
-                        at(false, i),
-                        at(false, i + 1),
-                        at(true, i + 1),
-                        at(true, i),
-                    ]);
-                }
-                loops.push((
-                    (0..n).rev().map(|i| at(false, i)).collect::<Vec<_>>(),
-                    (0..n).map(|i| at(true, i)).collect::<Vec<_>>(),
-                ));
+                s.vertices.extend(r.iter().map(|p| [p[0], p[1], z]));
+                loops.push((base..base + r.len() as u32).collect::<Vec<_>>());
             }
             let mut it = loops.into_iter();
-            let Some((bottom, top)) = it.next() else {
-                continue;
-            };
-            let (bottom_holes, top_holes): (Vec<_>, Vec<_>) = it.unzip();
+            let Some(outline) = it.next() else { continue };
             s.holes.resize(s.faces.len(), Vec::new());
-            s.faces.push(bottom);
-            s.holes.push(bottom_holes);
-            s.faces.push(top);
-            s.holes.push(top_holes);
+            s.faces.push(outline);
+            s.holes.push(it.collect());
         }
         s
     }
@@ -743,31 +726,23 @@ mod tests {
     }
 
     #[test]
-    fn region_prism_keeps_holes_in_one_face() {
+    fn region_face_keeps_holes_in_one_face() {
         let outer = vec![[0.0, 0.0], [4.0, 0.0], [4.0, 4.0], [0.0, 4.0]];
         let hole = vec![[1.0, 1.0], [1.0, 3.0], [3.0, 3.0], [3.0, 1.0]];
-        let s = Solid::region_prism(
-            "w",
-            [1.0; 4],
-            Material::Marking,
-            &[vec![outer, hole]],
-            0.0,
-            0.5,
-        );
-        assert!(s.is_closed());
-        assert!((s.volume() - 6.0).abs() < 1e-9, "{}", s.volume());
-        // 8 walls, a top and a bottom, each with one hole.
-        assert_eq!(s.faces.len(), 10);
-        assert_eq!(s.loops().count(), 12);
+        let s = Solid::region_face("w", [1.0; 4], Material::Marking, &[vec![outer, hole]], 0.5);
+        assert!(s.sheet);
+        assert_eq!(s.faces.len(), 1);
+        assert_eq!(s.loops().count(), 2);
+        assert!(s.face_normal(&s.faces[0])[2] > 0.99);
         let m = s.mesh();
         let mut area = 0.0;
         for t in m.indices.as_chunks::<3>().0 {
             let [a, b, c] = t.map(|k| m.positions[k as usize].map(f64::from));
             let n = cross(sub(b, a), sub(c, a));
-            area += dot(n, n).sqrt() / 2.0;
+            assert!(n[2] > 0.0, "triangle faces down");
+            area += n[2] / 2.0;
         }
-        // Top and bottom 12 each, outer walls 16 x 0.5, inner walls 8 x 0.5.
-        assert!((area - (24.0 + 8.0 + 4.0)).abs() < 1e-6, "{area}");
+        assert!((area - 12.0).abs() < 1e-6, "{area}");
     }
 
     #[test]

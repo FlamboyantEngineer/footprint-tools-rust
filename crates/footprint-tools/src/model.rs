@@ -31,8 +31,12 @@ pub mod colors {
     pub const DIMPLE: Rgba = [0.30, 0.30, 0.32, 1.0];
 }
 
-/// Thickness of marking ink and the pin 1 mark above the body top.
+/// Thickness of the pin 1 mark above the body top.
 pub const MARK_THICKNESS: f64 = 0.01;
+
+/// Height of the flat marking ink above the body top: enough that viewers draw it over the
+/// body, small enough not to matter to a fit check.
+pub const MARK_LIFT: f64 = 0.01;
 
 /// A marking line as placed on the model.
 #[derive(Debug, Clone, PartialEq)]
@@ -270,13 +274,12 @@ fn marking_solid(m: &PlacedMarking, bold: bool, color: Rgba, top: f64) -> Option
         return None;
     }
     let name = format!("marking_{}", m.name);
-    Some(Solid::region_prism(
+    Some(Solid::region_face(
         &name,
         color,
         Material::Marking,
         &polygons,
-        top,
-        top + MARK_THICKNESS,
+        top + MARK_LIFT,
     ))
 }
 
@@ -286,8 +289,8 @@ pub fn marking_outline(m: &PlacedMarking, bold: bool) -> Vec<Vec<Vec<[f64; 2]>>>
     use i_overlay::mesh::float::stroke::offset::StrokeOffset;
     use i_overlay::mesh::float::style::{LineCap, LineJoin, StrokeStyle};
     let (strokes, pen) = marking_strokes(m, bold);
-    // Round ends: 10° per arc segment is smooth at marking sizes and keeps faces few.
-    let arc = 10f64.to_radians();
+    // Round ends and joins: 16 segments per full circle keeps the polygon count low.
+    let arc = std::f64::consts::TAU / 16.0;
     let style = StrokeStyle::new(pen)
         .line_join(LineJoin::Round(arc))
         .start_cap(LineCap::Round(arc))
@@ -583,8 +586,11 @@ mod tests {
         holes.sort_unstable();
         assert_eq!(holes, [1, 2]);
         let solid = marking_solid(&m, false, [1.0; 4], 1.0).expect("ink");
-        assert!(solid.is_closed());
-        assert!(solid.volume() > 0.0);
+        assert!(solid.sheet);
+        assert_eq!(solid.faces.len(), 2);
+        // A pen end is a half circle: 8 segments, 16 to the full circle.
+        let ends = ink[0][0].len();
+        assert!(ends < 80, "{ends} corners on the O");
     }
     use super::*;
 

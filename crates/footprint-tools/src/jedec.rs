@@ -600,7 +600,7 @@ mod tests {
                 let g = generate(&spec, pick, &BTreeMap::new())
                     .unwrap_or_else(|e| panic!("{}: {e}", o.id));
                 assert!(!g.footprint.lands.is_empty(), "{}", o.id);
-                for s in &g.model.solids {
+                for s in g.model.solids.iter().filter(|s| !s.sheet) {
                     assert!(s.is_closed(), "{} {} is not closed", o.id, s.name);
                     assert!(s.volume() > 0.0, "{} {} is inside out", o.id, s.name);
                 }
