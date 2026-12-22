@@ -27,9 +27,10 @@ anything is made from it, and what is made before it is drawn. For `explicit`, s
   bottom terminals are at least 0.001 mm.
 - **FP-VAL-2.4** Radii, chamfers, `mask_defined`, `silk_width`, `silk_clearance` and `draft` are not
   negative. `round_off` is at least 0.000001 mm.
+- **FP-VAL-2.5** Hole diameters are above 0.
 - **FP-VAL-2.6** A bottom terminal's `setback` is not negative and at least 0.001 mm less than its
   length at every pick.
-- **FP-VAL-2.5** Hole diameters are above 0.
+- **FP-VAL-2.7** `footprint.ipc.courtyard` is not negative.
 
 ## 3. Counts
 
@@ -46,6 +47,10 @@ anything is made from it, and what is made before it is drawn. For `explicit`, s
 - **FP-VAL-4.3** Every land has a size above 0 after the pin map.
 - **FP-VAL-4.4** A pin map that names a position the package lacks is an error that names it.
 - **FP-VAL-4.5** The plated hole of an extra pad leaves a ring in its copper.
+- **FP-VAL-4.6** Paste windows lie on the exposed pad's land, and every paste and mask opening has a size
+  above 0.
+- **FP-VAL-4.7** `pins.exposed.chamfer` is less than the shorter side of the pad, of its land and of its
+  metal at every pick.
 
 ## Known gaps
 

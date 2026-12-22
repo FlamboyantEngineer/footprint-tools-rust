@@ -8,7 +8,9 @@ use crate::Error;
 use crate::dim::{Dim, Pick, Table};
 use crate::ipc::{Ipc, IpcOverrides, LandPair, LeadFamily};
 use crate::package::{Aperture, Body, BodyKind, Land, LandShape, Lead, Side};
+use crate::pinmap::grid_in;
 use crate::spec::{BodyOptions, Corners, DrawnLands, Family, LandShapeSpec, Settings};
+use crate::validate::MAX_PER_PAD;
 
 /// A lead position before the pin map.
 #[derive(Debug, Clone, PartialEq)]
@@ -284,7 +286,7 @@ fn gull_wing(d: &Dims, pick: Pick, o: &Options, sides: &[(Side, usize)]) -> Resu
     } else {
         pair_x
     };
-    let shortened = clear_exposed_pad(d, o, quad, &mut pair_x, &mut pair_y);
+    let shortened = clear_exposed_pad(d, o, quad, &mut pair_x, &mut pair_y)?;
     let body = molded_body(
         d,
         pick,
@@ -392,7 +394,7 @@ fn no_lead(d: &Dims, pick: Pick, o: &Options, sides: &[(Side, usize)]) -> Result
     let ipc = Ipc::new(LeadFamily::NoLead { wall }, o.ipc);
     let mut pair_x = o.lands(&ipc, &ex, &l, &b, false);
     let mut pair_y = o.lands(&ipc, &dy, &l, &b, true);
-    let shortened = clear_exposed_pad(d, o, quad, &mut pair_x, &mut pair_y);
+    let shortened = clear_exposed_pad(d, o, quad, &mut pair_x, &mut pair_y)?;
     let mut body = molded_body(
         d,
         pick,
@@ -468,13 +470,16 @@ fn no_lead(d: &Dims, pick: Pick, o: &Options, sides: &[(Side, usize)]) -> Result
     })
 }
 
-/// Land size of the exposed pad, when there is one.
-fn exposed_size(d: &Dims, o: &Options) -> Option<[f64; 2]> {
-    if o.exposed.omit {
-        return None;
+/// The exposed pad: its land's size, and the rows `E2` and `D2` of its metal. `None` when the
+/// table has neither row and the spec says nothing about the pad.
+fn exposed_size(d: &Dims, o: &Options) -> Result<Option<([f64; 2], Dim, Dim)>, Error> {
+    let asked = *o.exposed != crate::spec::ExposedPad::default();
+    if o.exposed.omit || !asked && d.get("D2").is_none() && d.get("E2").is_none() {
+        return Ok(None);
     }
-    let (d2, e2) = (d.get("D2")?, d.get("E2")?);
-    Some(o.exposed.size.unwrap_or([e2.nominal(), d2.nominal()]))
+    let (d2, e2) = (d.need("D2")?, d.need("E2")?);
+    let size = o.exposed.size.unwrap_or([e2.nominal(), d2.nominal()]);
+    Ok(Some((size, e2, d2)))
 }
 
 /// Pulls the inner ends of calculated lead lands back from the exposed pad's land, on the left
@@ -485,9 +490,9 @@ fn clear_exposed_pad(
     quad: bool,
     x: &mut LandPair,
     y: &mut LandPair,
-) -> bool {
-    let (None, Some(size)) = (o.drawn, exposed_size(d, o)) else {
-        return false;
+) -> Result<bool, Error> {
+    let (None, Some((size, ..))) = (o.drawn, exposed_size(d, o)?) else {
+        return Ok(false);
     };
     let at = o.exposed.at.unwrap_or([0.0, 0.0]);
     let mut moved = false;
@@ -500,7 +505,7 @@ fn clear_exposed_pad(
         pair.keep_heels_from(size[k] / 2.0 + at[k].abs());
         moved |= pair.g > inner;
     }
-    moved
+    Ok(moved)
 }
 
 fn exposed_pad(
@@ -512,7 +517,7 @@ fn exposed_pad(
     no_lead: bool,
 ) -> Result<Option<(Land, Lead)>, Error> {
     let opt = o.exposed;
-    let (Some(size), Some(d2), Some(e2)) = (exposed_size(d, o), d.get("D2"), d.get("E2")) else {
+    let Some((size, e2, d2)) = exposed_size(d, o)? else {
         return Ok(None);
     };
     if size[0] <= 0.0 || size[1] <= 0.0 {
@@ -528,15 +533,26 @@ fn exposed_pad(
         || opt.paste_pitch.is_some()
         || opt.paste_coverage.is_some_and(|c| c < 1.0);
     let coverage = opt.paste_coverage.unwrap_or(0.5).clamp(0.05, 1.0);
-    let grid = opt.paste_grid.unwrap_or_else(|| {
-        let n = |w: f64| ((w / 1.25).round() as usize).clamp(1, 32);
-        [n(size[0]), n(size[1])]
-    });
     let k = coverage.sqrt();
+    let window = |pitch: [f64; 2]| opt.paste_size.unwrap_or(pitch.map(|p| p * k));
+    let grid = match (opt.paste_grid, opt.paste_pitch) {
+        (Some(grid), _) => grid,
+        // As many windows as the land has room for.
+        (None, Some(pitch)) => grid_in(size, window(pitch), pitch).ok_or_else(|| {
+            Error::Invalid(format!(
+                "pins.exposed.paste_pitch of {} x {} mm gives more than {MAX_PER_PAD} windows",
+                pitch[0], pitch[1]
+            ))
+        })?,
+        (None, None) => size.map(|w| ((w / 1.25).round() as usize).clamp(1, 32)),
+    };
     let [cw, ch] = opt
         .paste_pitch
         .unwrap_or([size[0] / grid[0] as f64, size[1] / grid[1] as f64]);
-    let [ww, wh] = opt.paste_size.unwrap_or([cw * k, ch * k]);
+    let [ww, wh] = window([cw, ch]);
+    if windows {
+        crate::validate::windows(size, grid, [cw, ch], [ww, wh])?;
+    }
     let mut paste = Vec::new();
     for j in 0..grid[1] {
         for i in 0..grid[0] {

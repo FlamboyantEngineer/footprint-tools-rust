@@ -61,13 +61,15 @@ Main tests: [`tests/rules.rs`](../crates/footprint-tools/tests/rules.rs),
 - **FP-PIN-3.9** `terminals` draws bottom terminals in the 3D model, joined into one piece: a body
   `edge` (`left`, `bottom`, `right`, `top`), the centre `at` along it, `width` and `length` as
   dimension rows, and optionally `setback` from the edge and the `radius` of the inner end. They
-  follow the pick and are as thick as `A3`.
+  follow the pick and are as thick as `A3`, by default 0.2 mm, at most 90 % of the body's top.
 - **FP-PIN-3.10** `lead_height` draws a box of that height over the land's bounds in the 3D model.
 
 ## 4. The exposed pad
 
 - **FP-PIN-4.1** The land is the nominal `E2` by `D2`, or `pins.exposed.size`, centred at `at` or on the
-  package. The 3D pad follows the picked `E2` and `D2`.
+  package. The 3D pad follows the picked `E2` and `D2`. Both rows are needed: with one of them, or with
+  any key of `pins.exposed` but `omit` and neither row, the other is an error. A chip, a molded flat
+  package and a BGA have no exposed pad, and a note says that `pins.exposed` is not used.
 - **FP-PIN-4.2** Its number is `number`, or, absent or blank, one past the family's count of
   positions. In a custom
   package it is one past the highest numeric pad, or past the count of pads when none is numeric.
@@ -75,9 +77,11 @@ Main tests: [`tests/rules.rs`](../crates/footprint-tools/tests/rules.rs),
   0.25 mm. The setting `exposed_pads = "square"` turns this off.
 - **FP-PIN-4.4** `chamfer` cuts the pin 1 corner of the 3D pad. The land gets an angled corner only
   with the setting `exposed_pin1_corner`: `chamfer`, or 20 % of the shorter side up to 0.5 mm.
+  `chamfer` is less than the shorter side.
 - **FP-PIN-4.5** Without a paste option, or with only `paste_coverage = 1`, the whole land gets paste.
 - **FP-PIN-4.6** Any other paste option divides the paste into windows. `paste_grid` is their count
-  `[columns, rows]`, by default the side divided by 1.25 mm, rounded, 1 to 32 each way. `paste_pitch`
+  `[columns, rows]`, by default as many as fit on the land at `paste_pitch`, or without that the side
+  divided by 1.25 mm, rounded, 1 to 32 each way. Windows that reach past the land are an error. `paste_pitch`
   is by default the land divided evenly, and `paste_size` what gives `paste_coverage`, by default 0.5
   and limited to 0.05 to 1.
 - **FP-PIN-4.7** `omit` leaves the pad out although the table has `D2` and `E2`.
@@ -98,7 +102,7 @@ Main tests: [`tests/rules.rs`](../crates/footprint-tools/tests/rules.rs),
 - **FP-PIN-6.1** The setting `paste` chooses rounded or square paste openings for rectangular lands,
   apart from the corners of their copper. Drawn shapes other than rectangles keep their own.
 - **FP-PIN-6.2** `footprint.paste_margin` grows (or, negative, shrinks) the paste of the family's lead
-  lands on every edge.
+  lands on every edge. One that leaves no paste on a land is an error.
 
 ## Known gaps
 
