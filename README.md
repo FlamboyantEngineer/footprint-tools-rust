@@ -65,6 +65,12 @@ tighter (EIA-96 on 0603), three above. Set `resistance` (default `10k`, empty fo
 and `tolerance` (default `1`). Two-terminal resistors, inductors, fuses and non-polarized
 capacitors get no polarity marks; `polarized = true` or `false` in a spec overrides that.
 
+## Editing a footprint of a library
+
+`edit::apply` changes a footprint that a library reader gave: its name, description, pads and 3D
+model. The writers in kicad-tools-rust and altium-tools-rust then put only the difference into the
+library.
+
 ## Supplied 3D models
 
 A manufacturer's own model (STEP, VRML or STL) can take the place of the generated one: give it as
