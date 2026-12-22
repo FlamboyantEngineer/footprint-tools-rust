@@ -168,11 +168,13 @@ impl Spec {
         toml::from_str(text).map_err(|e| Error::Parse(e.to_string()))
     }
 
-    /// Reads a JSON spec.
+    /// Reads a JSON spec, which may start with a byte order mark.
     ///
     /// # Errors
     /// When the text is not a valid spec.
     pub fn from_json(text: &str) -> Result<Spec, Error> {
+        // Windows programs put a byte order mark in front, which TOML takes and JSON does not.
+        let text = text.strip_prefix('\u{feff}').unwrap_or(text);
         serde_json::from_str(text).map_err(|e| Error::Parse(e.to_string()))
     }
 
@@ -197,10 +199,14 @@ impl Spec {
             let o = jedec::find(id).ok_or_else(|| Error::UnknownOutline(id.clone()))?;
             // A datasheet table names its rows under its own symbols: map them back before
             // filling, so an aliased row is not filled twice.
-            let mut defaults = o.table();
+            let rows = o.table();
+            // The rows without an alias keep their names, and only then the others get theirs: the
+            // aliases of a turned drawing swap two symbols.
+            let mut defaults = rows.clone();
+            defaults.0.retain(|s, _| !self.aliases.contains_key(s));
             for (family_sym, sheet_sym) in &self.aliases {
-                if let Some(d) = defaults.0.remove(family_sym) {
-                    defaults.0.entry(sheet_sym.clone()).or_insert(d);
+                if let Some(d) = rows.get(family_sym) {
+                    defaults.0.entry(sheet_sym.clone()).or_insert(*d);
                 }
             }
             table.fill_from(&defaults);
@@ -210,7 +216,12 @@ impl Spec {
                     pins.numbers = base.numbers;
                 }
                 for (k, v) in base.overrides {
-                    pins.overrides.entry(k).or_insert(v);
+                    let own = pins.overrides.entry(k).or_default();
+                    own.size = own.size.or(v.size);
+                    own.offset = own.offset.or(v.offset);
+                    own.shape = own.shape.or(v.shape);
+                    own.land_width = own.land_width.or(v.land_width);
+                    own.lead_width = own.lead_width.or(v.lead_width);
                 }
             }
             if family.is_none() {
@@ -254,10 +265,19 @@ impl Generated {
 }
 
 impl Spec {
-    /// Whether the lands come from a drawing and so are the same at every density level.
+    /// Whether the lands come from a drawing and so are the same at every density level: those of
+    /// a custom package always do, those of a grid, a tab or holes never, and others with
+    /// [`footprint.drawn`](spec::FootprintOptions::drawn).
     pub fn lands_are_drawn(&self) -> bool {
-        self.footprint.drawn.is_some()
-            || (self.jedec.is_none() && matches!(self.family, Some(spec::Family::Custom { .. })))
+        let family = self.family.clone().or_else(|| {
+            let outline = jedec::find(self.jedec.as_ref()?)?;
+            Some(outline.family())
+        });
+        match family {
+            Some(spec::Family::Custom { .. }) => true,
+            Some(family) if !family.takes_drawn_lands() => false,
+            _ => self.footprint.drawn.is_some(),
+        }
     }
 }
 
@@ -275,8 +295,9 @@ fn notes(spec: &Spec, family: &spec::Family, shortened: bool) -> Vec<String> {
         .collect();
     // Bottom terminals, which extra pads of any family can have, are as thick as `A3`.
     let terminals = spec.pins.extra.iter().any(|p| !p.terminals.is_empty());
+    let a3 = spec.aliases.get("A3").map_or("A3", String::as_str);
     let unused: Vec<&str> = (spec.dims.0.keys().map(String::as_str))
-        .filter(|k| !(read.contains(k) || terminals && *k == "A3"))
+        .filter(|k| !(read.contains(k) || terminals && *k == a3))
         .collect();
     if !unused.is_empty() {
         out.push(format!(
@@ -284,12 +305,15 @@ fn notes(spec: &Spec, family: &spec::Family, shortened: bool) -> Vec<String> {
             unused.join(", ")
         ));
     }
-    let own = matches!(
-        family,
-        spec::Family::Bga { .. } | spec::Family::Custom { .. }
-    );
-    if own && spec.footprint.drawn.is_some() {
+    if !family.takes_drawn_lands() && spec.footprint.drawn.is_some() {
         out.push("footprint.drawn is not used by this family".into());
+    }
+    let asked = spec::ExposedPad {
+        omit: false,
+        ..spec.pins.exposed.clone()
+    };
+    if asked != spec::ExposedPad::default() && !family.takes_exposed_pad() {
+        out.push("pins.exposed is not used by this family".into());
     }
     out
 }
@@ -376,14 +400,15 @@ pub fn generate_with(
         polarized,
     };
     let raw = family::generate(&family, &dims, pick, &opts)?;
-    let terminal = table.value_or("A3", pick, 0.2);
+    // Bottom terminals are inside the body, as those of a no-lead family are.
+    let terminal = (dims.get("A3").map_or(0.2, |a3| a3.pick(pick))).min(raw.body.z1 * 0.9);
     let pins = pinmap::apply(&raw, &pinmap, pick, terminal, settings)?;
     if pins.is_empty() {
         return Err(Error::Invalid("the package has no pads".into()));
     }
     validate::made(&raw.body, &pins)?;
-    let numbered =
-        pins.iter().filter(|p| p.id != "EP").count() + usize::from(raw.exposed.is_some());
+    // The exposed pad is one of them, and so is an extra pad called `EP`.
+    let numbered = pins.len();
     // `T345` or `T345X200`: the exposed pad's size, last before the density level.
     let thermal = raw.exposed.as_ref().map_or(String::new(), |(land, _)| {
         let [x, y] = land.size.map(family::hundredths);
@@ -418,6 +443,7 @@ pub fn generate_with(
                 == spec::MarkingDirection::Along,
         pitch: raw.pitch,
     };
+    model::check(&package)?;
     let mut notes = notes(spec, &family, raw.shortened);
     notes.extend(raw.notes.iter().cloned());
     let present = pinmap::present(&raw, &pinmap).count();
@@ -455,7 +481,7 @@ pub fn generate_with(
     }
     let mut tags = spec.footprint.tags.clone();
     if let Some(j) = &spec.jedec {
-        tags.push(j.clone());
+        tags.push(jedec::find(j).map_or_else(|| j.clone(), |o| o.id));
     }
     let draw = footprint::DrawOptions {
         silk_width: spec.footprint.silk_width.unwrap_or(0.12),

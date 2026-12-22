@@ -6,6 +6,8 @@ use ecad_draw::Anchor;
 use ecad_draw::font::{self, Metrics, StrokeStyle};
 use ecad_model::geometry::{HAlign, VAlign};
 
+use crate::Error;
+use crate::footprint::pin1_mirror;
 use crate::package::{Body, BodyKind, Lead, Outline, Package, Section, Shape, Side};
 use crate::solid::{Material, Rgba, Solid};
 use crate::spec::{Marking, Pin1Mark};
@@ -45,8 +47,8 @@ pub mod colors {
 pub const MARK_THICKNESS: f64 = 0.01;
 
 /// Height of the flat marking ink above the body top: enough that viewers draw it over the
-/// body, small enough not to matter to a fit check.
-pub const MARK_LIFT: f64 = 0.01;
+/// body and over the pin 1 mark, small enough not to matter to a fit check.
+pub const MARK_LIFT: f64 = 0.012;
 
 /// A marking line as placed on the model.
 #[derive(Debug, Clone, PartialEq)]
@@ -128,7 +130,7 @@ pub fn fill(template: &str, values: &BTreeMap<String, String>) -> (String, Vec<S
     (out, params)
 }
 
-/// Builds the model.
+/// Builds the model. A lead that cannot be drawn is left out: [`check`] says which.
 pub fn build(
     pkg: &Package,
     pin1: &Pin1Mark,
@@ -136,7 +138,9 @@ pub fn build(
     values: &BTreeMap<String, String>,
     palette: Palette,
 ) -> Model {
-    let mut solids = body_solids(&pkg.body, palette);
+    let b = &pkg.body;
+    let mirror = pin1_mirror(pkg);
+    let mut solids = body_solids(b, palette, mirror);
     for (number, lead) in pkg.leads() {
         let name = format!("pin_{number}");
         let color = if matches!(lead, Lead::Ball { .. }) {
@@ -149,19 +153,31 @@ pub fn build(
                 .iter()
                 .map(|s| shape_solid(&name, color, Material::Metal, s));
             solids.extend(made.filter(|s| !s.faces.is_empty()));
-        } else if let Some(s) = lead_solid(&name, color, lead) {
+        } else if let Some(s) = lead_solid(&name, color, lead, b) {
             solids.push(s);
         }
     }
-    let b = &pkg.body;
     let top = b.z1;
     if let Pin1Mark::Dot { diameter, at } = pin1 {
-        let d = diameter.unwrap_or_else(|| (0.12 * b.x.min(b.y)).clamp(0.25, 1.0));
-        let inset = 0.5 * d + 0.08 * b.x.min(b.y) + b.pin1_chamfer * 0.5 + draft_of(b);
-        let c = at.or(b.mark).unwrap_or(match b.outline {
-            Outline::Rect => [b.at[0] - b.x / 2.0 + inset, b.at[1] + b.y / 2.0 - inset],
-            // Within the round part.
-            _ => [b.at[0] - 0.25 * b.x, b.at[1] + 0.2 * b.y],
+        let short = b.x.min(b.y);
+        // What slopes or curves down around the flat of the top.
+        let rim = match b.kind {
+            BodyKind::Chip { radius, .. } => radius,
+            _ => draft_of(b),
+        };
+        let d = diameter.unwrap_or_else(|| {
+            let most = 0.6 * (short - 2.0 * rim);
+            (0.12 * short).clamp(0.25, 1.0).min(most)
+        });
+        let inset = 0.5 * d + 0.08 * short + b.pin1_chamfer * 0.5 + rim;
+        let from = |side: f64| side / 2.0 - inset.min(side / 2.0);
+        let c = at.or(b.mark).unwrap_or_else(|| {
+            let [x, y] = match b.outline {
+                Outline::Rect => [from(b.x), from(b.y)],
+                // Within the round part.
+                _ => [0.25 * b.x, 0.2 * b.y],
+            };
+            [b.at[0] - x * mirror[0], b.at[1] + y * mirror[1]]
         });
         solids.push(Solid::cylinder(
             "pin1_mark",
@@ -206,7 +222,8 @@ fn place_markings(
     let default_rot = if pkg.reads_down { 270.0 } else { 0.0 };
     let filled: Vec<(String, Vec<String>)> =
         markings.iter().map(|m| fill(&m.text, values)).collect();
-    let n = markings.len().max(1) as f64;
+    // Lines with a place of their own take no part in the stack.
+    let n = markings.iter().filter(|m| m.at.is_none()).count().max(1) as f64;
     // The room along the text and across the lines, in the direction the markings read.
     let rotation = markings
         .iter()
@@ -220,7 +237,9 @@ fn place_markings(
     let usable_run = (run - 2.0 * draft_of(b)) * 0.8;
     let widest = filled
         .iter()
-        .map(|(t, _)| f64::from(font::line_width(t, &style(1.0, 0.0, false))))
+        .zip(markings)
+        .filter(|(_, m)| m.height.is_none())
+        .map(|((t, _), _)| f64::from(font::line_width(t, &style(1.0, 0.0, false))))
         .fold(0.0, f64::max)
         .max(0.5);
     // A chip's single line is printed large; molded bodies leave room around theirs.
@@ -232,23 +251,31 @@ fn place_markings(
     let auto_h = (across * fill / (n * 1.6))
         .min(usable_run / widest)
         .clamp(0.1, 1.2);
-    let pitch = auto_h * 1.6;
+    // The stack, down from the centre of its first line: 1.6 heights from line to line, the mean
+    // of two that differ.
+    let stacked: Vec<f64> = (markings.iter())
+        .filter(|m| m.at.is_none())
+        .map(|m| m.height.unwrap_or(auto_h))
+        .collect();
+    let mut down = vec![0.0];
+    for pair in stacked.windows(2) {
+        down.push(down[down.len() - 1] + 1.6 * f64::midpoint(pair[0], pair[1]));
+    }
+    // The middle of the stack, from the top of its first line to the bottom of its last.
+    let ends = stacked.last().unwrap_or(&0.0) - stacked.first().unwrap_or(&0.0);
+    let middle = down[down.len() - 1] / 2.0 + ends / 4.0;
+    let mut free = down.into_iter().map(|d| middle - d);
     markings
         .iter()
         .zip(filled)
         .enumerate()
         .map(|(i, (m, (text, parameters)))| {
             let rotation = m.rotation.unwrap_or(default_rot);
-            let local = m.at.unwrap_or([0.0, ((n - 1.0) / 2.0 - i as f64) * pitch]);
             let (s, c) = rotation.to_radians().sin_cos();
-            let at = if m.at.is_some() {
-                local
-            } else {
-                [
-                    b.at[0] + local[0] * c - local[1] * s,
-                    b.at[1] + local[0] * s + local[1] * c,
-                ]
-            };
+            let at = m.at.unwrap_or_else(|| {
+                let y = free.next().unwrap_or(0.0);
+                [b.at[0] - y * s, b.at[1] + y * c]
+            });
             PlacedMarking {
                 name: if m.name.is_empty() {
                     format!("line_{}", i + 1)
@@ -335,9 +362,19 @@ pub fn marking_outline(m: &PlacedMarking, bold: bool) -> Vec<Vec<Vec<[f64; 2]>>>
     paths.stroke(style, false)
 }
 
-/// Adds the shells of `b` to `a` (a solid may hold several disjoint shells).
+/// Adds the shells of `b` to `a` (a solid may hold several disjoint shells). The sum is no
+/// longer one exact sphere or cylinder: STEP gets the faces.
 pub fn append(a: &mut Solid, b: Solid) {
     let base = a.vertices.len() as u32;
+    a.exact = None;
+    if !b.holes.is_empty() {
+        a.holes.resize(a.faces.len(), Vec::new());
+        a.holes.extend(b.holes.into_iter().map(|face| {
+            face.into_iter()
+                .map(|l| l.into_iter().map(|i| i + base).collect())
+                .collect()
+        }));
+    }
     a.vertices.extend(b.vertices);
     a.curves.extend(b.curves);
     a.faces.extend(
@@ -418,15 +455,52 @@ fn shape_solid(name: &str, color: Rgba, material: Material, shape: &Shape) -> So
     }
 }
 
-fn body_solids(b: &Body, palette: Palette) -> Vec<Solid> {
+/// The ring of [`rect_ring`] with every side moved in by `draft`. That shortens the cut corner;
+/// one that would shrink to less than nothing is a sharp corner, still of two points.
+fn inset(x: f64, y: f64, chamfer: f64, draft: f64) -> Vec<[f64; 2]> {
+    let (x, y) = (x - 2.0 * draft, y - 2.0 * draft);
+    if chamfer <= 0.0 {
+        return rect_ring(x, y, 0.0);
+    }
+    let left = chamfer - (2.0 - std::f64::consts::SQRT_2) * draft;
+    if left > 1e-6 {
+        return rect_ring(x, y, left);
+    }
+    let mut ring = rect_ring(x, y, 0.0);
+    ring.push(ring[3]);
+    ring
+}
+
+/// The ring of [`rect_ring`] with its cut corner where pin 1 is, `mirror` times the top left one.
+fn turned(mut ring: Vec<[f64; 2]>, mirror: [f64; 2]) -> Vec<[f64; 2]> {
+    for p in &mut ring {
+        *p = [p[0] * mirror[0], p[1] * mirror[1]];
+    }
+    // One reflection turns the ring around.
+    if mirror[0] * mirror[1] < 0.0 {
+        ring.reverse();
+    }
+    ring
+}
+
+fn body_solids(b: &Body, palette: Palette, mirror: [f64; 2]) -> Vec<Solid> {
     let color = palette.body;
-    let ring: Vec<[f64; 2]> = rect_ring(b.x, b.y, b.pin1_chamfer)
-        .into_iter()
-        .map(|p| [p[0] + b.at[0], p[1] + b.at[1]])
-        .collect();
+    // A cut of less than a nanometre is no cut.
+    let chamfer = if b.pin1_chamfer < 1e-6 {
+        0.0
+    } else {
+        b.pin1_chamfer
+    };
+    let mirror = if chamfer > 0.0 { mirror } else { [1.0; 2] };
+    let placed = |ring: Vec<[f64; 2]>| -> Vec<[f64; 2]> {
+        (turned(ring, mirror).into_iter())
+            .map(|p| [p[0] + b.at[0], p[1] + b.at[1]])
+            .collect()
+    };
+    let ring = placed(rect_ring(b.x, b.y, chamfer));
     match b.kind {
         BodyKind::Molded { parting, draft } => {
-            let small = crate::plan::grow(&ring, -draft);
+            let small = placed(inset(b.x, b.y, chamfer, draft));
             let mut sections: Vec<(&[[f64; 2]], f64)> = Vec::new();
             if parting > b.z0 + 1e-6 {
                 sections.push((&small, b.z0));
@@ -541,7 +615,7 @@ fn lead_line(start: f64, a: [f64; 2], b: [f64; 2], tip: f64, t: f64) -> Vec<Line
     let (run, drop) = (b[0] - a[0], a[1] - b[1]);
     let slope = drop.atan2(run);
     let mut line = vec![([start, a[1]], None)];
-    if slope.abs() < 1e-3 {
+    if run.hypot(drop) < 1e-9 {
         line.push(([tip, b[1]], None));
         return line;
     }
@@ -551,8 +625,9 @@ fn lead_line(start: f64, a: [f64; 2], b: [f64; 2], tip: f64, t: f64) -> Vec<Line
         .min(0.6 * (tip - b[0]));
     let half = (slope.abs() / 2.0).tan();
     let radius = (1.25 * t).min(room / half);
-    // A tighter bend than this would fold the inner face over: keep the plain corner.
-    let bends = if radius > 0.55 * t {
+    // A tighter bend than this would fold the inner face over, and one of less than a degree
+    // has facets too short to matter: keep the plain corner.
+    let bends = if radius > 0.55 * t && slope.abs() > 0.02 {
         ((slope.abs() / (std::f64::consts::TAU / 16.0)).ceil() as usize).max(2)
     } else {
         0
@@ -581,7 +656,115 @@ fn lead_line(start: f64, a: [f64; 2], b: [f64; 2], tip: f64, t: f64) -> Vec<Line
     line
 }
 
-fn lead_solid(name: &str, color: Rgba, lead: &Lead) -> Option<Solid> {
+/// Least that a gull-wing lead stands out of the body, 1 um.
+const LEAST_LEAD: f64 = 0.001;
+
+/// Checks that every lead of a package can be drawn, before [`build`] leaves out those that
+/// cannot.
+///
+/// # Errors
+/// [`Error::Invalid`] when a gull-wing lead does not reach beyond the body, or a size of a lead
+/// or of the body is not a finite number.
+pub fn check(pkg: &Package) -> Result<(), Error> {
+    for (number, lead) in pkg.leads() {
+        if let Lead::GullWing {
+            side, tip, edge, ..
+        } = lead
+            && *tip - *edge < LEAST_LEAD
+        {
+            let [span, body] = if matches!(side, Side::Left | Side::Right) {
+                ["E", "E1"]
+            } else {
+                ["D", "D1"]
+            };
+            return Err(Error::Invalid(format!(
+                "lead {number} does not reach out of the body: {span} is {:.3} mm and {body} is {:.3} mm",
+                2.0 * tip,
+                2.0 * edge
+            )));
+        }
+        if let Some(s) = lead_solid("", colors::TIN, lead, &pkg.body)
+            && s.vertices.iter().flatten().any(|v| !v.is_finite())
+        {
+            return Err(Error::Invalid(format!(
+                "lead {number} has a size that is not a finite number"
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// The outline of a gull-wing lead in its own plane, distances from the package's centre and
+/// heights: level out of the body's side at `edge` with its centre at `exit_z`, down, and along
+/// the board to `tip`. It never leaves that span.
+///
+/// The foot, from the corner where the undersides of slope and foot meet to the tip, is `foot`
+/// long. It is shorter only where that is more than stands out of the body, and longer, up to
+/// 1.12 thicknesses, only where that is too short to bend the lead in the room there is. A lead
+/// that stands out by less than that is a wall down the body's side, as thick as it stands out.
+fn lead_profile(edge: f64, tip: f64, foot: f64, t: f64, exit_z: f64) -> Vec<[f64; 2]> {
+    // The part of the foot that the bend takes from its top at most, so that the tip has an end.
+    const BEND: f64 = 0.9;
+    let start = edge - (0.25f64).min(edge * 0.2);
+    let (out, drop) = (tip - edge, exit_z - t / 2.0);
+    // The top corner of the bend lies this much further out than the lower one.
+    let bend = |run: f64| t * (drop.atan2(run) / 2.0).tan();
+    let fits = |run: f64, foot: f64| bend(run) <= BEND * foot + 1e-9;
+    let line = |run: f64, foot: f64| {
+        let heel = tip - foot + bend(run) / 2.0;
+        let line = lead_line(start, [heel - run, exit_z], [heel, t / 2.0], tip, t);
+        thicken(&line, t / 2.0)
+    };
+    for foot in [foot.min(out), (t / BEND).min(out)] {
+        // The slope takes most of the room and at least a thickness, and leaves a little level.
+        let room = out - foot;
+        let most = room - (0.1 * room).min(0.01);
+        for run in [(0.7 * room).max(t).min(most), most] {
+            if fits(run, foot) {
+                return line(run, foot);
+            }
+        }
+    }
+    vec![
+        [start, drop + t],
+        [tip, drop + t],
+        [tip, 0.0],
+        [edge, 0.0],
+        [edge, drop],
+        [start, drop],
+    ]
+}
+
+/// A metal lead of a constant `width` from its outline, distances from the package's centre and
+/// heights.
+fn plan_sweep(
+    name: &str,
+    color: Rgba,
+    side: Side,
+    along: f64,
+    width: f64,
+    profile: &[[f64; 2]],
+) -> Solid {
+    let (o, a) = (side.out(), side.along());
+    let end = along + width / 2.0;
+    Solid::sweep(
+        name,
+        color,
+        Material::Metal,
+        profile,
+        [a[0] * end, a[1] * end, 0.0],
+        [o[0], o[1], 0.0],
+        [0.0, 0.0, 1.0],
+        width,
+    )
+}
+
+/// How far a lead goes into the bottom of a body that stands higher than the lead is thick.
+fn overlap(body: &Body) -> f64 {
+    (0.5 * (body.z1 - body.z0)).min(0.05)
+}
+
+fn lead_solid(name: &str, color: Rgba, lead: &Lead, body: &Body) -> Option<Solid> {
     let m = Material::Metal;
     Some(match lead {
         Lead::GullWing {
@@ -594,30 +777,11 @@ fn lead_solid(name: &str, color: Rgba, lead: &Lead) -> Option<Solid> {
             exit_z,
             edge,
         } => {
-            let t = *thickness;
-            let start = edge - (0.25f64).min(edge * 0.2);
-            let heel = (tip - foot).max(*edge + 2.0 * t);
-            let mut shoulder = edge + (heel - edge) * 0.3;
-            shoulder = shoulder.min(heel - t).max(*edge + 0.01);
-            let line = lead_line(start, [shoulder, *exit_z], [heel, t / 2.0], *tip, t);
-            let profile = thicken(&line, t / 2.0);
-            let o = side.out();
-            let a = side.along();
-            let origin = [
-                a[0] * (along + width / 2.0),
-                a[1] * (along + width / 2.0),
-                0.0,
-            ];
-            Solid::sweep(
-                name,
-                color,
-                m,
-                &profile,
-                origin,
-                [o[0], o[1], 0.0],
-                [0.0, 0.0, 1.0],
-                *width,
-            )
+            if tip - edge < LEAST_LEAD {
+                return None;
+            }
+            let profile = lead_profile(*edge, *tip, *foot, *thickness, *exit_z);
+            plan_sweep(name, color, *side, *along, *width, &profile)
         }
         Lead::Flat {
             side,
@@ -627,9 +791,21 @@ fn lead_solid(name: &str, color: Rgba, lead: &Lead) -> Option<Solid> {
             foot,
             thickness,
             edge,
-            ..
+            body_bottom,
         } => {
             let s0 = (tip - foot).min(edge - 0.2 * edge.min(*foot));
+            // The bottom of the body, which its draft makes smaller, ends here.
+            let rise = tip.min(edge - draft_of(body));
+            if body_bottom > thickness && rise > 0.0 {
+                // The body stands higher: the lead goes up to it, just inside its side.
+                let top = body_bottom + overlap(body);
+                let back = (rise - thickness).max(0.0);
+                let s0 = s0.min(back);
+                let mut profile = vec![[s0, 0.0], [*tip, 0.0], [*tip, *thickness]];
+                profile.extend([[rise, *thickness], [rise, top], [back, top]]);
+                profile.extend([[back, *thickness], [s0, *thickness]]);
+                return Some(plan_sweep(name, color, *side, *along, *width, &profile));
+            }
             let (lo, hi) = plan_box(side.out(), side.along(), s0, *tip, *along, *width);
             Solid::cuboid(
                 name,
@@ -655,13 +831,12 @@ fn lead_solid(name: &str, color: Rgba, lead: &Lead) -> Option<Solid> {
                 *along,
                 *width,
             );
-            Solid::cuboid(
-                name,
-                color,
-                m,
-                [lo[0], lo[1], 0.0],
-                [hi[0], hi[1], *thickness],
-            )
+            let top = if *thickness > body.z0 {
+                *thickness
+            } else {
+                body.z0 + overlap(body)
+            };
+            Solid::cuboid(name, color, m, [lo[0], lo[1], 0.0], [hi[0], hi[1], top])
         }
         Lead::Ball {
             at,
@@ -670,10 +845,23 @@ fn lead_solid(name: &str, color: Rgba, lead: &Lead) -> Option<Solid> {
         } => {
             // The ball sits on the board, flattened a little where it was reflowed onto the
             // package land, and reaches up to the substrate at `height`.
-            let r = diameter / 2.0;
-            let top = height.min(diameter * 0.95);
-            let center = [at[0], at[1], top - r * 0.94];
-            Solid::truncated_sphere(name, color, m, center, r, (0.0, top), 16, 6)
+            if height > diameter {
+                // Higher than a ball can be: a column.
+                let foot = [at[0], at[1], 0.0];
+                return Some(Solid::cylinder(
+                    name,
+                    color,
+                    m,
+                    foot,
+                    diameter / 2.0,
+                    *height,
+                    16,
+                ));
+            }
+            // One that is hardly flattened is a little larger, so that it reaches the body.
+            let r = (diameter / 2.0).max(height / 1.9);
+            let center = [at[0], at[1], height - r * 0.94];
+            Solid::truncated_sphere(name, color, m, center, r, (0.0, *height), 16, 6)
         }
         Lead::Box { min, max } => {
             if (0..3).any(|k| max[k] - min[k] <= 0.0) {
@@ -764,9 +952,99 @@ mod tests {
         assert_eq!(lead_line(1.7, [1.71, 0.3], [2.4, 0.1], 3.0, 0.2).len(), 4);
     }
 
+    /// The length of the foot of a lead's outline: from where its underside, drawn on, meets the
+    /// underside of its steepest part.
+    fn foot_of(profile: &[[f64; 2]], tip: f64) -> f64 {
+        // The undersides: the points from the last back to the tip on the board.
+        let end = (profile.iter())
+            .position(|p| (p[0] - tip).abs() < 1e-9 && p[1].abs() < 1e-9)
+            .expect("a corner at the tip on the board");
+        let steepest = profile[end..]
+            .windows(2)
+            .filter(|w| (w[1][1] - w[0][1]).abs() > 1e-9)
+            .max_by(|a, b| {
+                let s = |w: &[[f64; 2]]| (w[1][1] - w[0][1]).atan2(w[0][0] - w[1][0]);
+                s(a).total_cmp(&s(b))
+            })
+            .expect("a slope");
+        let [a, b] = [steepest[0], steepest[1]];
+        tip - (a[0] - a[1] * (b[0] - a[0]) / (b[1] - a[1]))
+    }
+
+    fn crosses(p: &[[f64; 2]]) -> bool {
+        let n = p.len();
+        let turn = |a: [f64; 2], b: [f64; 2], c: [f64; 2]| {
+            (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+        };
+        (0..n).any(|i| {
+            (i + 2..n).any(|j| {
+                let (a, b, c, d) = (p[i], p[(i + 1) % n], p[j], p[(j + 1) % n]);
+                (j + 1) % n != i
+                    && turn(a, b, c) * turn(a, b, d) < -1e-18
+                    && turn(c, d, a) * turn(c, d, b) < -1e-18
+            })
+        })
+    }
+
+    #[test]
+    fn gull_wing_leads_stay_in_their_span_with_the_foot_asked_for() {
+        let mut seen = [0; 3];
+        for edge in [0.3, 1.95, 14.0] {
+            for out in [
+                0.001, 0.05, 0.1, 0.12, 0.2, 0.21, 0.3, 0.42, 0.6, 1.05, 3.0, 30.0,
+            ] {
+                for t in [0.001, 0.08, 0.1, 0.12, 0.15, 0.2, 0.25, 0.5] {
+                    for foot in [0.001, 0.05, 0.1, 0.2, 0.3, 0.45, 0.835, 1.27, 4.0] {
+                        for drop in [0.01, 0.03, 0.1, 0.4, 1.5, 10.0] {
+                            let tip = edge + out;
+                            let p = lead_profile(edge, tip, foot, t, drop + t / 2.0);
+                            let what = format!("edge {edge} out {out} c {t} L {foot} z {drop}");
+                            for q in &p {
+                                assert!(q[0].is_finite() && q[1].is_finite(), "{what}: {p:?}");
+                                assert!(q[0] <= tip + 1e-9 && q[0] > 0.0, "{what}: {p:?}");
+                                assert!(q[1] > -1e-9 && q[1] < drop + t + 1e-9, "{what}: {p:?}");
+                            }
+                            // It starts inside the body and stands on the board only outside.
+                            let start = p.iter().map(|q| q[0]).fold(f64::MAX, f64::min);
+                            assert!(start < edge, "{what}");
+                            assert!(!crosses(&p), "{what}: {p:?}");
+                            assert!(crate::solid::signed_area(&p).abs() > 1e-9, "{what}");
+                            let made = foot_of(&p, tip);
+                            assert!(made <= out + 1e-6, "{what}: foot {made}");
+                            let asked = foot.min(out);
+                            if (made - asked).abs() < 1e-6 {
+                                seen[0] += 1;
+                            } else if (made - out).abs() < 1e-6 {
+                                // No room to bend it.
+                                assert!(asked < made && made < 1.12 * t, "{what}: foot {made}");
+                                seen[1] += 1;
+                            } else {
+                                assert!((made - t / 0.9).abs() < 1e-6, "{what}: foot {made}");
+                                assert!(asked < made, "{what}: foot {made}");
+                                seen[2] += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(seen.iter().all(|n| *n > 100), "{seen:?}");
+    }
+
     #[test]
     fn inset_square() {
-        let r = crate::plan::grow(&rect_ring(2.0, 2.0, 0.0), -0.1);
-        assert!((r[0][0] + 0.9).abs() < 1e-12 && (r[0][1] + 0.9).abs() < 1e-12);
+        // The same as moving the sides in, where the cut is long enough for that.
+        for (chamfer, draft) in [(0.0, 0.1), (0.3, 0.1), (0.3, 0.0), (0.2, 0.3), (1.0, 0.2)] {
+            let grown = crate::plan::grow(&rect_ring(2.0, 3.0, chamfer), -draft);
+            let r = inset(2.0, 3.0, chamfer, draft);
+            assert_eq!(r.len(), grown.len());
+            for (p, q) in r.iter().zip(&grown) {
+                assert!((p[0] - q[0]).abs() < 1e-12 && (p[1] - q[1]).abs() < 1e-12);
+            }
+        }
+        // Where it is not, no side turns around.
+        let r = inset(2.0, 3.0, 0.05, 0.2);
+        assert_eq!(r[3], r[4]);
+        assert!((r[3][0] + 0.8).abs() < 1e-12 && (r[3][1] - 1.3).abs() < 1e-12);
     }
 }

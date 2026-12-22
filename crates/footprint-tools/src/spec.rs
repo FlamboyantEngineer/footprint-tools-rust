@@ -30,7 +30,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::dim::{Dim, Table, Unit};
+use crate::dim::{Dim, Table, Unit, unique_keys};
 use crate::ipc::{Density, Heels, IpcOverrides};
 use crate::package::Side;
 use crate::solid::Rgba;
@@ -59,6 +59,7 @@ pub struct Spec {
     pub dims: Table,
     /// Maps the symbol a family reads to the symbol this datasheet uses for it, such as
     /// `{ L = "Lp" }` when the datasheet calls the foot length `Lp`.
+    #[serde(deserialize_with = "unique_keys")]
     pub aliases: BTreeMap<String, String>,
     /// Pin map.
     pub pins: PinMap,
@@ -79,6 +80,7 @@ pub struct Spec {
     pub markings: Vec<Marking>,
     /// Values of the marking parameters (`part`, `date_code`, `lot`, …), overridable when
     /// generating.
+    #[serde(deserialize_with = "unique_keys")]
     pub values: BTreeMap<String, String>,
     /// Footprint options.
     pub footprint: FootprintOptions,
@@ -103,7 +105,10 @@ pub struct SuppliedModel {
     /// Colours by part id, as [`crate::parts`] lists them. A key ending in `*` is for every id
     /// that starts with what precedes it; a longer key wins over a shorter one. A supplied model
     /// must be a STEP file, and its colours are written into it.
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(
+        skip_serializing_if = "BTreeMap::is_empty",
+        deserialize_with = "unique_keys"
+    )]
     pub colors: BTreeMap<String, Color>,
 }
 
@@ -499,6 +504,38 @@ impl Family {
         self.rows().iter().map(|r| r.symbol)
     }
 
+    /// Whether `D2` and `E2` are an exposed pad in this family. In others they are the metal of a
+    /// tab or a contact span.
+    pub(crate) fn takes_exposed_pad(&self) -> bool {
+        match self {
+            Family::GullWingDual { .. }
+            | Family::GullWingQuad { .. }
+            | Family::NoLeadDual { .. }
+            | Family::NoLeadQuad { .. }
+            | Family::Custom { .. } => true,
+            Family::ChipCarrier { prefix, .. } => prefix.starts_with("CQFP"),
+            _ => false,
+        }
+    }
+
+    /// Whether its lands come in opposite pairs, which a drawing can give by three measures.
+    pub(crate) fn takes_drawn_lands(&self) -> bool {
+        matches!(
+            self,
+            Family::Chip { .. }
+                | Family::MoldedFlat { .. }
+                | Family::GullWingDual { .. }
+                | Family::GullWingQuad { .. }
+                | Family::NoLeadDual { .. }
+                | Family::NoLeadQuad { .. }
+                | Family::Melf { .. }
+                | Family::Can { .. }
+                | Family::ChipArray { .. }
+                | Family::SmallOutline { .. }
+                | Family::ChipCarrier { .. }
+        )
+    }
+
     /// The prefix of its IPC name, of a family that has one.
     pub fn prefix(&self) -> Option<&str> {
         match self {
@@ -630,8 +667,10 @@ pub struct PinMap {
     /// Groups of positions joined into one pad.
     pub merge: Vec<Merge>,
     /// New pad numbers or names by position id.
+    #[serde(deserialize_with = "unique_keys")]
     pub rename: BTreeMap<String, String>,
     /// Per-pad changes by position id.
+    #[serde(deserialize_with = "unique_keys")]
     pub overrides: BTreeMap<String, PadOverride>,
     /// Extra pads (mechanical tabs, mounting pads, a custom family's pads).
     pub extra: Vec<CustomPad>,
@@ -645,7 +684,7 @@ pub struct PinMap {
 pub struct Merge {
     /// Position ids in the group.
     pub pins: Vec<String>,
-    /// Number of the joined pad; the first pin's number when empty.
+    /// Number of the joined pad; the first pin's number when absent or blank.
     pub number: Option<String>,
     /// How the lands join.
     pub pad: PadJoin,
@@ -772,7 +811,7 @@ pub struct Terminal {
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ExposedPad {
-    /// Pad number; one past the last pin when empty.
+    /// Pad number; one past the last pin when absent or blank.
     pub number: Option<String>,
     /// Leave the exposed pad out even though `D2`/`E2` are given.
     pub omit: bool,
@@ -783,8 +822,9 @@ pub struct ExposedPad {
     /// Corner radius of a rounded land (a quarter of the shorter side up to 0.25 mm when
     /// absent).
     pub radius: Option<f64>,
-    /// Paste windows `[columns, rows]`; the whole pad when neither these nor another paste
-    /// option is given, as IPC-7352 has it, for the assembler to divide and reduce.
+    /// Paste windows `[columns, rows]`; as many as fit at `paste_pitch` when only that is given;
+    /// the whole pad when neither these nor another paste option is given, as IPC-7352 has it,
+    /// for the assembler to divide and reduce.
     pub paste_grid: Option<[usize; 2]>,
     /// Size `[x, y]` of each paste window; from `paste_coverage` when absent.
     pub paste_size: Option<[f64; 2]>,
@@ -847,27 +887,52 @@ pub enum Color {
 }
 
 impl Color {
-    /// The colour as RGBA, or `None` when it does not read.
+    /// The colour as RGBA, or `None` when it does not read: a component outside 0 to 1, or a text
+    /// that is not six hexadecimal digits, with or without one `#` in front.
     pub fn rgba(&self) -> Option<Rgba> {
         match self {
+            Color::Components(c) if !c.iter().all(|v| (0.0..=1.0).contains(v)) => None,
             Color::Components(c) if c.len() == 3 => Some([c[0], c[1], c[2], 1.0]),
             Color::Components(c) if c.len() == 4 => Some([c[0], c[1], c[2], c[3]]),
             Color::Components(_) => None,
             Color::Hex(h) => {
-                let h = h.trim_start_matches('#');
+                let h = h.strip_prefix('#').unwrap_or(h);
+                // A number may have a sign, which a colour has not.
+                if h.len() != 6 || !h.bytes().all(|c| c.is_ascii_hexdigit()) {
+                    return None;
+                }
                 let v = u32::from_str_radix(h, 16).ok()?;
-                (h.len() == 6).then(|| {
-                    let c = |s: u32| ((v >> s) & 0xff) as f32 / 255.0;
-                    [c(16), c(8), c(0), 1.0]
-                })
+                let c = |s: u32| ((v >> s) & 0xff) as f32 / 255.0;
+                Some([c(16), c(8), c(0), 1.0])
             }
+        }
+    }
+}
+
+/// [`Pin1Mark`] as a file has it. An unknown key beside a unit variant is not an error to serde, but
+/// it is beside one with fields, none here.
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+enum Pin1MarkFile {
+    Dot {
+        diameter: Option<f64>,
+        at: Option<[f64; 2]>,
+    },
+    None {},
+}
+
+impl From<Pin1MarkFile> for Pin1Mark {
+    fn from(mark: Pin1MarkFile) -> Self {
+        match mark {
+            Pin1MarkFile::Dot { diameter, at } => Pin1Mark::Dot { diameter, at },
+            Pin1MarkFile::None {} => Pin1Mark::None,
         }
     }
 }
 
 /// The pin 1 mark on the body top.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(tag = "kind", rename_all = "snake_case", from = "Pin1MarkFile")]
 pub enum Pin1Mark {
     /// A round dot (or dimple), placed near the pin 1 corner unless `at` is given.
     Dot {

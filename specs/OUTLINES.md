@@ -11,8 +11,9 @@ every outline at every pick, and [`tests/density.rs`](../crates/footprint-tools/
 - **FP-OUT-1.3** The outline gives the family, unless the spec names one, and every row of the table
   that the spec lacks.
 - **FP-OUT-1.4** The outline's pin numbers and lead widths apply only when the family is the outline's
-  own. A spec's `pins.numbers` and its overrides win.
-- **FP-OUT-1.5** The id is added to the footprint's keywords.
+  own. A spec's `pins.numbers` and its overrides win, the latter key by key: a spec that only moves the
+  tab of a `SOT-223` keeps its width.
+- **FP-OUT-1.5** The id is added to the footprint's keywords, as the outline spells it.
 - **FP-OUT-1.6** `jedec::all()` and `fptool list` give every outline with its standard and description.
 
 ## 2. The outlines

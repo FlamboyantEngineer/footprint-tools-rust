@@ -247,24 +247,42 @@ pub struct Sample {
     pub max_holes: u32,
 }
 
+/// Most pockets and sprocket holes of a [`Sample`] unless the caller says otherwise: a strip that
+/// is quick to draw and longer than any flange needs.
+const DEFAULT_POCKETS: u32 = 80;
+const DEFAULT_HOLES: u32 = 192;
+
 impl Sample {
     /// This many pockets, with limits of 80 pockets and 192 holes.
     pub fn new(pockets: u32) -> Self {
         Self {
             pockets,
-            max_pockets: 80,
-            max_holes: 192,
+            max_pockets: DEFAULT_POCKETS,
+            max_holes: DEFAULT_HOLES,
         }
     }
 
     /// Enough to see parts well outside the flanges: three quarters of their diameter, or every
     /// part when there are fewer.
+    ///
+    /// Fewer again where [`build_reel`] would refuse that many: within the limits of
+    /// [`Sample::new`], and with some tape left on the roll. For a reel and tape that do not
+    /// suit each other at all, `build_reel` says why.
     pub fn readable(reel: &Reel, tape: &Tape) -> Self {
         let length = reel.flange.clamp(0, crate::component::MAX_COORDINATE) * 3 / 4;
         let count = length
             .unsigned_abs()
             .div_ceil(tape.pocket_pitch.max(1).unsigned_abs());
-        Self::new(u32::try_from(count).map_or(reel.quantity, |n| n.min(reel.quantity)))
+        let count = u32::try_from(count).unwrap_or(u32::MAX);
+        let wanted = count.min(reel.quantity).min(DEFAULT_POCKETS);
+        let drawable = |n: &u32| {
+            strip::layout(tape, &Self::new(*n))
+                .and_then(|l| check::winding(reel, tape, l.end - l.start))
+                .is_ok()
+        };
+        // The layout takes only the numbers of a tape that is checked.
+        let fits = (check::tape(tape).ok()).and_then(|()| (1..=wanted).rev().find(drawable));
+        Self::new(fits.unwrap_or(wanted))
     }
 }
 

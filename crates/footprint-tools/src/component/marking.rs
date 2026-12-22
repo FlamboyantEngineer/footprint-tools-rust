@@ -43,7 +43,7 @@ pub struct Marking {
 ///
 /// # Errors
 /// When there is no block named `body` or no first contact, a character has more than five
-/// columns, or the text does not fit.
+/// columns, the text does not fit, or the colour is not within 0 to 1.
 pub fn mark(geometry: &Geometry, glyphs: &[Glyph], finish: Finish) -> Result<Marking, Error> {
     lay_out(geometry, glyphs, finish, true)
 }
@@ -66,6 +66,7 @@ fn lay_out(
     finish: Finish,
     dotted: bool,
 ) -> Result<Marking, Error> {
+    finish.check(Subject::Marking)?;
     let missing = |what: &str| Error::new(Rule::Missing, Subject::Marking, what);
     let body = (geometry.solids.iter())
         .find(|s| s.role == Role::Body && s.name == "body")

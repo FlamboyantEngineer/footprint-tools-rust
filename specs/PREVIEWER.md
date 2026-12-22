@@ -48,7 +48,10 @@ Main tests: the tests of
   model, until "Use the generated model" is pressed or another package is opened. The panel says how
   it was placed.
 - **FP-VIEW-4.4** A spec that names a model file asks for it to be dropped. The previewer does not open
-  it by itself.
+  it by itself. Of files dropped together the models are opened last, so that a spec and its model may
+  come in any order.
+- **FP-VIEW-4.5** Any other file, a spec that is not UTF-8 or a JSON spec that does not read leaves the
+  spec, the values and the model as they are, and the panel says why.
 
 ## Known gaps
 

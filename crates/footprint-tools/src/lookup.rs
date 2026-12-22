@@ -236,18 +236,6 @@ fn height_row(family: &Family, t: &Table) -> Option<Dim> {
     t.get(height_symbol(family)?).copied()
 }
 
-/// Whether `D2` and `E2` are an exposed pad in this family.
-fn has_pad(family: &Family) -> bool {
-    matches!(
-        family,
-        Family::GullWingDual { .. }
-            | Family::GullWingQuad { .. }
-            | Family::NoLeadDual { .. }
-            | Family::NoLeadQuad { .. }
-            | Family::Custom { .. }
-    )
-}
-
 /// The symbol of the height that a name gives, where the family has one.
 fn height_symbol(family: &Family) -> Option<&'static str> {
     match family {
@@ -287,7 +275,7 @@ fn standard(o: &Outline, n: &Named) -> Candidate {
         })
         .collect();
     let mut notes = n.notes.clone();
-    let pad = has_pad(&n.family);
+    let pad = n.family.takes_exposed_pad();
     if pad && !n.exposed && n.given.iter().any(|g| g.0 == "e") && table.0.remove("D2").is_some() {
         table.0.remove("E2");
         origins.retain(|k, _| k != "D2" && k != "E2");

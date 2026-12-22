@@ -1,25 +1,30 @@
 //! Footprint names in the style of the KiCad libraries.
 
 use crate::family::Dims;
+use crate::jedec;
 use crate::package::Package;
 use crate::spec::{Family, Spec};
 
-/// Imperial chip sizes by metric code.
-const CHIPS: &[(&str, &str)] = &[
-    ("0201", "008004"),
-    ("0402", "01005"),
-    ("0603", "0201"),
-    ("1005", "0402"),
-    ("1608", "0603"),
-    ("2012", "0805"),
-    ("3216", "1206"),
-    ("3225", "1210"),
-    ("4516", "1806"),
-    ("4532", "1812"),
-    ("5025", "2010"),
-    ("6332", "2512"),
-    ("9110", "3640"),
+/// Metric code, imperial code, nominal length and width of the chip sizes.
+const CHIPS: &[(&str, &str, [f64; 2])] = &[
+    ("0201", "008004", [0.25, 0.125]),
+    ("0402", "01005", [0.4, 0.2]),
+    ("0603", "0201", [0.6, 0.3]),
+    ("1005", "0402", [1.0, 0.5]),
+    ("1608", "0603", [1.6, 0.8]),
+    ("2012", "0805", [2.0, 1.25]),
+    ("3216", "1206", [3.2, 1.6]),
+    ("3225", "1210", [3.2, 2.5]),
+    ("4516", "1806", [4.5, 1.6]),
+    ("4532", "1812", [4.5, 3.2]),
+    ("5025", "2010", [5.0, 2.5]),
+    ("6332", "2512", [6.3, 3.2]),
+    ("9110", "3640", [9.1, 10.2]),
 ];
+
+/// How far the nominal size of a chip may be from that of its code: datasheets of one size round
+/// it differently (6.30 and 6.35 mm).
+const CHIP_TOLERANCE: f64 = 0.06;
 
 /// What a KiCad name starts with, by the IPC prefix.
 fn class_of(prefix: &str) -> &'static str {
@@ -40,7 +45,7 @@ fn class_of(prefix: &str) -> &'static str {
 }
 
 /// The names of cylindrical, electrolytic, axial and radial parts.
-fn two_pin(spec: &Spec, family: &Family, d: &Dims, height: f64) -> String {
+fn two_pin(outline: Option<&str>, family: &Family, d: &Dims, height: f64) -> String {
     let nom = |s: &str| d.get(s).map_or(0.0, |v| v.nominal());
     let class = class_of(family.prefix().unwrap_or_default());
     // The hole spacing may be a calculated one, which is then left out.
@@ -50,7 +55,7 @@ fn two_pin(spec: &Spec, family: &Family, d: &Dims, height: f64) -> String {
         Some(v) => format!("_D{:.1}mm", v.nominal()),
         None => format!("_{first}{:.1}mm_W{:.1}mm", nom("L"), nom("W")),
     };
-    match (family, &spec.jedec) {
+    match (family, outline) {
         (Family::Melf { .. }, Some(id)) => format!("{class}_{id}"),
         (Family::Melf { .. }, None) => format!("{class}_MELF{}", size('L', 'D')),
         (Family::Can { .. }, Some(id)) if class == "Crystal" => format!("Crystal_SMD_{id}"),
@@ -106,6 +111,11 @@ pub fn kicad(spec: &Spec, family: &Family, d: &Dims, pkg: &Package, pins: usize)
             num(y)
         )
     };
+    // The outline by its own name, however the spec writes it.
+    let outline = spec
+        .jedec
+        .as_ref()
+        .map(|id| jedec::find(id).map_or_else(|| id.clone(), |o| o.id));
     match family {
         Family::Chip { prefix } => {
             let class = match prefix.as_str() {
@@ -122,30 +132,36 @@ pub fn kicad(spec: &Spec, family: &Family, d: &Dims, pkg: &Package, pins: usize)
                 v if v > 99 => format!("{:02}", v / 10),
                 v => format!("{v:02}"),
             };
-            let metric = format!("{}{}", code(nom("L")), code(nom("W")));
-            // The codes cut hundredths off: 2.00 x 1.25 mm is 2012, and 6.35 x 3.20 mm is 6332.
-            let near = |a: &str, v: f64| {
-                let a = a.parse::<f64>().unwrap_or_default() / 10.0;
-                (a - v).abs() < 0.06
+            let size = [nom("L"), nom("W")];
+            let metric = format!("{}{}", code(size[0]), code(size[1]));
+            let near =
+                |of: &[f64; 2]| (0..2).all(|k| (size[k] - of[k]).abs() <= CHIP_TOLERANCE + 1e-9);
+            // The code of the outline, unless the spec gives the chip another size.
+            let same = |id: &str| {
+                jedec::find(id).is_some_and(|o| {
+                    let t = o.table();
+                    near(&["L", "W"].map(|k| t.get(k).map_or(0.0, |v| v.nominal())))
+                })
             };
-            let sized = |m: &str| near(&m[..2], nom("L")) && near(&m[2..], nom("W"));
-            let own = (spec.jedec.as_deref()).filter(|j| j.bytes().all(|c| c.is_ascii_digit()));
-            let known = CHIPS
-                .iter()
-                .find(|(m, i)| own.map_or_else(|| sized(m), |j| *i == j));
+            let own =
+                (outline.as_deref()).filter(|j| j.bytes().all(|c| c.is_ascii_digit()) && same(j));
+            let known = CHIPS.iter().find(|(m, i, of)| match own {
+                Some(j) => *i == j,
+                None => *m == metric || near(of),
+            });
             match (known, own) {
-                (Some((metric, imperial)), _) => format!("{class}_{imperial}_{metric}Metric"),
+                (Some((metric, imperial, _)), _) => format!("{class}_{imperial}_{metric}Metric"),
                 (None, Some(imperial)) => format!("{class}_{imperial}_{metric}Metric"),
                 (None, None) => format!("{class}_{metric}Metric"),
             }
         }
-        Family::MoldedFlat { prefix } => match &spec.jedec {
+        Family::MoldedFlat { prefix } => match &outline {
             Some(id) => format!("D_{id}"),
             None => format!("{prefix}_{}x{}mm", num(nom("D")), num(nom("E"))),
         },
         Family::GullWingDual { .. } => {
             // The small-outline transistors go by their own names.
-            match spec.jedec.as_deref() {
+            match outline.as_deref() {
                 Some(id) if ["SOT", "TSOT", "SC"].iter().any(|k| id.starts_with(k)) => {
                     return id.to_owned();
                 }
@@ -182,14 +198,18 @@ pub fn kicad(spec: &Spec, family: &Family, d: &Dims, pkg: &Package, pins: usize)
         }
         Family::NoLeadDual { .. } => full("DFN", nom("E"), nom("D"), pkg.pitch),
         Family::NoLeadQuad { .. } => full("QFN", nom("E"), nom("D"), pkg.pitch),
-        Family::Bga { rows, cols } => format!(
-            "BGA-{pins}_{:.1}x{:.1}mm_Layout{cols}x{rows}_P{}mm",
-            nom("E"),
-            nom("D"),
-            num(nom("e"))
-        ),
+        Family::Bga { rows, cols } => {
+            let [x, y] =
+                ["eE", "eD"].map(|s| num(d.get(s).map_or_else(|| nom("e"), |p| p.nominal())));
+            let pitch = if x == y { x } else { format!("{x}x{y}") };
+            format!(
+                "BGA-{pins}_{:.1}x{:.1}mm_Layout{cols}x{rows}_P{pitch}mm",
+                nom("E"),
+                nom("D"),
+            )
+        }
         Family::Melf { .. } | Family::Can { .. } | Family::Axial { .. } | Family::Radial { .. } => {
-            two_pin(spec, family, d, height)
+            two_pin(outline.as_deref(), family, d, height)
         }
         Family::Dfn { prefix, .. } | Family::CornerConcave { prefix } => {
             let (x, y) = (nom("E"), nom("D"));
@@ -199,7 +219,7 @@ pub fn kicad(spec: &Spec, family: &Family, d: &Dims, pkg: &Package, pins: usize)
                     let [a, b] = [code(x), code(y)];
                     format!("{class}_SMD_{a:02}{b:02}-{pins}Pin_{x:.1}x{y:.1}mm")
                 }
-                _ => match &spec.jedec {
+                _ => match &outline {
                     Some(id) => id.clone(),
                     None => full(prefix, x, y, None),
                 },
@@ -212,7 +232,7 @@ pub fn kicad(spec: &Spec, family: &Family, d: &Dims, pkg: &Package, pins: usize)
                 _ => "Concave",
             };
             let class = format!("{}_Array_{form}", class_of(prefix));
-            if let Some(id) = &spec.jedec {
+            if let Some(id) = &outline {
                 return format!("{class}_{}", id.to_lowercase());
             }
             full(&class, nom("E"), nom("D"), pkg.pitch)
@@ -236,16 +256,16 @@ pub fn kicad(spec: &Spec, family: &Family, d: &Dims, pkg: &Package, pins: usize)
         ),
         Family::DualInLine { prefix, pins } if prefix == "OSC" => format!("Oscillator_DIP-{pins}"),
         Family::DualInLine { prefix, .. } => format!("{prefix}-{pins}_W{:.2}mm", nom("eA")),
-        Family::Tab { prefix, .. } | Family::RoundCan { prefix, .. } => match &spec.jedec {
+        Family::Tab { prefix, .. } | Family::RoundCan { prefix, .. } => match &outline {
             Some(id) => id.clone(),
             None => format!("{prefix}-{pins}_{}mm", num(nom("D"))),
         },
-        Family::SingleInLine { prefix, .. } => match &spec.jedec {
+        Family::SingleInLine { prefix, .. } => match &outline {
             Some(id) => id.clone(),
             None => full(prefix, nom("D"), nom("E1"), pkg.pitch),
         },
         Family::Flange { prefix, lying, .. } => {
-            let class = spec.jedec.clone().unwrap_or(format!("{prefix}-{pins}"));
+            let class = outline.clone().unwrap_or(format!("{prefix}-{pins}"));
             let class = class.trim_end_matches("-LYING");
             if *lying {
                 format!("{class}_Horizontal_TabDown")

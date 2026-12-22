@@ -19,7 +19,8 @@ All writers return bytes or text and cannot fail. Heights are measured from the 
 
 - **FP-FILE-1.1** STEP: every closed shell is a `MANIFOLD_SOLID_BREP` with the name of its solid. Flat,
   cylindrical and spherical faces are exact, not faceted.
-- **FP-FILE-1.2** STEP: marking ink is a surface, not a solid. Colours are on the items.
+- **FP-FILE-1.2** STEP: marking ink is a surface, not a solid. Colours are on the items, with
+  their transparency when it is not zero.
 - **FP-FILE-1.3** STEP: `StepInfo` gives the product name, the description and the time stamp. An empty
   name becomes `package` and an empty time stamp 2000-01-01, so that output is reproducible.
   Characters outside ASCII become `_`.
@@ -38,6 +39,7 @@ All writers return bytes or text and cannot fail. Heights are measured from the 
 - **FP-FILE-2.2** A pad without a mask margin of its own is drawn with 0.05 mm.
 - **FP-FILE-2.3** An exposed pad with an angled corner is drawn with its other corners rounded, as the
   libraries have it.
+- **FP-FILE-2.4** Characters that XML forbids become U+FFFD in the drawing's text.
 
 ## 3. Boards and libraries
 
@@ -46,10 +48,13 @@ All writers return bytes or text and cannot fail. Heights are measured from the 
 - **FP-FILE-3.2** Unplated holes become unplated pads. Name, height, description and keywords are on
   the component.
 - **FP-FILE-3.3** `ecad::library_board` attaches the generated model as a STEP file inside the board.
-- **FP-FILE-3.4** `ecad::preview_board` adds an outline around the courtyard and 1.6 mm of laminate.
+- **FP-FILE-3.4** `ecad::preview_board` adds an outline around the courtyard, or around all copper
+  and holes without one, and 1.6 mm of laminate.
 - **FP-FILE-3.5** `kicad_tools::write::footprint` writes such a board as `.kicad_mod`, and
   `altium_tools::write::pcblib` several of them as one `.PcbLib`. `fptool` does both, see
   [CLI.md](CLI.md#3-libraries).
+- **FP-FILE-3.6** The board shows the designator, `REF**`, where the footprint has `${REFERENCE}`, as the
+  board that `kicad_tools` reads back does. The `.kicad_mod` has `${REFERENCE}`.
 
 ## Tested with
 
@@ -64,5 +69,5 @@ Windows 11, 22 December 2026. The editor and board rule checks remain open.
 ## Known gaps
 
 - Mask margins that a package does not state are left to the board's design rules.
-- An Altium library does not get the `${REFERENCE}` text of the fabrication layer.
+- An Altium library does not get the reference text of the fabrication layer.
 - Schematic symbols and pin names are not generated.

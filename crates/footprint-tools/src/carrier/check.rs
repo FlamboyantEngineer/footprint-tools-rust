@@ -71,6 +71,9 @@ pub(super) fn reel(reel: &Reel, m: &Molding) -> Result<(), Error> {
     if m.windows > 0 && !(20.0..=most.min(170.0)).contains(&m.window) {
         return layout("the windows are narrower than 20° or leave no spokes");
     }
+    if !super::spool::spokes(reel, m) {
+        return layout("the spokes between the windows are too narrow for the ribs beside them");
+    }
     Ok(())
 }
 

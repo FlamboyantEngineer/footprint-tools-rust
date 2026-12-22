@@ -235,7 +235,8 @@ pub enum Conflict {
         /// Millimetres.
         height: f64,
     },
-    /// A part is bound to a contact it does not stand on.
+    /// A part is bound to a contact it does not stand on, and no other part bound to that
+    /// contact does either, or this one stands on another contact.
     Binding {
         /// Which of the parts.
         part: usize,
@@ -801,6 +802,79 @@ fn stands(part: &[Triangle], land: &Land) -> bool {
     }
 }
 
+/// A part that the caller bound to a contact, with the land of that contact.
+fn on_contact<'a>(r: &Raw, footprint: &'a Footprint) -> Option<(Vec<Triangle>, &'a Land)> {
+    let id = r.binding.as_ref()?.1.as_ref()?;
+    let land = footprint.lands.iter().find(|l| l.number == *id)?;
+    Some((r.triangles().collect(), land))
+}
+
+/// Which of the parts bound to a contact contradict where they stand. A contact may have several:
+/// the riser of a lead stands on nothing, and need not where its foot is on the contact.
+fn strays(bound: &[(Vec<Triangle>, &Land)], footprint: &Footprint) -> Vec<bool> {
+    let seated: Vec<bool> = bound
+        .iter()
+        .map(|(part, land)| stands(part, land))
+        .collect();
+    let taken: BTreeSet<&str> = (bound.iter().zip(&seated))
+        .filter(|(_, seated)| **seated)
+        .map(|((_, land), _)| land.number.as_str())
+        .collect();
+    (bound.iter().zip(&seated))
+        .map(|((part, land), seated)| {
+            !seated
+                && (!taken.contains(land.number.as_str())
+                    || footprint.lands.iter().any(|l| stands(part, l)))
+        })
+        .collect()
+}
+
+/// The lowest point of a triangle over a land, seen from above; infinity when it is beside it.
+fn lowest_over(t: &Triangle, land: &Land) -> f64 {
+    let [lo, hi] = land.bounds();
+    let mut ring = t.to_vec();
+    for k in 0..2 {
+        // The coordinate grows into the land from its lower side, and shrinks from its upper one.
+        for (sign, limit) in [(1.0, lo[k]), (-1.0, hi[k])] {
+            let depth = |p: &P3| sign * (p[k] - limit);
+            let mut kept = Vec::with_capacity(ring.len() + 1);
+            for (i, p) in ring.iter().enumerate() {
+                let q = &ring[(i + 1) % ring.len()];
+                let (a, b) = (depth(p), depth(q));
+                if a >= 0.0 {
+                    kept.push(*p);
+                }
+                if (a > 0.0 && b < 0.0) || (a < 0.0 && b > 0.0) {
+                    let s = a / (a - b);
+                    kept.push(std::array::from_fn(|j| p[j] + s * (q[j] - p[j])));
+                }
+            }
+            ring = kept;
+        }
+    }
+    ring.iter().map(|p| p[2]).fold(f64::INFINITY, f64::min)
+}
+
+/// The lowest point of a model over any land. Pegs reach below the board, so what is beside the
+/// lands does not count.
+fn lowest_on_lands(triangles: &[Triangle], footprint: &Footprint) -> f64 {
+    let mut lowest = f64::INFINITY;
+    for t in triangles {
+        for land in &footprint.lands {
+            if t.iter().all(|p| p[2] >= lowest) {
+                break;
+            }
+            let [lo, hi] = land.bounds();
+            let beside =
+                |k: usize| t.iter().all(|p| p[k] < lo[k]) || t.iter().all(|p| p[k] > hi[k]);
+            if !beside(0) && !beside(1) {
+                lowest = lowest.min(lowest_over(t, land));
+            }
+        }
+    }
+    lowest
+}
+
 /// The ways to turn the models that bring every contact to a land, the best ones that fit
 /// equally well, upright ones first.
 fn turns(triangles: &[Triangle], footprint: &Footprint, turn: Option<[f64; 3]>) -> Vec<Pose> {
@@ -855,20 +929,17 @@ fn infer(
     }
     // Where the parts that the caller knows stand on their contacts.
     let bound: Vec<(Vec<Triangle>, &Land)> = (raw.iter())
-        .filter_map(|r| {
-            let id = r.binding.as_ref()?.1.as_ref()?;
-            let land = footprint.lands.iter().find(|l| l.number == *id)?;
-            Some((r.triangles().collect(), land))
-        })
+        .filter_map(|r| on_contact(r, footprint))
         .collect();
     let agree = |pose: &Pose| {
         let turn = Turn::new(pose.rotation);
-        bound.iter().all(|(part, land)| {
-            let placed: Vec<Triangle> = (part.iter())
-                .map(|t| t.map(|p| add(turn.apply(p), pose.offset)))
-                .collect();
-            stands(&placed, land)
-        })
+        let placed: Vec<(Vec<Triangle>, &Land)> = (bound.iter())
+            .map(|(part, land)| {
+                let put = |t: &Triangle| t.map(|p| add(turn.apply(p), pose.offset));
+                (part.iter().map(put).collect(), *land)
+            })
+            .collect();
+        !strays(&placed, footprint).contains(&true)
     };
     let good: Vec<Pose> = all.iter().filter(|p| agree(p)).copied().collect();
     let Some(&best) = good.first() else {
@@ -912,18 +983,7 @@ fn finish(
     let lowest = if pinout.holes.is_empty() {
         bounds[0][2]
     } else {
-        // Pegs reach below the board: only what is over a contact counts.
-        (triangles.iter())
-            .filter(|t| {
-                footprint.lands.iter().any(|l| {
-                    let [lo, hi] = l.bounds();
-                    t.iter()
-                        .any(|p| (0..2).all(|k| (lo[k]..=hi[k]).contains(&p[k])))
-                })
-            })
-            .flatten()
-            .map(|p| p[2])
-            .fold(f64::INFINITY, f64::min)
+        lowest_on_lands(triangles, footprint)
     };
     let mut conflicts = Vec::new();
     let height = if through {
@@ -948,24 +1008,22 @@ fn finish(
         .map(|r| (String::new(), String::new(), None, r.triangles().collect()))
         .collect();
     let described = parts::describe(shapes, footprint);
-    // A terminal can be of several parts, and stands when one of them does.
-    let grounded: Vec<String> = (raw.iter())
-        .filter_map(|r| {
-            let id = r.binding.as_ref()?.1.as_ref()?;
-            let land = footprint.lands.iter().find(|l| l.number == *id)?;
-            let part: Vec<Triangle> = r.triangles().collect();
-            stands(&part, land).then(|| id.clone())
-        })
-        .collect();
+    // The parts that the caller bound to a contact, and what contradicts that.
+    let (owners, bound): (Vec<usize>, Vec<(Vec<Triangle>, &Land)>) = (raw.iter().enumerate())
+        .filter_map(|(i, r)| Some((i, on_contact(r, footprint)?)))
+        .unzip();
+    for (i, (_, land)) in (owners.iter().zip(&bound))
+        .zip(strays(&bound, footprint))
+        .filter_map(|(part, stray)| stray.then_some(part))
+    {
+        conflicts.push(Conflict::Binding {
+            part: *i,
+            contact: land.number.clone(),
+        });
+    }
     let mut parts = Vec::with_capacity(raw.len());
-    for (i, (r, d)) in raw.into_iter().zip(described).enumerate() {
+    for (r, d) in raw.into_iter().zip(described) {
         let (role, contact, bound) = if let Some((role, contact)) = r.binding.clone() {
-            if let Some(id) = contact.as_ref().filter(|id| !grounded.contains(id)) {
-                conflicts.push(Conflict::Binding {
-                    part: i,
-                    contact: id.clone(),
-                });
-            }
             (Some(role), contact, Some(Bound::Caller))
         } else {
             let own = alone(&d, footprint);

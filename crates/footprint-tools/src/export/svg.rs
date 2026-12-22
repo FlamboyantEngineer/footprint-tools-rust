@@ -232,4 +232,9 @@ fn escape(t: &str) -> String {
     t.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
+        // XML has no way to write these: one of them and nothing of the drawing reads.
+        .replace(
+            |c: char| (c < ' ' && !"\t\n\r".contains(c)) || matches!(c, '\u{fffe}' | '\u{ffff}'),
+            "\u{fffd}",
+        )
 }

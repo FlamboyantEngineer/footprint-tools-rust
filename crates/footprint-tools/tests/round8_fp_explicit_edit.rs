@@ -1,0 +1,315 @@
+//! Edits of library footprints: vias, pad stacks, stencil windows, impossible values.
+
+use std::collections::BTreeMap;
+
+use ecad_model::board::{Board, Component, Drill, Pad, PadCopper, PadKind, PadShape};
+use ecad_model::geometry::{Point, Size, mm};
+use ecad_model::layer::{Layer, LayerSpan};
+use footprint_tools::edit::{FootprintEdit, apply, changes};
+use footprint_tools::{Pick, Settings, Spec, ecad, generate_with};
+
+fn made(text: &str) -> Board {
+    let spec = Spec::from_toml(text).expect("a spec");
+    let g = generate_with(&spec, Pick::Nom, &BTreeMap::new(), &Settings::default());
+    ecad::to_board(&g.expect("generates").footprint, Vec::new())
+}
+
+fn edited(b: &Board, json: &str) -> Result<Board, String> {
+    let edit: FootprintEdit = serde_json::from_str(json).expect("an edit");
+    apply(b, &edit, None).map_err(|e| e.to_string())
+}
+
+fn refused(b: &Board, json: &str, why: &str) {
+    let e = edited(b, json).expect_err(json);
+    assert!(e.contains(why), "{json}: {e}");
+}
+
+fn exposed(vias: &str) -> Board {
+    made(&format!(
+        "jedec = 'QFN-32-5x5-0.5'\n[pins.exposed]\nvias = {{ drill = 0.3, diameter = 0.6, pitch = {vias} }}\n"
+    ))
+}
+
+/// FP-EDIT-2.8: whichever pads are named beside it, an exposed pad and its vias stay apart.
+#[test]
+fn vias_do_not_get_the_size_of_pads() {
+    let b = exposed("1.1");
+    for numbers in [r#"["33"]"#, r#"["1","33"]"#, r#"["33","1"]"#, r#"["*"]"#] {
+        for look in [
+            r#""size":[0.8,0.2]"#,
+            r#""shape":"rect""#,
+            r#""corner":0.1"#,
+        ] {
+            let json = format!(r#"{{"pads":[{{"numbers":{numbers},{look}}}]}}"#);
+            refused(&b, &json, "pads 33 of different kinds");
+        }
+    }
+    // What does not depend on the kind is for all.
+    let moved =
+        edited(&b, r#"{"pads":[{"numbers":["*"],"shift":[1,0]}]}"#).expect("a shift is for all");
+    assert!((b.pads.iter().zip(&moved.pads)).all(|(a, b)| b.position.x == a.position.x + mm(1.0)));
+}
+
+/// FP-EDIT-2.2: with a via in the middle of the exposed pad, the pad is meant.
+#[test]
+fn at_chooses_the_pad_over_a_via_in_its_middle() {
+    for (pitch, vias) in [("1.1", 9), ("1.5", 4)] {
+        let b = exposed(pitch);
+        let a = edited(
+            &b,
+            r#"{"pads":[{"numbers":["33"],"at":[0,0],"size":[3,2.9]}]}"#,
+        )
+        .expect("one pad");
+        let of = |b: &Board, kind| -> Vec<Pad> {
+            (b.pads.iter())
+                .filter(|p| p.number == "33" && p.kind == kind)
+                .cloned()
+                .collect()
+        };
+        let pads = of(&a, PadKind::Smd);
+        assert_eq!(pads.len(), 1);
+        assert_eq!(pads[0].size, Size::new(mm(3.0), mm(2.9)));
+        let holes = of(&a, PadKind::ThroughHole);
+        assert_eq!(holes.len(), vias);
+        assert_eq!(holes, of(&b, PadKind::ThroughHole));
+    }
+}
+
+fn pad(number: &str, x: f64, size: f64) -> Pad {
+    Pad {
+        component: Some(0),
+        number: number.into(),
+        position: Point::from_mm(x, 0.0),
+        shape: PadShape::Rect,
+        size: Size::new(mm(size), mm(size)),
+        copper: Some(LayerSpan {
+            from: Layer::TOP_COPPER,
+            to: Layer::TOP_COPPER,
+        }),
+        ..Pad::default()
+    }
+}
+
+fn through(number: &str, x: f64, size: f64, drill: f64) -> Pad {
+    Pad {
+        kind: PadKind::ThroughHole,
+        copper: Some(LayerSpan::THROUGH),
+        drill: Some(Drill {
+            diameter: mm(drill),
+            plated: true,
+            ..Drill::default()
+        }),
+        ..pad(number, x, size)
+    }
+}
+
+fn board(pads: Vec<Pad>) -> Board {
+    Board {
+        copper_layer_count: 2,
+        pads,
+        components: vec![Component::default()],
+        ..Board::default()
+    }
+}
+
+/// FP-EDIT-2.6: a new size that only some layers would take is refused.
+#[test]
+fn a_pad_stack_keeps_its_shapes() {
+    for layer in [Layer::TOP_COPPER, Layer::BOTTOM_COPPER] {
+        let mut p = through("1", -1.0, 1.6, 1.0);
+        p.layer_overrides.push((
+            layer,
+            PadCopper {
+                shape: PadShape::Rect,
+                size: Size::new(mm(1.2), mm(1.2)),
+                offset: Point::ZERO,
+            },
+        ));
+        let b = board(vec![p]);
+        for look in [
+            r#""size":[2.5,2.5]"#,
+            r#""shape":"oval""#,
+            r#""corner":0.2"#,
+        ] {
+            let json = format!(r#"{{"pads":[{{"numbers":["1"],{look}}}]}}"#);
+            refused(&b, &json, "some layers");
+        }
+        refused(
+            &b,
+            r#"{"add_pads":[{"number":"2","like":"1","center":[3,0],"size":[2,2]}]}"#,
+            "some layers",
+        );
+        let a = edited(
+            &b,
+            r#"{"pads":[{"numbers":["1"],"shift":[1,0],"drill":0.9}]}"#,
+        );
+        let a = a.expect("moves");
+        assert_eq!(a.pads[0].position, Point::ZERO);
+        assert_eq!(a.pads[0].layer_overrides, b.pads[0].layer_overrides);
+    }
+}
+
+/// FP-EDIT-2.10: stencil windows go where their pad goes.
+#[test]
+fn stencil_windows_follow_their_pad() {
+    let b = made("jedec = 'QFN-32-5x5-0.5'\n[pins.exposed]\npaste_grid = [2, 2]\n");
+    let windows = |b: &Board| -> Vec<(Point, f64)> {
+        (b.pads.iter())
+            .filter(|p| p.number.is_empty())
+            .map(|p| (p.position, p.rotation))
+            .collect()
+    };
+    let before = windows(&b);
+    assert_eq!(before.len(), 4);
+    let by = |d: Point| -> Vec<(Point, f64)> { before.iter().map(|(p, r)| (*p + d, *r)).collect() };
+
+    let a = edited(&b, r#"{"remove_pads":["33"]}"#).expect("removes");
+    assert_eq!(windows(&a), []);
+    assert_eq!(a.pads.len(), b.pads.len() - 5);
+    assert_eq!(
+        changes(&b, &a),
+        ["Pad 33 and 4 without a number: removed".to_owned()]
+    );
+
+    let a = edited(&b, r#"{"pads":[{"numbers":["33"],"shift":[1,0.5]}]}"#).expect("moves");
+    assert_eq!(windows(&a), by(Point::from_mm(1.0, 0.5)));
+    let a = edited(&b, r#"{"pads":[{"numbers":["33"],"center":[0,2]}]}"#).expect("moves");
+    assert_eq!(windows(&a), by(Point::from_mm(0.0, 2.0)));
+    let a = edited(&b, r#"{"pads":[{"numbers":["33"],"rotation":90}]}"#).expect("turns");
+    for ((p, _), (q, r)) in before.iter().zip(windows(&a)) {
+        assert_eq!(r, 90.0);
+        assert!(q.distance(Point::new(-p.y, p.x)) < 2.0, "{p:?} {q:?}");
+    }
+    // Other pads leave them alone.
+    let a = edited(&b, r#"{"pads":[{"numbers":["1"],"shift":[-1,0]}]}"#).expect("moves");
+    assert_eq!(windows(&a), before);
+
+    for look in [r#""size":[1,1]"#, r#""shape":"oval""#] {
+        let json = format!(r#"{{"pads":[{{"numbers":["33"],{look}}}]}}"#);
+        refused(&b, &json, "openings");
+    }
+
+    let a = edited(
+        &b,
+        r#"{"add_pads":[{"number":"34","like":"33","center":[8,0]}]}"#,
+    )
+    .expect("copies");
+    let mut both = before.clone();
+    both.extend(by(Point::from_mm(8.0, 0.0)));
+    assert_eq!(windows(&a), both);
+    refused(
+        &b,
+        r#"{"add_pads":[{"number":"34","like":"33","center":[8,0],"size":[1,1]}]}"#,
+        "openings",
+    );
+}
+
+/// A mask opening over a row of pads belongs to none of them.
+#[test]
+fn a_shared_opening_stays() {
+    let gang = Pad {
+        number: String::new(),
+        copper: None,
+        mask: [true, false],
+        size: Size::new(mm(2.6), mm(0.6)),
+        ..pad("", 0.0, 0.0)
+    };
+    let b = board(vec![
+        pad("1", -1.0, 0.5),
+        pad("2", 0.0, 0.5),
+        pad("3", 1.0, 0.5),
+        gang,
+    ]);
+    let a = edited(&b, r#"{"remove_pads":["2"]}"#).expect("removes");
+    assert_eq!(a.pads.len(), 3);
+    assert_eq!(a.pads[2], b.pads[3]);
+}
+
+/// FP-EDIT-1.3: an edit leaves no pad without size, number, hole or copper.
+#[test]
+fn impossible_pads_are_refused() {
+    let b = board(vec![pad("1", -1.0, 0.5), pad("2", 1.0, 0.5)]);
+    for (json, why) in [
+        (
+            r#"{"pads":[{"numbers":["1"],"size":[1e-9,1]}]}"#,
+            "more than 0",
+        ),
+        (
+            r#"{"add_pads":[{"number":"3","like":"1","center":[3,0],"size":[1e-9,1]}]}"#,
+            "more than 0",
+        ),
+        (r#"{"pads":[{"numbers":["1"],"new_number":""}]}"#, "empty"),
+        (r#"{"pads":[{"numbers":["1"],"new_number":" "}]}"#, "empty"),
+        (r#"{"pads":[{"numbers":["*"],"outward":-1.5}]}"#, "outward"),
+        (r#"{"pads":[{"numbers":["*"],"outward":-1}]}"#, "outward"),
+        (r#"{"remove_pads":["1","2"]}"#, "needs a pad"),
+        (
+            r#"{"pads":[{"numbers":["1"],"shape":"rect","corner":0.3}]}"#,
+            "corner",
+        ),
+        (
+            r#"{"model":{"remove":true,"file":"a.step"}}"#,
+            "leave out the other keys",
+        ),
+    ] {
+        refused(&b, json, why);
+    }
+    let a = edited(&b, r#"{"pads":[{"numbers":["*"],"outward":-0.5}]}"#).expect("moves");
+    assert_eq!(a.pads[0].position, Point::from_mm(-0.5, 0.0));
+    // The last pads can make way for new ones.
+    edited(
+        &b,
+        r#"{"remove_pads":["1","2"],"add_pads":[{"number":"1","like":"1","center":[0,0]}]}"#,
+    )
+    .expect("one is left");
+    // A pad in the middle does not move outward, and is no reason to refuse the others.
+    let c = board(vec![pad("1", -1.0, 0.5), pad("2", 0.0, 0.5)]);
+    edited(&c, r#"{"pads":[{"numbers":["*"],"outward":-0.5}]}"#).expect("moves");
+
+    let t = board(vec![through("1", -1.0, 1.6, 1.0)]);
+    for (json, why) in [
+        (
+            r#"{"pads":[{"numbers":["1"],"drill":1e-9}]}"#,
+            "more than 0",
+        ),
+        (r#"{"pads":[{"numbers":["1"],"drill":3.0}]}"#, "no copper"),
+        (r#"{"pads":[{"numbers":["1"],"drill":1.6}]}"#, "no copper"),
+        (
+            r#"{"pads":[{"numbers":["1"],"size":[2.0,0.9]}]}"#,
+            "no copper",
+        ),
+    ] {
+        refused(&t, json, why);
+    }
+    edited(&t, r#"{"pads":[{"numbers":["1"],"drill":1.5}]}"#).expect("a thin ring");
+    // A slot goes by its length along itself.
+    let mut slot = through("1", 0.0, 1.6, 0.6);
+    slot.size = Size::new(mm(1.1), mm(2.4));
+    if let Some(d) = &mut slot.drill {
+        d.slot_length = Some(mm(2.0));
+        d.slot_rotation = 90.0;
+    }
+    let s = board(vec![slot]);
+    edited(&s, r#"{"pads":[{"numbers":["1"],"size":[1.0,2.2]}]}"#).expect("fits the slot");
+    refused(
+        &s,
+        r#"{"pads":[{"numbers":["1"],"size":[2.2,1.0]}]}"#,
+        "no copper",
+    );
+    // An odd pad of the library can still be moved.
+    let odd = board(vec![through("1", -1.0, 0.8, 1.0)]);
+    edited(&odd, r#"{"pads":[{"numbers":["1"],"shift":[1,0]}]}"#).expect("moves");
+}
+
+/// FP-EDIT-1.2: angles stay below a full turn.
+#[test]
+fn a_tiny_negative_angle_is_none() {
+    let mut p = pad("1", 0.0, 0.5);
+    p.rotation = 90.0;
+    let b = board(vec![p]);
+    for (angle, want) in [("-1e-15", 0.0), ("360", 0.0), ("-90", 270.0)] {
+        let json = format!(r#"{{"pads":[{{"numbers":["1"],"rotation":{angle}}}]}}"#);
+        let a = edited(&b, &json).expect("turns");
+        assert_eq!(a.pads[0].rotation, want, "{angle}");
+    }
+}

@@ -77,6 +77,18 @@ impl LandShape {
             other => other,
         }
     }
+
+    /// The shape for a land of `size`: a circle has equal sides, and with unequal ones it is an
+    /// oval. Viewers and writers draw a circle at its larger side.
+    #[must_use]
+    pub(crate) fn round_as(self, size: [f64; 2]) -> Self {
+        // A nanometre, the grid of a board.
+        if self == LandShape::Circle && (size[0] - size[1]).abs() > 1e-6 {
+            LandShape::Oval
+        } else {
+            self
+        }
+    }
 }
 
 /// A solder paste or mask opening, turned with its land.

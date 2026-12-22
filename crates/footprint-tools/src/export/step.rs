@@ -83,7 +83,9 @@ fn shells(s: &Solid) -> Vec<Vec<usize>> {
         }
         // A hole belongs to its face's shell.
         for h in s.face_holes(i) {
-            join(f[0], h[0]);
+            if let (Some(&a), Some(&b)) = (f.first(), h.first()) {
+                join(a, b);
+            }
             for w in h.windows(2) {
                 join(w[0], w[1]);
             }
@@ -92,6 +94,10 @@ fn shells(s: &Solid) -> Vec<Vec<usize>> {
     let mut groups: HashMap<usize, Vec<usize>> = HashMap::new();
     let mut order = Vec::new();
     for (i, f) in s.faces.iter().enumerate() {
+        // A face without corners has nothing to write.
+        if f.is_empty() {
+            continue;
+        }
         let r = find(&mut parent, f[0] as usize);
         groups
             .entry(r)
@@ -207,25 +213,18 @@ pub fn write(model: &Model, info: &StepInfo) -> String {
             styled.push((brep, s.color));
         }
     }
-    let list = items
-        .iter()
-        .map(|i| format!("#{i}"))
-        .collect::<Vec<_>>()
-        .join(",");
     let rep = w.add(&format!(
-        "ADVANCED_BREP_SHAPE_REPRESENTATION({},({list}),#{ctx})",
-        text(name)
+        "ADVANCED_BREP_SHAPE_REPRESENTATION({},({}),#{ctx})",
+        text(name),
+        list(&items)
     ));
     w.add(&format!("SHAPE_DEFINITION_REPRESENTATION(#{pds},#{rep})"));
     if !surfaces.is_empty() {
-        let list = std::iter::once(origin)
-            .chain(surfaces)
-            .map(|i| format!("#{i}"))
-            .collect::<Vec<_>>()
-            .join(",");
+        surfaces.insert(0, origin);
         let msr = w.add(&format!(
-            "MANIFOLD_SURFACE_SHAPE_REPRESENTATION({},({list}),#{ctx})",
-            text(name)
+            "MANIFOLD_SURFACE_SHAPE_REPRESENTATION({},({}),#{ctx})",
+            text(name),
+            list(&surfaces)
         ));
         w.add(&format!(
             "SHAPE_REPRESENTATION_RELATIONSHIP('','',#{rep},#{msr})"
@@ -249,7 +248,17 @@ pub fn write(model: &Model, info: &StepInfo) -> String {
             let fac = w.add(&format!("FILL_AREA_STYLE_COLOUR('',#{col})"));
             let fa = w.add(&format!("FILL_AREA_STYLE('',(#{fac}))"));
             let ssfa = w.add(&format!("SURFACE_STYLE_FILL_AREA(#{fa})"));
-            let sss = w.add(&format!("SURFACE_SIDE_STYLE('',(#{ssfa}))"));
+            let mut look = vec![ssfa];
+            if c[3] < 1.0 {
+                let clear = w.add(&format!(
+                    "SURFACE_STYLE_TRANSPARENT({})",
+                    real(1.0 - f64::from(c[3]))
+                ));
+                look.push(w.add(&format!(
+                    "SURFACE_STYLE_RENDERING_WITH_PROPERTIES(.NORMAL_SHADING.,#{col},(#{clear}))"
+                )));
+            }
+            let sss = w.add(&format!("SURFACE_SIDE_STYLE('',({}))", list(&look)));
             let ssu = w.add(&format!("SURFACE_STYLE_USAGE(.BOTH.,#{sss})"));
             let p = w.add(&format!("PRESENTATION_STYLE_ASSIGNMENT((#{ssu}))"));
             styles.insert(key, p);
@@ -257,14 +266,13 @@ pub fn write(model: &Model, info: &StepInfo) -> String {
         };
         styled_items.push(w.add(&format!("STYLED_ITEM('color',(#{psa}),#{brep})")));
     }
-    let list = styled_items
-        .iter()
-        .map(|i| format!("#{i}"))
-        .collect::<Vec<_>>()
-        .join(",");
-    w.add(&format!(
-        "MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION('',({list}),#{ctx})"
-    ));
+    // A representation has at least one item.
+    if !styled_items.is_empty() {
+        w.add(&format!(
+            "MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION('',({}),#{ctx})",
+            list(&styled_items)
+        ));
+    }
     format!("{head}{}ENDSEC;\nEND-ISO-10303-21;\n", w.out)
 }
 

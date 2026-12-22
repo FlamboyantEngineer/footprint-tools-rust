@@ -63,7 +63,8 @@ rows with a label for a form.
   in above and below it by `body.draft`: 4 % of its shorter side by default, at most 0.08 mm.
 - **FP-FAM-2.4** No-lead bodies have upright sides. `body.parting` and `body.draft` do not apply. They
   stand at least 0.005 mm above the board.
-- **FP-FAM-2.5** `body.pin1_chamfer` cuts the body's pin 1 corner in plan. It has no effect on `chip`.
+- **FP-FAM-2.5** `body.pin1_chamfer` cuts the body's pin 1 corner in plan, the one that the silkscreen
+  marks. It has no effect on `chip`.
 - **FP-FAM-2.6** A BGA body starts at `A1` and ends at `A`, at least 0.2 mm above. Its lower 35 %, at
   most 0.36 mm, is the substrate.
 - **FP-FAM-2.7** A chip is a ceramic bar between two metal end caps of the length `t`, `T` high.

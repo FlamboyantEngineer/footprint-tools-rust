@@ -121,7 +121,9 @@ What the symbols of each family are:
 - **FP-LAND-5.2** Drawn lands and the pads of a custom family are the same at every density level. The
   density setting then does not apply, and the level is B unless the spec states one, which only
   sets the courtyard excess and the name.
-- **FP-LAND-5.3** `footprint.drawn` changes no land of a `bga` or `custom` family. A note says so.
+- **FP-LAND-5.3** `footprint.drawn` works for chips, MELF, cans, arrays, molded, leaded, no-lead and carrier
+  families. It changes no land of the others, whose lands are no opposite pairs, and a note says so. The
+  density setting applies to them all the same, but for `custom`.
 
 ## 6. Through holes
 

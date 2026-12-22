@@ -873,9 +873,7 @@ pub(super) fn tab(
                 along,
                 width: b.pick(pick),
                 tip,
-                foot: l
-                    .pick(pick)
-                    .min((tip - edge - 2.0 * t).max(0.3 * (tip - edge))),
+                foot: l.pick(pick),
                 thickness: t,
                 exit_z: parting.max(t / 2.0 + 0.01),
                 edge,

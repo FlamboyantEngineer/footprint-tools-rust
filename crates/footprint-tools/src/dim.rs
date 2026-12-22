@@ -189,7 +189,8 @@ impl Dim {
     /// Parses the text of a table row's value cells: `0.80 0.90 1.00`, `0.80 - 1.00`,
     /// `0.50 BSC`, `0.20 REF`, `1.75 MAX`, `0.10 MIN`, `0.90 ±0.10`, `-- 0.90 1.00` (a dash
     /// or `-` stands for an empty cell when there are three cells). `None` for values out of
-    /// order, such as those of two units in one cell.
+    /// order, more than three of them, or a word such as `MAX` that does not say which value it
+    /// is for: these are cells of two units. `None` also for a decimal comma, `1,27`.
     ///
     /// ```
     /// use footprint_tools::{Dim, Pick};
@@ -199,11 +200,16 @@ impl Dim {
     /// let height = Dim::parse("1.75 MAX").unwrap();
     /// assert_eq!(height.pick(Pick::Max), 1.75);
     /// assert_eq!(Dim::parse("1.75 0.069"), None);
+    /// assert_eq!(Dim::parse("0.069 MAX 1.75"), None);
     /// ```
     pub fn parse(text: &str) -> Option<Dim> {
         let upper = text.trim().to_ascii_uppercase();
+        if has_decimal_comma(&upper) {
+            return None;
+        }
         let mut qualifier = None;
-        let mut only: Option<&str> = None;
+        // The limits named, in order.
+        let mut limits: Vec<Pick> = Vec::new();
         let mut cells: Vec<Option<f64>> = Vec::new();
         let mut plus_minus = None;
         let spaced = upper
@@ -211,48 +217,51 @@ impl Dim {
             .replace("+/-", " ± ")
             .replace(['–', '—', '~'], " - ")
             .replace(',', " ");
-        let mut tokens = spaced.split_whitespace().peekable();
+        let mut tokens = spaced.split_whitespace();
         while let Some(t) = tokens.next() {
             match t {
-                "BSC" | "BASIC" | "TYP" | "TYP." => {
-                    if t.starts_with('B') {
-                        qualifier = Some(Qualifier::Basic);
-                    }
-                }
+                "BSC" | "BASIC" => qualifier = Some(Qualifier::Basic),
                 "REF" | "REF." => qualifier = Some(Qualifier::Reference),
-                "MAX" | "MAX." => only = Some("max"),
-                "MIN" | "MIN." => only = Some("min"),
-                "NOM" | "NOM." => {}
-                "±" => plus_minus = tokens.next().and_then(parse_number),
+                "MAX" | "MAX." => limits.push(Pick::Max),
+                "MIN" | "MIN." => limits.push(Pick::Min),
+                "NOM" | "NOM." | "TYP" | "TYP." => {}
+                "±" if plus_minus.is_none() => plus_minus = Some(parse_number(tokens.next()?)?),
                 "-" | "--" | "---" | "—" => cells.push(None),
-                _ => {
-                    let v = parse_number(t)?;
-                    cells.push(Some(v));
-                }
+                // Nothing follows a tolerance.
+                _ if plus_minus.is_some() => return None,
+                _ => cells.push(Some(parse_number(t)?)),
             }
         }
         let first = cells.iter().flatten().next().copied()?;
-        let dim = match (cells.as_slice(), only, plus_minus) {
-            (_, _, Some(tol)) => Dim::new(first - tol, first, first + tol),
-            ([_], Some("max"), _) => Dim::max_only(first),
-            ([_], Some(_), _) => Dim {
+        let one = cells.iter().flatten().count() == 1;
+        // One word cannot be for several values, but the two limits can be named.
+        if !one
+            && (qualifier.is_some() || !matches!(limits.as_slice(), [] | [Pick::Min, Pick::Max]))
+        {
+            return None;
+        }
+        let dim = match (cells.as_slice(), limits.last(), plus_minus) {
+            ([_], None, Some(tol)) => Dim::new(first - tol, first, first + tol),
+            (_, _, Some(_)) => return None,
+            (_, Some(Pick::Max), _) if one => Dim::max_only(first),
+            (_, Some(_), _) if one => Dim {
                 min: Some(first),
                 ..Dim::default()
             },
-            ([_], None, _) => Dim::basic(first),
+            ([_], ..) => Dim::basic(first),
             ([a, b], ..) => Dim {
                 min: *a,
                 max: *b,
                 ..Dim::default()
             },
             // The dash of a range `a - b` reads as an empty nominal.
-            ([a, n, b, ..], ..) => Dim {
+            ([a, n, b], ..) => Dim {
                 min: *a,
                 nom: *n,
                 max: *b,
                 ..Dim::default()
             },
-            ([], ..) => return None,
+            _ => return None,
         };
         let dim = Dim {
             qualifier: qualifier.unwrap_or(dim.qualifier),
@@ -260,6 +269,22 @@ impl Dim {
         };
         (!dim.is_empty() && dim.is_ascending()).then_some(dim)
     }
+}
+
+/// Whether a comma stands where a decimal point would: after a digit of a number without a point
+/// and before another digit. `0.8,0.9,1.0` are three values.
+fn has_decimal_comma(text: &str) -> bool {
+    text.split_whitespace().any(|word| {
+        let mut parts = word.split(',').peekable();
+        while let Some(left) = parts.next() {
+            let digit = |c: Option<char>| c.is_some_and(|c| c.is_ascii_digit());
+            let right = parts.peek().and_then(|r| r.chars().next());
+            if !left.contains('.') && digit(left.chars().last()) && digit(right) {
+                return true;
+            }
+        }
+        false
+    })
 }
 
 fn parse_number(t: &str) -> Option<f64> {
@@ -286,6 +311,38 @@ impl fmt::Display for Dim {
             Qualifier::Toleranced => Ok(()),
         }
     }
+}
+
+fn repeated<E: de::Error>(key: &str) -> E {
+    E::custom(format!("the key {key:?} appears twice"))
+}
+
+/// Reads a map whose keys may not repeat. JSON allows it, and the last value would win; TOML
+/// refuses it itself.
+pub(crate) fn unique_keys<'de, D, V>(d: D) -> Result<BTreeMap<String, V>, D::Error>
+where
+    D: Deserializer<'de>,
+    V: Deserialize<'de>,
+{
+    struct Unique<V>(std::marker::PhantomData<V>);
+    impl<'de, V: Deserialize<'de>> Visitor<'de> for Unique<V> {
+        type Value = BTreeMap<String, V>;
+        fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+            f.write_str("a map")
+        }
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+            let mut out = BTreeMap::new();
+            while let Some(key) = map.next_key::<String>()? {
+                if out.contains_key(&key) {
+                    return Err(repeated(&key));
+                }
+                let value = map.next_value()?;
+                out.insert(key, value);
+            }
+            Ok(out)
+        }
+    }
+    d.deserialize_map(Unique(std::marker::PhantomData))
 }
 
 fn finite<E: de::Error>(v: f64) -> Result<f64, E> {
@@ -322,7 +379,9 @@ impl<'de> Deserialize<'de> for Dim {
             fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Dim, A::Error> {
                 let mut cells: Vec<Option<f64>> = Vec::new();
                 while let Some(v) = seq.next_element::<Option<f64>>()? {
-                    cells.push(v.filter(|v| v.is_finite()));
+                    // Only `null` and `nan` leave a value out.
+                    let given = v.filter(|v| !v.is_nan());
+                    cells.push(given.map(finite).transpose()?);
                 }
                 match cells.as_slice() {
                     [n] => Ok(Dim {
@@ -346,7 +405,12 @@ impl<'de> Deserialize<'de> for Dim {
             }
             fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Dim, A::Error> {
                 let mut dim = Dim::default();
+                let mut seen: Vec<String> = Vec::new();
                 while let Some(key) = map.next_key::<String>()? {
+                    if seen.contains(&key) {
+                        return Err(repeated(&key));
+                    }
+                    seen.push(key.clone());
                     match key.as_str() {
                         "min" => dim.min = Some(finite(map.next_value()?)?),
                         "nom" => dim.nom = Some(finite(map.next_value()?)?),
@@ -396,7 +460,7 @@ impl Unit {
 /// case-sensitive as datasheets are (`E` and `e` differ). Values are millimetres.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(transparent)]
-pub struct Table(pub BTreeMap<String, Dim>);
+pub struct Table(#[serde(deserialize_with = "unique_keys")] pub BTreeMap<String, Dim>);
 
 impl Table {
     /// A table from `(symbol, row)` pairs.
@@ -428,22 +492,31 @@ impl Table {
         self.get(symbol).map_or(default, |d| d.pick(pick))
     }
 
-    /// The table converted to millimetres from `unit`.
+    /// The table converted to millimetres from `unit`, on a nanometre grid: 175 mil and 4.445 mm
+    /// are then the same number, and round to the same name.
     #[must_use]
     pub fn to_mm(&self, unit: Unit) -> Table {
+        if unit == Unit::Mm {
+            return self.clone();
+        }
         let k = unit.to_mm();
-        Table(
-            self.0
-                .iter()
-                .map(|(s, d)| (s.clone(), d.scaled(k)))
-                .collect(),
-        )
+        let mm = |v: f64| (v * k * 1e6).round() / 1e6;
+        let row = |d: &Dim| Dim {
+            min: d.min.map(mm),
+            nom: d.nom.map(mm),
+            max: d.max.map(mm),
+            ..*d
+        };
+        Table(self.0.iter().map(|(s, d)| (s.clone(), row(d))).collect())
     }
 
-    /// Fills rows missing here from `defaults` (a JEDEC outline under a datasheet's table).
+    /// Fills rows missing here, or without any value, from `defaults` (a JEDEC outline under a
+    /// datasheet's table).
     pub fn fill_from(&mut self, defaults: &Table) {
         for (s, d) in &defaults.0 {
-            self.0.entry(s.clone()).or_insert(*d);
+            if self.get(s).is_none() {
+                self.set(s, *d);
+            }
         }
     }
 }

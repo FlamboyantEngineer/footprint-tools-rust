@@ -12,8 +12,12 @@
 
 use std::collections::HashMap;
 
+use ecad_model::board::{Board, Drill, PadKind};
+use ecad_model::geometry::{Point, to_mm};
+
 use crate::Error;
 use crate::footprint::Footprint;
+use crate::package::Land;
 
 /// A triangle of a model, millimetres.
 pub type Triangle = [[f64; 3]; 3];
@@ -45,6 +49,14 @@ const CLEARANCE: f64 = 0.25;
 const LEVEL: f64 = 1e-3;
 /// Points of a cut closer than this belong together.
 pub(crate) const JOIN: f64 = 0.01;
+/// Largest angle in degrees and offset in mm of a placement, as for every number of a spec.
+const MAX_PLACEMENT: f64 = 1000.0;
+/// Farthest vertex of a model from its origin, mm: 1 km, far beyond any part in any unit, and
+/// still exact to a nanometre.
+const MAX_REACH: f64 = 1e6;
+/// Most steps of one search, a step being about one triangle or one hole looked at: some
+/// seconds. A pin grid of 1024 pins takes under a hundredth of it.
+const MAX_WORK: u64 = 1_000_000_000;
 
 /// Finds the placement of a model on a footprint, trying every quarter turn, or only
 /// `rotation` when it is given.
@@ -77,29 +89,68 @@ pub fn fit(
     footprint: &Footprint,
     rotation: Option<[f64; 3]>,
 ) -> Result<Fit, Error> {
+    search(
+        triangles,
+        &Site::of(footprint),
+        rotation,
+        &mut Work(MAX_WORK),
+    )
+}
+
+/// Like [`fit`], on a footprint that a library reader gave, by the holes its pads really have:
+/// slots, and holes beside the middle of their copper.
+///
+/// # Errors
+/// As [`fit`].
+pub fn fit_board(
+    triangles: &[Triangle],
+    board: &Board,
+    rotation: Option<[f64; 3]>,
+) -> Result<Fit, Error> {
+    search(
+        triangles,
+        &Site::of_board(board),
+        rotation,
+        &mut Work(MAX_WORK),
+    )
+}
+
+fn search(
+    triangles: &[Triangle],
+    site: &Site,
+    rotation: Option<[f64; 3]>,
+    work: &mut Work,
+) -> Result<Fit, Error> {
     if triangles.iter().flatten().flatten().any(|v| !v.is_finite()) || triangles.is_empty() {
         return Err(Error::Invalid("the 3D model has no geometry".into()));
     }
-    let holes: Vec<Target> = (footprint.lands.iter())
-        .filter_map(|l| Some(Target::round(l.center, l.drill?, true)))
-        .chain((footprint.holes.iter()).map(|h| Target::round(h.at, h.diameter, false)))
-        .collect();
-    let through = holes.iter().any(|t| t.contact);
-    let lands: Vec<Target> = (footprint.lands.iter())
-        .map(|l| Target {
+    if (triangles.iter().flatten().flatten()).any(|v| v.abs() > MAX_REACH) {
+        return Err(Error::Invalid(format!(
+            "the 3D model reaches farther than {MAX_REACH} mm from its origin"
+        )));
+    }
+    if let Some(r) = rotation {
+        possible("rotation", r)?;
+    }
+    let holes = Holes::new(site);
+    let lands: Vec<Area> = (site.lands.iter())
+        .filter(|l| !is_via(l, &site.lands))
+        .map(|l| Area {
             at: l.center,
             bounds: l.bounds(),
-            contact: true,
         })
         .collect();
+    let through = holes.needed > 0;
     let turns = rotation.map_or_else(quarter_turns, |r| vec![r]);
     let mut best: Option<Fit> = None;
     for rotation in turns {
+        // Turning, and sorting by height.
+        work.spend(20 * triangles.len())?;
         let turned: Vec<Triangle> = triangles.iter().map(|t| turn(t, rotation)).collect();
         let found = if through {
-            in_holes(&turned, &holes)
+            in_holes(&turned, &holes, work)?
         } else {
-            on_lands(&turned, &lands, &holes)
+            on_lands(&turned, &lands, &holes, work)?
         };
         let Some(m) = found else { continue };
         let fit = Fit {
@@ -127,6 +178,135 @@ pub fn fit(
             if through { "holes" } else { "lands" }
         ))
     })
+}
+
+/// Refuses a rotation or an offset that is not a number or out of reach.
+fn possible(what: &str, v: [f64; 3]) -> Result<(), Error> {
+    // Also refuses NaN.
+    if v.iter().all(|v| v.abs() <= MAX_PLACEMENT) {
+        return Ok(());
+    }
+    Err(Error::Invalid(format!(
+        "the 3D model's {what} is {v:?}: finite numbers of at most {MAX_PLACEMENT}"
+    )))
+}
+
+/// The steps a search may still take.
+struct Work(u64);
+
+impl Work {
+    fn spend(&mut self, steps: usize) -> Result<(), Error> {
+        self.0 = self.0.checked_sub(steps as u64).ok_or_else(|| {
+            Error::Invalid(
+                "the 3D model has too much detail to be placed by its contacts; \
+                 give its rotation and offset"
+                    .into(),
+            )
+        })?;
+        Ok(())
+    }
+}
+
+/// A hole in the board: round, or a slot from one end's centre to the other's.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Bore {
+    ends: [[f64; 2]; 2],
+    radius: f64,
+}
+
+impl Bore {
+    pub(crate) fn round(at: [f64; 2], diameter: f64) -> Self {
+        Self {
+            ends: [at; 2],
+            radius: diameter / 2.0,
+        }
+    }
+
+    fn of_pad(drill: &Drill, position: Point, rotation: f64) -> Self {
+        let at = drill.center(position, rotation);
+        let at = [to_mm(at.x), to_mm(at.y)];
+        let long = drill.slot_length.unwrap_or(0).max(drill.diameter);
+        let half = to_mm(long - drill.diameter) / 2.0;
+        let (s, c) = (rotation + drill.slot_rotation).to_radians().sin_cos();
+        Self {
+            ends: [-half, half].map(|h| [at[0] + h * c, at[1] + h * s]),
+            radius: to_mm(drill.diameter) / 2.0,
+        }
+    }
+
+    fn center(&self) -> [f64; 2] {
+        let [a, b] = self.ends;
+        [f64::midpoint(a[0], b[0]), f64::midpoint(a[1], b[1])]
+    }
+
+    /// Width and height of its box.
+    fn extent(&self, k: usize) -> f64 {
+        (self.ends[1][k] - self.ends[0][k]).abs() + 2.0 * self.radius
+    }
+
+    /// Whether a point is inside, or at most `slack` outside.
+    pub(crate) fn holds(&self, p: [f64; 2], slack: f64) -> bool {
+        let [a, b] = self.ends;
+        let d = [b[0] - a[0], b[1] - a[1]];
+        let long = d[0] * d[0] + d[1] * d[1];
+        let along = if long > 0.0 {
+            (((p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1]) / long).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        distance(p, [a[0] + d[0] * along, a[1] + d[1] * along]) <= self.radius + slack
+    }
+}
+
+/// What a model is placed on.
+pub(crate) struct Site {
+    pub(crate) lands: Vec<Land>,
+    /// The hole of each land.
+    pub(crate) bores: Vec<Option<Bore>>,
+    /// Holes without a land, for pegs.
+    pegs: Vec<Bore>,
+}
+
+impl Site {
+    pub(crate) fn of(footprint: &Footprint) -> Self {
+        Self {
+            lands: footprint.lands.clone(),
+            bores: (footprint.lands.iter())
+                .map(|l| Some(Bore::round(l.center, l.drill?)))
+                .collect(),
+            pegs: (footprint.holes.iter())
+                .map(|h| Bore::round(h.at, h.diameter))
+                .collect(),
+        }
+    }
+
+    pub(crate) fn of_board(board: &Board) -> Self {
+        let bore = |p: &ecad_model::board::Pad| {
+            (p.drill.as_ref()).map(|d| Bore::of_pad(d, p.position, p.rotation))
+        };
+        let unplated = board.pads.iter().filter(|p| p.kind == PadKind::NonPlated);
+        Self {
+            lands: crate::edit::outline(board).lands,
+            bores: crate::edit::numbered(board).map(bore).collect(),
+            pegs: unplated.filter_map(bore).collect(),
+        }
+    }
+}
+
+/// Whether a drilled land is a via in a larger land of its number, such as a thermal via of an
+/// exposed pad: no pin goes into it and no contact stands on it.
+fn is_via(land: &Land, lands: &[Land]) -> bool {
+    let area = |l: &Land| {
+        let [lo, hi] = l.bounds();
+        (hi[0] - lo[0]) * (hi[1] - lo[1])
+    };
+    land.drill.is_some()
+        && (lands.iter())
+            .filter(|l| l.drill.is_none() && l.number == land.number)
+            .any(|l| {
+                let [lo, hi] = l.bounds();
+                area(l) > area(land) && (0..2).all(|k| (lo[k]..=hi[k]).contains(&land.center[k]))
+            })
 }
 
 /// The 24 ways to set a box down, those that only turn it on the board first.
@@ -198,7 +378,10 @@ pub(crate) fn standing(
         if !(0..out.len()).any(|i| wanted(i) && out[i].is_none()) {
             continue;
         }
-        let pieces = cut(triangles, z);
+        // Three cuts at most, so without a limit.
+        let Ok(pieces) = cut(triangles, z, &mut Work(u64::MAX)) else {
+            continue;
+        };
         for (i, land) in footprint.lands.iter().enumerate() {
             if !wanted(i) || out[i].is_some() {
                 continue;
@@ -213,36 +396,70 @@ pub(crate) fn standing(
     out
 }
 
-/// A hole or a land a contact goes to.
-struct Target {
+/// A land a contact stands on.
+struct Area {
     at: [f64; 2],
     bounds: [[f64; 2]; 2],
-    /// Whether a contact must be there; a peg may be missing.
-    contact: bool,
 }
 
-impl Target {
-    fn round(at: [f64; 2], diameter: f64, contact: bool) -> Self {
-        let r = diameter / 2.0;
-        Self {
-            at,
-            bounds: [[at[0] - r, at[1] - r], [at[0] + r, at[1] + r]],
-            contact,
+/// The holes that pins and pegs go into.
+struct Holes {
+    all: Vec<Bore>,
+    /// The first ones are plated: each of them needs a pin. The others may stay empty.
+    needed: usize,
+    /// Holes by the square their centre is in, and the side of the squares: no piece goes into
+    /// a hole that is farther away.
+    cells: HashMap<(i64, i64), Vec<usize>>,
+    side: f64,
+}
+
+impl Holes {
+    fn new(site: &Site) -> Self {
+        let plated = (site.lands.iter().zip(&site.bores))
+            .filter_map(|(l, b)| b.filter(|_| !is_via(l, &site.lands)));
+        let mut all: Vec<Bore> = plated.collect();
+        let needed = all.len();
+        all.extend(&site.pegs);
+        let side = (all.iter())
+            .map(|b| distance(b.ends[0], b.ends[1]) + 2.0 * b.radius)
+            .fold(LEVEL, f64::max);
+        let mut holes = Self {
+            all,
+            needed,
+            cells: HashMap::new(),
+            side,
+        };
+        for (i, b) in holes.all.iter().enumerate() {
+            let cell = holes.cell(b.center());
+            holes.cells.entry(cell).or_default().push(i);
         }
+        holes
     }
 
-    /// Whether the middle of a piece is in this hole after the shift.
-    fn takes(&self, piece: &Piece, shift: [f64; 2]) -> bool {
+    fn cell(&self, p: [f64; 2]) -> (i64, i64) {
+        let [x, y] = p.map(|v| (v / self.side).floor() as i64);
+        (x, y)
+    }
+
+    /// The holes about `p`: all that a piece there can go into.
+    fn about(&self, p: [f64; 2]) -> impl Iterator<Item = usize> {
+        let (x, y) = self.cell(p);
+        (-1..=1)
+            .flat_map(move |i| (-1..=1).map(move |j| (x.saturating_add(i), y.saturating_add(j))))
+            .filter_map(|c| self.cells.get(&c))
+            .flatten()
+            .copied()
+    }
+
+    /// Whether the whole of a piece goes into one of the holes.
+    fn hold(&self, piece: &Piece, shift: [f64; 2]) -> bool {
         let c = piece.center();
-        let r = (self.bounds[1][0] - self.bounds[0][0]) / 2.0;
-        distance([c[0] + shift[0], c[1] + shift[1]], self.at) <= r
-    }
-
-    /// Whether the whole of a piece goes into this hole.
-    fn holds(&self, piece: &Piece, shift: [f64; 2]) -> bool {
-        let wide = (0..2).map(|k| piece.0[1][k] - piece.0[0][k]);
-        let room = self.bounds[1][0] - self.bounds[0][0];
-        self.takes(piece, shift) && wide.fold(0.0, f64::max) <= room
+        let c = [c[0] + shift[0], c[1] + shift[1]];
+        self.about(c).any(|i| {
+            let hole = &self.all[i];
+            let fits = |k: usize| piece.0[1][k] - piece.0[0][k] <= hole.extent(k);
+            hole.holds(c, 0.0) && fits(0) && fits(1)
+        })
     }
 }
 
@@ -250,11 +467,13 @@ struct Match {
     shift: [f64; 2],
     seat: f64,
     count: usize,
+    /// Plated holes with a piece in them.
+    filled: usize,
     error: f64,
 }
 
 /// Bounds of one closed piece of a cut.
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy)]
 struct Piece([[f64; 2]; 2]);
 
 impl Piece {
@@ -266,6 +485,11 @@ impl Piece {
     fn meets(&self, other: &Piece) -> bool {
         let ([a, b], [c, d]) = (self.0, other.0);
         (0..2).all(|k| a[k] <= d[k] + JOIN && c[k] <= b[k] + JOIN)
+    }
+
+    /// Whether it is the same but for rounding.
+    fn is(&self, other: &Piece) -> bool {
+        (self.0.iter().flatten().zip(other.0.iter().flatten())).all(|(a, b)| (a - b).abs() < 1e-9)
     }
 
     fn join(&mut self, other: &Piece) {
@@ -280,59 +504,81 @@ impl Piece {
 /// hole. Pins are straight where they enter the body, so the highest cut that shows the most of
 /// them gives the position, whatever retention kinks they have below. What stands in no hole
 /// begins at the seat, and so does a shoulder that is too wide for its hole.
-fn follow(triangles: &[Triangle], holes: &[Target]) -> Option<Match> {
+fn follow(triangles: &[Triangle], holes: &Holes, work: &mut Work) -> Result<Option<Match>, Error> {
     let heights = heights(triangles);
+    // Triangles from the lowest, and those that the cut at hand goes through.
+    let mut rising: Vec<(f64, f64, &Triangle)> = (triangles.iter())
+        .map(|t| {
+            let z = t.map(|p| p[2]);
+            (z[0].min(z[1]).min(z[2]), z[0].max(z[1]).max(z[2]), t)
+        })
+        .collect();
+    rising.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut rising = rising.into_iter().peekable();
+    let mut open: Vec<(f64, &Triangle)> = Vec::new();
+    let mut last: Vec<Piece> = Vec::new();
     let mut best: Option<Match> = None;
     let mut seat = None;
     let mut fitted = false;
     let mut shoulder = None;
     for w in heights.windows(2) {
-        let pieces = cut(triangles, f64::midpoint(w[0], w[1]));
-        let Some((shift, error)) = align(&pieces, holes) else {
-            if pieces.is_empty() {
-                continue;
-            }
+        let z = f64::midpoint(w[0], w[1]);
+        while let Some((_, top, t)) = rising.next_if(|(low, ..)| *low <= z) {
+            open.push((top, t));
+        }
+        open.retain(|(top, _)| *top > z);
+        let pieces = cut(open.iter().map(|(_, t)| *t), z, work)?;
+        // Straight pins look the same at many heights.
+        if pieces.is_empty()
+            || pieces.len() == last.len() && pieces.iter().zip(&last).all(|(a, b)| a.is(b))
+        {
+            continue;
+        }
+        let Some(found) = align(&pieces, holes, work)? else {
             seat = Some(w[0]);
             break;
         };
-        if pieces
-            .iter()
-            .all(|p| holes.iter().any(|h| h.holds(p, shift)))
-        {
+        if pieces.iter().all(|p| holes.hold(p, found.shift)) {
             fitted = true;
             shoulder = None;
         } else if fitted {
             shoulder = shoulder.or(Some(w[0]));
         }
-        if best.as_ref().is_none_or(|b| pieces.len() >= b.count) {
-            best = Some(Match {
-                shift,
-                seat: 0.0,
-                count: pieces.len(),
-                error,
-            });
+        if best.as_ref().is_none_or(|b| found.count >= b.count) {
+            best = Some(found);
         }
+        last = pieces;
     }
-    let best = best?;
-    (best.error <= CLEARANCE).then_some(Match {
-        seat: shoulder.or(seat)?,
-        ..best
-    })
+    Ok(best
+        .zip(shoulder.or(seat))
+        .filter(|(best, _)| best.error <= CLEARANCE)
+        .map(|(best, seat)| Match { seat, ..best }))
 }
 
-/// Sets the pins of a through-hole part into the holes. Every contact is there, and pegs come on
-/// top of them.
-fn in_holes(triangles: &[Triangle], holes: &[Target]) -> Option<Match> {
-    let needed = holes.iter().filter(|h| h.contact).count();
-    follow(triangles, holes).filter(|m| m.count >= needed)
+/// Sets the pins of a through-hole part into the holes. Every plated hole has one, and pegs come
+/// on top of them.
+fn in_holes(
+    triangles: &[Triangle],
+    holes: &Holes,
+    work: &mut Work,
+) -> Result<Option<Match>, Error> {
+    Ok(follow(triangles, holes, work)?.filter(|m| m.filled == holes.needed))
 }
 
 /// Sets a surface part on the lands: by its pegs when it has some that go into the holes, or
 /// centred as a whole.
-fn on_lands(triangles: &[Triangle], lands: &[Target], holes: &[Target]) -> Option<Match> {
-    (follow(triangles, holes))
-        .and_then(|pegs| stand(triangles, lands, Some((&pegs, holes))))
-        .or_else(|| stand(triangles, lands, None))
+fn on_lands(
+    triangles: &[Triangle],
+    lands: &[Area],
+    holes: &Holes,
+    work: &mut Work,
+) -> Result<Option<Match>, Error> {
+    if let Some(pegs) = follow(triangles, holes, work)?
+        && let Some(m) = stand(triangles, lands, Some((&pegs, holes)), work)?
+    {
+        return Ok(Some(m));
+    }
+    stand(triangles, lands, None, work)
 }
 
 /// Sets the contacts of a surface part on the lands: those at the seat of its pegs, where those
@@ -340,39 +586,54 @@ fn on_lands(triangles: &[Triangle], lands: &[Target], holes: &[Target]) -> Optio
 /// within the coplanarity that has one on every land counts.
 fn stand(
     triangles: &[Triangle],
-    lands: &[Target],
-    pegs: Option<(&Match, &[Target])>,
-) -> Option<Match> {
+    lands: &[Area],
+    pegs: Option<(&Match, &Holes)>,
+    work: &mut Work,
+) -> Result<Option<Match>, Error> {
     let heights = heights(triangles);
-    let seat = pegs.map_or(*heights.first()?, |(p, _)| p.seat);
+    let Some(&lowest) = heights.first() else {
+        return Ok(None);
+    };
+    let seat = pegs.map_or(lowest, |(p, _)| p.seat);
     let low: Vec<Triangle> = (triangles.iter().copied())
         .filter(|t| t.iter().any(|p| p[2] <= seat + 2.0 * COPLANARITY))
         .collect();
-    (heights.windows(2))
+    let levels = (heights.windows(2))
         .skip_while(|w| w[0] < seat)
-        .take_while(|w| w[0] <= seat + COPLANARITY)
-        .find_map(|w| {
-            let level = w[0] + ((w[1] - w[0]) / 2.0).min(COPLANARITY);
-            let mut pieces = cut(&low, level);
-            let shift = match pegs {
-                Some((pegs, holes)) => {
-                    pieces.retain(|p| !holes.iter().any(|h| h.takes(p, pegs.shift)));
-                    pegs.shift
-                }
-                None => centred(&pieces, lands)?,
-            };
-            let error = cover(&pieces, lands, shift)?;
-            Some(Match {
+        .take_while(|w| w[0] <= seat + COPLANARITY);
+    for w in levels {
+        let level = w[0] + ((w[1] - w[0]) / 2.0).min(COPLANARITY);
+        let mut pieces = cut(&low, level, work)?;
+        let shift = match pegs {
+            Some((pegs, holes)) => {
+                let shift = pegs.shift;
+                pieces.retain(|p| {
+                    let c = p.center();
+                    let c = [c[0] + shift[0], c[1] + shift[1]];
+                    !holes.about(c).any(|i| holes.all[i].holds(c, 0.0))
+                });
+                shift
+            }
+            None => match centred(&pieces, lands) {
+                Some(shift) => shift,
+                None => continue,
+            },
+        };
+        if let Some(error) = cover(&pieces, lands, shift, work)? {
+            return Ok(Some(Match {
                 shift,
                 seat,
                 count: pieces.len() + pegs.map_or(0, |(p, _)| p.count),
+                filled: 0,
                 error: pegs.map_or(error, |(p, _)| p.error.max(error)),
-            })
-        })
+            }));
+        }
+    }
+    Ok(None)
 }
 
 /// The shift that centres the pieces on the lands.
-fn centred(pieces: &[Piece], lands: &[Target]) -> Option<[f64; 2]> {
+fn centred(pieces: &[Piece], lands: &[Area]) -> Option<[f64; 2]> {
     let all = |pieces: &mut dyn Iterator<Item = Piece>| {
         pieces.reduce(|mut a, b| {
             a.join(&b);
@@ -385,67 +646,112 @@ fn centred(pieces: &[Piece], lands: &[Target]) -> Option<[f64; 2]> {
 }
 
 /// The largest distance between a land and what stands on it after the shift, with every piece
-/// on a land and every land taken.
-fn cover(pieces: &[Piece], lands: &[Target], shift: [f64; 2]) -> Option<f64> {
+/// on a land and every land taken. Lands of one number can overlap, as on both sides of the board
+/// under an exposed pad: a piece takes all it is on.
+fn cover(
+    pieces: &[Piece],
+    lands: &[Area],
+    shift: [f64; 2],
+    work: &mut Work,
+) -> Result<Option<f64>, Error> {
     let mut covered = vec![false; lands.len()];
     let mut error = 0.0_f64;
     for p in pieces {
+        work.spend(lands.len())?;
         let c = p.center();
         let c = [c[0] + shift[0], c[1] + shift[1]];
-        let i = (lands.iter())
-            .position(|l| (0..2).all(|k| (l.bounds[0][k]..=l.bounds[1][k]).contains(&c[k])))?;
-        covered[i] = true;
-        error = error.max(distance(c, lands[i].at));
+        let mut near = f64::INFINITY;
+        for (l, covered) in lands.iter().zip(&mut covered) {
+            if (0..2).all(|k| (l.bounds[0][k]..=l.bounds[1][k]).contains(&c[k])) {
+                *covered = true;
+                near = near.min(distance(c, l.at));
+            }
+        }
+        if near.is_infinite() {
+            return Ok(None);
+        }
+        error = error.max(near);
     }
-    covered.iter().all(|c| *c).then_some(error)
+    Ok(covered.iter().all(|c| *c).then_some(error))
 }
 
 fn distance(a: [f64; 2], b: [f64; 2]) -> f64 {
     (a[0] - b[0]).hypot(a[1] - b[1])
 }
 
-/// The shift that puts every piece into a hole of its own, and the largest distance left.
-fn align(pieces: &[Piece], holes: &[Target]) -> Option<([f64; 2], f64)> {
-    let first = pieces.first()?.center();
-    if pieces.len() > holes.len() {
-        return None;
+/// The shift that puts every piece into a hole of its own: the one that fills the most plated
+/// holes, and of those the one that leaves the smallest distance.
+fn align(pieces: &[Piece], holes: &Holes, work: &mut Work) -> Result<Option<Match>, Error> {
+    let Some(first) = pieces.first().map(Piece::center) else {
+        return Ok(None);
+    };
+    if pieces.len() > holes.all.len() {
+        return Ok(None);
     }
-    let mut best: Option<([f64; 2], f64)> = None;
-    for start in holes {
-        let shift = [start.at[0] - first[0], start.at[1] - first[1]];
-        let mut free: Vec<&Target> = holes.iter().collect();
+    let mut best: Option<Match> = None;
+    // The start that took a hole last.
+    let mut taken = vec![usize::MAX; holes.all.len()];
+    let mut gaps = Vec::with_capacity(pieces.len());
+    for (turn, start) in holes.all.iter().enumerate() {
+        let at = start.center();
+        let shift = [at[0] - first[0], at[1] - first[1]];
         let mut sum = [0.0; 2];
-        let mut gaps = Vec::with_capacity(pieces.len());
+        let mut filled = 0;
+        gaps.clear();
         for p in pieces {
             let c = p.center();
             let c = [c[0] + shift[0], c[1] + shift[1]];
-            let near = (0..free.len())
-                .min_by(|a, b| distance(free[*a].at, c).total_cmp(&distance(free[*b].at, c)));
-            let Some(i) = near else { break };
-            let hole = free.swap_remove(i);
-            let gap = [hole.at[0] - c[0], hole.at[1] - c[1]];
-            let width = hole.bounds[1][0] - hole.bounds[0][0];
+            let mut near: Option<(f64, usize)> = None;
+            // The squares, and the holes in them.
+            let mut steps = 9;
+            for i in holes.about(c) {
+                steps += 1;
+                let d = distance(holes.all[i].center(), c);
+                if taken[i] != turn && near.is_none_or(|n| (d, i) < n) {
+                    near = Some((d, i));
+                }
+            }
+            work.spend(steps)?;
+            let Some((_, i)) = near else { break };
+            let hole = holes.all[i];
+            let at = hole.center();
+            let gap = [at[0] - c[0], at[1] - c[1]];
             // Twice the reach: the first piece may itself sit off its hole's centre.
-            if gap[0].hypot(gap[1]) > width || (0..2).any(|k| p.0[1][k] - p.0[0][k] > 1.2 * width) {
+            if !hole.holds([at[0] - gap[0] / 2.0, at[1] - gap[1] / 2.0], 0.0)
+                || (0..2).any(|k| p.0[1][k] - p.0[0][k] > 1.2 * hole.extent(k))
+            {
                 break;
             }
+            taken[i] = turn;
+            filled += usize::from(i < holes.needed);
             sum = [sum[0] + gap[0], sum[1] + gap[1]];
-            gaps.push((gap, width));
+            gaps.push((gap, hole));
         }
         if gaps.len() < pieces.len() {
             continue;
         }
         let mean = sum.map(|s| s / gaps.len() as f64);
-        let left = |g: [f64; 2]| distance(g, mean);
-        if gaps.iter().any(|(g, width)| left(*g) > width / 2.0) {
+        let held = |(gap, hole): &([f64; 2], Bore)| {
+            let at = hole.center();
+            hole.holds([0, 1].map(|k| at[k] - gap[k] + mean[k]), 0.0)
+        };
+        if !gaps.iter().all(held) {
             continue;
         }
-        let error = gaps.iter().map(|(g, _)| left(*g)).fold(0.0, f64::max);
-        if best.is_none_or(|(_, e)| error < e) {
-            best = Some(([shift[0] + mean[0], shift[1] + mean[1]], error));
+        let error = (gaps.iter().map(|(g, _)| distance(*g, mean))).fold(0.0, f64::max);
+        if (best.as_ref())
+            .is_none_or(|b| filled > b.filled || filled == b.filled && error < b.error)
+        {
+            best = Some(Match {
+                shift: [shift[0] + mean[0], shift[1] + mean[1]],
+                seat: 0.0,
+                count: pieces.len(),
+                filled,
+                error,
+            });
         }
     }
-    best
+    Ok(best)
 }
 
 /// The distinct heights of the vertices, from the lowest.
@@ -466,9 +772,15 @@ fn root(group: &mut [usize], mut i: usize) -> usize {
 }
 
 /// The pieces of the model cut at height `z`.
-fn cut(triangles: &[Triangle], z: f64) -> Vec<Piece> {
+fn cut<'a>(
+    triangles: impl IntoIterator<Item = &'a Triangle>,
+    z: f64,
+    work: &mut Work,
+) -> Result<Vec<Piece>, Error> {
     let mut segments: Vec<[[f64; 2]; 2]> = Vec::new();
+    let mut looked = 0;
     for t in triangles {
+        looked += 1;
         let mut ends = [[0.0; 2]; 2];
         let mut n = 0;
         for k in 0..3 {
@@ -483,6 +795,8 @@ fn cut(triangles: &[Triangle], z: f64) -> Vec<Piece> {
             segments.push(ends);
         }
     }
+    // A segment is looked up in nine squares at each end.
+    work.spend(looked + 18 * segments.len())?;
     // Join segments that share an end, then pieces whose boxes meet: a pin of several solids,
     // or what stands in a hollow, is one.
     let mut group: Vec<usize> = (0..segments.len()).collect();
@@ -510,36 +824,69 @@ fn cut(triangles: &[Triangle], z: f64) -> Vec<Piece> {
             .and_modify(|p| p.join(&own))
             .or_insert(own);
     }
-    let mut out: Vec<Piece> = Vec::new();
-    for mut p in pieces.into_values() {
-        while let Some(i) = out.iter().position(|o| o.meets(&p)) {
-            p.join(&out.swap_remove(i));
-        }
-        out.push(p);
-    }
+    let mut out = merged(pieces.into_values().collect(), work)?;
     // In reading order, so that the result does not depend on the grouping.
     out.sort_by(|a, b| {
         a.0[0][1]
             .total_cmp(&b.0[0][1])
             .then(a.0[0][0].total_cmp(&b.0[0][0]))
     });
-    out
+    Ok(out)
+}
+
+/// The pieces with those joined whose boxes meet, until none do.
+fn merged(mut pieces: Vec<Piece>, work: &mut Work) -> Result<Vec<Piece>, Error> {
+    loop {
+        // From left to right, against those that reach as far.
+        pieces.sort_by(|a, b| a.0[0][0].total_cmp(&b.0[0][0]));
+        let mut group: Vec<usize> = (0..pieces.len()).collect();
+        let mut open: Vec<usize> = Vec::new();
+        let mut joined = false;
+        for (i, p) in pieces.iter().enumerate() {
+            open.retain(|&j| pieces[j].0[1][0] + JOIN >= p.0[0][0]);
+            work.spend(open.len() + 1)?;
+            for &j in &open {
+                if pieces[j].meets(p) {
+                    let (a, b) = (root(&mut group, i), root(&mut group, j));
+                    // The lower one leads, so that it comes first below.
+                    group[a.max(b)] = a.min(b);
+                    joined = true;
+                }
+            }
+            open.push(i);
+        }
+        if !joined {
+            return Ok(pieces);
+        }
+        let mut place = vec![0; pieces.len()];
+        let mut out: Vec<Piece> = Vec::new();
+        for (i, p) in pieces.iter().enumerate() {
+            let r = root(&mut group, i);
+            if r == i {
+                place[i] = out.len();
+                out.push(*p);
+            } else {
+                out[place[r]].join(p);
+            }
+        }
+        pieces = out;
+    }
 }
 
 #[cfg(feature = "models")]
-pub use file::{ModelFile, place, triangles};
+pub use file::{ModelFile, place, place_on_board, triangles};
 
 #[cfg(feature = "models")]
 mod file {
     use std::collections::BTreeMap;
     use std::sync::Arc;
 
-    use ecad_model::board::{Model3d, ModelFormat, ModelSource};
+    use ecad_model::board::{Board, Model3d, ModelFormat, ModelSource};
     use ecad_model::geometry::{Point3, mm};
     use pcb_scene3d::gzip::{MAX_INFLATED, gunzip};
     use pcb_scene3d::loaders::{load_bytes, model_format};
 
-    use super::{Fit, Footprint, Triangle, fit};
+    use super::{Fit, Footprint, MAX_WORK, Site, Triangle, Work, possible, search};
     use crate::Error;
     use crate::spec::{Color, SuppliedModel};
 
@@ -581,8 +928,8 @@ mod file {
         Ok(out)
     }
 
-    /// Places a supplied model file on a footprint: as the spec says, and by [`fit`] for what
-    /// it leaves out. The file is embedded as it is, inflated when it was compressed
+    /// Places a supplied model file on a footprint: as the spec says, and by
+    /// [`fit`](super::fit) for what it leaves out. The file is embedded as it is, inflated when it was compressed
     /// (`.stpz`, `.wrz`), with the spec's colours written into it. [`ModelFile::place`] does the
     /// same several times without reading the file again.
     ///
@@ -595,6 +942,19 @@ mod file {
         footprint: &Footprint,
     ) -> Result<(Model3d, Option<Fit>), Error> {
         ModelFile::new(&spec.file, bytes).place(spec, footprint)
+    }
+
+    /// Like [`place`], on a footprint that a library reader gave, as [`fit_board`](super::fit_board)
+    /// does.
+    ///
+    /// # Errors
+    /// As [`place`].
+    pub fn place_on_board(
+        spec: &SuppliedModel,
+        bytes: &[u8],
+        board: &Board,
+    ) -> Result<(Model3d, Option<Fit>), Error> {
+        ModelFile::new(&spec.file, bytes).place_on_board(spec, board)
     }
 
     /// A supplied model file that remembers what was read from it, since a manufacturer's STEP
@@ -637,6 +997,33 @@ mod file {
             spec: &SuppliedModel,
             footprint: &Footprint,
         ) -> Result<(Model3d, Option<Fit>), Error> {
+            self.place_at(spec, &Site::of(footprint))
+        }
+
+        /// Like [`ModelFile::place`], on a footprint that a library reader gave, as
+        /// [`fit_board`](super::fit_board) does.
+        ///
+        /// # Errors
+        /// As [`place`].
+        pub fn place_on_board(
+            &mut self,
+            spec: &SuppliedModel,
+            board: &Board,
+        ) -> Result<(Model3d, Option<Fit>), Error> {
+            self.place_at(spec, &Site::of_board(board))
+        }
+
+        fn place_at(
+            &mut self,
+            spec: &SuppliedModel,
+            site: &Site,
+        ) -> Result<(Model3d, Option<Fit>), Error> {
+            if let Some(r) = spec.rotation {
+                possible("rotation", r)?;
+            }
+            if let Some(o) = spec.offset {
+                possible("offset", o)?;
+            }
             let (rotation, offset, found) = match (spec.rotation, spec.offset) {
                 (Some(r), Some(o)) => (r, o, None),
                 (rotation, offset) => {
@@ -644,7 +1031,12 @@ mod file {
                         Some(t) => t,
                         None => triangles(&self.name, &self.bytes)?,
                     };
-                    let found = fit(self.triangles.insert(read), footprint, rotation)?;
+                    let found = search(
+                        self.triangles.insert(read),
+                        site,
+                        rotation,
+                        &mut Work(MAX_WORK),
+                    )?;
                     (found.rotation, offset.unwrap_or(found.offset), Some(found))
                 }
             };
@@ -677,5 +1069,105 @@ mod file {
             };
             Ok((model, found))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A model that takes too many steps ends in an error that says what to do.
+    #[test]
+    fn a_search_has_an_end() {
+        let site = Site {
+            lands: Vec::new(),
+            bores: Vec::new(),
+            pegs: vec![Bore::round([0.0; 2], 1.0)],
+        };
+        let t = vec![[[0.0; 3], [0.1, 0.0, 1.0], [0.0, 0.1, 1.0]]; 100];
+        let e = search(&t, &site, None, &mut Work(10_000)).expect_err("ends");
+        assert!(e.to_string().contains("rotation and offset"), "{e}");
+        let e = search(&t, &site, None, &mut Work(MAX_WORK)).expect_err("fits nothing");
+        assert!(e.to_string().contains("do not match"), "{e}");
+    }
+
+    /// Boxes that only meet once others are joined are joined too.
+    #[test]
+    fn pieces_join_until_none_meet() {
+        let piece = |x: f64, y: f64, w: f64, h: f64| Piece([[x, y], [x + w, y + h]]);
+        let pieces = vec![
+            piece(0.0, 0.0, 1.0, 1.0),
+            piece(5.0, 5.0, 1.0, 1.0),
+            // Joins the first two; only their box takes in the next.
+            piece(0.9, 0.9, 4.2, 4.2),
+            piece(5.5, 0.1, 0.1, 0.1),
+            piece(9.0, 0.0, 1.0, 1.0),
+        ];
+        let out = merged(pieces, &mut Work(1_000)).expect("few steps");
+        assert_eq!(out.len(), 2, "{out:?}");
+        assert!(out[0].is(&piece(0.0, 0.0, 6.0, 6.0)), "{out:?}");
+    }
+
+    /// An upright square bar from `z` to `top`: its sides, at `levels` heights.
+    fn bar(at: [f64; 2], half: f64, z: f64, top: f64, levels: usize) -> Vec<Triangle> {
+        let corner = |k: usize, z: f64| {
+            let (x, y) = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)][k % 4];
+            [at[0] + x * half, at[1] + y * half, z]
+        };
+        let height = |l: usize| z + (top - z) * l as f64 / levels as f64;
+        (0..levels)
+            .flat_map(|l| (0..4).map(move |k| (l, k)))
+            .flat_map(|(l, k)| {
+                let (a, b) = (height(l), height(l + 1));
+                let (p, q) = (corner(k, a), corner(k + 1, a));
+                let (r, s) = (corner(k + 1, b), corner(k, b));
+                [[p, q, r], [p, r, s]]
+            })
+            .collect()
+    }
+
+    /// The steps for a grid of `n` by `n` pins and a body.
+    fn grid(n: usize, levels: usize) -> u64 {
+        let at = |i: usize| (i as f64 - (n as f64 - 1.0) / 2.0) * 1.27;
+        let pins: Vec<[f64; 2]> = (0..n * n).map(|i| [at(i % n), at(i / n)]).collect();
+        let mut t: Vec<Triangle> = (pins.iter())
+            .flat_map(|p| bar(*p, 0.2, -3.0, 0.0, levels))
+            .collect();
+        t.extend(bar([0.0; 2], n as f64, 0.0, 2.0, 1));
+        let holes = Holes {
+            needed: 0,
+            ..Holes::new(&Site {
+                lands: Vec::new(),
+                bores: Vec::new(),
+                pegs: pins.iter().map(|p| Bore::round(*p, 0.6)).collect(),
+            })
+        };
+        let mut work = Work(MAX_WORK);
+        let m = follow(&t, &holes, &mut work).expect("few steps");
+        let m = m.expect("fits");
+        assert_eq!((m.count, m.seat), (n * n, 0.0));
+        MAX_WORK - work.0
+    }
+
+    /// Every pin against every hole and every other hole would be 1e9 steps for 1024 pins, and
+    /// every triangle at every height 9e7 for 1000 heights.
+    #[test]
+    fn dense_models_take_few_steps() {
+        let steps = grid(32, 2);
+        assert!(steps < 1_500_000, "{steps}");
+        let steps = grid(3, 1000);
+        assert!(steps < 5_000_000, "{steps}");
+        // Each of 10,000 loose triangles is a piece: 1e8 steps each against each.
+        let loose: Vec<Triangle> = (0..10_000)
+            .map(|i| {
+                let (x, y) = (f64::from(i % 100) * 0.1, f64::from(i / 100) * 0.1);
+                [[x, y, 0.0], [x + 0.03, y, 0.05], [x, y + 0.03, 0.05]]
+            })
+            .collect();
+        let mut work = Work(MAX_WORK);
+        let pieces = cut(&loose, 0.025, &mut work).expect("few steps");
+        assert_eq!(pieces.len(), 10_000);
+        let steps = MAX_WORK - work.0;
+        assert!(steps < 3_000_000, "{steps}");
     }
 }
