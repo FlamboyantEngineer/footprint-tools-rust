@@ -39,6 +39,7 @@ House style settings apply to every spec (`Settings` in the library, a panel in 
 | Option | Values | Default |
 | --- | --- | --- |
 | `--density` (IPC-7352 density level) | `A` (most material), `B` (nominal), `C` (least), `all` | `B` |
+| `--heels` (inner edges of calculated pads) | `goals`, `equation` | `goals` |
 | `--naming` | `ipc`, `kicad` | `ipc` |
 | `--pads` | `rounded`, `square` | `rounded` |
 | `--exposed-pads` | `rounded`, `square` | `rounded` |
@@ -49,8 +50,12 @@ House style settings apply to every spec (`Settings` in the library, a panel in 
 | `--vias` (in exposed pads) | `package` (those in the spec), `always`, `never` | `package` |
 | `--via-drill`, `--via-diameter` | millimetres | the spec's |
 
-The density level sets the solder fillets and the courtyard of calculated lands. Lands a drawing
-gives (`pins.extra`, or `footprint.drawn` for a family's rows) are used as drawn at every level.
+Calculated lands follow IPC-7352 (equations 3-5 to 3-7 and tables 3-1 to 3-15, see
+[docs/ipc-7352.md](docs/ipc-7352.md)), with one choice: `--heels goals` starts the gap between
+lands from the least span between heels, so that the heel goal is met on every part, and
+`--heels equation` from the greatest, exactly as equation 3-6 has it, for shorter lands; the density level sets their solder fillets and the
+courtyard. An exposed pad gets solder paste on its whole land, for the assembler to divide and
+reduce, unless the spec gives paste windows or a coverage. Lands a drawing gives (`pins.extra`, or `footprint.drawn` for a family's rows) are used as drawn at every level.
 
 A spec's own `name`, pad `shape` or `body.marking_direction` (it differs between
 manufacturers) wins over the settings.
