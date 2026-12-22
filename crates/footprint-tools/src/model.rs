@@ -36,8 +36,8 @@ pub mod colors {
 pub const MARK_THICKNESS: f64 = 0.01;
 
 /// Height of the flat marking ink above the body top: enough that viewers draw it over the
-/// body, small enough not to matter to a fit check.
-pub const MARK_LIFT: f64 = 0.01;
+/// body and over the pin 1 mark, small enough not to matter to a fit check.
+pub const MARK_LIFT: f64 = 0.012;
 
 /// A marking line as placed on the model.
 #[derive(Debug, Clone, PartialEq)]
@@ -142,9 +142,19 @@ pub fn build(
     }
     let top = b.z1;
     if let Pin1Mark::Dot { diameter, at } = pin1 {
-        let d = diameter.unwrap_or_else(|| (0.12 * b.x.min(b.y)).clamp(0.25, 1.0));
-        let inset = 0.5 * d + 0.08 * b.x.min(b.y) + b.pin1_chamfer * 0.5 + draft_of(b);
-        let c = at.unwrap_or([-b.x / 2.0 + inset, b.y / 2.0 - inset]);
+        let short = b.x.min(b.y);
+        // What slopes or curves down around the flat of the top.
+        let rim = match b.kind {
+            BodyKind::Chip { radius, .. } => radius,
+            _ => draft_of(b),
+        };
+        let d = diameter.unwrap_or_else(|| {
+            let most = 0.6 * (short - 2.0 * rim);
+            (0.12 * short).clamp(0.25, 1.0).min(most)
+        });
+        let inset = 0.5 * d + 0.08 * short + b.pin1_chamfer * 0.5 + rim;
+        let from = |side: f64| side / 2.0 - inset.min(side / 2.0);
+        let c = at.unwrap_or([-from(b.x), from(b.y)]);
         solids.push(Solid::cylinder(
             "pin1_mark",
             colors::DIMPLE,

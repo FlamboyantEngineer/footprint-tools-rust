@@ -51,8 +51,8 @@ Main tests: the tests of [`src/model.rs`](../crates/footprint-tools/src/model.rs
 ## 3. Pin 1 mark
 
 - **FP-BODY-3.1** `pin1 = { kind = "dot" }` is a disc 0.01 mm high on the body top, with an optional
-  `diameter` (12 % of the shorter side, 0.25 to 1 mm) and centre `at` (near the top left corner).
-  `{ kind = "none" }` leaves it out.
+  `diameter` (12 % of the shorter side, 0.25 to 1 mm, but at most 60 % of the flat top) and
+  centre `at` (near the top left corner). `{ kind = "none" }` leaves it out.
 - **FP-BODY-3.2** Without `pin1` there is a dot, except on parts without polarity and on `SOT-23`,
   `SC-70` and `SOT-223`.
 
@@ -70,8 +70,8 @@ Main tests: the tests of [`src/model.rs`](../crates/footprint-tools/src/model.rs
 - **FP-BODY-4.5** On two-row gull-wing packages, and two-row no-lead ones longer than wide, text reads
   along the rows of pins, turned by 270 degrees. `body.marking_direction = "across"`, or the setting
   `markings`, turns it to 0. Every other package reads along X.
-- **FP-BODY-4.6** The ink lies 0.01 mm above the body top. Letters are strokes with round ends, 14 % of
-  the height wide, or 20 % in bold, merged into outlines with holes.
+- **FP-BODY-4.6** The ink lies 0.012 mm above the body top, over the pin 1 mark. Letters are
+  strokes with round ends, 14 % of the height wide, or 20 % in bold, merged into outlines with holes.
 - **FP-BODY-4.7** The model reports each line as placed: name, template, text, centre, height, rotation
   and the keys it uses.
 

@@ -2,7 +2,8 @@
 
 use std::collections::BTreeMap;
 
-use footprint_tools::{Generated, Pick, Spec, generate};
+use footprint_tools::package::BodyKind;
+use footprint_tools::{Generated, Pick, Spec, generate, jedec};
 
 fn make(text: &str) -> Generated {
     generate(
@@ -86,4 +87,48 @@ fn placed_lines_leave_the_stack_alone() {
     assert!(
         close(a.height, b.height) && close(a.at[1], 0.8 * a.height) && close(b.at[1], -a.at[1])
     );
+}
+
+#[test]
+fn the_dot_lies_on_the_flat_top_under_the_ink() {
+    let mut bodies: Vec<String> = (jedec::all().iter())
+        .map(|o| format!("jedec = \"{}\"\npolarized = true", o.id))
+        .collect();
+    // A steep draft, a large chamfer, and a chip far below the smallest outline.
+    bodies.push("jedec = 'SOT-23-6'\nbody = { draft = 0.6 }".into());
+    bodies.push("jedec = 'SOT-23-6'\nbody = { pin1_chamfer = 0.7 }".into());
+    bodies.push("polarized = true\nfamily = { type = 'chip', prefix = 'LEDC' }\ndims = { L = 0.25, W = 0.125, T = 0.1, t = 0.05 }".into());
+    for text in bodies {
+        let g = make(&format!(
+            "{text}\npin1 = {{ kind = 'dot' }}\nmarkings = [{{ text = 'MMMM' }}, {{ text = 'MMMM' }}]"
+        ));
+        let b = &g.package.body;
+        let rim = match b.kind {
+            BodyKind::Molded { draft, .. } => draft,
+            BodyKind::Chip { radius, .. } => radius,
+            BodyKind::Bga { .. } => 0.0,
+        };
+        let dot = (g.model.solids.iter())
+            .find(|s| s.name == "pin1_mark")
+            .expect("a dot");
+        let (lo, hi) = dot.bounds();
+        let most = [b.x / 2.0 - rim + 1e-9, b.y / 2.0 - rim + 1e-9];
+        for k in 0..2 {
+            assert!(
+                lo[k] >= -most[k] && hi[k] <= most[k],
+                "{text}: {lo:?} {hi:?}"
+            );
+        }
+        let ink = g.model.solids.iter().find(|s| s.sheet).expect("ink");
+        assert!(ink.bounds().0[2] > hi[2] + 1e-3, "{text}");
+    }
+    // A diameter and a centre of the spec stay as they are.
+    let g = make("jedec = '0603'\npin1 = { kind = 'dot', diameter = 0.4, at = [0.1, 0.2] }");
+    let dot = g
+        .model
+        .solids
+        .iter()
+        .find(|s| s.name == "pin1_mark")
+        .expect("a dot");
+    assert!(close(dot.bounds().1[0], 0.3) && close(dot.bounds().0[0], -0.1));
 }
