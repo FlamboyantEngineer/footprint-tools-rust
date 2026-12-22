@@ -301,6 +301,8 @@ impl ViewerApp {
         } else {
             let mut v = DrawingView::new(drawing);
             v.set_gpu(true);
+            // The generator puts the footprint's origin at the board's.
+            v.origin = Some([0.0, 0.0]);
             self.view2d = Some(v);
         }
         let scene = pcb_scene3d::build_scene(&board, &pcb_scene3d::SceneOptions::default());
@@ -881,6 +883,19 @@ mod tests {
         }
         text(&mut app, "jedec = \"MS-012-AA\"\n[dims]\nA = 1.6\n");
         name(&app);
+    }
+
+    /// FP-VIEW-3.4: the cross is on the footprint's origin, also of the next footprint.
+    #[test]
+    fn the_origin_is_marked() {
+        let mut app = ViewerApp::open(Some("MS-012-AA"));
+        app.regenerate();
+        name(&app);
+        let origin = |app: &ViewerApp| app.view2d.as_ref().and_then(|v| v.origin);
+        assert_eq!(origin(&app), Some([0.0, 0.0]));
+        text(&mut app, "jedec = \"0603\"\n");
+        name(&app);
+        assert_eq!(origin(&app), Some([0.0, 0.0]));
     }
 
     /// What the generator says goes with the footprint it is about.
