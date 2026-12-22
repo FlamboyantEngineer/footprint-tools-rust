@@ -312,6 +312,38 @@ impl fmt::Display for Dim {
     }
 }
 
+fn repeated<E: de::Error>(key: &str) -> E {
+    E::custom(format!("the key {key:?} appears twice"))
+}
+
+/// Reads a map whose keys may not repeat. JSON allows it, and the last value would win; TOML
+/// refuses it itself.
+pub(crate) fn unique_keys<'de, D, V>(d: D) -> Result<BTreeMap<String, V>, D::Error>
+where
+    D: Deserializer<'de>,
+    V: Deserialize<'de>,
+{
+    struct Unique<V>(std::marker::PhantomData<V>);
+    impl<'de, V: Deserialize<'de>> Visitor<'de> for Unique<V> {
+        type Value = BTreeMap<String, V>;
+        fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+            f.write_str("a map")
+        }
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+            let mut out = BTreeMap::new();
+            while let Some(key) = map.next_key::<String>()? {
+                if out.contains_key(&key) {
+                    return Err(repeated(&key));
+                }
+                let value = map.next_value()?;
+                out.insert(key, value);
+            }
+            Ok(out)
+        }
+    }
+    d.deserialize_map(Unique(std::marker::PhantomData))
+}
+
 fn finite<E: de::Error>(v: f64) -> Result<f64, E> {
     if v.is_finite() {
         Ok(v)
@@ -346,7 +378,9 @@ impl<'de> Deserialize<'de> for Dim {
             fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Dim, A::Error> {
                 let mut cells: Vec<Option<f64>> = Vec::new();
                 while let Some(v) = seq.next_element::<Option<f64>>()? {
-                    cells.push(v.filter(|v| v.is_finite()));
+                    // Only `null` and `nan` leave a value out.
+                    let given = v.filter(|v| !v.is_nan());
+                    cells.push(given.map(finite).transpose()?);
                 }
                 match cells.as_slice() {
                     [n] => Ok(Dim {
@@ -370,7 +404,12 @@ impl<'de> Deserialize<'de> for Dim {
             }
             fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Dim, A::Error> {
                 let mut dim = Dim::default();
+                let mut seen: Vec<String> = Vec::new();
                 while let Some(key) = map.next_key::<String>()? {
+                    if seen.contains(&key) {
+                        return Err(repeated(&key));
+                    }
+                    seen.push(key.clone());
                     match key.as_str() {
                         "min" => dim.min = Some(finite(map.next_value()?)?),
                         "nom" => dim.nom = Some(finite(map.next_value()?)?),
@@ -420,7 +459,7 @@ impl Unit {
 /// case-sensitive as datasheets are (`E` and `e` differ). Values are millimetres.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(transparent)]
-pub struct Table(pub BTreeMap<String, Dim>);
+pub struct Table(#[serde(deserialize_with = "unique_keys")] pub BTreeMap<String, Dim>);
 
 impl Table {
     /// A table from `(symbol, row)` pairs.
@@ -452,22 +491,31 @@ impl Table {
         self.get(symbol).map_or(default, |d| d.pick(pick))
     }
 
-    /// The table converted to millimetres from `unit`.
+    /// The table converted to millimetres from `unit`, on a nanometre grid: 175 mil and 4.445 mm
+    /// are then the same number, and round to the same name.
     #[must_use]
     pub fn to_mm(&self, unit: Unit) -> Table {
+        if unit == Unit::Mm {
+            return self.clone();
+        }
         let k = unit.to_mm();
-        Table(
-            self.0
-                .iter()
-                .map(|(s, d)| (s.clone(), d.scaled(k)))
-                .collect(),
-        )
+        let mm = |v: f64| (v * k * 1e6).round() / 1e6;
+        let row = |d: &Dim| Dim {
+            min: d.min.map(mm),
+            nom: d.nom.map(mm),
+            max: d.max.map(mm),
+            ..*d
+        };
+        Table(self.0.iter().map(|(s, d)| (s.clone(), row(d))).collect())
     }
 
-    /// Fills rows missing here from `defaults` (a JEDEC outline under a datasheet's table).
+    /// Fills rows missing here, or without any value, from `defaults` (a JEDEC outline under a
+    /// datasheet's table).
     pub fn fill_from(&mut self, defaults: &Table) {
         for (s, d) in &defaults.0 {
-            self.0.entry(s.clone()).or_insert(*d);
+            if self.get(s).is_none() {
+                self.set(s, *d);
+            }
         }
     }
 }

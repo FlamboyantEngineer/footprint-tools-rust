@@ -18,7 +18,8 @@ Main tests: the tests of [`src/dim.rs`](../crates/footprint-tools/src/dim.rs).
   | `"0.50 BSC"` | Text as a datasheet prints it |
 
 - **FP-DIM-1.3** An array of no or of more than three values is an error. In an array, a `null` (JSON)
-  or `nan` (TOML) leaves that value out. A bare number or a named value must be finite.
+  or `nan` (TOML) leaves that value out, and an infinity is an error. A bare number or a named value
+  must be finite.
 - **FP-DIM-1.4** Text is read without regard to case. `BSC` and `BASIC` make the row basic, `REF`
   reference. `MIN` and `MAX` after a single value make it that limit only. `NOM` and `TYP` are
   skipped. `±` or `+/-` before a second and last value is a symmetric tolerance.
@@ -38,13 +39,14 @@ Main tests: the tests of [`src/dim.rs`](../crates/footprint-tools/src/dim.rs).
 - **FP-DIM-2.2** A missing minimum or maximum is the nominal, or the other limit when there is no
   nominal. `"1.75 MAX"` is therefore 1.75 at every pick, with no tolerance.
 - **FP-DIM-2.3** The tolerance of a row is its maximum less its minimum.
-- **FP-DIM-2.4** A row without any value counts as missing.
+- **FP-DIM-2.4** A row without any value counts as missing, so an outline's row takes its place.
 
 ## 3. The table
 
 - **FP-DIM-3.1** Symbols are case-sensitive: `E` and `e` are two rows.
 - **FP-DIM-3.2** `units` scales the table only: `mm` (default), `in` or `inch`, and `mil`. Every other
-  length of a spec is in millimetres.
+  length of a spec is in millimetres. Converted values are rounded to a nanometre, so that a package
+  has the same name in every unit.
 - **FP-DIM-3.3** A row of the spec that its family does not read is kept and changes nothing, so a
   whole datasheet table can be given. A [note](CONVENTIONS.md#3-generation) lists such rows, `A2` of a
   BGA among them. `Family::symbols` gives what a family reads.
