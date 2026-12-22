@@ -6,7 +6,7 @@ Main tests: [`tests/rules.rs`](../crates/footprint-tools/tests/rules.rs),
 
 ## 1. Positions
 
-- **FP-PIN-1.1** Every key of `pins` names a position by its default id: `"7"`, or `"C3"` on a BGA. An
+- **FP-PIN-1.1** Every key of `pins` names a position by its default id: `"7"`, or `"C3"` on a BGA or other grid. An
   id that the package lacks is an error, except in 1.4.
 - **FP-PIN-1.2** The keys apply in the order `numbers`, `missing`, `merge`, `rename`, `overrides`,
   `no_lead`, whatever their order in the file.

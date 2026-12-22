@@ -72,6 +72,15 @@ impl Density {
         }
     }
 
+    /// The letter that through-hole names have instead: A, B or C.
+    pub fn letter(self) -> char {
+        match self {
+            Density::A => 'A',
+            Density::B => 'B',
+            Density::C => 'C',
+        }
+    }
+
     fn idx(self) -> usize {
         match self {
             Density::A => 0,
@@ -120,9 +129,7 @@ pub enum LeadFamily {
     },
     /// J-leads (table 3-2). The outer fillet, which the table calls the heel, is the toe here,
     /// as for every other type.
-    ///
-    /// No package family has J-leads: these goals are for callers of [`Ipc`], who draw the lands
-    /// as a custom package.
+    /// They count from the outside of the bend and from where it touches the board.
     JLead,
     /// Flat leads of a molded body, such as SOD-123F (table 3-15).
     Flat,
@@ -130,6 +137,32 @@ pub enum LeadFamily {
     /// inductors, SMA and SMB diodes (table 3-8). The outer fillet, which the table calls the
     /// heel, is the toe here.
     InwardL {
+        /// Nominal height of the component.
+        height: f64,
+    },
+    /// Cylindrical end caps (table 3-5).
+    Melf {
+        /// Nominal diameter.
+        diameter: f64,
+    },
+    /// Concave or castellated terminals of a leadless ceramic part (table 3-6). The outer
+    /// fillet, which the table calls the heel, is the toe here.
+    Castellated {
+        /// Nominal height of the component.
+        height: f64,
+    },
+    /// Leads that stand on the board on their ends: butt or I leads (table 3-7).
+    Butt,
+    /// The metal tab under a power transistor (table 3-9).
+    Lug,
+    /// Terminals wholly under the body, or pulled back from its edge (table 3-12).
+    Underbody,
+    /// Concave corners (table 3-13). The heel is the edge beneath the body, the toe and the side
+    /// are those outside it.
+    CornerConcave,
+    /// Leads under the base of an aluminium electrolytic capacitor or a two-pin crystal
+    /// (table 3-14).
+    Can {
         /// Nominal height of the component.
         height: f64,
     },
@@ -154,6 +187,8 @@ impl LeadFamily {
         const USUAL: [f64; 3] = [0.50, 0.25, 0.10];
         const SMALL: [f64; 3] = [0.20, 0.15, 0.10];
         const NONE: [f64; 3] = [0.0; 3];
+        // The same margin all around.
+        let even = |all: [f64; 3], courtyard: [f64; 3]| [all, all, all, courtyard];
         // Toe, heel, side and courtyard, each for A, B, C.
         let [toe, heel, side, courtyard] = match self {
             LeadFamily::GullWing => [
@@ -197,6 +232,39 @@ impl LeadFamily {
                     USUAL,
                 ]
             }
+            LeadFamily::Melf { diameter } => [
+                [diameter.min(1.00), 0.40, 0.20],
+                [0.20, 0.10, 0.02],
+                [0.55, 0.35, 0.15],
+                USUAL,
+            ],
+            LeadFamily::Castellated { height } => [
+                [(0.5 * height).max(0.65), (0.25 * height).max(0.45), 0.45],
+                [0.25, 0.15, 0.05],
+                [0.05, 0.00, 0.00],
+                USUAL,
+            ],
+            LeadFamily::Butt => even([1.00, 0.80, 0.60], [1.50, 0.80, 0.20]),
+            LeadFamily::Lug => even([0.05, 0.03, 0.01], USUAL),
+            LeadFamily::Underbody => even([0.05, 0.00, 0.00], USUAL),
+            LeadFamily::CornerConcave => [
+                [0.45, 0.35, 0.35],
+                [0.10, 0.00, 0.00],
+                [0.45, 0.35, 0.35],
+                USUAL,
+            ],
+            LeadFamily::Can { height } if height < 10.0 => [
+                [0.70, 0.50, 0.30],
+                NONE,
+                [0.50, 0.40, 0.30],
+                [1.00, 0.50, 0.25],
+            ],
+            LeadFamily::Can { .. } => [
+                [1.00, 0.70, 0.40],
+                NONE,
+                [0.60, 0.50, 0.40],
+                [1.00, 0.50, 0.25],
+            ],
         };
         let i = d.idx();
         Goals {
@@ -210,7 +278,7 @@ impl LeadFamily {
     /// The land rounding step the table suggests.
     fn step(self) -> f64 {
         match self {
-            LeadFamily::Flat => 0.05,
+            LeadFamily::Flat | LeadFamily::CornerConcave | LeadFamily::Can { .. } => 0.05,
             _ => 0.01,
         }
     }
@@ -366,6 +434,25 @@ impl Ipc {
         }
     }
 
+    /// A pair of lands for J-leads, from the outer span of the leads and the least span between
+    /// the lines on which they touch the board. The toe of a J-lead is its tip under the body, so
+    /// that its fillet is the inner one.
+    pub fn pair_within(&self, outer: &Dim, inner: f64, width: &Dim) -> LandPair {
+        let g = &self.goals;
+        LandPair {
+            z: self.up(outer.maximum() + 2.0 * g.heel),
+            g: self.down((inner - 2.0 * g.toe).max(0.0)),
+            x: self.up(width.maximum() + 2.0 * g.side),
+            courtyard: g.courtyard,
+        }
+    }
+
+    /// The size of a land around a terminal of the greatest size `most`, with the same margin on
+    /// every side.
+    pub fn around(&self, most: f64) -> f64 {
+        self.up(most + 2.0 * self.goals.toe)
+    }
+
     /// Land diameter for a BGA ball.
     pub fn ball_land(&self, ball: &Dim, o: &IpcOverrides) -> f64 {
         let k = o
@@ -405,6 +492,24 @@ pub fn hole_for_lead(across: f64, flat: bool) -> f64 {
     across + if flat { 0.35 } else { 0.40 }
 }
 
+/// Diameter of the plated hole for a lead soldered with a fixed amount of solder, such as paste in
+/// the hole: 0.15 mm over the largest measure across a round or square lead, 0.10 mm over a flat
+/// one's (IPC-7352 table 4-1).
+pub fn hole_for_paste(across: f64, flat: bool) -> f64 {
+    across + if flat { 0.10 } else { 0.15 }
+}
+
+/// What a board of this thickness adds to the hole of [`hole_for_lead`] (IPC-7352 table 4-3).
+pub fn hole_for_board(thickness: f64) -> f64 {
+    match thickness {
+        t if t < 0.80 => -0.20,
+        t if t < 1.00 => -0.10,
+        t if t <= 2.35 => 0.0,
+        t if t <= 4.00 => 0.10,
+        _ => 0.20,
+    }
+}
+
 /// Diameter of the pad around a finished plated hole (IPC-7352 table 4-4).
 pub fn pad_for_hole(hole: f64) -> f64 {
     let ring = [(1.00, 0.50), (1.25, 0.75), (1.75, 1.00), (2.25, 1.25)];
@@ -431,6 +536,10 @@ impl LandPair {
     /// Least clearance between lead lands and an exposed pad's land, as in the KiCad
     /// libraries.
     pub const EXPOSED_CLEARANCE: f64 = 0.2;
+
+    /// Least clearance between the lands of neighbouring leads, so that a mask web and separate
+    /// paste deposits remain possible.
+    pub const LEAST_GAP: f64 = 0.125;
 
     /// Pulls the inner ends of the lands back to keep [`Self::EXPOSED_CLEARANCE`] from an
     /// exposed pad that reaches `half` from the package centre.

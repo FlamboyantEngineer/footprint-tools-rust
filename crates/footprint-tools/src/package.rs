@@ -3,6 +3,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::solid::{Material, Rgba};
+
 /// Side of the body a lead leaves from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -268,6 +270,101 @@ pub enum Lead {
         /// Top.
         z1: f64,
     },
+    /// A lead of any other form: J-leads, wires, tabs, columns, castellations.
+    Formed {
+        /// Side it leaves from, when it belongs to a row.
+        side: Option<Side>,
+        /// Where it stands on the board, or goes through it.
+        seat: Seat,
+        /// The metal.
+        shapes: Vec<Shape>,
+    },
+}
+
+/// Where a lead stands on the board, or its cross section where it goes through.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Seat {
+    /// Centre.
+    pub center: [f64; 2],
+    /// Size `[x, y]`.
+    pub size: [f64; 2],
+    /// Whether it is round.
+    pub round: bool,
+}
+
+/// The cross section of a [`Shape::Rod`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Section {
+    /// Round, of this diameter.
+    Round(f64),
+    /// Rectangular.
+    Flat {
+        /// Size level and square to the path.
+        width: f64,
+        /// The other size.
+        thickness: f64,
+    },
+}
+
+/// A piece of a lead or a body.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Shape {
+    /// A plan polygon extruded between two heights.
+    Prism {
+        /// Polygon, counter-clockwise.
+        ring: Vec<[f64; 2]>,
+        /// Bottom.
+        z0: f64,
+        /// Top.
+        z1: f64,
+    },
+    /// A section that follows a line in an upright plane.
+    Rod {
+        /// The line.
+        path: Vec<[f64; 3]>,
+        /// Unit vector in plan square to the plane of the line.
+        across: [f64; 2],
+        /// The section.
+        section: Section,
+    },
+    /// A plate with round holes through it.
+    Plate {
+        /// Outline, counter-clockwise: in plan, or X and Z when it stands.
+        ring: Vec<[f64; 2]>,
+        /// Centres and diameters of the holes, in the same plane.
+        holes: Vec<([f64; 2], f64)>,
+        /// Where it begins: Z, or Y when it stands.
+        from: f64,
+        /// Where it ends.
+        to: f64,
+        /// Upright, facing along Y.
+        standing: bool,
+    },
+}
+
+/// A named piece of a body.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Part {
+    /// Name of its solid.
+    pub name: &'static str,
+    /// Colour, or the body's when absent.
+    pub color: Option<Rgba>,
+    /// Material.
+    pub material: Material,
+    /// Shape.
+    pub shape: Shape,
+}
+
+/// The outline of a body in plan.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub enum Outline {
+    /// The rectangle of its size.
+    #[default]
+    Rect,
+    /// The circle of its size.
+    Circle,
+    /// A polygon about its centre, counter-clockwise.
+    Ring(Vec<[f64; 2]>),
 }
 
 impl Lead {
@@ -277,6 +374,7 @@ impl Lead {
             Lead::GullWing { side, .. } | Lead::Flat { side, .. } | Lead::NoLead { side, .. } => {
                 Some(*side)
             }
+            Lead::Formed { side, .. } => *side,
             _ => None,
         }
     }
@@ -287,6 +385,15 @@ impl Lead {
             Lead::GullWing { along, width, .. }
             | Lead::Flat { along, width, .. }
             | Lead::NoLead { along, width, .. } => Some((*along, *width)),
+            Lead::Formed {
+                side: Some(side),
+                seat,
+                ..
+            } => {
+                let a = side.along();
+                let dot = |v: [f64; 2]| v[0] * a[0] + v[1] * a[1];
+                Some((dot(seat.center), dot(seat.size).abs()))
+            }
             _ => None,
         }
     }
@@ -302,9 +409,68 @@ impl Lead {
                 *along = a;
                 *width = w;
             }
+            Lead::Formed {
+                side: Some(side),
+                seat,
+                shapes,
+            } => {
+                let v = side.along();
+                let from = seat.center[0] * v[0] + seat.center[1] * v[1];
+                let by = [v[0] * (a - from), v[1] * (a - from)];
+                for k in 0..2 {
+                    seat.center[k] += by[k];
+                    if v[k] != 0.0 {
+                        seat.size[k] = w;
+                    }
+                }
+                for s in shapes {
+                    s.shift(by);
+                    if let Shape::Rod {
+                        section: Section::Flat { width, .. },
+                        ..
+                    } = s
+                    {
+                        *width = w;
+                    }
+                }
+            }
             _ => {}
         }
         l
+    }
+}
+
+impl Shape {
+    /// Moves the shape in plan.
+    pub(crate) fn shift(&mut self, by: [f64; 2]) {
+        match self {
+            Shape::Prism { ring, .. } => {
+                for p in ring {
+                    *p = [p[0] + by[0], p[1] + by[1]];
+                }
+            }
+            Shape::Rod { path, .. } => {
+                for p in path {
+                    *p = [p[0] + by[0], p[1] + by[1], p[2]];
+                }
+            }
+            Shape::Plate {
+                ring,
+                holes,
+                from,
+                to,
+                standing,
+            } => {
+                let plan = if *standing { [by[0], 0.0] } else { by };
+                for p in ring.iter_mut().chain(holes.iter_mut().map(|h| &mut h.0)) {
+                    *p = [p[0] + plan[0], p[1] + plan[1]];
+                }
+                if *standing {
+                    *from += by[1];
+                    *to += by[1];
+                }
+            }
+        }
     }
 }
 
@@ -330,6 +496,8 @@ pub enum BodyKind {
         /// Substrate thickness.
         substrate: f64,
     },
+    /// Made of [`Body::parts`].
+    Parts,
 }
 
 /// The package body.
@@ -347,6 +515,57 @@ pub struct Body {
     pub kind: BodyKind,
     /// Pin 1 corner chamfer in plan.
     pub pin1_chamfer: f64,
+    /// Centre in plan.
+    pub at: [f64; 2],
+    /// Outline in plan.
+    pub outline: Outline,
+    /// What a body of the kind [`BodyKind::Parts`] is made of.
+    pub parts: Vec<Part>,
+    /// Bounds in plan of what sticks out of the body over the board, such as the mating ends of
+    /// a right-angle header.
+    pub reach: Option<[[f64; 2]; 2]>,
+    /// Centre of the pin 1 mark on the top, where it is not in the corner. A body of parts without
+    /// it has no mark by default.
+    pub mark: Option<[f64; 2]>,
+}
+
+impl Body {
+    /// A body of `kind` about the origin, `size` in plan, between two heights.
+    pub fn new(size: [f64; 2], z0: f64, z1: f64, kind: BodyKind) -> Self {
+        Body {
+            x: size[0],
+            y: size[1],
+            z0,
+            z1,
+            kind,
+            pin1_chamfer: 0.0,
+            at: [0.0; 2],
+            outline: Outline::Rect,
+            parts: Vec::new(),
+            reach: None,
+            mark: None,
+        }
+    }
+
+    /// Whether its top has a pin 1 mark by default. One made of parts has it only where `mark` says.
+    pub fn has_mark(&self) -> bool {
+        self.kind != BodyKind::Parts || self.mark.is_some()
+    }
+
+    /// The bounds in plan of the body and what sticks out of it.
+    pub fn envelope(&self) -> [[f64; 2]; 2] {
+        let half = [self.x / 2.0, self.y / 2.0];
+        let own = [
+            [self.at[0] - half[0], self.at[1] - half[1]],
+            [self.at[0] + half[0], self.at[1] + half[1]],
+        ];
+        self.reach.map_or(own, |r| {
+            [
+                [own[0][0].min(r[0][0]), own[0][1].min(r[0][1])],
+                [own[1][0].max(r[1][0]), own[1][1].max(r[1][1])],
+            ]
+        })
+    }
 }
 
 /// One lead position after the pin map.

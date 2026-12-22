@@ -9,11 +9,13 @@ Main tests: the tests of [`src/model.rs`](../crates/footprint-tools/src/model.rs
 
 - **FP-BODY-1.1** A model is a list of named, coloured solids. Every one is closed and faces outward,
   except the marking ink, which is a flat sheet.
-- **FP-BODY-1.2** The names are `body`, `substrate` (BGA), `pin_<number>` for every lead with its pad's
+- **FP-BODY-1.2** The names are `body`, `substrate` (BGA), `base`, `top`, `lid`, `flange` and `tab` for
+  other pieces of a body, `polarity_band`, `polarity_stripe` and `polarity_mark`, `pin_<number>` for every lead with its pad's
   number, `pin1_mark`, and `marking_<name>`. Several leads of one pad share a name.
 - **FP-BODY-1.3** Each solid has a material: body, metal, substrate or marking.
 - **FP-BODY-1.4** Default colours: black mold compound; tan for chips with a `CAP` prefix; near black
-  for other chips; matte tin for leads; solder for balls. `body.color`, `body.lead_color` and
+  for other chips; white ceramic for castellated bodies; metal for cans, lids and flanges; red for
+  `LED` lenses; matte tin for leads; solder for balls. `body.color`, `body.lead_color` and
   `body.marking_color` replace them, given as `#rrggbb`, `[r, g, b]` or `[r, g, b, a]`. A colour that
   does not read, here or in `markings`, is an error: a component outside 0 to 1, or a text that is not
   six hexadecimal digits after one `#` or none.
@@ -49,6 +51,10 @@ Main tests: the tests of [`src/model.rs`](../crates/footprint-tools/src/model.rs
 - **FP-BODY-2.7** The lead of a molded flat package is a bar on the board. Under a body whose `A1` is
   above the lead's thickness it also rises, one thickness wide, just inside the body's side into its
   bottom.
+- **FP-BODY-2.8** J-leads, inward leads, wires and pins are drawn along their middle line with rounded
+  bends, round or flat as the lead is. They end `L` below the board's surface when they go through it.
+- **FP-BODY-2.9** The leads of the forms in [FAMILIES.md](FAMILIES.md#7-surface-mount-forms) follow the
+  picked dimensions. Holes, and the pitch and row spacing between them, are nominal at every pick.
 
 ## 3. Pin 1 mark
 
@@ -56,8 +62,9 @@ Main tests: the tests of [`src/model.rs`](../crates/footprint-tools/src/model.rs
   `diameter` (12 % of the shorter side, 0.25 to 1 mm, but at most 60 % of the flat top) and
   centre `at` (near the corner of the body where [pin 1](FOOTPRINT.md#1-drawing) is, as on the
   silkscreen). `{ kind = "none" }` leaves it out.
-- **FP-BODY-3.2** Without `pin1` there is a dot, except on parts without polarity and on `SOT-23`,
-  `SC-70` and `SOT-223`.
+- **FP-BODY-3.2** Without `pin1` there is a dot, except on parts without polarity, on the
+  [outlines](OUTLINES.md) that have none, and on cans, cylinders, headers and flange-mounted parts,
+  which show it by a band, a stripe, a tab, their shape or the square pad.
 
 ## 4. Markings
 
@@ -97,5 +104,6 @@ Main tests: the tests of [`src/model.rs`](../crates/footprint-tools/src/model.rs
 
 - Logos and images cannot be marked. Text uses the glyphs of one stroke font.
 - Bodies are boxes with draft. Cavities, heat slugs on top, notches and ejector marks are not drawn.
-- Leads of connectors and through-hole parts are not generated, apart from `lead_height`. Use a
+- Lenses are flat, and axial bodies have no thicker ends.
+- Leads of `custom` through-hole parts are not generated, apart from `lead_height`. Use a
   [supplied model](SUPPLIED-MODELS.md).

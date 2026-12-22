@@ -14,7 +14,7 @@ A manufacturer's model for a generated footprint is [another thing](SUPPLIED-MOD
   seen from above, and Z away from the board.
 - **FP-COMP-1.2** Drawings and exact geometry are integer nanometres. Meshes, supplied parts and
   diagnostics are millimetres.
-- **FP-COMP-1.3** Contacts are `explicit::Contact`s: 2 to 512, with unique ids of 1 to 64 bytes.
+- **FP-COMP-1.3** Contacts are `explicit::Contact`s: 1 to 2048, with unique ids of 1 to 64 bytes.
   `first_contact` names one of them.
 - **FP-COMP-1.4** Nothing is read from disk or network. One source never stands in for the other.
 - **FP-COMP-1.5** An `Error` has the `Rule` that failed, its `Subject`, the other party when the rule is
@@ -86,6 +86,7 @@ A manufacturer's model for a generated footprint is [another thing](SUPPLIED-MOD
   conflicts: a seat more than 0.1 mm off the board, or a bound part that is not on its contact. Where
   several parts are bound to a contact, one of them on it is enough, and the others stand on no other
   contact. The seat of a part with pegs is the lowest point over any contact.
+  A generated package has no seat to report.
 - **FP-COMP-4.8** `Supplied::check` refuses the first unmatched contact, conflict or, when pin 1 matters,
   ambiguous way around.
 - **FP-COMP-4.9** At most 4096 parts, 4 million triangles and 256 MiB a file. Placed parts lie within
@@ -135,5 +136,6 @@ A manufacturer's model for a generated footprint is [another thing](SUPPLIED-MOD
 - Bends, fillets and mold draft are not modelled. The [families](FAMILIES.md) have them.
 - A supplied model has no volume, dimensions or limits: it is a surface somebody else made. It takes no
   marking, as its top may not be flat, and is not written as STEP again.
-- J-leads, staggered pins and headers of other than two columns have no template.
+- J-leads, staggered pins and headers of other than two columns have no template. The
+  [families](FAMILIES.md) make them, for 7.1.
 - `fptool` and the previewer do not use this module.

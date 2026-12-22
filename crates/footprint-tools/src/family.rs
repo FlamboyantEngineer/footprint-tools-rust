@@ -4,12 +4,19 @@
 //! datasheet draws them, and do not depend on the pick. Leads and the body use the picked values,
 //! so the min, nominal and max models share one footprint.
 
+mod forms;
+mod grid;
+mod surface;
+mod through;
+
 use crate::Error;
 use crate::dim::{Dim, Pick, Table};
 use crate::ipc::{Ipc, IpcOverrides, LandPair, LeadFamily};
 use crate::package::{Aperture, Body, BodyKind, Land, LandShape, Lead, Side};
 use crate::pinmap::grid_in;
-use crate::spec::{BodyOptions, Corners, DrawnLands, Family, LandShapeSpec, Settings};
+use crate::spec::{
+    BodyOptions, Corners, DrawnLands, Family, LandShapeSpec, MountingHole, Settings, Through,
+};
 use crate::validate::MAX_PER_PAD;
 
 /// A lead position before the pin map.
@@ -34,7 +41,9 @@ pub struct Raw {
     pub exposed: Option<(Land, Lead)>,
     /// Courtyard excess.
     pub courtyard: f64,
-    /// IPC name without the pin count and density suffix (`SOIC127P600X175`).
+    /// IPC name without the pin count and density suffix (`SOIC127P600X175`). In a name with
+    /// another end, `{n}` stands for the pin count, `{s}` for the density suffix and `{f}` for the
+    /// density level's own letter.
     pub ipc_stem: String,
     /// Two-row package (text reads down Y).
     pub reads_down: bool,
@@ -44,6 +53,29 @@ pub struct Raw {
     pub lead_width: Option<f64>,
     /// Whether the lead lands were shortened to keep clear of the exposed pad.
     pub shortened: bool,
+    /// Unplated holes that belong to the package, such as that for the screw of a tab.
+    pub holes: Vec<MountingHole>,
+    /// What the author of the spec should know.
+    pub notes: Vec<String>,
+}
+
+impl Raw {
+    /// Positions around a body, without an exposed pad.
+    fn new(slots: Vec<Slot>, body: Body, courtyard: f64, ipc_stem: String) -> Self {
+        Raw {
+            slots,
+            body,
+            exposed: None,
+            courtyard,
+            ipc_stem,
+            reads_down: false,
+            pitch: None,
+            lead_width: None,
+            shortened: false,
+            holes: Vec::new(),
+            notes: Vec::new(),
+        }
+    }
 }
 
 /// Reads table symbols through the spec's aliases.
@@ -87,6 +119,10 @@ pub struct Options<'a> {
     pub exposed: &'a crate::spec::ExposedPad,
     /// House style.
     pub settings: &'a Settings,
+    /// Holes of a through-hole family.
+    pub through: &'a Through,
+    /// Whether pin 1 is marked, with a square pad on a through-hole part.
+    pub polarized: bool,
 }
 
 impl Options<'_> {
@@ -115,6 +151,45 @@ impl Options<'_> {
 /// # Errors
 /// When the table lacks a symbol the family needs, or the counts do not make sense.
 pub fn generate(family: &Family, d: &Dims, pick: Pick, o: &Options) -> Result<Raw, Error> {
+    let mut raw = lay_out(family, d, pick, o)?;
+    if o.drawn.is_none() {
+        part_neighbours(&mut raw);
+    }
+    Ok(raw)
+}
+
+/// Narrows the lands of a row whose fillets leave less than [`LandPair::LEAST_GAP`] between
+/// neighbours, which happens at pitches of 0.4 mm.
+fn part_neighbours(raw: &mut Raw) {
+    let mut noted = false;
+    for side in [Side::Left, Side::Bottom, Side::Right, Side::Top] {
+        let k = usize::from(side.out()[0] != 0.0);
+        let row: Vec<usize> = (0..raw.slots.len())
+            .filter(|i| raw.slots[*i].land.side == Some(side))
+            .collect();
+        let gap = |w: &[usize]| {
+            let (a, b) = (&raw.slots[w[0]].land, &raw.slots[w[1]].land);
+            (a.center[k] - b.center[k]).abs() - f64::midpoint(a.size[k], b.size[k])
+        };
+        let gap = row.windows(2).map(gap).fold(f64::INFINITY, f64::min);
+        let less = LandPair::LEAST_GAP - gap;
+        if less > 1e-6 {
+            for i in row {
+                let width = &mut raw.slots[i].land.size[k];
+                *width = (*width - less).max(0.5 * *width);
+            }
+            noted = true;
+        }
+    }
+    if noted {
+        raw.notes.push(format!(
+            "the lands are narrower than their fillets ask for, to keep {} mm between neighbours",
+            LandPair::LEAST_GAP
+        ));
+    }
+}
+
+fn lay_out(family: &Family, d: &Dims, pick: Pick, o: &Options) -> Result<Raw, Error> {
     match family {
         Family::Chip { prefix } => chip(d, pick, o, prefix),
         Family::MoldedFlat { prefix } => molded_flat(d, pick, o, prefix),
@@ -167,6 +242,48 @@ pub fn generate(family: &Family, d: &Dims, pick: Pick, o: &Options) -> Result<Ra
             ],
         ),
         Family::Bga { rows, cols } => bga(d, pick, o, *rows, *cols),
+        Family::Melf { prefix } => surface::melf(d, pick, o, prefix),
+        Family::Can { prefix } => surface::can(d, pick, o, prefix),
+        Family::Dfn { prefix, pins } => surface::dfn(d, pick, o, prefix, *pins),
+        Family::ChipArray { prefix, pins } => surface::chip_array(d, pick, o, prefix, *pins),
+        Family::CornerConcave { prefix } => surface::corner_concave(d, pick, o, prefix),
+        Family::SmallOutline { prefix, pins } => surface::small_outline(d, pick, o, prefix, *pins),
+        Family::ChipCarrier {
+            prefix,
+            pins_x,
+            pins_y,
+        } => surface::chip_carrier(d, pick, o, prefix, [*pins_x, *pins_y]),
+        Family::Tab { prefix, pins } => surface::tab(d, pick, o, prefix, *pins),
+        Family::GridArray {
+            prefix,
+            rows,
+            cols,
+            staggered,
+            square,
+        } => {
+            let grid = grid::Grid {
+                prefix,
+                rows: *rows,
+                cols: *cols,
+                staggered: *staggered || prefix == "BGAS",
+                square: *square,
+            };
+            grid::grid_array(d, pick, o, grid)
+        }
+        Family::Axial { prefix, vertical } => through::axial(d, pick, o, prefix, *vertical),
+        Family::Radial { prefix } => through::radial(d, pick, o, prefix),
+        Family::DualInLine { prefix, pins } => through::dual_in_line(d, pick, o, prefix, *pins),
+        Family::SingleInLine { prefix, pins } => through::single_in_line(d, pick, o, prefix, *pins),
+        Family::Flange {
+            prefix,
+            pins,
+            lying,
+        } => through::flange(d, pick, o, prefix, *pins, *lying),
+        Family::RoundCan { prefix, pins } => through::round_can(d, pick, o, prefix, *pins),
+        Family::Header { prefix, rows, pins } => {
+            through::header(d, pick, o, prefix, [*rows, *pins])
+        }
+        Family::TestPoint { prefix } => through::test_point(d, pick, o, prefix),
         Family::Custom { prefix } => custom(d, pick, o, prefix),
     }
 }
@@ -254,18 +371,20 @@ fn molded_body(d: &Dims, pick: Pick, o: &Options, x: f64, y: f64, z0: f64) -> Bo
         .max(z0);
     let draft = o.body.draft.unwrap_or_else(|| (0.04 * x.min(y)).min(0.08));
     Body {
-        x,
-        y,
-        z0,
-        z1: top,
-        kind: BodyKind::Molded { parting, draft },
         pin1_chamfer: o.body.pin1_chamfer.unwrap_or(0.0),
+        ..Body::new([x, y], z0, top, BodyKind::Molded { parting, draft })
     }
 }
 
 fn gull_wing(d: &Dims, pick: Pick, o: &Options, sides: &[(Side, usize)]) -> Result<Raw, Error> {
     let quad = sides.len() == 4;
-    let e = d.need("e")?;
+    // One lead on each side is a diode, without a pitch.
+    let diode = sides.iter().map(|s| s.1).sum::<usize>() == 2;
+    let e = if diode {
+        d.or("e", Dim::basic(1.27))
+    } else {
+        d.need("e")?
+    };
     let pitch = e.nominal();
     let b = d.need("b")?;
     let l = d.need("L")?;
@@ -349,6 +468,13 @@ fn gull_wing(d: &Dims, pick: Pick, o: &Options, sides: &[(Side, usize)]) -> Resu
             hundredths(span_y.nominal()),
             hundredths(height)
         )
+    } else if diode {
+        format!(
+            "SOD{}{}X{}{{s}}",
+            hundredths(span_x.nominal()),
+            hundredths(body_y.nominal()),
+            hundredths(height)
+        )
     } else {
         // Small-outline transistors: narrow bodies, and the SOT-223 with few, widely spaced leads.
         let few = sides.iter().map(|s| s.1).sum::<usize>() <= 6;
@@ -373,10 +499,12 @@ fn gull_wing(d: &Dims, pick: Pick, o: &Options, sides: &[(Side, usize)]) -> Resu
         exposed,
         courtyard: pair_x.courtyard,
         ipc_stem: stem,
-        reads_down: !quad,
-        pitch: Some(pitch),
+        reads_down: !quad && !diode,
+        pitch: (!diode).then_some(pitch),
         lead_width: Some(b.nominal()),
         shortened,
+        holes: Vec::new(),
+        notes: Vec::new(),
     })
 }
 
@@ -391,10 +519,39 @@ fn no_lead(d: &Dims, pick: Pick, o: &Options, sides: &[(Side, usize)]) -> Result
     let ex = d.need("E")?;
     let dy = d.need("D")?;
     let wall = a3.nominal();
-    let ipc = Ipc::new(LeadFamily::NoLead { wall }, o.ipc);
-    let mut pair_x = o.lands(&ipc, &ex, &l, &b, false);
-    let mut pair_y = o.lands(&ipc, &dy, &l, &b, true);
+    // Terminals pulled back from the edge of the body have no side wall.
+    let back = d.get("L1").filter(|p| p.maximum() > 0.0);
+    let ipc = Ipc::new(
+        if back.is_some() {
+            LeadFamily::Underbody
+        } else {
+            LeadFamily::NoLead { wall }
+        },
+        o.ipc,
+    );
+    let span = |v: Dim| match back {
+        Some(p) => Dim::new(
+            v.minimum() - 2.0 * p.nominal(),
+            v.nominal() - 2.0 * p.nominal(),
+            v.maximum() - 2.0 * p.nominal(),
+        ),
+        None => v,
+    };
+    let inset = back.map_or(0.0, |p| p.pick(pick) + 0.005);
+    let mut pair_x = o.lands(&ipc, &span(ex), &l, &b, false);
+    let mut pair_y = o.lands(&ipc, &span(dy), &l, &b, true);
     let shortened = clear_exposed_pad(d, o, quad, &mut pair_x, &mut pair_y)?;
+    let mut notes = Vec::new();
+    if let (true, None, [(_, left), (_, top), ..]) = (quad, &o.drawn, sides) {
+        let reach = |n: usize| (n as f64 - 1.0) / 2.0 * pitch;
+        if clear_corners([reach(*top), reach(*left)], &mut pair_x, &mut pair_y) {
+            notes.push(format!(
+                "the lands at the corners meet at less than {} mm: all are shortened under the \
+                 package to keep it",
+                LandPair::LEAST_GAP
+            ));
+        }
+    }
     let mut body = molded_body(
         d,
         pick,
@@ -414,9 +571,9 @@ fn no_lead(d: &Dims, pick: Pick, o: &Options, sides: &[(Side, usize)]) -> Result
     for &(side, count) in sides {
         let horizontal = matches!(side, Side::Left | Side::Right);
         let (pair, edge) = if horizontal {
-            (pair_x, body.x / 2.0)
+            (pair_x, body.x / 2.0 - inset)
         } else {
-            (pair_y, body.y / 2.0)
+            (pair_y, body.y / 2.0 - inset)
         };
         for along in along_positions(count, pitch) {
             n += 1;
@@ -447,7 +604,12 @@ fn no_lead(d: &Dims, pick: Pick, o: &Options, sides: &[(Side, usize)]) -> Result
         }
     }
     let height = d.get("A").map_or(body.z1, |a| a.maximum());
-    let prefix = if quad { "QFN" } else { "SON" };
+    let prefix = match (quad, back.is_some()) {
+        (true, false) => "QFN",
+        (true, true) => "PQFN",
+        (false, false) => "SON",
+        (false, true) => "PSON",
+    };
     let stem = format!(
         "{prefix}{}P{}X{}X{}",
         hundredths(pitch),
@@ -467,7 +629,28 @@ fn no_lead(d: &Dims, pick: Pick, o: &Options, sides: &[(Side, usize)]) -> Result
         pitch: Some(pitch),
         lead_width: Some(b.nominal()),
         shortened,
+        holes: Vec::new(),
+        notes,
     })
+}
+
+/// Pulls the inner ends of the lands of a four-sided package back until those next to a corner
+/// are [`LandPair::LEAST_GAP`] apart. `reach` is how far the last leads are from the middle along
+/// X, at the top and bottom, and along Y, on the left and right. Says whether that moved any.
+fn clear_corners(reach: [f64; 2], x: &mut LandPair, y: &mut LandPair) -> bool {
+    let step = 0.01;
+    let mut moved = false;
+    loop {
+        let dx = (x.g / 2.0 - reach[0] - y.x / 2.0).max(0.0);
+        let dy = (y.g / 2.0 - reach[1] - x.x / 2.0).max(0.0);
+        let short = x.length().min(y.length()) < 0.15;
+        if dx.hypot(dy) >= LandPair::LEAST_GAP - 1e-9 || short {
+            return moved;
+        }
+        x.g += step;
+        y.g += step;
+        moved = true;
+    }
 }
 
 /// The exposed pad: its land's size, and the rows `E2` and `D2` of its metal. `None` when the
@@ -720,12 +903,13 @@ fn bga(d: &Dims, pick: Pick, o: &Options, rows: usize, cols: usize) -> Result<Ra
     let z1 = a.pick(pick).max(z0 + 0.2);
     let substrate = (0.35 * (z1 - z0)).min(0.36);
     let body = Body {
-        x: bx.pick(pick),
-        y: by.pick(pick),
-        z0,
-        z1,
-        kind: BodyKind::Bga { substrate },
         pin1_chamfer: o.body.pin1_chamfer.unwrap_or(0.0),
+        ..Body::new(
+            [bx.pick(pick), by.pick(pick)],
+            z0,
+            z1,
+            BodyKind::Bga { substrate },
+        )
     };
     let stem = format!(
         "BGA{{n}}C{}P{}X{}_{}X{}X{}",
@@ -750,6 +934,8 @@ fn bga(d: &Dims, pick: Pick, o: &Options, rows: usize, cols: usize) -> Result<Ra
         pitch: Some(px),
         lead_width: None,
         shortened: false,
+        holes: Vec::new(),
+        notes: Vec::new(),
     })
 }
 
@@ -759,7 +945,15 @@ fn chip(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Raw, Error> {
     let t = d.need("T")?;
     let band = d.need("t")?;
     let ipc = Ipc::chip(&w, &t, o.ipc);
-    let pair = o.lands(&ipc, &l, &band, &w, false);
+    let mut pair = o.lands(&ipc, &l, &band, &w, false);
+    let mut notes = Vec::new();
+    if o.drawn.is_none() && pair.g < LandPair::LEAST_GAP {
+        pair.g = LandPair::LEAST_GAP;
+        notes.push(format!(
+            "the lands are shorter than their fillets ask for, to keep {} mm between them",
+            LandPair::LEAST_GAP
+        ));
+    }
     let shape = land_shape(o);
     let (lp, wp, tp, bp) = (l.pick(pick), w.pick(pick), t.pick(pick), band.pick(pick));
     // The barrel-finished edges of a chip, seen as slightly rounded.
@@ -794,17 +988,15 @@ fn chip(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Raw, Error> {
         });
     }
     let inset = (0.02 * wp).min(0.02);
-    let body = Body {
-        x: (lp - 2.0 * bp).max(0.05),
-        y: wp - 2.0 * inset,
-        z0: inset,
-        z1: tp - inset,
-        kind: BodyKind::Chip {
+    let body = Body::new(
+        [(lp - 2.0 * bp).max(0.05), wp - 2.0 * inset],
+        inset,
+        tp - inset,
+        BodyKind::Chip {
             radius: (radius - inset).max(0.0),
             cap: bp,
         },
-        pin1_chamfer: 0.0,
-    };
+    );
     let stem = format!(
         "{prefix}{:02}{:02}X{}",
         (l.nominal() * 10.0).round() as i64,
@@ -821,6 +1013,8 @@ fn chip(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Raw, Error> {
         pitch: None,
         lead_width: None,
         shortened: false,
+        holes: Vec::new(),
+        notes,
     })
 }
 
@@ -840,9 +1034,17 @@ fn molded_flat(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Raw, E
         LeadFamily::InwardL { height }
     };
     let ipc = Ipc::new(fam, o.ipc);
-    let pair = o.lands(&ipc, &span, &foot, &b, false);
+    let mut pair = o.lands(&ipc, &span, &foot, &b, false);
+    let mut notes = Vec::new();
+    if o.drawn.is_none() && pair.g < LandPair::EXPOSED_CLEARANCE {
+        pair.g = LandPair::EXPOSED_CLEARANCE;
+        notes.push(format!(
+            "the lands are shorter than their fillets ask for, to keep {} mm between them",
+            LandPair::EXPOSED_CLEARANCE
+        ));
+    }
     let shape = land_shape(o);
-    let z0 = d.or("A1", Dim::basic(0.0)).pick(pick);
+    let z0 = d.or("A1", Dim::basic(0.05)).pick(pick);
     let body = molded_body(d, pick, o, bx.pick(pick), by.pick(pick), z0);
     let mut slots = Vec::new();
     for (i, side) in [Side::Left, Side::Right].into_iter().enumerate() {
@@ -888,6 +1090,8 @@ fn molded_flat(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Raw, E
         pitch: None,
         lead_width: None,
         shortened: false,
+        holes: Vec::new(),
+        notes,
     })
 }
 
@@ -916,5 +1120,7 @@ fn custom(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Raw, Error>
         pitch: None,
         lead_width: None,
         shortened: false,
+        holes: Vec::new(),
+        notes: Vec::new(),
     })
 }

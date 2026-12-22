@@ -1,11 +1,15 @@
 //! Built-in outlines: JEDEC packages and EIA chip sizes with their dimension tables.
 //!
-//! The tables carry the values of the JEDEC outline drawings (MS-012, MS-013, MO-153, MO-187,
-//! TO-236, MO-178, MO-203, TO-261, MS-026, MO-220, MO-229) and the EIA-198/IEC 60115 chip
-//! sizes, as commonly published by manufacturers following them. Exposed pad sizes (`D2`, `E2`)
-//! and BGA tables are not fixed by the standards; the values here are typical and a
-//! datasheet's own rows should replace them. A spec names an outline with `jedec = "<id>"` and
-//! its own `[dims]` rows win over the outline's.
+//! The tables carry the values of the JEDEC, JEITA, EIA and IEC outlines, as commonly published by
+//! manufacturers following them. [`Outline::standard`] names each one's. Exposed pad sizes (`D2`,
+//! `E2`), BGA tables and outlines called typical are not fixed by a standard: a datasheet's own rows
+//! should replace them. A spec names an outline with `jedec = "<id>"` and its own `[dims]` rows win
+//! over the outline's.
+
+mod leaded;
+mod leadless;
+mod passive;
+mod through;
 
 use std::sync::OnceLock;
 
@@ -31,6 +35,8 @@ pub struct Outline {
     classes: &'static [&'static str],
     /// Rows that the standard does not fix: typical values.
     typical: &'static [&'static str],
+    /// The id of another outline that it is a form of, whose names it goes by too.
+    other: Option<&'static str>,
     /// The body carries a pin 1 mark. Three leads, or a tab, tell the orientation without.
     pub pin1_mark: bool,
 }
@@ -46,6 +52,11 @@ impl Outline {
         self.family.clone()
     }
 
+    fn names(mut self, names: &'static [&'static str]) -> Self {
+        self.names = names;
+        self
+    }
+
     fn classes(mut self, classes: &'static [&'static str]) -> Self {
         self.classes = classes;
         self
@@ -57,8 +68,8 @@ impl Outline {
     }
 
     /// Other names of the outline, besides its id.
-    pub fn aliases(&self) -> &'static [&'static str] {
-        self.names
+    pub fn aliases(&self) -> impl Iterator<Item = &'static str> + use<> {
+        self.names.iter().copied().chain(self.other)
     }
 
     /// What packages of its kind are called before a pin count: `SOIC` and `SO`, say.
@@ -68,7 +79,7 @@ impl Outline {
 
     /// Whether the value of a row is a typical one, which the standard does not fix.
     pub fn is_typical(&self, symbol: &str) -> bool {
-        self.typical.contains(&symbol)
+        self.typical.iter().any(|t| *t == symbol || *t == "*")
     }
 
     /// How many leads the package has, without the exposed pad.
@@ -136,6 +147,7 @@ fn outline(
         names: &[],
         classes: &[],
         typical: &[],
+        other: None,
         pin1_mark: true,
     }
 }
@@ -679,6 +691,10 @@ fn outlines() -> Vec<Outline> {
             .typical(&["A", "A1", "b"]),
         );
     }
+    out.extend(leaded::all());
+    out.extend(leadless::all());
+    out.extend(passive::all());
+    out.extend(through::all());
     out
 }
 

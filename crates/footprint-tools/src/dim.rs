@@ -130,7 +130,8 @@ impl Dim {
     pub fn nominal(&self) -> f64 {
         match (self.min, self.nom, self.max) {
             (_, Some(n), _) => n,
-            (Some(a), None, Some(b)) => f64::midpoint(a, b),
+            // Without the last bits of the sum, which would show in a form.
+            (Some(a), None, Some(b)) => (f64::midpoint(a, b) * 1e9).round() / 1e9,
             (Some(a), None, None) | (None, None, Some(a)) => a,
             (None, None, None) => 0.0,
         }

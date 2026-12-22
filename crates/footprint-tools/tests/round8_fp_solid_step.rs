@@ -8,8 +8,9 @@ use footprint_tools::export::step;
 use footprint_tools::solid::{Material, Solid};
 use footprint_tools::{Model, Pick, Spec, generate, supplied};
 
-/// Reads the STEP file of one solid and compares it with the solid's facets.
-fn reads_back(what: &str, s: &Solid) {
+/// Reads the STEP file of one solid and compares it with the solid's facets: its
+/// volume is at most that part off.
+fn reads_back(what: &str, s: &Solid, most: f64) {
     let model = Model {
         solids: vec![s.clone()],
         markings: Vec::new(),
@@ -33,7 +34,7 @@ fn reads_back(what: &str, s: &Solid) {
     }
     let what = format!("{what}, {}: {volume} for {}", s.name, s.volume());
     // The reader makes facets of its own of every curve, coarser ones on a ball.
-    assert!((volume / s.volume() - 1.0).abs() < 0.08, "{what}");
+    assert!((volume / s.volume() - 1.0).abs() < most, "{what}");
     let bounds = s.bounds();
     for k in 0..3 {
         assert!(
@@ -71,7 +72,7 @@ fn shapes_at_the_limits_read_back_from_step() {
             let g = generate(&spec, pick, &BTreeMap::new()).expect("generates");
             for name in ["body", "pin_2", "pin_A1"] {
                 if let Some(s) = g.model.solids.iter().find(|s| s.name == name) {
-                    reads_back(&text, s);
+                    reads_back(&text, s, 0.08);
                 }
             }
         }
@@ -85,7 +86,11 @@ fn shapes_at_the_limits_read_back_from_step() {
         for ends in [[false, false], [true, false], [true, true]] {
             let c = [0.5, 0.5, 0.5, 1.0];
             let s = Solid::rounded_bar("bar", c, Material::Metal, [0.0; 3], size, radius, ends);
-            reads_back(&format!("{size:?} {radius} {ends:?}"), &s);
+            // A full circle is a true cylinder in the file, which the reader gives eight
+            // facets, and the solid here 16.
+            let full = 2.0 * radius >= size[1].min(size[2]) - 1e-9;
+            let most = if full { 0.13 } else { 0.08 };
+            reads_back(&format!("{size:?} {radius} {ends:?}"), &s, most);
         }
     }
 }

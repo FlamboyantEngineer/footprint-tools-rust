@@ -106,7 +106,7 @@ fn the_dot_lies_on_the_flat_top_under_the_ink() {
         let rim = match b.kind {
             BodyKind::Molded { draft, .. } => draft,
             BodyKind::Chip { radius, .. } => radius,
-            BodyKind::Bga { .. } => 0.0,
+            BodyKind::Bga { .. } | BodyKind::Parts => 0.0,
         };
         let dot = (g.model.solids.iter())
             .find(|s| s.name == "pin1_mark")
@@ -115,7 +115,7 @@ fn the_dot_lies_on_the_flat_top_under_the_ink() {
         let most = [b.x / 2.0 - rim + 1e-9, b.y / 2.0 - rim + 1e-9];
         for k in 0..2 {
             assert!(
-                lo[k] >= -most[k] && hi[k] <= most[k],
+                lo[k] - b.at[k] >= -most[k] && hi[k] - b.at[k] <= most[k],
                 "{text}: {lo:?} {hi:?}"
             );
         }

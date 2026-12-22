@@ -7,18 +7,20 @@ Main tests: the tests of
 
 ## 1. Starting
 
-- **FP-VIEW-1.1** `fpview [spec.toml|spec.json|datasheet.pdf|EXAMPLE|JEDEC-ID]` opens a file, an example
-  by its title, or an outline by its id. Without an argument, or with an unknown one, it opens the
-  first example.
+- **FP-VIEW-1.1** `fpview [spec.toml|spec.json|datasheet.pdf|EXAMPLE|PACKAGE]` opens a file, an example
+  by its title, or a package by any [name](NAMES.md). Without an argument, or with an unknown one, it
+  opens the first example, and says why the name is unknown.
 - **FP-VIEW-1.2** `scripts/build-web.sh` builds the web version into `dist/web`: `index.html`,
   `footprint_viewer.js` and `footprint_viewer_bg.wasm`. It needs a web server and WebGL 2, and nothing
   from the network.
-- **FP-VIEW-1.3** On the web, `?spec=` names the example or the outline: `index.html?spec=MS-012-AA`.
+- **FP-VIEW-1.3** On the web, `?spec=` names the example or the package: `index.html?spec=MS-012-AA`,
+  `?spec=SOJ127P1118X376-32N`.
 - **FP-VIEW-1.4** `scripts\demo-web.cmd` builds and serves the web version on Windows.
 
 ## 2. The panel
 
-- **FP-VIEW-2.1** The list has the examples and every built-in outline.
+- **FP-VIEW-2.1** The list has the examples and every built-in outline. The field above it takes any
+  [package name](NAMES.md) and Enter, and opens the likeliest package or says why there is none.
 - **FP-VIEW-2.2** `min`, `nom` and `max` choose the pick of the 3D model.
 - **FP-VIEW-2.3** Settings are those of [FOOTPRINT.md](FOOTPRINT.md#4-house-style). The density level is
   not offered where it changes nothing: for drawn lands, or a level set by the spec.

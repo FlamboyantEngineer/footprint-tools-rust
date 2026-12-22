@@ -39,7 +39,7 @@ The limits are constants of `explicit::limits`:
 | `MAX_FEATURE` | 100 mm: contacts, lands, windows, drills |
 | `MAX_MARGIN` | 10 mm: margins and minima |
 | `MIN_COURTYARD` | 0.12 mm |
-| `CONTACTS` | 2 to 512 |
+| `CONTACTS` | 1 to 2048 |
 | `WINDOWS_PER_LAND`, `MAX_WINDOWS` | 1 to 64, 512 in all |
 | `MAX_HOLES`, `MAX_KEEPOUTS`, `MAX_VOIDS` | 32, 32, 8 |
 | `RING_SEGMENTS` | 3 to 64 |

@@ -211,6 +211,217 @@ pub enum Family {
         /// Ball columns (along X).
         cols: usize,
     },
+    /// Cylindrical part with metal end caps (MELF resistors and diodes).
+    ///
+    /// Symbols: `L` length, `D` diameter, `t` cap length.
+    Melf {
+        /// IPC name prefix: `RESMELF`, `DIOMELF`.
+        #[serde(default = "default_melf_prefix")]
+        prefix: String,
+    },
+    /// Can on a base with two flat leads under it (aluminium electrolytic capacitors, two-pin
+    /// surface-mount crystals).
+    ///
+    /// Symbols: `E` base along X, the way the leads point, `D` base along Y, `A` height, `L` lead
+    /// span (tip to tip), `Lp` lead length on the board, `b` lead width, `D1` can diameter.
+    Can {
+        /// IPC name prefix: `CAPAE`, or `XTAL` for a crystal, whose can is oblong.
+        #[serde(default = "default_can_prefix")]
+        prefix: String,
+    },
+    /// Two to four flat terminals under a small body (DFN diodes, resistors, transistors,
+    /// crystals and oscillators).
+    ///
+    /// Symbols: `E` body (X), `D` body (Y), `A` height, `L` terminal along X, `b` along Y, `e`
+    /// distance between terminal centres along X, `e1` along Y. With three terminals the single
+    /// one on the right is `L1` by `b1`.
+    Dfn {
+        /// IPC name prefix: `DIODFN`, `RESDFN`, `TRXDFN`, `XTALDFN`, `OSCDFN`, …
+        #[serde(default = "default_dfn_prefix")]
+        prefix: String,
+        /// Terminals: 2, 3 or 4.
+        pins: usize,
+    },
+    /// Terminals on two sides of a ceramic body: chip arrays and parts with concave sides.
+    ///
+    /// Symbols: `E` body (X), `D` body (Y), `A` height, `L` terminal length along X, `b` its
+    /// width, `b1` the width of those in the corners, `e` pitch.
+    ChipArray {
+        /// IPC name prefix, which tells the form of the terminals: concave for `…CAV` and `…SC`
+        /// (`RESCAV`, `OSCSC`, `LEDSC`), flat for `…CAF` and `…SF`, convex for `RESCAXE` and
+        /// `RESCAXS`.
+        prefix: String,
+        /// Terminals in total.
+        pins: usize,
+    },
+    /// Four concave corners (crystal oscillators, `OSCCC`).
+    ///
+    /// Symbols: `E` body (X), `D` body (Y), `A` height, `L` terminal along X, `b` along Y.
+    CornerConcave {
+        /// IPC name prefix.
+        #[serde(default = "default_corner_prefix")]
+        prefix: String,
+    },
+    /// Two rows of leads of another form than a gull wing.
+    ///
+    /// Symbols: as for [`Family::GullWingDual`]; J-leads have `E2`, the span between the lines
+    /// on which they touch the board, instead of `L`.
+    SmallOutline {
+        /// IPC name prefix, which tells the form of the leads: `SOJ` and `OSCJ` J-leads, `SOTFL`
+        /// flat leads, `SOL` and `OSCL` leads bent inwards, `DIPB` straight leads that stand on
+        /// the board, `CFP` gull wings of a ceramic flat pack.
+        prefix: String,
+        /// Lead positions in total.
+        pins: usize,
+    },
+    /// Four-sided carriers: J-leads (`PLCC`, and `PLCCS` for a socket), castellations (`LCC`,
+    /// `LCCS`) or gull wings (`CQFP`).
+    ///
+    /// Pin 1 is in the middle of the top side for `PLCC`, `PLCCS` and `LCC`, and at the top left
+    /// for the others.
+    ///
+    /// Symbols: `PLCC`: `E`, `D` lead spans, `E1`, `D1` body, `E2`, `D2` spans between the lines on
+    /// which the leads touch the board, `b`, `e`, `A`. `LCC`: `E`, `D` body, `L`, `b`, `e`, `A`,
+    /// and `L1` for a longer terminal 1. `CQFP`: as for [`Family::GullWingQuad`].
+    ChipCarrier {
+        /// IPC name prefix.
+        #[serde(default = "default_carrier_prefix")]
+        prefix: String,
+        /// Leads on each of the left and right sides.
+        pins_x: usize,
+        /// Leads on each of the top and bottom sides.
+        pins_y: usize,
+    },
+    /// Leads on the left and a wide metal tab on the right (DPAK, D²PAK, SOT-89, TO-277).
+    ///
+    /// Symbols: `E` span from the lead tips to the end of the tab, `E1` body (X), `D` body (Y),
+    /// `L` foot, `b`, `c`, `e`, `A`, `E2` and `D2` the metal of the tab along X and Y, `L3` how
+    /// far the tab sticks out of the body.
+    Tab {
+        /// IPC name prefix.
+        #[serde(default = "default_transistor_prefix")]
+        prefix: String,
+        /// Lead positions on the left, those cut off included. The tab is one more.
+        pins: usize,
+    },
+    /// Contacts on a grid other than plain balls: staggered balls, columns, lands and pins.
+    ///
+    /// Symbols: `E`, `D` body, `A` height, `A1` height of the columns or standoff, `b` contact
+    /// size, `e` pitch, or `eE` and `eD`. `PGA` also has `L`, the pin length below the body.
+    GridArray {
+        /// IPC name prefix: `BGAS`, `CGA`, `PCGA`, `LGA` or `PGA`.
+        prefix: String,
+        /// Rows (along Y).
+        rows: usize,
+        /// Columns (along X).
+        cols: usize,
+        /// Every other position is left out, like the fields of one colour on a chessboard.
+        #[serde(default)]
+        staggered: bool,
+        /// Square lands or pillars instead of round ones.
+        #[serde(default)]
+        square: bool,
+    },
+    /// Through-hole part with a lead at each end, lying or standing (resistors, diodes, wire
+    /// jumpers).
+    ///
+    /// Symbols: `L` body length, `D` body diameter or `W` and `T` for a rectangular one, `b` lead
+    /// diameter, `e` distance between the holes; calculated from the body when absent. `JUMP`
+    /// reads `b` and `e` only.
+    Axial {
+        /// IPC name prefix: `RESAD`, `CAPAD`, `CAPPAD`, `DIOAD`, `INDAD`, `RESAR`, `CAPAR`, `JUMP`.
+        #[serde(default = "default_axial_prefix")]
+        prefix: String,
+        /// Standing on one lead, with the other bent over.
+        #[serde(default)]
+        vertical: bool,
+    },
+    /// Through-hole part with two parallel leads below its body (capacitors, crystals, LEDs).
+    ///
+    /// Symbols: `D` diameter of a round body or `L` by `W` of another, `A` height, `b` lead
+    /// diameter, `e` lead spacing, `A1` standoff.
+    Radial {
+        /// IPC name prefix: `CAPRD` and `CAPPRD` round, `CAPRR` rectangular, `CAPRB` disc,
+        /// `XTALR` crystal, `LEDRD`, `INDRD`, …
+        #[serde(default = "default_radial_prefix")]
+        prefix: String,
+    },
+    /// Dual in-line package, or its socket, or an oscillator can with the same pins.
+    ///
+    /// Symbols: `e` pitch, `eA` row spacing, `b` lead width, `c` lead thickness, `b1` width above
+    /// the shoulder, `E1` body width, `D` body length, `A` height, `A1` standoff, `L` lead length
+    /// below the seating plane.
+    DualInLine {
+        /// IPC name prefix: `DIP`, `CDIP`, `DIPC`, `DIPS`, `OSC`.
+        #[serde(default = "default_dip_prefix")]
+        prefix: String,
+        /// Lead positions in total.
+        pins: usize,
+    },
+    /// One row of pins along X, pin 1 on the left (SIP, ZIP, TO-92).
+    ///
+    /// Symbols: `e` pitch, `b` and `c` lead, round without `c`, `D` body length (X), `E1` body
+    /// depth (Y), `Q` from the front of the body to the pins, `A`, `A1`, `L`, `e1` how far every
+    /// second pin is set back.
+    SingleInLine {
+        /// IPC name prefix: `SIP`, `ZIP`, or `TO` for the half-round body of a TO-92.
+        #[serde(default = "default_sip_prefix")]
+        prefix: String,
+        /// Pin positions.
+        pins: usize,
+    },
+    /// Flange-mounted transistor with its leads in one row (TO-220, TO-247, TO-126).
+    ///
+    /// Symbols: `e` pitch, `b`, `c` lead, `D` width (X), `A` thickness, `H` height of the body
+    /// with its flange, `H1` that of the bare flange, `Q` from the back of the flange to the
+    /// leads, `P` hole diameter and `Q1` from the end of the flange to it, `L1` lead length
+    /// between the board, or the bend, and the body, `e1` how far every second pin is set
+    /// forward.
+    Flange {
+        /// IPC name prefix.
+        #[serde(default = "default_transistor_prefix")]
+        prefix: String,
+        /// Lead positions.
+        pins: usize,
+        /// Lying on its flange, with the leads bent down.
+        #[serde(default)]
+        lying: bool,
+    },
+    /// Round metal can with its pins on a circle (TO-5, TO-18, TO-99).
+    ///
+    /// Symbols: `D` flange diameter, `D1` can diameter, `A` height, `b` pin diameter, `e` diameter
+    /// of the pin circle. With two pins and a rhombic flange (TO-3) also `E` its length, `Q` between
+    /// the screws, `P` their holes and `F` how far the pins are off the middle.
+    RoundCan {
+        /// IPC name prefix.
+        #[serde(default = "default_transistor_prefix")]
+        prefix: String,
+        /// Positions on the circle: 4 for a three-pin TO-5, with one left out.
+        pins: usize,
+    },
+    /// Pin header, straight or at a right angle.
+    ///
+    /// Symbols: `e` pitch along the rows, `e1` between them, `b` square pin, `D` housing along the
+    /// rows (Y), `E` across, `A` overall height, `A2` housing height, `L` pin length below the
+    /// board's surface. A right-angle one has `F` from the last row to the housing and `L1` the
+    /// length of the mating ends.
+    Header {
+        /// IPC name prefix: `HDRV` straight, `HDRRA` right-angle.
+        #[serde(default = "default_header_prefix")]
+        prefix: String,
+        /// Rows, 1 to 8.
+        rows: usize,
+        /// Pins in each row.
+        pins: usize,
+    },
+    /// Test point with one lead.
+    ///
+    /// Symbols: `b` lead width, `D` diameter or side of the body, `A` height.
+    TestPoint {
+        /// IPC name prefix: `TPC` round, `TPR` square.
+        #[serde(default = "default_test_point_prefix")]
+        prefix: String,
+    },
     /// Fully custom: pads listed in `pins.extra`, body from `D`, `E`, `A`, `A1`, leads drawn as
     /// boxes where pads are.
     Custom {
@@ -250,9 +461,37 @@ impl Family {
     /// How many lead positions the family has, before the pin map.
     pub fn positions(&self) -> usize {
         match self {
-            Family::Chip { .. } | Family::MoldedFlat { .. } => 2,
-            Family::GullWingDual { pins } | Family::NoLeadDual { pins } => *pins,
-            Family::GullWingQuad { pins_x, pins_y } | Family::NoLeadQuad { pins_x, pins_y } => {
+            Family::Chip { .. }
+            | Family::MoldedFlat { .. }
+            | Family::Melf { .. }
+            | Family::Can { .. }
+            | Family::Axial { .. }
+            | Family::Radial { .. } => 2,
+            Family::CornerConcave { .. } => 4,
+            Family::TestPoint { .. } => 1,
+            Family::Tab { pins, .. } => pins.saturating_add(1),
+            Family::Header { rows, pins, .. } => rows.saturating_mul(*pins),
+            Family::GridArray {
+                rows,
+                cols,
+                staggered,
+                ..
+            } => {
+                let all = rows.saturating_mul(*cols);
+                if *staggered { all.div_ceil(2) } else { all }
+            }
+            Family::Dfn { pins, .. }
+            | Family::ChipArray { pins, .. }
+            | Family::SmallOutline { pins, .. }
+            | Family::DualInLine { pins, .. }
+            | Family::SingleInLine { pins, .. }
+            | Family::Flange { pins, .. }
+            | Family::RoundCan { pins, .. }
+            | Family::GullWingDual { pins }
+            | Family::NoLeadDual { pins } => *pins,
+            Family::ChipCarrier { pins_x, pins_y, .. }
+            | Family::GullWingQuad { pins_x, pins_y }
+            | Family::NoLeadQuad { pins_x, pins_y } => {
                 pins_x.saturating_add(*pins_y).saturating_mul(2)
             }
             Family::Bga { rows, cols } => rows.saturating_mul(*cols),
@@ -265,19 +504,89 @@ impl Family {
         self.rows().iter().map(|r| r.symbol)
     }
 
+    /// Whether `D2` and `E2` are an exposed pad in this family. In others they are the metal of a
+    /// tab or a contact span.
+    pub(crate) fn takes_exposed_pad(&self) -> bool {
+        match self {
+            Family::GullWingDual { .. }
+            | Family::GullWingQuad { .. }
+            | Family::NoLeadDual { .. }
+            | Family::NoLeadQuad { .. }
+            | Family::Custom { .. } => true,
+            Family::ChipCarrier { prefix, .. } => prefix.starts_with("CQFP"),
+            _ => false,
+        }
+    }
+
+    /// Whether its lands come in opposite pairs, which a drawing can give by three measures.
+    pub(crate) fn takes_drawn_lands(&self) -> bool {
+        matches!(
+            self,
+            Family::Chip { .. }
+                | Family::MoldedFlat { .. }
+                | Family::GullWingDual { .. }
+                | Family::GullWingQuad { .. }
+                | Family::NoLeadDual { .. }
+                | Family::NoLeadQuad { .. }
+                | Family::Melf { .. }
+                | Family::Can { .. }
+                | Family::ChipArray { .. }
+                | Family::SmallOutline { .. }
+                | Family::ChipCarrier { .. }
+        )
+    }
+
+    /// The prefix of its IPC name, of a family that has one.
+    pub fn prefix(&self) -> Option<&str> {
+        match self {
+            Family::GullWingDual { .. }
+            | Family::GullWingQuad { .. }
+            | Family::NoLeadDual { .. }
+            | Family::NoLeadQuad { .. }
+            | Family::Bga { .. } => None,
+            Family::Chip { prefix }
+            | Family::MoldedFlat { prefix }
+            | Family::Melf { prefix }
+            | Family::Can { prefix }
+            | Family::Dfn { prefix, .. }
+            | Family::ChipArray { prefix, .. }
+            | Family::CornerConcave { prefix }
+            | Family::SmallOutline { prefix, .. }
+            | Family::ChipCarrier { prefix, .. }
+            | Family::Tab { prefix, .. }
+            | Family::GridArray { prefix, .. }
+            | Family::Axial { prefix, .. }
+            | Family::Radial { prefix }
+            | Family::DualInLine { prefix, .. }
+            | Family::SingleInLine { prefix, .. }
+            | Family::Flange { prefix, .. }
+            | Family::RoundCan { prefix, .. }
+            | Family::Header { prefix, .. }
+            | Family::TestPoint { prefix }
+            | Family::Custom { prefix } => Some(prefix),
+        }
+    }
+
     /// Whether the part has a polarity or a pin 1. Only two-terminal resistors, ferrite beads,
-    /// thermistors, varistors, inductors, fuses, capacitors and non-polarized diodes have none,
-    /// by their IPC prefix (`RES…`, `BEAD…`, `THRM…`, `VAR…`, `IND…`, `FUS…`, `CAP…`, `DION…`).
-    /// A polarized capacitor has a second `P`: `CAPPC`, `CAPPM`, or `CAPMP`.
+    /// thermistors, varistors, inductors, fuses, crystals, capacitors and non-polarized diodes
+    /// have none, by their IPC prefix (`RES…`, `BEAD…`, `THRM…`, `VAR…`, `IND…`, `FUS…`, `XTAL…`,
+    /// `CAP…`, `DION…`), and wire jumpers and test points. A polarized capacitor has a second `P`,
+    /// `CAPPC`, `CAPPM` or `CAPMP`, or is an electrolytic one, `CAPAE`.
     pub fn polarized(&self) -> bool {
-        let (Family::Chip { prefix } | Family::MoldedFlat { prefix }) = self else {
+        if matches!(self, Family::TestPoint { .. }) {
+            return false;
+        }
+        let (2, Some(prefix)) = (self.positions(), self.prefix()) else {
             return true;
         };
-        let plain = ["RES", "BEAD", "THRM", "VAR", "IND", "FUS", "DION"]
-            .iter()
-            .any(|p| prefix.starts_with(p))
+        let plain = [
+            "RES", "BEAD", "THRM", "VAR", "IND", "FUS", "DION", "XTAL", "JUMP",
+        ]
+        .iter()
+        .any(|p| prefix.starts_with(p))
             || (prefix.starts_with("CAP")
                 && !prefix.starts_with("CAPP")
+                && prefix != "CAPAE"
                 && (prefix == "CAP" || !prefix.ends_with('P')));
         !plain
     }
@@ -285,6 +594,54 @@ impl Family {
 
 fn default_chip_prefix() -> String {
     "RESC".into()
+}
+
+fn default_melf_prefix() -> String {
+    "RESMELF".into()
+}
+
+fn default_can_prefix() -> String {
+    "CAPAE".into()
+}
+
+fn default_dfn_prefix() -> String {
+    "DIODFN".into()
+}
+
+fn default_corner_prefix() -> String {
+    "OSCCC".into()
+}
+
+fn default_carrier_prefix() -> String {
+    "PLCC".into()
+}
+
+fn default_transistor_prefix() -> String {
+    "TO".into()
+}
+
+fn default_axial_prefix() -> String {
+    "RESAD".into()
+}
+
+fn default_radial_prefix() -> String {
+    "CAPRD".into()
+}
+
+fn default_dip_prefix() -> String {
+    "DIP".into()
+}
+
+fn default_sip_prefix() -> String {
+    "SIP".into()
+}
+
+fn default_header_prefix() -> String {
+    "HDRV".into()
+}
+
+fn default_test_point_prefix() -> String {
+    "TPC".into()
 }
 
 fn default_molded_prefix() -> String {
@@ -372,6 +729,9 @@ pub struct PadOverride {
     /// Width of a lead unlike the others (a wide SOT-223 tab). Its land follows with the same
     /// side fillets unless `size` or `land_width` is given.
     pub lead_width: Option<f64>,
+    /// Shift of a lead and its land along the row, for one that is off its position (the wide
+    /// lead of an SOT-143).
+    pub lead_offset: Option<f64>,
 }
 
 /// Land shapes a spec can ask for.
@@ -638,6 +998,33 @@ pub struct FootprintOptions {
     pub paste_margin: Option<f64>,
     /// Unplated holes, for pegs and screws.
     pub holes: Vec<MountingHole>,
+    /// Holes and pads of a through-hole family.
+    pub through: Through,
+}
+
+/// How the holes of a through-hole family are made.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Through {
+    /// Finished hole diameter instead of the calculated one.
+    pub hole: Option<f64>,
+    /// Pad diameter instead of the calculated one.
+    pub pad: Option<f64>,
+    /// How the joints get their solder.
+    pub solder: Solder,
+    /// Board thickness: solder that flows up through a thick board needs more room.
+    pub board: Option<f64>,
+}
+
+/// How a plated hole gets its solder, which decides on the room around the lead.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Solder {
+    /// As much as it takes: wave, pot, selective and hand soldering.
+    #[default]
+    Flow,
+    /// A fixed amount: paste in the hole, or preforms.
+    Paste,
 }
 
 /// A datasheet's own land pattern for the leads of a family.

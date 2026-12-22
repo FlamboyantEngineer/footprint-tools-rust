@@ -254,7 +254,7 @@ pub(super) fn contacts(
         return Err(Error::new(
             Rule::Count,
             owner.clone(),
-            "expected 2 to 512 contacts",
+            "expected 1 to 2048 contacts",
         ));
     }
     let mut ids = BTreeSet::new();

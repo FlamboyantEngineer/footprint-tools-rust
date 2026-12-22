@@ -7,7 +7,8 @@ Main tests: [`tests/settings.rs`](../crates/footprint-tools/tests/settings.rs),
 ## 1. Drawing
 
 - **FP-ART-1.1** The fabrication layer has the body at its maximum, 0.1 mm wide, with an angled pin 1
-  corner of a quarter of the shorter side, at most 1 mm. A chip's outline includes its end caps.
+  corner of a quarter of the shorter side, at most 1 mm. A chip's outline includes its end caps. A
+  round or half-round body, and the flange of a TO-3, have their own outline.
 - **FP-ART-1.2** The silkscreen is the body outline moved out by half the pen, `footprint.silk_width`
   wide (0.12 mm). It is cut wherever it would come within `footprint.silk_clearance` (0.2 mm) of the
   bounds of a land or a hole. Pieces up to 0.4 mm, or twice the pen, are left out.
@@ -39,7 +40,8 @@ Main tests: [`tests/settings.rs`](../crates/footprint-tools/tests/settings.rs),
   follows it.
 - **FP-ART-2.2** Without a name, the IPC style builds one from nominal sizes in hundredths of a
   millimetre and the largest height, then `-` and the pad count, the exposed pad's size after `T`, and
-  the suffix `M`, `N` or `L`:
+  the suffix `M`, `N` or `L`, which is `A`, `B` or `C` for a through-hole part. Where the
+  examples have no `-` and count, the names have none:
 
   | Family | Start | Example |
   | --- | --- | --- |
@@ -49,6 +51,21 @@ Main tests: [`tests/settings.rs`](../crates/footprint-tools/tests/settings.rs),
   | Gull wing, four sides | `QFP`, pitch, `P`, both spans, height | `QFP50P900X900X160-48N` |
   | No-lead | `QFN` or `SON`, pitch, `P`, `E`, `D`, height | `QFN50P500X500X100-33T345N` |
   | BGA | `BGA`, count, `C`, pitch, `P`, columns `X` rows, `_`, `E`, `D`, height | `BGA64C50P8X8_500X500X100N` |
+  | MELF | prefix, `L` and `D` in tenths | `RESMELF3614N` |
+  | Can | prefix, base `E`, or `E` `X` `D`, `X` height | `CAPAE660X800N` |
+  | DFN parts | prefix, `E`, `D`, height; `OSCDFN` starts with `e` `P` | `DIODFN100X60X50-2N` |
+  | Arrays, corner terminals | prefix, pitch, `P`, `E`, `D`, height | `RESCAXE50P100X200X45-8N` |
+  | Other two rows | prefix, pitch, `P`, span, height; `OSC…` has the body `E1` `X` `D` | `SOJ127P1118X376-32N` |
+  | Carriers | prefix, pitch, `P`, both spans, height | `PLCC127P1245X1245X457-28N` |
+  | Tab | `TO`, pitch, `P`, span, height | `TO229P991X239-3N` |
+  | Grids | prefix, count, `C` round or `S` square, pitch, `P`, columns `X` rows, `_`, body, height | `LGA64C80P8X8_700X700X90N` |
+  | `PGA` | count, `P` pitch, `C` columns, `R` rows, `L` body, `H` height | `PGA100P254C10R10L2700X2700H450B` |
+  | Axial | prefix, `V` if standing, hole spacing, `W` lead, `L` body, `D` or `T` `H` | `RESAD1270W60L630D250B` |
+  | Radial | prefix, spacing, `W`, `D` or `L` `T`, `H` | `CAPPRD350W60D800H1250B` |
+  | DIP, SIP | prefix, row spacing or depth, `W`, `P` pitch, `L`, `H`, `Q` pins | `DIP762W46P254L927H533Q8B` |
+  | Header | prefix, count, `W`, `P` pitch, `_` rows `X` pins `_` length `X` width `X` height | `HDRV10W64P254_2X5_1270X508X838B` |
+  | Transistors on wires | `TO`, pitch or pin circle, `P`, body sizes, height, `-` pins | `TO508P910X660-3B` |
+  | Wire jumper, test point | `JUMP` spacing `W`; `TPC` or `TPR` `W` `D` or `L` `H` | `TPCW60D250H500B` |
   | Custom | prefix or `PKG`, `E`, `D`, height | `TO252655X610X239-3N` |
 
 - **FP-ART-2.3** A two-row gull-wing package is `SOT` when its body is under 2.0 mm wide, or when it has

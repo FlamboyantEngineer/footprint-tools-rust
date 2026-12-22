@@ -1,0 +1,910 @@
+//! Surface-mount families other than chips, gull wings, no-lead packages and balls.
+
+use super::forms::{PARTS, Place, bar, block, body, part};
+use super::{
+    Dims, Options, Raw, Slot, along_positions, clear_corners, hundredths, land_shape, molded_body,
+    row_land,
+};
+use crate::Error;
+use crate::dim::{Dim, Pick};
+use crate::ipc::{Ipc, LandPair, LeadFamily};
+use crate::model::colors;
+use crate::package::{Body, BodyKind, Land, LandShape, Lead, Seat, Shape, Side};
+use crate::solid::Material;
+
+/// Tenths of a millimetre, as in the names of chips.
+fn tenths(v: f64) -> String {
+    format!("{:02}", (v * 10.0).round() as i64)
+}
+
+/// The land of a pair, at its place in a row.
+fn land_of(id: &str, place: Place, pair: LandPair, o: &Options) -> Land {
+    row_land(
+        id.to_owned(),
+        place.side,
+        place.along,
+        pair.pitch() / 2.0,
+        pair.length(),
+        pair.x,
+        land_shape(o),
+        o.paste_margin,
+    )
+}
+
+/// A land of a given size and centre that belongs to no row.
+fn free_land(id: &str, center: [f64; 2], size: [f64; 2], shape: LandShape, o: &Options) -> Land {
+    Land {
+        center,
+        size,
+        side: None,
+        ..row_land(
+            id.to_owned(),
+            Side::Left,
+            0.0,
+            0.0,
+            1.0,
+            1.0,
+            shape,
+            o.paste_margin,
+        )
+    }
+}
+
+/// The two rows of a dual package in order: left from the top down, right from the bottom up.
+fn dual(pins: usize, pitch: f64) -> Vec<(Side, f64)> {
+    [Side::Left, Side::Right]
+        .into_iter()
+        .flat_map(|side| along_positions(pins / 2, pitch).map(move |along| (side, along)))
+        .collect()
+}
+
+fn even_pins(pins: usize) -> Result<(), Error> {
+    if pins == 0 || !pins.is_multiple_of(2) {
+        return Err(Error::Invalid(format!(
+            "a two-row package needs an even number of positions, not {pins}"
+        )));
+    }
+    Ok(())
+}
+
+pub(super) fn melf(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Raw, Error> {
+    let (l, dia, t) = (d.need("L")?, d.need("D")?, d.need("t")?);
+    let diameter = dia.nominal();
+    let ipc = Ipc::new(LeadFamily::Melf { diameter }, o.ipc);
+    let pair = o.lands(&ipc, &l, &t, &dia, false);
+    let (lp, dp, tp) = (l.pick(pick), dia.pick(pick), t.pick(pick));
+    let axis = dp / 2.0;
+    let slots = [Side::Left, Side::Right]
+        .into_iter()
+        .enumerate()
+        .map(|(i, side)| {
+            let id = (i + 1).to_string();
+            let place = Place {
+                side,
+                along: 0.0,
+                width: dp,
+            };
+            let s = side.out()[0];
+            let cap = bar(
+                [s * (lp / 2.0 - tp), 0.0, axis],
+                [s * lp / 2.0, 0.0, axis],
+                dp,
+            );
+            Slot {
+                land: land_of(&id, place, pair, o),
+                lead: Some(place.lead(lp / 2.0 - tp, lp / 2.0, vec![cap])),
+                id,
+            }
+        })
+        .collect();
+    let inner = lp / 2.0 - tp;
+    let glass = 0.94 * dp;
+    let mut parts = body(bar([-inner, 0.0, axis], [inner, 0.0, axis], glass));
+    if prefix.starts_with("DIO") {
+        // The cathode band.
+        let end = -inner + (0.18 * lp).min(0.5 * inner);
+        parts.push(part(
+            "polarity_band",
+            Some(colors::MOLD),
+            Material::Marking,
+            bar([-inner + 0.02, 0.0, axis], [end, 0.0, axis], glass + 0.02),
+        ));
+    }
+    let body = Body {
+        parts,
+        ..Body::new([lp, dp], 0.0, dp, PARTS)
+    };
+    let stem = format!("{prefix}{}{}{{s}}", tenths(l.nominal()), tenths(diameter));
+    Ok(Raw::new(slots, body, pair.courtyard, stem))
+}
+
+pub(super) fn can(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Raw, Error> {
+    let (bx, by, a) = (d.need("E")?, d.need("D")?, d.need("A")?);
+    let (l, foot, b) = (d.need("L")?, d.need("Lp")?, d.need("b")?);
+    let height = a.nominal();
+    let ipc = Ipc::new(LeadFamily::Can { height }, o.ipc);
+    let pair = o.lands(&ipc, &l, &foot, &b, false);
+    let (x, y, top) = (bx.pick(pick), by.pick(pick), a.pick(pick));
+    let crystal = prefix.starts_with("XTAL");
+    let c = d.or("c", Dim::range(0.1, 0.2)).pick(pick);
+    let z0 = d.or("A1", Dim::basic(0.0)).pick(pick).max(c / 2.0);
+    let slots = [Side::Left, Side::Right]
+        .into_iter()
+        .enumerate()
+        .map(|(i, side)| {
+            let id = (i + 1).to_string();
+            let place = Place {
+                side,
+                along: 0.0,
+                width: b.pick(pick),
+            };
+            let tip = l.pick(pick) / 2.0;
+            let inner = tip - foot.pick(pick);
+            let strip = place.strip(&[[inner, c / 2.0], [tip, c / 2.0]], c);
+            Slot {
+                land: land_of(&id, place, pair, o),
+                lead: Some(place.lead(inner, tip, vec![strip])),
+                id,
+            }
+        })
+        .collect();
+    let base = z0 + (0.12 * (top - z0)).clamp(0.1, 1.0).min(0.5 * (top - z0));
+    let (hx, hy) = (x / 2.0, y / 2.0);
+    let mut parts = Vec::new();
+    if crystal {
+        parts.push(part(
+            "base",
+            Some(colors::MOLD),
+            Material::Body,
+            block([-hx, -hy, z0], [hx, hy, base]),
+        ));
+        let ring = stadium([0.0; 2], 0.93 * x, 0.93 * y);
+        parts.push(part(
+            "body",
+            Some(colors::CAN),
+            Material::Metal,
+            Shape::Prism {
+                ring,
+                z0: base,
+                z1: top,
+            },
+        ));
+    } else {
+        // The corners of the positive end are cut.
+        let cut = 0.18 * x.min(y);
+        let ring = vec![
+            [-hx + cut, -hy],
+            [hx, -hy],
+            [hx, hy],
+            [-hx + cut, hy],
+            [-hx, hy - cut],
+            [-hx, -hy + cut],
+        ];
+        parts.push(part(
+            "base",
+            Some(colors::MOLD),
+            Material::Body,
+            Shape::Prism { ring, z0, z1: base },
+        ));
+        let around = (d.get("D1")).map_or(0.96 * x.min(y), |v| v.pick(pick));
+        parts.push(part(
+            "body",
+            Some(colors::CAN),
+            Material::Metal,
+            bar([0.0, 0.0, base], [0.0, 0.0, top], around),
+        ));
+        // The black half moon on the negative side of the top.
+        let r = 0.46 * around;
+        let half = (0..=12)
+            .map(|k| (f64::from(k) / 12.0 * 100.0 - 50.0).to_radians().sin_cos())
+            .map(|(s, c)| [r * c, r * s])
+            .collect();
+        parts.push(part(
+            "polarity_mark",
+            Some(colors::MOLD),
+            Material::Marking,
+            Shape::Prism {
+                ring: half,
+                z0: top,
+                z1: top + 0.01,
+            },
+        ));
+    }
+    let body = Body {
+        parts,
+        ..Body::new([x, y], z0, top, PARTS)
+    };
+    let size = if crystal || (bx.nominal() - by.nominal()).abs() > 0.05 {
+        format!("{}X{}", hundredths(bx.nominal()), hundredths(by.nominal()))
+    } else {
+        hundredths(bx.nominal())
+    };
+    let stem = format!("{prefix}{size}X{}{{s}}", hundredths(a.maximum()));
+    Ok(Raw::new(slots, body, pair.courtyard, stem))
+}
+
+/// An oblong of two half circles about `at`, `x` long and `y` wide, or the other way round.
+pub(super) fn stadium(at: [f64; 2], x: f64, y: f64) -> Vec<[f64; 2]> {
+    let r = x.min(y) / 2.0;
+    let square = [[1.0, 1.0], [-1.0, 1.0], [-1.0, -1.0], [1.0, -1.0]];
+    let mut ring: Vec<[f64; 2]> = Vec::new();
+    for (q, c) in square.iter().enumerate() {
+        for k in 0..=4 {
+            let (s, o) = ((q as f64 + f64::from(k) / 4.0) * std::f64::consts::FRAC_PI_2).sin_cos();
+            let p = [
+                at[0] + c[0] * (x / 2.0 - r) + r * o,
+                at[1] + c[1] * (y / 2.0 - r) + r * s,
+            ];
+            let apart = |v: &[f64; 2]| (v[0] - p[0]).hypot(v[1] - p[1]) > 1e-9;
+            if ring.last().is_none_or(apart) && ring.first().is_none_or(apart) {
+                ring.push(p);
+            }
+        }
+    }
+    ring
+}
+
+/// Moves the facing edges of the lands of a small body apart to [`LandPair::LEAST_GAP`]. Says
+/// whether that changed any.
+fn part_terminals(slots: &mut [Slot]) -> bool {
+    let mut changed = false;
+    for k in 0..2 {
+        // The least gap across the middle, which all of them face.
+        let half = (slots.iter())
+            .filter(|s| s.land.center[k].abs() > 1e-6)
+            .map(|s| s.land.center[k].abs() - s.land.size[k] / 2.0)
+            .fold(f64::INFINITY, f64::min);
+        let less = LandPair::LEAST_GAP / 2.0 - half;
+        if less <= 1e-6 {
+            continue;
+        }
+        for land in slots.iter_mut().map(|s| &mut s.land) {
+            if land.center[k].abs() > 1e-6 {
+                land.size[k] -= less;
+                land.center[k] += land.center[k].signum() * less / 2.0;
+                changed = true;
+            }
+        }
+    }
+    changed
+}
+
+/// Makes a plain body the ceramic one of a crystal, with a metal lid on it.
+fn lidded(body: &mut Body, o: &Options) {
+    let (hx, hy) = (body.x / 2.0, body.y / 2.0);
+    let rim = 0.06 * body.x.min(body.y);
+    let edge = body.z1 - 0.3 * (body.z1 - body.z0);
+    let ceramic = o.body.color.is_none().then_some(colors::WHITE);
+    body.parts = vec![
+        part(
+            "body",
+            ceramic,
+            Material::Body,
+            block([-hx, -hy, body.z0], [hx, hy, edge]),
+        ),
+        part(
+            "lid",
+            Some(colors::CAN),
+            Material::Metal,
+            block([rim - hx, rim - hy, edge], [hx - rim, hy - rim, body.z1]),
+        ),
+    ];
+    body.kind = PARTS;
+    let inset = 3.0 * rim;
+    body.mark = Some([inset - hx, hy - inset]);
+}
+
+pub(super) fn dfn(
+    d: &Dims,
+    pick: Pick,
+    o: &Options,
+    prefix: &str,
+    pins: usize,
+) -> Result<Raw, Error> {
+    if !(2..=4).contains(&pins) {
+        return Err(Error::Invalid(format!(
+            "a DFN has 2, 3 or 4 terminals, not {pins}"
+        )));
+    }
+    let (bx, by) = (d.need("E")?, d.need("D")?);
+    let (l, b, e) = (d.need("L")?, d.need("b")?, d.need("e")?.nominal());
+    let down = if pins > 2 {
+        d.need("e1")?.nominal() / 2.0
+    } else {
+        0.0
+    };
+    let single = if pins == 3 {
+        (d.or("L1", l), d.need("b1")?)
+    } else {
+        (l, b)
+    };
+    let left = -e / 2.0;
+    let places: Vec<([f64; 2], (Dim, Dim))> = match pins {
+        2 => vec![([left, 0.0], (l, b)), ([-left, 0.0], (l, b))],
+        3 => vec![
+            ([left, down], (l, b)),
+            ([left, -down], (l, b)),
+            ([-left, 0.0], single),
+        ],
+        _ => vec![
+            ([left, down], (l, b)),
+            ([left, -down], (l, b)),
+            ([-left, -down], (l, b)),
+            ([-left, down], (l, b)),
+        ],
+    };
+    let ipc = Ipc::new(LeadFamily::Underbody, o.ipc);
+    let z = d.or("A1", Dim::new(0.0, 0.02, 0.05)).pick(pick).max(0.005);
+    let mut slots = Vec::new();
+    for (i, (at, (l, b))) in places.into_iter().enumerate() {
+        let id = (i + 1).to_string();
+        let size = [ipc.around(l.maximum()), ipc.around(b.maximum())];
+        let (hx, hy) = (l.pick(pick) / 2.0, b.pick(pick) / 2.0);
+        slots.push(Slot {
+            land: free_land(&id, at, size, land_shape(o), o),
+            lead: Some(Lead::Box {
+                min: [at[0] - hx, at[1] - hy, 0.0],
+                max: [at[0] + hx, at[1] + hy, z + 0.05],
+            }),
+            id,
+        });
+    }
+    let mut notes = Vec::new();
+    if o.drawn.is_none() && part_terminals(&mut slots) {
+        notes.push(format!(
+            "the lands are smaller than their fillets ask for, to keep {} mm between them",
+            LandPair::LEAST_GAP
+        ));
+    }
+    let mut body = molded_body(d, pick, o, bx.pick(pick), by.pick(pick), z);
+    body.kind = BodyKind::Molded {
+        parting: body.z0,
+        draft: 0.0,
+    };
+    if prefix.starts_with("XTAL") || prefix.starts_with("OSC") {
+        lidded(&mut body, o);
+    }
+    let height = d.get("A").map_or(body.z1, |a| a.maximum());
+    let (x, y) = (hundredths(bx.nominal()), hundredths(by.nominal()));
+    let h = hundredths(height);
+    let short = ["FUS", "IND", "LED", "CAP"]
+        .iter()
+        .any(|p| prefix.starts_with(p));
+    let stem = if prefix.starts_with("OSC") {
+        format!("{prefix}{}P{x}X{y}X{h}-{{n}}{{s}}", hundredths(e))
+    } else if prefix.starts_with("XTAL") {
+        format!("{prefix}{x}X{y}X{h}{{s}}")
+    } else if short {
+        let size = [bx, by].map(|v| tenths(v.nominal())).concat();
+        format!("{prefix}{size}X{h}{{s}}")
+    } else {
+        format!("{prefix}{x}X{y}X{h}-{{n}}{{s}}")
+    };
+    Ok(Raw {
+        pitch: Some(e),
+        notes,
+        ..Raw::new(slots, body, ipc.goals.courtyard, stem)
+    })
+}
+
+/// The forms of the terminals on the sides of a ceramic body.
+fn is_concave(prefix: &str) -> bool {
+    !["CAF", "SF", "CAXE", "CAXS"]
+        .iter()
+        .any(|end| prefix.ends_with(end))
+}
+
+/// A ceramic body on its terminals.
+fn ceramic_body(d: &Dims, pick: Pick, o: &Options, x: f64, y: f64) -> Body {
+    let z = d.or("A1", Dim::basic(0.02)).pick(pick).max(0.02);
+    let mut body = molded_body(d, pick, o, x, y, z);
+    body.kind = BodyKind::Molded {
+        parting: body.z0,
+        draft: 0.0,
+    };
+    body
+}
+
+pub(super) fn chip_array(
+    d: &Dims,
+    pick: Pick,
+    o: &Options,
+    prefix: &str,
+    pins: usize,
+) -> Result<Raw, Error> {
+    even_pins(pins)?;
+    let (bx, by, a) = (d.need("E")?, d.need("D")?, d.need("A")?);
+    let (l, b) = (d.need("L")?, d.need("b")?);
+    let pitch = if pins > 2 {
+        d.need("e")?.nominal()
+    } else {
+        0.0
+    };
+    let height = a.nominal();
+    let concave = is_concave(prefix);
+    let ipc = |w: &Dim| {
+        if concave {
+            Ipc::new(LeadFamily::Castellated { height }, o.ipc)
+        } else {
+            Ipc::chip(w, &a, o.ipc)
+        }
+    };
+    let mut body = ceramic_body(d, pick, o, bx.pick(pick), by.pick(pick));
+    let edge = body.x / 2.0;
+    if !concave {
+        // Between the caps, which reach over the top.
+        let small = body.x.min(body.y);
+        let x = (l.pick(pick) + 0.12 * small - edge).min(0.0);
+        body.mark = Some([x, body.y / 2.0 - 0.14 * small]);
+    }
+    let mut slots = Vec::new();
+    let last = pins / 2 - 1;
+    for (i, (side, along)) in dual(pins, pitch).into_iter().enumerate() {
+        let id = (i + 1).to_string();
+        let k = i % (last + 1);
+        let corner = pins > 2 && (k == 0 || k == last);
+        let w = d.get("b1").filter(|_| corner).unwrap_or(b);
+        let pair = o.lands(&ipc(&w), &bx, &l, &w, false);
+        // A wider corner terminal grows towards the end of the body.
+        let more = (w.nominal() - b.nominal()) / 2.0 * along.signum();
+        let along = along + if corner { more } else { 0.0 };
+        let place = Place {
+            side,
+            along,
+            width: w.pick(pick),
+        };
+        let lead = if concave {
+            place.castellation(edge, l.pick(pick), 0.9 * body.z1)
+        } else {
+            Lead::NoLead {
+                side,
+                along,
+                width: w.pick(pick),
+                length: l.pick(pick),
+                thickness: body.z1 + 0.01,
+                edge,
+            }
+        };
+        slots.push(Slot {
+            land: land_of(&id, place, pair, o),
+            lead: Some(lead),
+            id,
+        });
+    }
+    let (x, y) = (bx.nominal(), by.nominal());
+    let h = hundredths(a.maximum());
+    let long = format!("{}X{}X{h}", hundredths(x), hundredths(y));
+    let stem = if prefix.starts_with("XTAL") {
+        format!("{prefix}{long}{{s}}")
+    } else if ["FUS", "INDSC", "RESSC"]
+        .iter()
+        .any(|p| prefix.starts_with(p))
+    {
+        format!("{prefix}{}{}X{h}{{s}}", tenths(x), tenths(y))
+    } else if pins == 2 {
+        format!("{prefix}{long}-{{n}}{{s}}")
+    } else {
+        format!("{prefix}{}P{long}-{{n}}{{s}}", hundredths(pitch))
+    };
+    Ok(Raw {
+        pitch: (pins > 2).then_some(pitch),
+        lead_width: Some(b.nominal()),
+        ..Raw::new(slots, body, ipc(&b).goals.courtyard, stem)
+    })
+}
+
+pub(super) fn corner_concave(
+    d: &Dims,
+    pick: Pick,
+    o: &Options,
+    prefix: &str,
+) -> Result<Raw, Error> {
+    let (bx, by, a) = (d.need("E")?, d.need("D")?, d.need("A")?);
+    let (l, b) = (d.need("L")?, d.need("b")?);
+    let ipc = Ipc::new(LeadFamily::CornerConcave, o.ipc);
+    let across = ipc.pair(&bx, &l, &b);
+    let down = ipc.pair(&by, &b, &l);
+    let body = ceramic_body(d, pick, o, bx.pick(pick), by.pick(pick));
+    let (lp, bp) = (l.pick(pick), b.pick(pick));
+    let size = [across.length(), down.length()];
+    let center = [across.pitch() / 2.0, down.pitch() / 2.0];
+    let slots = [[-1.0, 1.0], [-1.0, -1.0], [1.0, -1.0], [1.0, 1.0]]
+        .into_iter()
+        .enumerate()
+        .map(|(i, [x, y])| {
+            let id = (i + 1).to_string();
+            let (ex, ey) = (body.x / 2.0 + 0.005, body.y / 2.0 + 0.005);
+            let box_of = |deep: [f64; 2], z: f64| {
+                let (x0, x1) = (x * (ex - deep[0]), x * ex);
+                let (y0, y1) = (y * (ey - deep[1]), y * ey);
+                block([x0.min(x1), y0.min(y1), 0.0], [x0.max(x1), y0.max(y1), z])
+            };
+            let up = 0.8 * body.z1;
+            let shapes = vec![box_of([lp, bp], 0.03), box_of([0.4 * lp.min(bp); 2], up)];
+            Slot {
+                land: free_land(&id, [x * center[0], y * center[1]], size, land_shape(o), o),
+                lead: Some(Lead::Formed {
+                    side: None,
+                    seat: Seat {
+                        center: [x * (ex - lp / 2.0), y * (ey - bp / 2.0)],
+                        size: [lp, bp],
+                        round: false,
+                    },
+                    shapes,
+                }),
+                id,
+            }
+        })
+        .collect();
+    let stem = format!(
+        "{prefix}{}X{}X{}{{s}}",
+        hundredths(bx.nominal()),
+        hundredths(by.nominal()),
+        hundredths(a.maximum())
+    );
+    Ok(Raw::new(slots, body, across.courtyard, stem))
+}
+
+/// How far a J-lead's outside is from where it touches the board, at both ends of the lead span
+/// together, when the drawing does not give the contact span.
+const J_CURL: [f64; 2] = [2.4, 1.65];
+
+/// The span between the lines on which J-leads touch the board.
+fn contact_span(d: &Dims, symbol: &str, outer: Dim) -> Dim {
+    d.get(symbol).unwrap_or_else(|| {
+        let least = 0.5 * outer.minimum();
+        Dim::range(
+            (outer.minimum() - J_CURL[0]).max(least),
+            (outer.maximum() - J_CURL[1]).max(least),
+        )
+    })
+}
+
+pub(super) fn small_outline(
+    d: &Dims,
+    pick: Pick,
+    o: &Options,
+    prefix: &str,
+    pins: usize,
+) -> Result<Raw, Error> {
+    even_pins(pins)?;
+    let kind = prefix;
+    if kind.starts_with("CFP") {
+        let mut raw = super::gull_wing(
+            d,
+            pick,
+            o,
+            &[(Side::Left, pins / 2), (Side::Right, pins / 2)],
+        )?;
+        let from = raw.ipc_stem.find(|c: char| c.is_ascii_digit()).unwrap_or(0);
+        raw.ipc_stem = format!("{prefix}{}", &raw.ipc_stem[from..]);
+        return Ok(raw);
+    }
+    let pitch = d.need("e")?.nominal();
+    let (b, e) = (d.need("b")?, d.need("E")?);
+    let (bx, by) = (d.need("E1")?, d.need("D")?);
+    let c = d.or("c", Dim::range(0.10, 0.25));
+    let j = kind.ends_with('J');
+    let flat = kind.ends_with("FL");
+    let standoff = if j || kind.starts_with("DIPB") {
+        0.6
+    } else {
+        0.05
+    };
+    let z0 = d.or("A1", Dim::basic(standoff)).pick(pick);
+    let mut body = molded_body(d, pick, o, bx.pick(pick), by.pick(pick), z0);
+    let height = d.get("A").map_or(body.z1, |a| a.maximum());
+    let inner = contact_span(d, "E2", e);
+    let (ipc, pair) = if j {
+        let ipc = Ipc::new(LeadFamily::JLead, o.ipc);
+        let pair = if o.drawn.is_some() {
+            o.lands(&ipc, &e, &inner, &b, false)
+        } else {
+            ipc.pair_within(&e, inner.minimum(), &b)
+        };
+        (ipc, pair)
+    } else if kind.starts_with("DIPB") {
+        let ipc = Ipc::new(LeadFamily::Butt, o.ipc);
+        (ipc, o.lands(&ipc, &e, &c, &b, false))
+    } else {
+        let family = if flat {
+            LeadFamily::Flat
+        } else {
+            let height = d.get("A").map_or(0.0, |a| a.nominal());
+            LeadFamily::InwardL { height }
+        };
+        let ipc = Ipc::new(family, o.ipc);
+        (ipc, o.lands(&ipc, &e, &d.need("L")?, &b, false))
+    };
+    let (t, tip) = (c.pick(pick), e.pick(pick) / 2.0);
+    let edge = body.x / 2.0;
+    if flat {
+        body.kind = BodyKind::Molded {
+            parting: (body.z0 + t).min(body.z1),
+            draft: (0.04 * body.x.min(body.y)).min(0.08),
+        };
+    }
+    let exit = f64::midpoint(body.z0, body.z1).max(t);
+    let foot = d.get("L").map_or(0.5, |v| v.pick(pick));
+    let mut slots = Vec::new();
+    for (i, (side, along)) in dual(pins, pitch).into_iter().enumerate() {
+        let id = (i + 1).to_string();
+        let place = Place {
+            side,
+            along,
+            width: b.pick(pick),
+        };
+        let lead = if j {
+            place.j_lead(edge, tip, inner.pick(pick) / 2.0, exit, t)
+        } else if kind.starts_with("DIPB") {
+            let line = tip - t / 2.0;
+            let path = super::forms::bent(&[[edge - 0.2, exit], [line, exit], [line, 0.0]], t);
+            place.lead(tip - t, tip, vec![place.strip(&path, t)])
+        } else if flat {
+            Lead::Flat {
+                side,
+                along,
+                width: b.pick(pick),
+                tip,
+                foot,
+                thickness: t,
+                edge,
+                body_bottom: body.z0,
+            }
+        } else {
+            place.inward(edge, tip, foot, exit, t)
+        };
+        slots.push(Slot {
+            land: land_of(&id, place, pair, o),
+            lead: Some(lead),
+            id,
+        });
+    }
+    let (p, h) = (hundredths(pitch), hundredths(height));
+    let stem = if kind.starts_with("OSC") {
+        let body = [bx, by].map(|v| hundredths(v.nominal())).join("X");
+        format!("{prefix}{p}P{body}X{h}-{{n}}{{s}}")
+    } else {
+        format!("{prefix}{p}P{}X{h}-{{n}}{{s}}", hundredths(e.nominal()))
+    };
+    Ok(Raw {
+        reads_down: by.nominal() > bx.nominal(),
+        pitch: Some(pitch),
+        lead_width: Some(b.nominal()),
+        ..Raw::new(slots, body, ipc.goals.courtyard, stem)
+    })
+}
+
+/// The leads of a four-sided carrier in order: around from the top left, or from the middle of
+/// the top side.
+fn around(pins_x: usize, pins_y: usize, pitch: f64, from_top: bool) -> Vec<(Side, f64)> {
+    let row = |side: Side, n: usize| along_positions(n, pitch).map(move |along| (side, along));
+    let mut all: Vec<(Side, f64)> = row(Side::Left, pins_x)
+        .chain(row(Side::Bottom, pins_y))
+        .chain(row(Side::Right, pins_x))
+        .chain(row(Side::Top, pins_y))
+        .collect();
+    if from_top {
+        // The top row runs from right to left. Its middle, or what is left of it, comes first.
+        all.rotate_right(pins_y.div_ceil(2));
+    }
+    all
+}
+
+pub(super) fn chip_carrier(
+    d: &Dims,
+    pick: Pick,
+    o: &Options,
+    prefix: &str,
+    [pins_x, pins_y]: [usize; 2],
+) -> Result<Raw, Error> {
+    if pins_x == 0 || pins_y == 0 {
+        return Err(Error::Invalid("a carrier has leads on every side".into()));
+    }
+    let leadless = prefix.starts_with("LCC");
+    if !leadless && !prefix.starts_with("PLCC") {
+        let sides = [
+            (Side::Left, pins_x),
+            (Side::Bottom, pins_y),
+            (Side::Right, pins_x),
+            (Side::Top, pins_y),
+        ];
+        let mut raw = super::gull_wing(d, pick, o, &sides)?;
+        raw.ipc_stem = raw.ipc_stem.replacen("QFP", prefix, 1);
+        return Ok(raw);
+    }
+    let from_top = prefix != "LCCS";
+    let pitch = d.need("e")?.nominal();
+    let (b, ex, ey) = (d.need("b")?, d.need("E")?, d.need("D")?);
+    let height = d.get("A").map_or(1.0, |a| a.nominal());
+    let long = d.get("L1");
+    let (ipc, spans, length) = if leadless {
+        let ipc = Ipc::new(LeadFamily::Castellated { height }, o.ipc);
+        (ipc, [ex, ey], Some(d.need("L")?))
+    } else {
+        let ipc = Ipc::new(LeadFamily::JLead, o.ipc);
+        let spans = [contact_span(d, "E2", ex), contact_span(d, "D2", ey)];
+        (ipc, spans, None)
+    };
+    let pair = |outer: &Dim, inner: &Dim, length: Option<Dim>, vertical: bool| match length {
+        Some(l) => o.lands(&ipc, outer, &l, &b, vertical),
+        None if o.drawn.is_some() => o.lands(&ipc, outer, inner, &b, vertical),
+        None => ipc.pair_within(outer, inner.minimum(), &b),
+    };
+    let mut notes = Vec::new();
+    let mut inner = [0.0; 2];
+    if leadless && o.drawn.is_none() {
+        let mut both = [0, 1].map(|k| pair(&[ex, ey][k], &spans[k], length, k == 1));
+        let reach = [pins_y, pins_x].map(|n| (n as f64 - 1.0) / 2.0 * pitch);
+        let [x, y] = &mut both;
+        if clear_corners(reach, x, y) {
+            inner = both.map(|p| p.g);
+            notes.push(format!(
+                "the lands next to the corners are shortened under the package, to keep {} mm \
+                 between them",
+                LandPair::LEAST_GAP
+            ));
+        }
+    }
+    let mut body = if leadless {
+        ceramic_body(d, pick, o, ex.pick(pick), ey.pick(pick))
+    } else {
+        let z0 = d.or("A1", Dim::basic(0.6)).pick(pick);
+        let (x, y) = (d.need("E1")?.pick(pick), d.need("D1")?.pick(pick));
+        molded_body(d, pick, o, x, y, z0)
+    };
+    let c = d.or("c", Dim::range(0.18, 0.28)).pick(pick);
+    let exit = f64::midpoint(body.z0, body.z1);
+    let mut slots = Vec::new();
+    for (i, (side, along)) in around(pins_x, pins_y, pitch, from_top)
+        .into_iter()
+        .enumerate()
+    {
+        let id = (i + 1).to_string();
+        let vertical = matches!(side, Side::Top | Side::Bottom);
+        let k = usize::from(vertical);
+        let place = Place {
+            side,
+            along,
+            width: b.pick(pick),
+        };
+        let own = if i == 0 && length.is_some() {
+            long.or(length)
+        } else {
+            length
+        };
+        let mut pair = pair(&[ex, ey][k], &spans[k], own, vertical);
+        // Only the last lead of a side is near another one's.
+        let last = along.abs() > ([pins_x, pins_y][k] as f64 - 1.0) / 2.0 * pitch - 1e-6;
+        if last {
+            pair.g = pair.g.max(inner[k]);
+        }
+        let edge = [body.x, body.y][k] / 2.0;
+        let lead = if let Some(l) = own {
+            place.castellation(edge, l.pick(pick), 0.6 * body.z1)
+        } else {
+            let outer = [ex, ey][k].pick(pick) / 2.0;
+            place.j_lead(edge, outer, spans[k].pick(pick) / 2.0, exit, c)
+        };
+        slots.push(Slot {
+            land: land_of(&id, place, pair, o),
+            lead: Some(lead),
+            id,
+        });
+    }
+    if from_top {
+        let first = slots.first().map_or(0.0, |s| s.land.center[0]);
+        body.mark = Some([first, body.y / 2.0 - 0.14 * body.y.min(8.0)]);
+        if !leadless && o.body.pin1_chamfer.is_none() {
+            body.pin1_chamfer = 1.14_f64.min(0.15 * body.x.min(body.y));
+        }
+    }
+    let height = d.get("A").map_or(body.z1, |a| a.maximum());
+    let stem = format!(
+        "{prefix}{}P{}X{}X{}-{{n}}{{s}}",
+        hundredths(pitch),
+        hundredths(ex.nominal()),
+        hundredths(ey.nominal()),
+        hundredths(height)
+    );
+    Ok(Raw {
+        pitch: Some(pitch),
+        lead_width: Some(b.nominal()),
+        notes,
+        ..Raw::new(slots, body, ipc.goals.courtyard, stem)
+    })
+}
+
+pub(super) fn tab(
+    d: &Dims,
+    pick: Pick,
+    o: &Options,
+    prefix: &str,
+    pins: usize,
+) -> Result<Raw, Error> {
+    if pins == 0 {
+        return Err(Error::Invalid("a tabbed package has leads too".into()));
+    }
+    let (e, bx, by) = (d.need("E")?, d.need("E1")?, d.need("D")?);
+    let (l, b) = (d.need("L")?, d.need("b")?);
+    let pitch = if pins > 1 {
+        d.need("e")?.nominal()
+    } else {
+        0.0
+    };
+    let (tx, ty) = (d.need("E2")?, d.need("D2")?);
+    let out = d.or("L3", Dim::basic(0.0));
+    let c = d.or("c", Dim::range(0.4, 0.6));
+    let gull = Ipc::new(LeadFamily::GullWing, o.ipc);
+    // The tab: its solderable metal all around by the lug's margin.
+    let lug = Ipc::new(LeadFamily::Lug, o.ipc);
+    let size = [lug.around(tx.maximum()), lug.around(ty.maximum())];
+    let far = e.maximum() / 2.0 + lug.goals.toe;
+    let mut pair = gull.pair(&e, &l, &b);
+    // The leads keep clear of it.
+    let near = far - size[0];
+    pair.g = pair.g.max(2.0 * (LandPair::EXPOSED_CLEARANCE - near));
+    if pair.length() < 0.1 {
+        return Err(Error::Invalid(
+            "the metal of the tab (E2) reaches the feet of the leads".into(),
+        ));
+    }
+    let (tip, metal) = (e.pick(pick) / 2.0, tx.pick(pick));
+    let z0 = d.or("A1", Dim::basic(0.02)).pick(pick).max(0.02);
+    let mut body = molded_body(d, pick, o, bx.pick(pick), by.pick(pick), z0);
+    body.at = [tip - out.pick(pick) - body.x / 2.0, 0.0];
+    let t = c.pick(pick);
+    let edge = body.x / 2.0 - body.at[0];
+    let BodyKind::Molded { parting, .. } = body.kind else {
+        return Err(Error::Invalid("a tabbed package is molded".into()));
+    };
+    let mut slots = Vec::new();
+    for along in along_positions(pins, pitch) {
+        let id = (slots.len() + 1).to_string();
+        let place = Place {
+            side: Side::Left,
+            along,
+            width: b.pick(pick),
+        };
+        slots.push(Slot {
+            land: land_of(&id, place, pair, o),
+            lead: Some(Lead::GullWing {
+                side: Side::Left,
+                along,
+                width: b.pick(pick),
+                tip,
+                foot: l.pick(pick),
+                thickness: t,
+                exit_z: parting.max(t / 2.0 + 0.01),
+                edge,
+            }),
+            id,
+        });
+    }
+    let id = (pins + 1).to_string();
+    let half = ty.pick(pick) / 2.0;
+    slots.push(Slot {
+        land: Land {
+            side: Some(Side::Right),
+            ..free_land(&id, [far - size[0] / 2.0, 0.0], size, land_shape(o), o)
+        },
+        lead: Some(Lead::Box {
+            min: [tip - metal, -half, 0.0],
+            max: [tip, half, t],
+        }),
+        id,
+    });
+    let height = d.get("A").map_or(body.z1, |a| a.maximum());
+    let stem = format!(
+        "{prefix}{}P{}X{}-{{n}}{{s}}",
+        hundredths(pitch),
+        hundredths(e.nominal()),
+        hundredths(height)
+    );
+    Ok(Raw {
+        reads_down: true,
+        pitch: (pins > 1).then_some(pitch),
+        lead_width: Some(b.nominal()),
+        ..Raw::new(slots, body, gull.goals.courtyard, stem)
+    })
+}

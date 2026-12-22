@@ -14,7 +14,7 @@ use crate::spec::{Family, Pin1Mark, PinMap, Spec};
 
 /// Most lead positions of a leaded or no-lead package: many times the largest one made.
 pub(crate) const MAX_PINS: usize = 4096;
-/// Most rows, and most columns, of a BGA: the largest ones made have about 80.
+/// Most rows, and most columns, of a grid: the largest ones made have about 80.
 pub(crate) const MAX_ROWS: usize = 128;
 /// Most paste windows, and most vias, in one pad: a 32 x 32 grid.
 pub(crate) const MAX_PER_PAD: usize = 1024;
@@ -26,10 +26,12 @@ const MAX_VALUE: f64 = 1000.0;
 const MIN_LENGTH: f64 = 0.001;
 
 /// Family symbols of lengths that no package has at zero.
-const POSITIVE: [&str; 20] = [
-    "A", "A2", "A3", "D", "D1", "D2", "E", "E1", "E2", "L", "Lp", "T", "W", "b", "c", "e", "eD",
-    "eE", "t", "A1",
+const POSITIVE: [&str; 24] = [
+    "A", "A2", "A3", "D", "D1", "D2", "E", "E1", "E2", "H", "L", "Lp", "P", "T", "W", "b", "b1",
+    "c", "e", "eA", "eD", "eE", "t", "A1",
 ];
+/// Family symbols of distances and lengths that may be zero.
+const NOT_NEGATIVE: [&str; 7] = ["F", "H1", "L1", "L3", "Q", "Q1", "e1"];
 
 fn invalid<T>(message: String) -> Result<T, Error> {
     Err(Error::Invalid(message))
@@ -67,6 +69,12 @@ pub(crate) fn spec(
         if let Some(d) = dims.get(symbol) {
             let name = spec.aliases.get(symbol).map_or(symbol, String::as_str);
             row(&format!("dims.{name}"), &d, least)?;
+        }
+    }
+    for symbol in NOT_NEGATIVE {
+        if let Some(d) = dims.get(symbol) {
+            let name = spec.aliases.get(symbol).map_or(symbol, String::as_str);
+            row(&format!("dims.{name}"), &d, 0.0)?;
         }
     }
     let least = |name: &str, v: Option<f64>, least: f64| match v {
@@ -131,6 +139,17 @@ pub(crate) fn spec(
     least("footprint.silk_width", f.silk_width, 0.0)?;
     least("footprint.silk_clearance", f.silk_clearance, 0.0)?;
     least("footprint.ipc.round_off", f.ipc.round_off, 1e-6)?;
+    let t = &f.through;
+    least("footprint.through.hole", t.hole, 0.01)?;
+    least("footprint.through.board", t.board, 0.0)?;
+    if let (Some(hole), Some(pad)) = (t.hole, t.pad)
+        && pad <= hole
+    {
+        return invalid(format!(
+            "footprint.through.pad of {pad} mm is no larger than its hole of {hole} mm"
+        ));
+    }
+    least("footprint.through.pad", t.pad, 0.02)?;
     least("footprint.ipc.courtyard", f.ipc.courtyard, 0.0)?;
     least("body.draft", spec.body.draft, 0.0)?;
     least("body.pin1_chamfer", spec.body.pin1_chamfer, 0.0)?;
@@ -157,17 +176,16 @@ pub(crate) fn spec(
 }
 
 fn counts(family: &Family, pins: &PinMap) -> Result<(), Error> {
+    if let Family::Bga { rows, cols } | Family::GridArray { rows, cols, .. } = family
+        && *rows.max(cols) > MAX_ROWS
+    {
+        return invalid(format!(
+            "a grid of {rows} x {cols} contacts: at most {MAX_ROWS} each way"
+        ));
+    }
     let positions = match family {
-        Family::GullWingDual { pins } | Family::NoLeadDual { pins } => *pins,
-        Family::GullWingQuad { pins_x, pins_y } | Family::NoLeadQuad { pins_x, pins_y } => {
-            pins_x.saturating_add(*pins_y).saturating_mul(2)
-        }
-        Family::Bga { rows, cols } if *rows.max(cols) > MAX_ROWS => {
-            return invalid(format!(
-                "a BGA of {rows} x {cols} balls: at most {MAX_ROWS} each way"
-            ));
-        }
-        _ => 0,
+        Family::Bga { .. } | Family::GridArray { .. } => 0,
+        other => other.positions(),
     };
     if positions > MAX_PINS {
         return invalid(format!("{positions} pins: at most {MAX_PINS}"));
@@ -276,6 +294,11 @@ pub(crate) fn made(body: &Body, pins: &[Pin]) -> Result<(), Error> {
         let sized = land.size.iter().all(|v| v.is_finite() && *v > 0.0);
         if !sized || land.center.iter().any(|v| !v.is_finite()) {
             return invalid(format!("the land of pad {} has no size", land.number));
+        }
+        if let (Some(hole), None) = (land.drill, &land.side)
+            && !(hole.is_finite() && hole > 0.0)
+        {
+            return invalid(format!("the hole of pad {} has no size", land.number));
         }
         // Without windows of its own, the paste is the land less the margin. That of a free-form
         // land is its own mask opening, which was checked with it.

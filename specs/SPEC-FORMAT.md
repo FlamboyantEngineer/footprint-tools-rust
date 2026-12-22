@@ -87,4 +87,5 @@ text = "{part}"
 | `footprint.silk_clearance` | 0.2 | Silkscreen to lands |
 | `footprint.paste_margin` | 0 | Paste of lead lands, negative for less |
 | `footprint.holes` | none | List of `at` and `diameter`: unplated holes |
+| `footprint.through` | by lead | `hole`, `pad`, `solder` (`flow`, `paste`), `board`: [through holes](LANDS.md#6-through-holes) |
 | `footprint.tags` | none | Keywords |

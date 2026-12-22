@@ -450,6 +450,17 @@ impl Holes {
             .flatten()
             .copied()
     }
+
+    /// Whether the whole of a piece goes into one of the holes.
+    fn hold(&self, piece: &Piece, shift: [f64; 2]) -> bool {
+        let c = piece.center();
+        let c = [c[0] + shift[0], c[1] + shift[1]];
+        self.about(c).any(|i| {
+            let hole = &self.all[i];
+            let fits = |k: usize| piece.0[1][k] - piece.0[0][k] <= hole.extent(k);
+            hole.holds(c, 0.0) && fits(0) && fits(1)
+        })
+    }
 }
 
 struct Match {
@@ -492,7 +503,7 @@ impl Piece {
 /// Follows pins and pegs up from their tips for as long as every piece of the cut stands in a
 /// hole. Pins are straight where they enter the body, so the highest cut that shows the most of
 /// them gives the position, whatever retention kinks they have below. What stands in no hole
-/// begins at the seat.
+/// begins at the seat, and so does a shoulder that is too wide for its hole.
 fn follow(triangles: &[Triangle], holes: &Holes, work: &mut Work) -> Result<Option<Match>, Error> {
     let heights = heights(triangles);
     // Triangles from the lowest, and those that the cut at hand goes through.
@@ -508,6 +519,8 @@ fn follow(triangles: &[Triangle], holes: &Holes, work: &mut Work) -> Result<Opti
     let mut last: Vec<Piece> = Vec::new();
     let mut best: Option<Match> = None;
     let mut seat = None;
+    let mut fitted = false;
+    let mut shoulder = None;
     for w in heights.windows(2) {
         let z = f64::midpoint(w[0], w[1]);
         while let Some((_, top, t)) = rising.next_if(|(low, ..)| *low <= z) {
@@ -525,13 +538,19 @@ fn follow(triangles: &[Triangle], holes: &Holes, work: &mut Work) -> Result<Opti
             seat = Some(w[0]);
             break;
         };
+        if pieces.iter().all(|p| holes.hold(p, found.shift)) {
+            fitted = true;
+            shoulder = None;
+        } else if fitted {
+            shoulder = shoulder.or(Some(w[0]));
+        }
         if best.as_ref().is_none_or(|b| found.count >= b.count) {
             best = Some(found);
         }
         last = pieces;
     }
     Ok(best
-        .zip(seat)
+        .zip(shoulder.or(seat))
         .filter(|(best, _)| best.error <= CLEARANCE)
         .map(|(best, seat)| Match { seat, ..best }))
 }

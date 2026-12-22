@@ -1,6 +1,6 @@
 //! The footprint: lands, silkscreen, fabrication drawing and courtyard.
 
-use crate::package::{Body, BodyKind, Land, LandShape, Package};
+use crate::package::{Body, BodyKind, Land, LandShape, Outline, Package};
 use crate::spec::MountingHole;
 
 /// A layer of footprint artwork.
@@ -148,12 +148,13 @@ pub fn build(
         .chain(holes.iter().map(hole_area))
         .collect();
     let (bx, by) = (body_max.x / 2.0, body_max.y / 2.0);
+    let mid = body_max.at;
     let mut draws = Vec::new();
     let first = pin1_land(pkg);
     // The body corner that marks pin 1: the top left one, unless pin 1 is elsewhere. The corner
     // is drawn at the top left and mirrored to its place.
     let mirror = pin1_mirror(pkg);
-    let place = |p: [f64; 2]| [p[0] * mirror[0], p[1] * mirror[1]];
+    let place = |p: [f64; 2]| [mid[0] + p[0] * mirror[0], mid[1] + p[1] * mirror[1]];
 
     // Fabrication outline: the body with the pin 1 corner chamfered.
     let ch = (0.25 * body_max.x.min(body_max.y)).min(1.0);
@@ -168,16 +169,31 @@ pub fn build(
     } else {
         outline.push([-fx, by]);
     }
-    draws.push(Draw::Polygon {
-        layer: Layer::Fab,
-        points: outline.into_iter().map(place).collect(),
-        width: FAB_WIDTH,
+    draws.push(match &body_max.outline {
+        Outline::Rect => Draw::Polygon {
+            layer: Layer::Fab,
+            points: outline.into_iter().map(place).collect(),
+            width: FAB_WIDTH,
+        },
+        Outline::Circle => Draw::Circle {
+            layer: Layer::Fab,
+            center: mid,
+            radius: bx,
+            width: FAB_WIDTH,
+            filled: false,
+        },
+        Outline::Ring(ring) => Draw::Polygon {
+            layer: Layer::Fab,
+            points: (ring.iter())
+                .map(|p| [mid[0] + p[0], mid[1] + p[1]])
+                .collect(),
+            width: FAB_WIDTH,
+        },
     });
 
     // What the courtyard goes around, but for the pin 1 mark.
     let ex = pkg.courtyard_excess;
-    let mut lo = [-bx, -by];
-    let mut hi = [bx, by];
+    let [mut lo, mut hi] = body_max.envelope();
     if let Some(b) = bbox(&lands) {
         for k in 0..2 {
             lo[k] = lo[k].min(b[0][k]);
@@ -188,8 +204,8 @@ pub fn build(
     // Silkscreen: the body outline, moved out by half the pen or as far as the courtyard leaves
     // room for, cut where it would come within the clearance of a land.
     let w = opt.silk_width;
-    let [sx, sy] =
-        [(bx, 0), (by, 1)].map(|(half, k)| (half + w / 2.0).min(hi[k].min(-lo[k]) + ex - w / 2.0));
+    let [sx, sy] = [(bx, 0), (by, 1)]
+        .map(|(half, k)| (half + w / 2.0).min((hi[k] - mid[k]).min(mid[k] - lo[k]) + ex - w / 2.0));
     let keep = opt.silk_clearance + w / 2.0;
     let mut line = |a, b| {
         draws.push(Draw::Line {
@@ -201,7 +217,8 @@ pub fn build(
     };
     // The angled pin 1 corner: as large as the fabrication outline's, or as the lands leave
     // room for.
-    let leg = if opt.pin1_corner && opt.polarized {
+    let square = body_max.outline == Outline::Rect;
+    let leg = if opt.pin1_corner && opt.polarized && square {
         pin1_leg(place([-sx, sy]), ch, &lands, keep)
     } else {
         0.0
@@ -216,7 +233,7 @@ pub fn build(
         ([sx, -sy], [-sx, -sy]),
         ([-sx, -sy], left),
     ];
-    for (a, b) in sides {
+    for (a, b) in sides.into_iter().filter(|_| square) {
         for (p, q) in clip_segment(place(a), place(b), &lands, keep) {
             // A stub that joins the angled corner is part of it, however short.
             let joined =
@@ -226,6 +243,7 @@ pub fn build(
             }
         }
     }
+    draws.extend(curved_silk(body_max, [sx - bx, sy - by], w, &lands, keep));
     // Pin 1 mark: a dot beyond the toe of pin 1's land, or past the body corner when pin 1
     // has no row land or something is in the way there.
     let dot_r = (w * 1.2).max(0.1);
@@ -259,17 +277,17 @@ pub fn build(
             lands.iter().all(|l| distance(*at, l.bounds()) >= clear)
         });
     let dot = toe.unwrap_or_else(|| {
-        let lb = bbox(&lands).unwrap_or([[-bx, -by], [bx, by]]);
+        let lb = bbox(&lands).unwrap_or([[mid[0] - bx, mid[1] - by], [mid[0] + bx, mid[1] + by]]);
         let s = opt.silk_clearance + dot_r;
         let x = if mirror[0] > 0.0 {
-            lb[0][0].min(-sx) - s
+            lb[0][0].min(mid[0] - sx) - s
         } else {
-            lb[1][0].max(sx) + s
+            lb[1][0].max(mid[0] + sx) + s
         };
         let y = if mirror[1] > 0.0 {
-            lb[1][1].max(sy) + s
+            lb[1][1].max(mid[1] + sy) + s
         } else {
-            lb[0][1].min(-sy) - s
+            lb[0][1].min(mid[1] - sy) - s
         };
         [x, y]
     });
@@ -310,21 +328,21 @@ pub fn build(
         Field {
             layer: Layer::Silk,
             text: "REF**".into(),
-            at: [0.0, cy[1][1] + 0.6],
+            at: [f64::midpoint(cy[0][0], cy[1][0]), cy[1][1] + 0.6],
             height: 1.0,
             role: FieldRole::Reference,
         },
         Field {
             layer: Layer::Fab,
             text: name.into(),
-            at: [0.0, cy[0][1] - 0.6],
+            at: [f64::midpoint(cy[0][0], cy[1][0]), cy[0][1] - 0.6],
             height: 1.0,
             role: FieldRole::Value,
         },
         Field {
             layer: Layer::Fab,
             text: "${REFERENCE}".into(),
-            at: [0.0, 0.0],
+            at: mid,
             height: fab_h,
             role: FieldRole::FabReference,
         },
@@ -340,6 +358,52 @@ pub fn build(
         courtyard: cy,
         height: body_max.z1,
     }
+}
+
+/// The silkscreen of a body that is not a rectangle: its outline moved out by the
+/// smaller of `out`, as a circle or as the edges that stay `keep` away from the lands.
+fn curved_silk(body: &Body, out: [f64; 2], width: f64, lands: &[Land], keep: f64) -> Vec<Draw> {
+    let mid = body.at;
+    let out = out[0].min(out[1]);
+    let radius = body.x / 2.0 + out;
+    let ring: Vec<[f64; 2]> = match &body.outline {
+        Outline::Rect => return Vec::new(),
+        Outline::Circle => (0..64)
+            .map(|k| {
+                let (s, c) = (std::f64::consts::TAU * f64::from(k) / 64.0).sin_cos();
+                [radius * c, radius * s]
+            })
+            .collect(),
+        Outline::Ring(ring) => crate::plan::grow(ring, out),
+    };
+    let ring: Vec<[f64; 2]> = (ring.iter())
+        .map(|p| [mid[0] + p[0], mid[1] + p[1]])
+        .collect();
+    let mut kept = Vec::new();
+    for (i, a) in ring.iter().enumerate() {
+        let b = ring[(i + 1) % ring.len()];
+        kept.extend(clip_segment(*a, b, lands, keep));
+    }
+    let whole = kept.len() == ring.len()
+        && (kept.iter().zip(&ring)).all(|((p, q), a)| same(*p, *a) && dist(*p, *q) > 0.0);
+    if whole && body.outline == Outline::Circle {
+        return vec![Draw::Circle {
+            layer: Layer::Silk,
+            center: mid,
+            radius,
+            width,
+            filled: false,
+        }];
+    }
+    (kept.into_iter())
+        .filter(|(a, b)| dist(*a, *b) > 0.05)
+        .map(|(a, b)| Draw::Line {
+            layer: Layer::Silk,
+            a,
+            b,
+            width,
+        })
+        .collect()
 }
 
 /// The land of pin 1: that of pad `1`, else of `A1`, else the first one listed. `None` for a BGA,
@@ -358,8 +422,16 @@ fn pin1_land(pkg: &Package) -> Option<&Land> {
 pub(crate) fn pin1_mirror(pkg: &Package) -> [f64; 2] {
     match pin1_land(pkg) {
         Some(l) => [
-            if l.center[0] > 1e-6 { -1.0 } else { 1.0 },
-            if l.center[1] < -1e-6 { -1.0 } else { 1.0 },
+            if l.center[0] - pkg.body.at[0] > 1e-6 {
+                -1.0
+            } else {
+                1.0
+            },
+            if l.center[1] - pkg.body.at[1] < -1e-6 {
+                -1.0
+            } else {
+                1.0
+            },
         ],
         None => [1.0; 2],
     }

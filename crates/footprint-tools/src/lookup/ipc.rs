@@ -38,6 +38,7 @@ const PREFIXES: &[(&str, Fields)] = &[
     ("LEDM", Fields::Molded),
     ("RESM", Fields::Molded),
     ("SODFL", Fields::Molded),
+    ("SOD", Fields::Molded),
     ("BEADC", Fields::Chip),
     ("CAPPC", Fields::Chip),
     ("CAPC", Fields::Chip),
@@ -60,12 +61,12 @@ const PREFIXES: &[(&str, Fields)] = &[
 ];
 
 /// Reads fields one after the other.
-struct Cursor<'a> {
-    rest: &'a str,
+pub(super) struct Cursor<'a> {
+    pub rest: &'a str,
 }
 
 impl<'a> Cursor<'a> {
-    fn digits(&mut self) -> Option<&'a str> {
+    pub fn digits(&mut self) -> Option<&'a str> {
         let end = (self.rest)
             .find(|c: char| !c.is_ascii_digit())
             .unwrap_or(self.rest.len());
@@ -74,13 +75,13 @@ impl<'a> Cursor<'a> {
         (!digits.is_empty()).then_some(digits)
     }
 
-    fn eat(&mut self, c: char) -> bool {
+    pub fn eat(&mut self, c: char) -> bool {
         let rest = self.rest.strip_prefix(c);
         self.rest = rest.unwrap_or(self.rest);
         rest.is_some()
     }
 
-    fn need(&mut self, c: char, what: &str) -> Result<(), Error> {
+    pub fn need(&mut self, c: char, what: &str) -> Result<(), Error> {
         if self.eat(c) {
             Ok(())
         } else {
@@ -89,14 +90,14 @@ impl<'a> Cursor<'a> {
     }
 
     /// A length in hundredths of a millimetre.
-    fn length(&mut self, what: &str) -> Result<f64, Error> {
+    pub fn length(&mut self, what: &str) -> Result<f64, Error> {
         match self.digits().map(str::parse::<u32>) {
             Some(Ok(v)) if (1..100_000).contains(&v) => Ok(f64::from(v) / 100.0),
             _ => unknown(format!("{what} is missing, in hundredths of a millimetre")),
         }
     }
 
-    fn count(&mut self, what: &str) -> Result<usize, Error> {
+    pub fn count(&mut self, what: &str) -> Result<usize, Error> {
         match self.digits().map(str::parse::<usize>) {
             Some(Ok(v)) if (1..=4096).contains(&v) => Ok(v),
             _ => unknown(format!("{what} is missing")),
@@ -121,20 +122,67 @@ pub(super) fn read(text: &str) -> Option<Result<Vec<Candidate>, Error>> {
             ipc.then(|| (p.to_string(), *f, rest.to_owned()))
         })
     };
-    let (prefix, fields, rest) =
-        starts(text).or_else(|| text.split_once('-').and_then(|(_, t)| starts(t)))?;
-    Some(parse(&prefix, fields, &rest).map(|n| complete(&n, |_| true)))
+    let both = |t: &str| match starts(t) {
+        Some((prefix, fields, rest)) => Some(parse(&prefix, fields, &rest).map(|n| vec![n])),
+        None => super::template::read(t),
+    };
+    if let Some(found) = transistors(text) {
+        return Some(Ok(found));
+    }
+    let read = both(text).or_else(|| text.split_once('-').and_then(|(_, t)| both(t)))?;
+    Some(read.map(|all| {
+        let mut found: Vec<Vec<Candidate>> = all.iter().map(|n| complete(n, |_| true)).collect();
+        // Where a name fits several kinds of package, the built-in ones come first.
+        found.sort_by_key(|c| c[0].standard.is_none());
+        found.concat()
+    }))
+}
+
+/// The built-in transistor packages that have this name. The sizes in it are those of the whole
+/// part with its leads as they are mounted, so that they do not lead back to the rows.
+fn transistors(text: &str) -> Option<Vec<Candidate>> {
+    let level = |t: &str| {
+        t.trim_end_matches(|c: char| c.is_ascii_alphabetic())
+            .to_owned()
+    };
+    let digits = text.strip_prefix("TO")?;
+    if !digits.starts_with(|c: char| c.is_ascii_digit()) {
+        return None;
+    }
+    let density = Density::ALL
+        .into_iter()
+        .find(|d| text.ends_with([d.suffix(), d.letter()]));
+    let found: Vec<Candidate> = crate::jedec::all()
+        .iter()
+        .filter(|o| o.family().prefix() == Some("TO"))
+        .filter(|o| {
+            let spec = crate::spec::Spec {
+                jedec: Some(o.id.clone()),
+                ..crate::spec::Spec::default()
+            };
+            crate::generate(&spec, crate::Pick::Nom, &std::collections::BTreeMap::new())
+                .is_ok_and(|g| level(&g.package.ipc_name) == level(text))
+        })
+        .map(|o| {
+            let mut c = super::common::plain(o);
+            c.spec.footprint.ipc.density = density;
+            c
+        })
+        .collect();
+    (!found.is_empty()).then_some(found)
 }
 
 /// The length and width of a chip or molded part, written together. Four digits are tenths, and
-/// six or eight are hundredths.
-fn pair(digits: &str) -> Result<[f64; 2], Error> {
+/// six or eight are hundredths. Of
+/// five, the longer number is the width of a `chip`, in tenths, or else the length, in hundredths.
+pub(super) fn pair(digits: &str, chip: bool) -> Result<[f64; 2], Error> {
     let scale = match digits.len() {
         4 => 10.0,
-        6 | 8 => 100.0,
+        5 if chip => 10.0,
+        5 | 6 | 8 => 100.0,
         _ => return unknown(format!("{digits:?} is not a length and a width")),
     };
-    let (a, b) = digits.split_at(digits.len() / 2);
+    let (a, b) = digits.split_at(digits.len().midpoint(usize::from(!chip)));
     let v = |s: &str| s.parse::<u32>().map_or(0.0, |v| f64::from(v) / scale);
     if v(a) == 0.0 || v(b) == 0.0 {
         return unknown(format!("{digits:?} is not a length and a width"));
@@ -155,8 +203,11 @@ fn parse(prefix: &str, fields: Fields, rest: &str) -> Result<Named, Error> {
     let mut n = match fields {
         Fields::Chip | Fields::Molded => {
             let digits = c.digits().unwrap_or_default();
-            let [l, w] = pair(digits)?;
-            let mut n = Named::new(if fields == Fields::Chip {
+            let [l, w] = pair(digits, fields == Fields::Chip)?;
+            let gull = prefix == "SOD";
+            let mut n = Named::new(if gull {
+                Family::GullWingDual { pins: 2 }
+            } else if fields == Fields::Chip {
                 Family::Chip {
                     prefix: prefix.to_owned(),
                 }
@@ -166,7 +217,11 @@ fn parse(prefix: &str, fields: Fields, rest: &str) -> Result<Named, Error> {
                 }
             });
             let across = if fields == Fields::Chip { "W" } else { "E" };
-            n.given = vec![("L", l), (across, w)];
+            n.given = if gull {
+                vec![("E", l), ("D", w)]
+            } else {
+                vec![("L", l), (across, w)]
+            };
             if c.eat('X') {
                 n.height = Some(c.length("the height")?);
             }
@@ -318,7 +373,7 @@ fn balls(c: &mut Cursor) -> Result<Named, Error> {
 /// What can follow the pin count: lead length and width, ball diameter and exposed pad. A two-pin
 /// part may have a count too.
 fn tail(n: &mut Named, c: &mut Cursor) -> Result<(), Error> {
-    if matches!(n.family, Family::Chip { .. } | Family::MoldedFlat { .. })
+    if (n.pins == 2 || matches!(n.family, Family::Chip { .. } | Family::MoldedFlat { .. }))
         && c.eat('-')
         && c.count("the pin count")? != 2
     {

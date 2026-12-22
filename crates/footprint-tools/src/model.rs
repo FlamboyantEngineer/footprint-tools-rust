@@ -8,7 +8,7 @@ use ecad_model::geometry::{HAlign, VAlign};
 
 use crate::Error;
 use crate::footprint::pin1_mirror;
-use crate::package::{Body, BodyKind, Lead, Package, Side};
+use crate::package::{Body, BodyKind, Lead, Outline, Package, Section, Shape, Side};
 use crate::solid::{Material, Rgba, Solid};
 use crate::spec::{Marking, Pin1Mark};
 
@@ -29,6 +29,16 @@ pub mod colors {
     pub const RESISTOR: Rgba = [0.07, 0.07, 0.07, 1.0];
     /// Laser marking.
     pub const MARK: Rgba = [0.82, 0.82, 0.80, 1.0];
+    /// Aluminium and steel cans, and copper tabs with their plating.
+    pub const CAN: Rgba = [0.76, 0.77, 0.79, 1.0];
+    /// White ceramic of leadless carriers, oscillators and arrays.
+    pub const WHITE: Rgba = [0.88, 0.87, 0.83, 1.0];
+    /// Glass and lacquer of diodes and film resistors.
+    pub const LACQUER: Rgba = [0.55, 0.68, 0.72, 1.0];
+    /// Sleeve of an electrolytic capacitor.
+    pub const SLEEVE: Rgba = [0.10, 0.12, 0.20, 1.0];
+    /// Diffused lens of a light-emitting diode.
+    pub const LENS: Rgba = [0.80, 0.16, 0.13, 1.0];
     /// Pin 1 dimple.
     pub const DIMPLE: Rgba = [0.30, 0.30, 0.32, 1.0];
 }
@@ -130,7 +140,7 @@ pub fn build(
 ) -> Model {
     let b = &pkg.body;
     let mirror = pin1_mirror(pkg);
-    let mut solids = body_solids(b, palette.body, mirror);
+    let mut solids = body_solids(b, palette, mirror);
     for (number, lead) in pkg.leads() {
         let name = format!("pin_{number}");
         let color = if matches!(lead, Lead::Ball { .. }) {
@@ -138,7 +148,12 @@ pub fn build(
         } else {
             palette.lead
         };
-        if let Some(s) = lead_solid(&name, color, lead, b) {
+        if let Lead::Formed { shapes, .. } = lead {
+            let made = shapes
+                .iter()
+                .map(|s| shape_solid(&name, color, Material::Metal, s));
+            solids.extend(made.filter(|s| !s.faces.is_empty()));
+        } else if let Some(s) = lead_solid(&name, color, lead, b) {
             solids.push(s);
         }
     }
@@ -156,7 +171,14 @@ pub fn build(
         });
         let inset = 0.5 * d + 0.08 * short + b.pin1_chamfer * 0.5 + rim;
         let from = |side: f64| side / 2.0 - inset.min(side / 2.0);
-        let c = at.unwrap_or([-from(b.x) * mirror[0], from(b.y) * mirror[1]]);
+        let c = at.or(b.mark).unwrap_or_else(|| {
+            let [x, y] = match b.outline {
+                Outline::Rect => [from(b.x), from(b.y)],
+                // Within the round part.
+                _ => [0.25 * b.x, 0.2 * b.y],
+            };
+            [b.at[0] - x * mirror[0], b.at[1] + y * mirror[1]]
+        });
         solids.push(Solid::cylinder(
             "pin1_mark",
             colors::DIMPLE,
@@ -252,7 +274,7 @@ fn place_markings(
             let (s, c) = rotation.to_radians().sin_cos();
             let at = m.at.unwrap_or_else(|| {
                 let y = free.next().unwrap_or(0.0);
-                [-y * s, y * c]
+                [b.at[0] - y * s, b.at[1] + y * c]
             });
             PlacedMarking {
                 name: if m.name.is_empty() {
@@ -377,6 +399,62 @@ fn rect_ring(x: f64, y: f64, chamfer: f64) -> Vec<[f64; 2]> {
     }
 }
 
+/// Segments of a round section: those of a body, large and seen from close, are finer.
+fn circle(diameter: f64) -> Vec<[f64; 2]> {
+    let n = if diameter > 2.0 { 32 } else { 16 };
+    (0..n)
+        .map(|k| {
+            let (s, c) = (std::f64::consts::TAU * f64::from(k) / f64::from(n)).sin_cos();
+            [c * diameter / 2.0, s * diameter / 2.0]
+        })
+        .collect()
+}
+
+fn shape_solid(name: &str, color: Rgba, material: Material, shape: &Shape) -> Solid {
+    match shape {
+        Shape::Prism { ring, z0, z1 } => Solid::prism(name, color, material, ring, *z0, *z1),
+        Shape::Rod {
+            path,
+            across,
+            section,
+        } => {
+            let (ring, round) = match section {
+                Section::Round(d) => (circle(*d), Some(d / 2.0)),
+                Section::Flat { width, thickness } => (
+                    crate::plan::rect([
+                        -width / 2.0,
+                        -thickness / 2.0,
+                        width / 2.0,
+                        thickness / 2.0,
+                    ]),
+                    None,
+                ),
+            };
+            let across = [across[0], across[1], 0.0];
+            Solid::tube(name, color, material, path, across, &ring, round)
+        }
+        Shape::Plate {
+            ring,
+            holes,
+            from,
+            to,
+            standing,
+        } => {
+            let holes: Vec<Vec<[f64; 2]>> = (holes.iter())
+                .map(|(at, d)| {
+                    let ring = circle(*d).into_iter();
+                    ring.map(|p| [p[0] + at[0], p[1] + at[1]]).collect()
+                })
+                .collect();
+            if *standing {
+                Solid::plate(name, color, material, ring, &holes, -to, -from).upright()
+            } else {
+                Solid::plate(name, color, material, ring, &holes, *from, *to)
+            }
+        }
+    }
+}
+
 /// The ring of [`rect_ring`] with every side moved in by `draft`. That shortens the cut corner;
 /// one that would shrink to less than nothing is a sharp corner, still of two points.
 fn inset(x: f64, y: f64, chamfer: f64, draft: f64) -> Vec<[f64; 2]> {
@@ -405,7 +483,8 @@ fn turned(mut ring: Vec<[f64; 2]>, mirror: [f64; 2]) -> Vec<[f64; 2]> {
     ring
 }
 
-fn body_solids(b: &Body, color: Rgba, mirror: [f64; 2]) -> Vec<Solid> {
+fn body_solids(b: &Body, palette: Palette, mirror: [f64; 2]) -> Vec<Solid> {
+    let color = palette.body;
     // A cut of less than a nanometre is no cut.
     let chamfer = if b.pin1_chamfer < 1e-6 {
         0.0
@@ -413,10 +492,15 @@ fn body_solids(b: &Body, color: Rgba, mirror: [f64; 2]) -> Vec<Solid> {
         b.pin1_chamfer
     };
     let mirror = if chamfer > 0.0 { mirror } else { [1.0; 2] };
-    let ring = turned(rect_ring(b.x, b.y, chamfer), mirror);
+    let placed = |ring: Vec<[f64; 2]>| -> Vec<[f64; 2]> {
+        (turned(ring, mirror).into_iter())
+            .map(|p| [p[0] + b.at[0], p[1] + b.at[1]])
+            .collect()
+    };
+    let ring = placed(rect_ring(b.x, b.y, chamfer));
     match b.kind {
         BodyKind::Molded { parting, draft } => {
-            let small = turned(inset(b.x, b.y, chamfer, draft), mirror);
+            let small = placed(inset(b.x, b.y, chamfer, draft));
             let mut sections: Vec<(&[[f64; 2]], f64)> = Vec::new();
             if parting > b.z0 + 1e-6 {
                 sections.push((&small, b.z0));
@@ -450,6 +534,10 @@ fn body_solids(b: &Body, color: Rgba, mirror: [f64; 2]) -> Vec<Solid> {
                 Solid::prism("body", color, Material::Body, &ring, mid, b.z1),
             ]
         }
+        BodyKind::Parts => (b.parts.iter())
+            .map(|p| shape_solid(p.name, p.color.unwrap_or(color), p.material, &p.shape))
+            .filter(|s| !s.faces.is_empty())
+            .collect(),
     }
 }
 
@@ -794,6 +882,8 @@ fn lead_solid(name: &str, color: Rgba, lead: &Lead, body: &Body) -> Option<Solid
             Solid::rounded_bar(name, color, m, *min, *max, *radius, [left, !left])
         }
         Lead::Prism { ring, z0, z1 } => Solid::prism(name, color, m, ring, *z0, *z1),
+        // Its shapes are solids of their own.
+        Lead::Formed { .. } => return None,
     })
 }
 

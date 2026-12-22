@@ -18,11 +18,14 @@ where the datasheet differs and generated. It needs no feature.
   The tolerance is then the standard's or a usual one, because names have none.
 - **FP-NAME-1.5** `assumed` is a usual value for the pitch and size. Rows that an outline has but its
   standard does not fix, such as exposed pads, are assumed too. A note lists all of them.
+- **FP-NAME-1.6** Values are rounded to a nanometre, and so is the middle of a range where a row gives no
+  nominal value.
 
 ## 2. IPC names
 
 - **FP-NAME-2.1** The names this library writes, see [FOOTPRINT.md](FOOTPRINT.md#2-names), are read back:
-  the prefix, sizes in hundredths of a millimetre, pins and density level. The level becomes
+  the prefix, sizes in hundredths of a millimetre, pins and density level, `M`, `N` and `L` or for
+  through-hole parts `A`, `B` and `C`. The level becomes
   `footprint.ipc.density`.
 - **FP-NAME-2.2** The built-in outlines of that family, those pins and those sizes are the candidates, to
   0.05 mm (0.11 mm for chips and molded parts, whose names have one decimal). When one fits in height
@@ -30,6 +33,9 @@ where the datasheet differs and generated. It needs no feature.
 - **FP-NAME-2.3** A manufacturer's abbreviation in front, a lead length and width (`L60X24`), a ball
   diameter (`D43`), an exposed pad (`T345`, `T365X200`) and a count of positions behind the pins
   (`-19_15`) are read. Names do not say which positions are empty, so a note asks for them.
+- **FP-NAME-2.5** Every prefix of the [families](FAMILIES.md) is read, with the fields that
+  [FOOTPRINT.md](FOOTPRINT.md#2-names) lists. A name does not have every row: lead sizes, body heights
+  and the like are assumed.
 - **FP-NAME-2.4** On a four-sided package, one pin more than a multiple of four is the exposed pad. Its
   size is assumed when the name has none. Without that pin the package has none.
 
@@ -40,6 +46,10 @@ where the datasheet differs and generated. It needs no feature.
 - **FP-NAME-3.2** A kind, a pin count and optionally the body, the pitch and the exposed pad, as in
   `LQFP48 7x7 0.5` and in the names of the KiCad libraries. With a body and a pitch the package need not
   be built in.
+- **FP-NAME-3.4** Names of the KiCad libraries for passive and through-hole parts, such as
+  `CP_Radial_D8.0mm_P3.50mm`, `C_Disc_D5.0mm_W2.5mm_P5.00mm`, `R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm`,
+  `PinHeader_2x05_P2.54mm_Vertical`, `DIP-8_W7.62mm`, `TO-220-3_Horizontal` and
+  `Crystal_SMD_3225-4Pin_3.2x2.5mm`. The sizes in the name replace those of the outline.
 - **FP-NAME-3.3** Chip sizes: `0603`, `C0603`, `1608M` and `R_0603_1608Metric`. A size without a kind
   gives a resistor, a capacitor and an inductor, and after them the same as a metric code. The height of
   a chip other than a resistor is assumed.

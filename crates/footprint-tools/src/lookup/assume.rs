@@ -166,6 +166,7 @@ pub(super) fn fill(n: &Named, t: &mut Table) {
             put(t, "A", Dim::max_only(neat(0.75 * b + 1.0)));
         }
         Family::Custom { .. } => {}
+        other => super::usual::fill(n, other, t),
     }
     if n.exposed {
         toleranced(t, "D2", 0.1);

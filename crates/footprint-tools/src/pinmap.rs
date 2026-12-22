@@ -206,6 +206,11 @@ pub fn apply(
                         l.size[k] += w - usual;
                     }
                 }
+                if let (Some(by), Some(side)) = (o.lead_offset, l.side) {
+                    // Along the row as X or Y, whichever way the numbers run.
+                    let a = side.along();
+                    l.center = [l.center[0] + by * a[0].abs(), l.center[1] + by * a[1].abs()];
+                }
                 if let Some(d) = o.offset {
                     l.center = [l.center[0] + d[0], l.center[1] + d[1]];
                 }
@@ -213,15 +218,16 @@ pub fn apply(
                     l.shape = shape_of(s);
                 }
             }
-            if let Some(w) = o.lead_width {
-                p.leads = p
-                    .leads
-                    .iter()
-                    .map(|l| {
-                        l.along_width()
-                            .map_or_else(|| l.clone(), |(a, _)| l.with_along_width(a, w))
-                    })
-                    .collect();
+            if o.lead_width.is_some() || o.lead_offset.is_some() {
+                let turned = |l: &Lead| {
+                    let sign = l.side().map_or(1.0, |s| s.along()[0] + s.along()[1]);
+                    let by = o.lead_offset.unwrap_or(0.0) * sign;
+                    l.along_width().map_or_else(
+                        || l.clone(),
+                        |(a, w)| l.with_along_width(a + by, o.lead_width.unwrap_or(w)),
+                    )
+                };
+                p.leads = p.leads.iter().map(turned).collect();
             }
         }
         if map.no_lead.contains(&p.id) {

@@ -214,7 +214,9 @@ fn feet_are_as_long_as_the_table_says() {
             seen += 1;
         }
         if let [Some(least), _, Some(most)] = made {
-            assert!(most[0] > least[0], "{}: {least:?} {most:?}", o.id);
+            // A foot ends where the body begins at the latest, as in a TO-277A.
+            let whole = most[0] >= most[2] - 1e-9;
+            assert!(most[0] > least[0] || whole, "{}: {least:?} {most:?}", o.id);
         }
     }
     assert!(seen > 60, "{seen}");

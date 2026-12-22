@@ -15,19 +15,28 @@ fn make(text: &str, pick: Pick) -> Generated {
     .unwrap_or_else(|e| panic!("{text}: {e}"))
 }
 
-/// Every lead stands on the board and ends in the body, at its bottom or higher.
+/// Every lead stands on the board, or goes through its hole, and ends in the body, at its bottom or
+/// higher. A lead can be of several pieces.
 fn touches(what: &str, g: &Generated) {
     let bottom = g.package.body.z0;
+    let mut leads: BTreeMap<&str, [f64; 2]> = BTreeMap::new();
     for s in g.model.solids.iter().filter(|s| s.name.starts_with("pin_")) {
         let (lo, hi) = s.bounds();
-        assert!(lo[2].abs() < 1e-9, "{what}: {} from {}", s.name, lo[2]);
-        assert!(
-            hi[2] > bottom - 1e-9,
-            "{what}: {} up to {}, body from {bottom}",
-            s.name,
-            hi[2]
-        );
+        let ends = leads.entry(&s.name).or_insert([f64::MAX, f64::MIN]);
+        *ends = [ends[0].min(lo[2]), ends[1].max(hi[2])];
         assert!(s.is_closed() && s.volume() > 0.0, "{what}: {}", s.name);
+    }
+    for (name, [lo, hi]) in leads {
+        let number = name.trim_start_matches("pin_");
+        let through = (g.footprint.lands.iter()).any(|l| l.number == number && l.drill.is_some());
+        assert!(
+            if through { lo < -0.1 } else { lo.abs() < 1e-9 },
+            "{what}: {name} from {lo}"
+        );
+        assert!(
+            hi > bottom - 1e-9,
+            "{what}: {name} up to {hi}, body from {bottom}"
+        );
     }
 }
 

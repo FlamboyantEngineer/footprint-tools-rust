@@ -1,11 +1,13 @@
 //! Generated packages as explicit recommendations and as components.
 
+mod outlines;
+
 use std::collections::BTreeMap;
 
 use footprint_tools::component::{self, Appearance, Component, Visibility};
 use footprint_tools::explicit::{self, Mounting, Population};
 use footprint_tools::ipc::Density;
-use footprint_tools::{Generated, Pick, Settings, Spec, generate_with, jedec};
+use footprint_tools::{Generated, Pick, Settings, Spec, generate_with};
 
 fn made(spec: &Spec, pick: Pick, density: Density) -> Generated {
     let settings = Settings {
@@ -22,28 +24,11 @@ fn outline(id: &str) -> Spec {
     }
 }
 
-/// Runs `check` on every outline, on all processors.
-fn each_outline(check: impl Fn(&jedec::Outline) + Sync) {
-    let all = jedec::all();
-    let next = std::sync::atomic::AtomicUsize::new(0);
-    let threads = std::thread::available_parallelism().map_or(2, usize::from);
-    std::thread::scope(|s| {
-        for _ in 0..threads {
-            s.spawn(|| {
-                while let Some(o) = all.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
-                {
-                    check(o);
-                }
-            });
-        }
-    });
-}
-
 /// FP-EXP-5.1, 5.2: what is made of every outline passes the checks of `explicit`.
 #[test]
 fn every_outline_is_a_valid_recommendation() {
     let wrong = std::sync::Mutex::new(Vec::new());
-    each_outline(|o| {
+    outlines::each_outline(|o| {
         for density in Density::ALL {
             let made = made(&outline(&o.id), Pick::Nom, density);
             let checked = explicit::from_generated(&made).and_then(|spec| {
@@ -65,7 +50,7 @@ fn every_outline_is_a_valid_recommendation() {
 /// FP-COMP-7.1, 7.2: every outline is a component with all its contacts bound.
 #[test]
 fn every_outline_is_a_component() {
-    each_outline(|o| {
+    outlines::each_outline(|o| {
         for pick in [Pick::Min, Pick::Max] {
             let made = made(&outline(&o.id), pick, Density::B);
             let part = component::from_generated(&made).unwrap_or_else(|e| panic!("{}: {e}", o.id));
@@ -76,9 +61,17 @@ fn every_outline_is_a_component() {
             assert!(d.unbound.is_empty(), "{}: {:?}", o.id, d.unbound);
             assert!(d.conflicts.is_empty(), "{}: {:?}", o.id, d.conflicts);
             let (lo, hi) = made.model.bounds();
+            // The origin of a component is the middle of its body, that of a footprint is not.
+            let [from, to] = made.largest.envelope();
+            let at = [
+                f64::midpoint(from[0], to[0]),
+                f64::midpoint(from[1], to[1]),
+                0.0,
+            ];
             for k in 0..3 {
-                assert!((part.bounds()[0][k] - lo[k]).abs() < 1e-4, "{}", o.id);
-                assert!((part.bounds()[1][k] - hi[k]).abs() < 1e-4, "{}", o.id);
+                let [low, high] = part.bounds().map(|b| b[k] + at[k]);
+                assert!((low - lo[k]).abs() < 1e-4, "{}", o.id);
+                assert!((high - hi[k]).abs() < 1e-4, "{}", o.id);
             }
             let look = Appearance::default();
             assert!(component::meshes(&part, &look, Visibility::default()).is_ok());

@@ -21,7 +21,7 @@ use footprint_tools::footprint::Footprint;
 use footprint_tools::ipc::{Density, Heels};
 use footprint_tools::spec::{Corners, MarkingDirection, Naming, SuppliedModel, Vias};
 use footprint_tools::supplied::ModelFile;
-use footprint_tools::{Pick, Settings, Spec, export, generate_with, jedec};
+use footprint_tools::{Pick, Settings, Spec, export, generate_with, jedec, lookup};
 use pcb_scene3d::loaders::{LoadedModel, ModelLoader, load_bytes};
 
 /// Example specs shipped with the repository.
@@ -139,6 +139,9 @@ pub struct ViewerApp {
     view2d: Option<DrawingView>,
     view3d: Option<Scene3dView>,
     dirty: bool,
+    /// The package name being typed, and why the last one is none.
+    wanted: String,
+    not_found: Option<String>,
     /// When the last key was typed into the spec or a value, until the footprint follows.
     typed: Option<f64>,
     /// Fit the views to the next footprint: another one was chosen.
@@ -177,6 +180,8 @@ impl ViewerApp {
             view2d: None,
             view3d: None,
             dirty: true,
+            wanted: String::new(),
+            not_found: None,
             typed: None,
             refit: true,
             extra_layers: [
@@ -190,12 +195,33 @@ impl ViewerApp {
         let initial = initial.unwrap_or(EXAMPLES[0].0);
         if let Some((title, text)) = EXAMPLES.iter().find(|(t, _)| *t == initial) {
             app.load(title, text.to_string());
-        } else if jedec::find(initial).is_some() {
-            app.load(initial, format!("jedec = \"{initial}\"\n"));
         } else {
             app.load(EXAMPLES[0].0, EXAMPLES[0].1.to_string());
+            initial.clone_into(&mut app.wanted);
+            app.look_up();
         }
         app
+    }
+
+    /// Opens the package of the name in the name field, or says why there is none.
+    fn look_up(&mut self) {
+        let name = self.wanted.trim().to_owned();
+        self.not_found = None;
+        if name.is_empty() {
+            return;
+        }
+        if jedec::find(&name).is_some() {
+            self.load(&name, format!("jedec = \"{name}\"\n"));
+            return;
+        }
+        let found = lookup::find(&name).and_then(|mut found| {
+            let first = found.swap_remove(0);
+            Ok((first.name, first.spec.to_toml()?))
+        });
+        match found {
+            Ok((name, text)) => self.load(&name, text),
+            Err(e) => self.not_found = Some(e.to_string()),
+        }
     }
 
     fn load(&mut self, source: &str, text: String) {
@@ -548,6 +574,17 @@ impl ViewerApp {
 
     fn side_panel(&mut self, ui: &mut egui::Ui) {
         ui.heading("Package");
+        let field = ui.add(
+            egui::TextEdit::singleline(&mut self.wanted)
+                .hint_text("IPC, JEDEC or KiCad name, then Enter")
+                .desired_width(f32::INFINITY),
+        );
+        if field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+            self.look_up();
+        }
+        if let Some(why) = &self.not_found {
+            ui.colored_label(ui.visuals().error_fg_color, why);
+        }
         egui::ComboBox::from_id_salt("source")
             .selected_text(self.source.clone())
             .width(ui.available_width())

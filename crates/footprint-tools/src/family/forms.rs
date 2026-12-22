@@ -1,0 +1,172 @@
+//! The forms of leads and bodies that are neither gull wings, flat terminals nor balls.
+
+use crate::package::{BodyKind, Lead, Part, Seat, Section, Shape, Side};
+use crate::plan;
+use crate::solid::{Material, Rgba};
+
+/// A box as a shape.
+pub(super) fn block(min: [f64; 3], max: [f64; 3]) -> Shape {
+    Shape::Prism {
+        ring: plan::rect([min[0], min[1], max[0], max[1]]),
+        z0: min[2],
+        z1: max[2],
+    }
+}
+
+/// A straight round bar.
+pub(super) fn bar(from: [f64; 3], to: [f64; 3], diameter: f64) -> Shape {
+    let (dx, dy) = (to[0] - from[0], to[1] - from[1]);
+    let l = dx.hypot(dy);
+    Shape::Rod {
+        path: vec![from, to],
+        across: if l > 1e-9 {
+            [-dy / l, dx / l]
+        } else {
+            [1.0, 0.0]
+        },
+        section: Section::Round(diameter),
+    }
+}
+
+/// A piece of a body. Without a colour it has the body's.
+pub(super) fn part(
+    name: &'static str,
+    color: Option<Rgba>,
+    material: Material,
+    shape: Shape,
+) -> Part {
+    Part {
+        name,
+        color,
+        material,
+        shape,
+    }
+}
+
+/// The plain body of a part.
+pub(super) fn body(shape: Shape) -> Vec<Part> {
+    vec![part("body", None, Material::Body, shape)]
+}
+
+/// The kind of a body made of parts.
+pub(super) const PARTS: BodyKind = BodyKind::Parts;
+
+/// A line with its corners rounded to `radius`, or as much as fits.
+pub(super) fn bent(line: &[[f64; 2]], radius: f64) -> Vec<[f64; 2]> {
+    let mut out = Vec::new();
+    for (i, p) in line.iter().enumerate() {
+        if i == 0 || i == line.len() - 1 {
+            out.push(*p);
+        } else {
+            plan::corner(&mut out, line[i - 1], *p, line[i + 1], radius);
+        }
+    }
+    out
+}
+
+/// A line in the upright plane through `origin` that `out` points along: distance along `out`,
+/// height.
+pub(super) fn rod(origin: [f64; 2], out: [f64; 2], line: &[[f64; 2]], section: Section) -> Shape {
+    Shape::Rod {
+        path: (line.iter())
+            .map(|p| [origin[0] + out[0] * p[0], origin[1] + out[1] * p[0], p[1]])
+            .collect(),
+        across: [-out[1], out[0]],
+        section,
+    }
+}
+
+/// A place in a row of leads.
+#[derive(Clone, Copy)]
+pub(super) struct Place {
+    pub side: Side,
+    /// Centre along the side.
+    pub along: f64,
+    pub width: f64,
+}
+
+impl Place {
+    /// The point `s` out from the package centre.
+    pub fn at(self, s: f64) -> [f64; 2] {
+        let (o, a) = (self.side.out(), self.side.along());
+        [o[0] * s + a[0] * self.along, o[1] * s + a[1] * self.along]
+    }
+
+    /// A strip as wide as the lead that follows a line of distances from the centre and heights.
+    pub fn strip(self, line: &[[f64; 2]], thickness: f64) -> Shape {
+        let section = Section::Flat {
+            width: self.width,
+            thickness,
+        };
+        rod(self.at(0.0), self.side.out(), line, section)
+    }
+
+    /// The lead that stands on the board from `inner` to `outer`.
+    pub fn lead(self, inner: f64, outer: f64, shapes: Vec<Shape>) -> Lead {
+        let deep = outer - inner;
+        let size = if self.side.out()[0] == 0.0 {
+            [self.width, deep]
+        } else {
+            [deep, self.width]
+        };
+        Lead::Formed {
+            side: Some(self.side),
+            seat: Seat {
+                center: self.at(f64::midpoint(inner, outer)),
+                size,
+                round: false,
+            },
+            shapes,
+        }
+    }
+
+    /// A J-lead: out of the body at the height `exit`, down at `outer`, and curled in under it to
+    /// where it touches the board at `contact`.
+    pub fn j_lead(self, edge: f64, outer: f64, contact: f64, exit: f64, thickness: f64) -> Lead {
+        let t = thickness;
+        let line = outer - t / 2.0;
+        let inner = (2.0 * contact - outer).min(line - 1.5 * t);
+        let path = bent(
+            &[
+                [edge - 0.2, exit],
+                [line, exit],
+                [line, t / 2.0],
+                [inner, t / 2.0],
+                [inner, (exit * 0.5).max(t)],
+            ],
+            (line - inner) / 2.0,
+        );
+        self.lead(
+            contact.min(outer - t) - t / 2.0,
+            contact.min(outer - t) + t / 2.0,
+            vec![self.strip(&path, t)],
+        )
+    }
+
+    /// A lead that leaves the body at the height `exit`, runs down its side and in under it.
+    pub fn inward(self, edge: f64, tip: f64, foot: f64, exit: f64, thickness: f64) -> Lead {
+        let t = thickness;
+        let line = tip - t / 2.0;
+        let path = bent(
+            &[
+                [(edge - 0.2).min(line - t), exit],
+                [line, exit],
+                [line, t / 2.0],
+                [tip - foot, t / 2.0],
+            ],
+            t,
+        );
+        self.lead(tip - foot, tip, vec![self.strip(&path, t)])
+    }
+
+    /// The metal of a castellation: under the body and up its side.
+    pub fn castellation(self, edge: f64, length: f64, height: f64) -> Lead {
+        let thin = 0.03;
+        let path = [
+            [edge - length, thin / 2.0],
+            [edge, thin / 2.0],
+            [edge, height],
+        ];
+        self.lead(edge - length, edge, vec![self.strip(&path, thin)])
+    }
+}

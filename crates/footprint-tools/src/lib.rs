@@ -266,7 +266,7 @@ impl Generated {
 
 impl Spec {
     /// Whether the lands come from a drawing and so are the same at every density level: those of
-    /// a custom package always do, those of a BGA never, and others with
+    /// a custom package always do, those of a grid, a tab or holes never, and others with
     /// [`footprint.drawn`](spec::FootprintOptions::drawn).
     pub fn lands_are_drawn(&self) -> bool {
         let family = self.family.clone().or_else(|| {
@@ -275,7 +275,7 @@ impl Spec {
         });
         match family {
             Some(spec::Family::Custom { .. }) => true,
-            Some(spec::Family::Bga { .. }) => false,
+            Some(family) if !family.takes_drawn_lands() => false,
             _ => self.footprint.drawn.is_some(),
         }
     }
@@ -305,18 +305,14 @@ fn notes(spec: &Spec, family: &spec::Family, shortened: bool) -> Vec<String> {
             unused.join(", ")
         ));
     }
-    let own = matches!(
-        family,
-        spec::Family::Bga { .. } | spec::Family::Custom { .. }
-    );
-    if own && spec.footprint.drawn.is_some() {
+    if !family.takes_drawn_lands() && spec.footprint.drawn.is_some() {
         out.push("footprint.drawn is not used by this family".into());
     }
     let asked = spec::ExposedPad {
         omit: false,
         ..spec.pins.exposed.clone()
     };
-    if asked != spec::ExposedPad::default() && !family.symbols().any(|s| s == "D2") {
+    if asked != spec::ExposedPad::default() && !family.takes_exposed_pad() {
         out.push("pins.exposed is not used by this family".into());
     }
     out
@@ -391,6 +387,7 @@ pub fn generate_with(
         heels: spec.footprint.ipc.heels.or(Some(settings.heels)),
         ..spec.footprint.ipc
     };
+    let polarized = spec.polarized.unwrap_or_else(|| family.polarized());
     let opts = family::Options {
         ipc: &ipc,
         drawn: spec.footprint.drawn.as_ref(),
@@ -399,6 +396,8 @@ pub fn generate_with(
         paste_margin: spec.footprint.paste_margin.unwrap_or(0.0),
         exposed: &pinmap.exposed,
         settings,
+        through: &spec.footprint.through,
+        polarized,
     };
     let raw = family::generate(&family, &dims, pick, &opts)?;
     // Bottom terminals are inside the body, as those of a no-lead family are.
@@ -419,7 +418,13 @@ pub fn generate_with(
             format!("T{x}X{y}")
         }
     });
-    let ipc_name = if raw.ipc_stem.contains("{n}") {
+    let whole = ["{s}", "{f}"].iter().any(|end| raw.ipc_stem.contains(end));
+    let ipc_name = if whole {
+        (raw.ipc_stem)
+            .replace("{n}", &numbered.to_string())
+            .replace("{s}", &density.suffix().to_string())
+            .replace("{f}", &format!("{density:?}"))
+    } else if raw.ipc_stem.contains("{n}") {
         format!(
             "{}{}",
             raw.ipc_stem.replace("{n}", &numbered.to_string()),
@@ -439,7 +444,8 @@ pub fn generate_with(
         pitch: raw.pitch,
     };
     model::check(&package)?;
-    let notes = notes(spec, &family, raw.shortened);
+    let mut notes = notes(spec, &family, raw.shortened);
+    notes.extend(raw.notes.iter().cloned());
     let present = pinmap::present(&raw, &pinmap).count();
     // The footprint outlines the largest body.
     let largest = if pick == Pick::Max {
@@ -477,14 +483,13 @@ pub fn generate_with(
     if let Some(j) = &spec.jedec {
         tags.push(jedec::find(j).map_or_else(|| j.clone(), |o| o.id));
     }
-    let polarized = spec.polarized.unwrap_or_else(|| family.polarized());
     let draw = footprint::DrawOptions {
         silk_width: spec.footprint.silk_width.unwrap_or(0.12),
         silk_clearance: spec.footprint.silk_clearance.unwrap_or(0.2),
         pin1_corner: settings.silk_pin1_corner,
         polarized,
     };
-    let holes = &spec.footprint.holes;
+    let holes = &[spec.footprint.holes.as_slice(), &largest.holes].concat();
     if let Some(h) = (holes.iter()).find(|h| !h.diameter.is_finite() || h.diameter <= 0.0) {
         return Err(Error::Invalid(format!(
             "a hole of {} mm cannot be drilled",
@@ -521,7 +526,8 @@ pub fn generate_with(
         .is_none_or(|o| o.pin1_mark);
     let pin1 = match &spec.pin1 {
         Some(mark) => mark.clone(),
-        None if polarized && marked => spec::Pin1Mark::default(),
+        // Cans, bands, stripes and square pads tell the orientation of the others.
+        None if polarized && marked && package.body.has_mark() => spec::Pin1Mark::default(),
         None => spec::Pin1Mark::None,
     };
     let mut markings = spec.markings.clone();
@@ -600,6 +606,13 @@ fn palette(spec: &Spec, family: &spec::Family) -> model::Palette {
     let body_default = match family {
         spec::Family::Chip { prefix } if prefix.starts_with("CAP") => model::colors::CERAMIC,
         spec::Family::Chip { .. } => model::colors::RESISTOR,
+        spec::Family::Melf { .. } => model::colors::LACQUER,
+        spec::Family::ChipArray { .. }
+        | spec::Family::CornerConcave { .. }
+        | spec::Family::TestPoint { .. } => model::colors::WHITE,
+        spec::Family::ChipCarrier { prefix, .. } if prefix.starts_with("LCC") => {
+            model::colors::WHITE
+        }
         _ => model::colors::MOLD,
     };
     model::Palette {
