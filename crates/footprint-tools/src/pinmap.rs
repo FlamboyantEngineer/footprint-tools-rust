@@ -310,8 +310,10 @@ fn thermal_vias(ep: &Land, v: &ViaGrid) -> Result<Vec<Land>, Error> {
     if !v.positions.is_empty() {
         return Ok(v.positions.iter().map(|p| via(p[0], p[1])).collect());
     }
-    if v.pitch <= 0.0 || v.diameter <= 0.0 {
-        return Ok(Vec::new());
+    if v.pitch <= 0.0 {
+        return Err(Error::Invalid(
+            "pins.exposed.vias needs a pitch above 0 or positions".into(),
+        ));
     }
     let count = |w: f64| (((w - v.diameter) / v.pitch).floor() as i64 + 1).max(1) as usize;
     let (nx, ny) = (count(ep.size[0]), count(ep.size[1]));

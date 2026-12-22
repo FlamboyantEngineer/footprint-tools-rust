@@ -205,6 +205,25 @@ fn an_exposed_pad_keeps_clear_of_gull_wing_leads() {
     assert!(refused("jedec = \"MS-012-AA\"\ndims = { D2 = 3.0, E2 = 8.0 }").contains("no size"));
 }
 
+/// FP-PIN-5.1
+#[test]
+fn vias_need_a_pitch_or_positions() {
+    let qfn = |vias: &str| {
+        format!(
+            "jedec = \"QFN-32-5x5-0.5\"\npins.exposed.vias = {{ drill = 0.3, diameter = 0.6{vias} }}"
+        )
+    };
+    for vias in ["", ", pitch = 0.0", ", pitch = -1.0"] {
+        assert!(refused(&qfn(vias)).contains("pitch"), "{vias}");
+    }
+    let count = |vias: &str| {
+        let g = make(&qfn(vias)).expect("generates");
+        g.footprint.lands.len() - 33
+    };
+    assert_eq!(count(", positions = [[0.0, 0.0]]"), 1);
+    assert_eq!(count(", pitch = 1.1"), 9);
+}
+
 #[test]
 fn notes_tell_what_the_spec_did_not_get() {
     let notes = |text: &str| make(text).unwrap_or_else(|e| panic!("{text}: {e}")).notes;
