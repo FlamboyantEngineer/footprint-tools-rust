@@ -7,6 +7,7 @@ use ecad_draw::font::{self, Metrics, StrokeStyle};
 use ecad_model::geometry::{HAlign, VAlign};
 
 use crate::Error;
+use crate::footprint::pin1_mirror;
 use crate::package::{Body, BodyKind, Lead, Package, Side};
 use crate::solid::{Material, Rgba, Solid};
 use crate::spec::{Marking, Pin1Mark};
@@ -128,7 +129,8 @@ pub fn build(
     palette: Palette,
 ) -> Model {
     let b = &pkg.body;
-    let mut solids = body_solids(b, palette.body);
+    let mirror = pin1_mirror(pkg);
+    let mut solids = body_solids(b, palette.body, mirror);
     for (number, lead) in pkg.leads() {
         let name = format!("pin_{number}");
         let color = if matches!(lead, Lead::Ball { .. }) {
@@ -154,7 +156,7 @@ pub fn build(
         });
         let inset = 0.5 * d + 0.08 * short + b.pin1_chamfer * 0.5 + rim;
         let from = |side: f64| side / 2.0 - inset.min(side / 2.0);
-        let c = at.unwrap_or([-from(b.x), from(b.y)]);
+        let c = at.unwrap_or([-from(b.x) * mirror[0], from(b.y) * mirror[1]]);
         solids.push(Solid::cylinder(
             "pin1_mark",
             colors::DIMPLE,
@@ -391,17 +393,30 @@ fn inset(x: f64, y: f64, chamfer: f64, draft: f64) -> Vec<[f64; 2]> {
     ring
 }
 
-fn body_solids(b: &Body, color: Rgba) -> Vec<Solid> {
+/// The ring of [`rect_ring`] with its cut corner where pin 1 is, `mirror` times the top left one.
+fn turned(mut ring: Vec<[f64; 2]>, mirror: [f64; 2]) -> Vec<[f64; 2]> {
+    for p in &mut ring {
+        *p = [p[0] * mirror[0], p[1] * mirror[1]];
+    }
+    // One reflection turns the ring around.
+    if mirror[0] * mirror[1] < 0.0 {
+        ring.reverse();
+    }
+    ring
+}
+
+fn body_solids(b: &Body, color: Rgba, mirror: [f64; 2]) -> Vec<Solid> {
     // A cut of less than a nanometre is no cut.
     let chamfer = if b.pin1_chamfer < 1e-6 {
         0.0
     } else {
         b.pin1_chamfer
     };
-    let ring = rect_ring(b.x, b.y, chamfer);
+    let mirror = if chamfer > 0.0 { mirror } else { [1.0; 2] };
+    let ring = turned(rect_ring(b.x, b.y, chamfer), mirror);
     match b.kind {
         BodyKind::Molded { parting, draft } => {
-            let small = inset(b.x, b.y, chamfer, draft);
+            let small = turned(inset(b.x, b.y, chamfer, draft), mirror);
             let mut sections: Vec<(&[[f64; 2]], f64)> = Vec::new();
             if parting > b.z0 + 1e-6 {
                 sections.push((&small, b.z0));

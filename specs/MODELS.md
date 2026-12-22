@@ -53,7 +53,8 @@ Main tests: the tests of [`src/model.rs`](../crates/footprint-tools/src/model.rs
 
 - **FP-BODY-3.1** `pin1 = { kind = "dot" }` is a disc 0.01 mm high on the body top, with an optional
   `diameter` (12 % of the shorter side, 0.25 to 1 mm, but at most 60 % of the flat top) and
-  centre `at` (near the top left corner). `{ kind = "none" }` leaves it out.
+  centre `at` (near the corner of the body where [pin 1](FOOTPRINT.md#1-drawing) is, as on the
+  silkscreen). `{ kind = "none" }` leaves it out.
 - **FP-BODY-3.2** Without `pin1` there is a dot, except on parts without polarity and on `SOT-23`,
   `SC-70` and `SOT-223`.
 

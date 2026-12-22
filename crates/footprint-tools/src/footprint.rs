@@ -152,13 +152,7 @@ pub fn build(
     let first = pin1_land(pkg);
     // The body corner that marks pin 1: the top left one, unless pin 1 is elsewhere. The corner
     // is drawn at the top left and mirrored to its place.
-    let mirror = match first {
-        Some(l) => [
-            if l.center[0] > 1e-6 { -1.0 } else { 1.0 },
-            if l.center[1] < -1e-6 { -1.0 } else { 1.0 },
-        ],
-        None => [1.0; 2],
-    };
+    let mirror = pin1_mirror(pkg);
     let place = |p: [f64; 2]| [p[0] * mirror[0], p[1] * mirror[1]];
 
     // Fabrication outline: the body with the pin 1 corner chamfered.
@@ -358,6 +352,17 @@ fn pin1_land(pkg: &Package) -> Option<&Land> {
     named("1")
         .or_else(|| named("A1"))
         .or_else(|| pkg.lands().next())
+}
+
+/// What the top left corner is multiplied by to get the corner of the body where pin 1 is.
+pub(crate) fn pin1_mirror(pkg: &Package) -> [f64; 2] {
+    match pin1_land(pkg) {
+        Some(l) => [
+            if l.center[0] > 1e-6 { -1.0 } else { 1.0 },
+            if l.center[1] < -1e-6 { -1.0 } else { 1.0 },
+        ],
+        None => [1.0; 2],
+    }
 }
 
 /// Distance from a point to a box, 0 inside it.

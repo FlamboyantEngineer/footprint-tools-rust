@@ -69,3 +69,47 @@ fn cut_corner(g: &Generated) -> [f64; 2] {
     *cut[0]
 }
 
+/// FP-BODY-3.1
+#[test]
+fn the_3d_mark_is_in_the_corner_of_pad_1() {
+    let numbered = |n: &str| {
+        make(&format!(
+            "jedec = 'MS-012-AA'\nbody = {{ pin1_chamfer = 0.4 }}\npins = {{ numbers = {n} }}"
+        ))
+    };
+    let usual = make("jedec = 'MS-012-AA'\nbody = { pin1_chamfer = 0.4 }");
+    let [x, y] = middle(&usual, "pin1_mark");
+    assert!(x < 0.0 && y > 0.0, "{x} {y}");
+    assert_eq!(cut_corner(&usual), [-1.0, 1.0]);
+    for (n, side) in [
+        ("['5', '6', '7', '8', '1', '2', '3', '4']", [1.0, -1.0]),
+        ("['8', '7', '6', '5', '4', '3', '2', '1']", [1.0, 1.0]),
+        ("['4', '3', '2', '1', '8', '7', '6', '5']", [-1.0, -1.0]),
+    ] {
+        let g = numbered(n);
+        let mark = middle(&g, "pin1_mark");
+        assert!((mark[0] - side[0] * x.abs()).abs() < 1e-9, "{n}: {mark:?}");
+        assert!((mark[1] - side[1] * y.abs()).abs() < 1e-9, "{n}: {mark:?}");
+        assert_eq!(cut_corner(&g), side, "{n}");
+        let body = g.model.solids.iter().find(|s| s.name == "body").unwrap();
+        let same = usual
+            .model
+            .solids
+            .iter()
+            .find(|s| s.name == "body")
+            .unwrap();
+        assert!(body.is_closed());
+        assert!((body.volume() - same.volume()).abs() < 1e-9, "{n}");
+    }
+    // A place of its own stays, and a BGA's corner is the top left one without A1 too.
+    let own = make(
+        "jedec = 'MS-012-AA'\npin1 = { kind = 'dot', at = [-1, 1] }\n\
+         pins = { numbers = ['5', '6', '7', '8', '1', '2', '3', '4'] }",
+    );
+    let at = middle(&own, "pin1_mark");
+    assert!((at[0] + 1.0).abs() < 1e-9 && (at[1] - 1.0).abs() < 1e-9);
+    let ball = make("jedec = 'BGA-64-5x5-0.5'\npins = { missing = ['A1:A4'] }");
+    let at = middle(&ball, "pin1_mark");
+    assert!(at[0] < 0.0 && at[1] > 0.0, "{at:?}");
+}
+
