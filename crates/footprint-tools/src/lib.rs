@@ -194,6 +194,7 @@ pub fn generate_with(
     });
     let ipc = ipc::IpcOverrides {
         density: Some(density),
+        heels: spec.footprint.ipc.heels.or(Some(settings.heels)),
         ..spec.footprint.ipc
     };
     let opts = family::Options {
@@ -213,6 +214,15 @@ pub fn generate_with(
     }
     let numbered =
         pins.iter().filter(|p| p.id != "EP").count() + usize::from(raw.exposed.is_some());
+    // `T345` or `T345X200`: the exposed pad's size, last before the density level.
+    let thermal = raw.exposed.as_ref().map_or(String::new(), |(land, _)| {
+        let [x, y] = land.size.map(family::hundredths);
+        if x == y {
+            format!("T{x}")
+        } else {
+            format!("T{x}X{y}")
+        }
+    });
     let ipc_name = if raw.ipc_stem.contains("{n}") {
         format!(
             "{}{}",
@@ -220,7 +230,7 @@ pub fn generate_with(
             density.suffix()
         )
     } else {
-        format!("{}-{}{}", raw.ipc_stem, numbered, density.suffix())
+        format!("{}-{numbered}{thermal}{}", raw.ipc_stem, density.suffix())
     };
     let package = Package {
         pins,
@@ -256,7 +266,11 @@ pub fn generate_with(
         description = if drawn {
             format!("{ipc_name}, lands as drawn")
         } else {
-            format!("{ipc_name}, IPC-7352 density level {density:?}")
+            let heels = match ipc.heels {
+                Some(ipc::Heels::Equation) => ", inner pad edges by equation 3-6",
+                _ => "",
+            };
+            format!("{ipc_name}, IPC-7352 density level {density:?}{heels}")
         };
     }
     let mut tags = spec.footprint.tags.clone();

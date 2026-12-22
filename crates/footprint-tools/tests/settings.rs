@@ -83,7 +83,7 @@ fn free_form_pads_of_the_ti_example() {
     let text = include_str!("../../../examples/specs/ti-vma0023a.toml");
     let s = spec(text);
     let g = make(&s, Settings::default());
-    assert_eq!(g.footprint.name, "QFN50P600X500X150-24N");
+    assert_eq!(g.footprint.name, "QFN50P600X500X150-24T340X235N");
     let land = |n: &str| {
         g.footprint
             .lands
@@ -210,7 +210,10 @@ fn paste_corners_are_their_own_setting() {
             paste,
             ..Settings::default()
         };
-        let g = make(&spec("jedec = \"QFN-32-5x5-0.5\""), s);
+        let g = make(
+            &spec("jedec = \"QFN-32-5x5-0.5\"\n[pins.exposed]\npaste_grid = [3, 3]"),
+            s,
+        );
         let l = &g.footprint.lands;
         let own = l[0].paste.as_ref().map(|p| p[0].clone());
         let window = l[l.len() - 1].paste.as_ref().expect("windows")[0].clone();

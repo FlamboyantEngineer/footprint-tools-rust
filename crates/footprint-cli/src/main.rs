@@ -23,13 +23,13 @@ use std::process::ExitCode;
 use ecad_model::board::{Model3d, ModelFormat, ModelSource};
 use footprint_tools::export::{self, safe_name};
 use footprint_tools::footprint::Footprint;
-use footprint_tools::ipc::Density;
+use footprint_tools::ipc::{Density, Heels};
 use footprint_tools::spec::{Corners, MarkingDirection, Naming, SuppliedModel, Vias};
 use footprint_tools::{Pick, Settings, Spec, generate_with, jedec};
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage:\n  fptool list\n  fptool parts <spec.toml|spec.json> | --jedec ID [--model FILE]\n  fptool generate <spec.toml|spec.json> | --jedec ID [--out DIR] [--pick min|nom|max|all] [--format step,wrl,glb,stl,svg,json] [--set KEY=VALUE]... [--kicad DIR] [--embed] [--altium DIR] [--model FILE] [--lib NAME] [--density A|B|C|all] [--naming ipc|kicad] [--pads rounded|square] [--exposed-pads rounded|square] [--paste rounded|square] [--exposed-pin1-corner yes|no] [--silk-pin1-corner yes|no] [--markings along|across] [--vias package|always|never] [--via-drill MM] [--via-diameter MM]"
+        "usage:\n  fptool list\n  fptool parts <spec.toml|spec.json> | --jedec ID [--model FILE]\n  fptool generate <spec.toml|spec.json> | --jedec ID [--out DIR] [--pick min|nom|max|all] [--format step,wrl,glb,stl,svg,json] [--set KEY=VALUE]... [--kicad DIR] [--embed] [--altium DIR] [--model FILE] [--lib NAME] [--density A|B|C|all] [--heels goals|equation] [--naming ipc|kicad] [--pads rounded|square] [--exposed-pads rounded|square] [--paste rounded|square] [--exposed-pin1-corner yes|no] [--silk-pin1-corner yes|no] [--markings along|across] [--vias package|always|never] [--via-drill MM] [--via-diameter MM]"
     );
     ExitCode::from(2)
 }
@@ -256,6 +256,13 @@ fn run_generate(args: &[String]) -> Result<(), String> {
                     "ipc" => Naming::Ipc,
                     "kicad" => Naming::Kicad,
                     v => return Err(format!("--naming takes ipc or kicad, not {v:?}")),
+                };
+            }
+            "--heels" => {
+                settings.heels = match next()?.as_str() {
+                    "goals" => Heels::Goals,
+                    "equation" => Heels::Equation,
+                    v => return Err(format!("--heels takes goals or equation, not {v:?}")),
                 };
             }
             "--density" => {

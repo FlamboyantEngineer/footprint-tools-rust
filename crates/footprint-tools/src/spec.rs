@@ -31,7 +31,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::dim::{Dim, Table, Unit};
-use crate::ipc::{Density, IpcOverrides};
+use crate::ipc::{Density, Heels, IpcOverrides};
 use crate::package::Side;
 use crate::solid::Rgba;
 
@@ -406,13 +406,14 @@ pub struct ExposedPad {
     /// Corner radius of a rounded land (a quarter of the shorter side up to 0.25 mm when
     /// absent).
     pub radius: Option<f64>,
-    /// Paste windows `[columns, rows]`; one aperture of 50% area when absent.
+    /// Paste windows `[columns, rows]`; the whole pad when neither these nor another paste
+    /// option is given, as IPC-7352 has it, for the assembler to divide and reduce.
     pub paste_grid: Option<[usize; 2]>,
     /// Size `[x, y]` of each paste window; from `paste_coverage` when absent.
     pub paste_size: Option<[f64; 2]>,
     /// Pitch `[x, y]` of the paste windows; the pad divided evenly when absent.
     pub paste_pitch: Option<[f64; 2]>,
-    /// Paste coverage of the land area (default 0.5).
+    /// Paste coverage of the land area by the windows (default 0.5).
     pub paste_coverage: Option<f64>,
     /// Thermal vias.
     pub vias: Option<ViaGrid>,
@@ -579,7 +580,7 @@ pub struct DrawnLands {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Naming {
-    /// The IPC convention: `QFN50P500X500X90-33N`.
+    /// The IPC convention: `QFN50P500X500X100-33T345N`.
     #[default]
     Ipc,
     /// The KiCad library convention: `QFN-32-1EP_5x5mm_P0.5mm_EP3.45x3.45mm`.
@@ -629,6 +630,8 @@ pub struct Settings {
     /// IPC-7352 density level of calculated lands: larger or smaller fillets and courtyards.
     /// Lands a drawing gives stay as drawn.
     pub density: Density,
+    /// What the inner edges of calculated lands are measured from.
+    pub heels: Heels,
     /// Footprint names.
     pub naming: Naming,
     /// Corners of lead pads.
@@ -656,6 +659,7 @@ impl Default for Settings {
     fn default() -> Self {
         Settings {
             density: Density::B,
+            heels: Heels::Goals,
             naming: Naming::Ipc,
             pads: Corners::Rounded,
             exposed_pads: Corners::Rounded,

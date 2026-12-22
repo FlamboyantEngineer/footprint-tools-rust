@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use footprint_tools::ipc::Density;
+use footprint_tools::ipc::{Density, Heels};
 use footprint_tools::package::Land;
 use footprint_tools::{Generated, Pick, Settings, Spec, generate_with, jedec};
 
@@ -34,10 +34,17 @@ fn every_outline_has_three_levels() {
     for o in jedec::all() {
         let s = spec(&format!("jedec = \"{}\"", o.id));
         let [a, b, c] = Density::ALL.map(|d| at(&s, d));
-        // Larger lands and courtyards from least to most material, one name each.
+        // Larger lands and courtyards from least to most material, one name each. The lands of
+        // low chips are the same at the nominal and least levels.
         for (more, less) in [(&a, &b), (&b, &c)] {
             let (x, y) = (&more.footprint, &less.footprint);
-            assert!(area(&x.lands[0]) > area(&y.lands[0]), "{}", o.id);
+            let (large, small) = (area(&x.lands[0]), area(&y.lands[0]));
+            let low_chip = o.id.len() == 4 && std::ptr::eq(less, &raw const c);
+            assert!(
+                large > small || (low_chip && (large - small).abs() < 1e-9),
+                "{}",
+                o.id
+            );
             let width = |c: [[f64; 2]; 2]| c[1][0] - c[0][0];
             assert!(width(x.courtyard) > width(y.courtyard), "{}", o.id);
             assert_eq!(x.lands.len(), y.lands.len());
@@ -73,23 +80,76 @@ fn every_outline_has_three_levels() {
 fn a_wide_tab_follows_the_level() {
     let s = spec("jedec = \"SOT-223\"");
     let [a, b, c] = Density::ALL.map(|d| at(&s, d).footprint.lands[3].size[1]);
-    // A 3.0 mm tab with side fillets of 0.05, 0.03 and 0.01.
-    assert!((b - 3.16).abs() < 0.011, "{b}");
-    assert!((a - b - 0.04).abs() < 0.011 && (b - c - 0.04).abs() < 0.011);
+    // A 3.0 mm tab, 3.09 mm at the most, with side fillets of 0.05, 0.03 and 0.00.
+    for (got, want) in [(a, 3.19), (b, 3.15), (c, 3.09)] {
+        assert!((got - want).abs() < 1e-6, "{got} is not {want}");
+    }
 }
 
 #[test]
-fn small_chips_use_their_own_goals() {
-    // 0402: nominal toe 0.20 and no side fillet, against 0.35 from 0603 up.
-    let s = spec("jedec = \"0402\"");
-    let z = |d| {
-        let g = at(&s, d);
-        g.footprint.lands[1].bounds()[1][0] * 2.0
+fn inner_edges_by_goals_or_by_the_equation() {
+    let make = |text: &str, heels| {
+        let settings = Settings {
+            heels,
+            ..Settings::default()
+        };
+        generate_with(&spec(text), Pick::Nom, &BTreeMap::new(), &settings).expect("generates")
     };
-    let step = z(Density::A) - z(Density::B);
-    assert!((step - 0.2).abs() < 0.011, "{step}");
-    let step = z(Density::B) - z(Density::C);
-    assert!((step - 0.2).abs() < 0.011, "{step}");
+    // Lengths of the lands; the outer edges and the widths stay where they are.
+    for (id, goals, equation) in [
+        ("0603", 0.655, 0.40),
+        ("MS-012-AA", 1.76, 1.115),
+        ("QFN-32-5x5-0.5", 0.695, 0.55),
+    ] {
+        let text = format!("jedec = \"{id}\"");
+        let (a, b) = (make(&text, Heels::Goals), make(&text, Heels::Equation));
+        let (x, y) = (&a.footprint.lands[0], &b.footprint.lands[0]);
+        for (got, want) in [(x.size[0], goals), (y.size[0], equation)] {
+            assert!((got - want).abs() < 1e-6, "{id}: {got} is not {want}");
+        }
+        assert!((x.size[1] - y.size[1]).abs() < 1e-9);
+        assert!((x.bounds()[0][0] - y.bounds()[0][0]).abs() < 1e-9);
+        assert!(b.footprint.description.contains("equation 3-6"));
+    }
+    // A spec's own choice wins, and drawn lands stay as drawn.
+    let own = "jedec = \"0603\"\n[footprint.ipc]\nheels = \"goals\"\n";
+    assert_eq!(
+        make(own, Heels::Equation).footprint,
+        make(own, Heels::Goals).footprint
+    );
+    let drawn = include_str!("../../../examples/specs/ti-vma0023a.toml");
+    assert_eq!(
+        make(drawn, Heels::Equation).footprint,
+        make(drawn, Heels::Goals).footprint
+    );
+}
+
+#[test]
+fn narrow_chips_take_their_toes_from_the_height() {
+    // 0201: the whole, half and a quarter of its height beyond each end, and no side fillet.
+    let s = spec("jedec = \"0201\"");
+    let [a, b, c] = Density::ALL.map(|d| {
+        let g = at(&s, d).footprint;
+        let l = &g.lands[1];
+        (l.bounds()[1][0] * 2.0, l.size[1])
+    });
+    assert!((a.0 - b.0 - 0.23).abs() < 0.011, "{a:?} {b:?}");
+    assert!((b.0 - c.0 - 0.11).abs() < 0.021, "{b:?} {c:?}");
+    assert!((a.1 - c.1).abs() < 1e-9);
+}
+
+#[test]
+fn paste_covers_an_exposed_pad_unless_the_spec_divides_it() {
+    let paste = |extra: &str| {
+        let s = spec(&format!("jedec = \"QFN-16-3x3-0.5\"\n{extra}"));
+        let g = at(&s, Density::B);
+        assert_eq!(g.footprint.name, "QFN50P300X300X100-17T170N");
+        let lands = &g.footprint.lands;
+        lands[lands.len() - 1].paste.as_ref().map(Vec::len)
+    };
+    assert_eq!(paste(""), None);
+    assert_eq!(paste("[pins.exposed]\npaste_grid = [2, 2]\n"), Some(4));
+    assert_eq!(paste("[pins.exposed]\npaste_coverage = 0.6\n"), Some(1));
 }
 
 #[test]
@@ -120,10 +180,11 @@ fn molded_parts_differ_by_lead() {
         ));
         at(&s, Density::B).footprint.lands[0].size
     };
-    // Leads folded under take a larger outer fillet than flat ones: 0.35 against 0.20.
+    // Leads folded under take a larger outer fillet than flat ones, a quarter of the 2.0 mm
+    // height (at least 0.50) against 0.20, and 0.15 at the inner edge.
     let (flat, folded) = (make("SODFL"), make("DIOM"));
-    assert!((folded[0] - flat[0] - 0.15).abs() < 0.011);
-    assert!((folded[1] - flat[1] - 0.06).abs() < 0.011);
+    assert!((flat[0] - 1.2).abs() < 1e-6 && (folded[0] - 1.65).abs() < 1e-6);
+    assert!((flat[1] - 1.5).abs() < 1e-6 && (folded[1] - 1.5).abs() < 1e-6);
 }
 
 #[test]

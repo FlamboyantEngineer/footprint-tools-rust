@@ -167,7 +167,7 @@ pub fn generate(family: &Family, d: &Dims, pick: Pick, o: &Options) -> Result<Ra
     }
 }
 
-fn hundredths(v: f64) -> String {
+pub(crate) fn hundredths(v: f64) -> String {
     format!("{}", (v * 100.0).round() as i64)
 }
 
@@ -275,14 +275,10 @@ fn gull_wing(d: &Dims, pick: Pick, o: &Options, sides: &[(Side, usize)]) -> Resu
     } else {
         (Dim::default(), d.need("D")?)
     };
-    let fam = if pitch > 0.625 {
-        LeadFamily::GullWing
-    } else {
-        LeadFamily::GullWingFine
-    };
-    let ipc = Ipc::new(fam, o.ipc);
+    let ipc = Ipc::gull_wing(&span_x, &l, &body_x, pitch, o.ipc);
     let pair_x = o.lands(&ipc, &span_x, &l, &b, false);
     let pair_y = if quad {
+        let ipc = Ipc::gull_wing(&span_y, &l, &body_y, pitch, o.ipc);
         o.lands(&ipc, &span_y, &l, &b, true)
     } else {
         pair_x
@@ -389,7 +385,8 @@ fn no_lead(d: &Dims, pick: Pick, o: &Options, sides: &[(Side, usize)]) -> Result
     let a1 = d.or("A1", Dim::new(0.0, 0.02, 0.05));
     let ex = d.need("E")?;
     let dy = d.need("D")?;
-    let ipc = Ipc::new(LeadFamily::NoLead, o.ipc);
+    let wall = a3.nominal();
+    let ipc = Ipc::new(LeadFamily::NoLead { wall }, o.ipc);
     let mut pair_x = o.lands(&ipc, &ex, &l, &b, false);
     let mut pair_y = o.lands(&ipc, &dy, &l, &b, true);
     if let (None, Some(size)) = (o.drawn, exposed_size(d, o)) {
@@ -498,6 +495,12 @@ fn exposed_pad(
     }
     let chamfer = opt.chamfer.unwrap_or(0.0);
     let number = opt.number.clone().unwrap_or_else(|| (pins + 1).to_string());
+    // IPC-7352 §5.3: the artwork starts with paste on the whole land, and the assembler divides
+    // and reduces it. Windows are for a spec that asks for them.
+    let windows = opt.paste_grid.is_some()
+        || opt.paste_size.is_some()
+        || opt.paste_pitch.is_some()
+        || opt.paste_coverage.is_some_and(|c| c < 1.0);
     let coverage = opt.paste_coverage.unwrap_or(0.5).clamp(0.05, 1.0);
     let grid = opt.paste_grid.unwrap_or_else(|| {
         let n = |w: f64| ((w / 1.25).round() as usize).max(1);
@@ -551,7 +554,7 @@ fn exposed_pad(
         rotation: 0.0,
         shape,
         drill: None,
-        paste: Some(paste),
+        paste: windows.then_some(paste),
         paste_margin: 0.0,
         mask: None,
         mask_margin: None,
@@ -630,7 +633,7 @@ fn bga(d: &Dims, pick: Pick, o: &Options, rows: usize, cols: usize) -> Result<Ra
     let a1 = d.need("A1")?;
     let bx = d.need("E")?;
     let by = d.need("D")?;
-    let ipc = Ipc::new(LeadFamily::NoLead, o.ipc);
+    let ipc = Ipc::new(LeadFamily::NoLead { wall: 0.0 }, o.ipc);
     let land_d = ipc.ball_land(&ball, o.ipc);
     let courtyard = o.ipc.courtyard.unwrap_or(match ipc.density {
         crate::ipc::Density::A => 2.0,
@@ -704,12 +707,7 @@ fn chip(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Raw, Error> {
     let w = d.need("W")?;
     let t = d.need("T")?;
     let band = d.need("t")?;
-    let fam = if l.nominal() < 1.55 {
-        LeadFamily::ChipSmall
-    } else {
-        LeadFamily::Chip
-    };
-    let ipc = Ipc::new(fam, o.ipc);
+    let ipc = Ipc::chip(&w, &t, o.ipc);
     let pair = o.lands(&ipc, &l, &band, &w, false);
     let shape = land_shape(o);
     let (lp, wp, tp, bp) = (l.pick(pick), w.pick(pick), t.pick(pick), band.pick(pick));
@@ -786,7 +784,8 @@ fn molded_flat(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Raw, E
     let fam = if prefix.starts_with("SO") {
         LeadFamily::Flat
     } else {
-        LeadFamily::InwardL
+        let height = d.get("A").map_or(0.0, |a| a.nominal());
+        LeadFamily::InwardL { height }
     };
     let ipc = Ipc::new(fam, o.ipc);
     let pair = o.lands(&ipc, &span, &foot, &b, false);

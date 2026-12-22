@@ -18,7 +18,7 @@ use ecad_model::board::{Model3d, ModelFormat, ModelSource};
 use ecad_model::geometry::to_mm;
 use eframe::egui;
 use footprint_tools::footprint::Footprint;
-use footprint_tools::ipc::Density;
+use footprint_tools::ipc::{Density, Heels};
 use footprint_tools::spec::{Corners, MarkingDirection, Naming, SuppliedModel, Vias};
 use footprint_tools::{Pick, Settings, Spec, export, generate_with, jedec, supplied};
 
@@ -393,6 +393,16 @@ impl ViewerApp {
                     ui.selectable_value(&mut s.density, d, format!("{d:?} {}", d.name()))
                         .on_hover_text(tip);
                 }
+            });
+            ui.end_row();
+            ui.label("Pad inner edges");
+            ui.horizontal(|ui| {
+                ui.selectable_value(&mut s.heels, Heels::Goals, "Heel goals")
+                    .on_hover_text(
+                        "Pads reach past the inner end of every contact by IPC-7352's goal",
+                    );
+                ui.selectable_value(&mut s.heels, Heels::Equation, "Equation 3-6")
+                    .on_hover_text("Shorter pads, exactly by the equation IPC-7352 gives");
             });
             ui.end_row();
             ui.label("Names");
