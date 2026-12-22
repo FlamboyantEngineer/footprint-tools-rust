@@ -967,7 +967,8 @@ impl eframe::App for ViewerApp {
 #[wasm_bindgen::prelude::wasm_bindgen(start)]
 pub fn start() {
     use wasm_bindgen::JsCast;
-    eframe::WebLogger::init(log::LevelFilter::Warn).ok();
+    // It fails when the page has a logger already, which then goes on.
+    let _ = eframe::WebLogger::init(log::LevelFilter::Warn);
     wasm_bindgen_futures::spawn_local(async {
         let window = web_sys::window().expect("a window");
         let document = window.document().expect("a document");
