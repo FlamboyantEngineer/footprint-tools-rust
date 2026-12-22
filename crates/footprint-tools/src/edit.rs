@@ -335,6 +335,7 @@ pub fn apply(
     edit: &FootprintEdit,
     #[cfg_attr(not(feature = "models"), allow(unused_variables))] file: Option<&[u8]>,
 ) -> Result<Board, Error> {
+    crate::validate::edit(edit)?;
     let mut board = before.clone();
     let Some(component) = board.components.first_mut() else {
         return invalid("the footprint is empty");
@@ -650,6 +651,10 @@ mod tests {
             (
                 r#"{"pads":[{"numbers":["1"],"size":[1,2],"shape":"circle"}]}"#,
                 "as wide",
+            ),
+            (
+                r#"{"pads":[{"numbers":["1"],"shift":[1e300,0]}]}"#,
+                "at most",
             ),
             (r#"{"model":{"file":"a.step"}}"#, "not read"),
             ("{}", "changes nothing"),
