@@ -244,11 +244,10 @@ fn molded_body(d: &Dims, pick: Pick, o: &Options, x: f64, y: f64, z0: f64) -> Bo
         (None, Some(a)) => a.pick(pick),
         (None, None) => z0 + 1.0,
     };
-    let parting = o
-        .body
-        .parting
-        .unwrap_or(z0 + (top - z0) * 0.4)
-        .clamp(z0, top);
+    // Not `clamp`, which panics on a body without height, refused later with a message.
+    let parting = (o.body.parting.unwrap_or(z0 + (top - z0) * 0.4))
+        .min(top)
+        .max(z0);
     let draft = o.body.draft.unwrap_or_else(|| (0.04 * x.min(y)).min(0.08));
     Body {
         x,
@@ -503,7 +502,7 @@ fn exposed_pad(
         || opt.paste_coverage.is_some_and(|c| c < 1.0);
     let coverage = opt.paste_coverage.unwrap_or(0.5).clamp(0.05, 1.0);
     let grid = opt.paste_grid.unwrap_or_else(|| {
-        let n = |w: f64| ((w / 1.25).round() as usize).max(1);
+        let n = |w: f64| ((w / 1.25).round() as usize).clamp(1, 32);
         [n(size[0]), n(size[1])]
     });
     let k = coverage.sqrt();
@@ -521,7 +520,7 @@ fn exposed_pad(
                 size: [ww, wh],
                 shape: match (o.settings.paste, opt.radius) {
                     (Corners::Rounded, Some(r)) => LandShape::RoundRect((r / ww.min(wh)).min(0.5)),
-                    (c, _) => corners(c),
+                    (c, _) => corners(c).usual([ww, wh]),
                 },
             });
         }

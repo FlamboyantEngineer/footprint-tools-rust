@@ -1,0 +1,219 @@
+//! What a spec has to satisfy before anything is generated from it, and what is generated
+//! before it is drawn. The generators divide by pitches, clamp to heights and hand outlines to a
+//! polygon library that panics on non-finite input, so nothing impossible may reach them.
+
+use std::fmt::Write as _;
+
+use toml::Value;
+
+use crate::Error;
+use crate::dim::{Dim, Pick, Table};
+use crate::family::Dims;
+use crate::package::{Body, BodyKind, Pin};
+use crate::spec::{Family, Pin1Mark, PinMap, Spec};
+
+/// Most lead positions of a leaded or no-lead package: many times the largest one made.
+pub(crate) const MAX_PINS: usize = 4096;
+/// Most rows, and most columns, of a BGA: the largest ones made have about 80.
+pub(crate) const MAX_ROWS: usize = 128;
+/// Most paste windows, and most vias, in one pad: a 32 x 32 grid.
+pub(crate) const MAX_PER_PAD: usize = 1024;
+/// Largest length, and largest angle in degrees, of a spec: 1 m is far beyond any package and
+/// keeps every coordinate exact.
+const MAX_VALUE: f64 = 1000.0;
+/// Smallest length that has to be there, 1 um: thinner than any metal in a package, and still a
+/// thousand steps of the nanometre grid.
+const MIN_LENGTH: f64 = 0.001;
+
+/// Family symbols of lengths that no package has at zero.
+const POSITIVE: [&str; 20] = [
+    "A", "A2", "A3", "D", "D1", "D2", "E", "E1", "E2", "L", "Lp", "T", "W", "b", "c", "e", "eD",
+    "eE", "t", "A1",
+];
+
+fn invalid<T>(message: String) -> Result<T, Error> {
+    Err(Error::Invalid(message))
+}
+
+/// Checks a spec whose family, table (in millimetres) and pin map are resolved.
+pub(crate) fn spec(
+    spec: &Spec,
+    family: &Family,
+    table: &Table,
+    pins: &PinMap,
+) -> Result<(), Error> {
+    counts(family, pins)?;
+    // Every number of the spec, whatever field it is in.
+    let resolved = Spec {
+        dims: table.clone(),
+        pins: pins.clone(),
+        ..spec.clone()
+    };
+    match Value::try_from(&resolved) {
+        Ok(v) => numbers(&v, &mut String::new())?,
+        Err(e) => return invalid(e.to_string()),
+    }
+    let dims = Dims {
+        table,
+        aliases: &spec.aliases,
+    };
+    for symbol in POSITIVE {
+        // Only a BGA stands on its `A1`; other bodies may touch the board.
+        let least = if symbol == "A1" && !matches!(family, Family::Bga { .. }) {
+            0.0
+        } else {
+            MIN_LENGTH
+        };
+        if let Some(d) = dims.get(symbol) {
+            let name = spec.aliases.get(symbol).map_or(symbol, String::as_str);
+            row(&format!("dims.{name}"), &d, least)?;
+        }
+    }
+    let least = |name: &str, v: Option<f64>, least: f64| match v {
+        Some(v) if v < least => invalid(format!("{name} is {v}, less than {least}")),
+        _ => Ok(()),
+    };
+    let ep = &pins.exposed;
+    least("pins.exposed.radius", ep.radius, 0.0)?;
+    least("pins.exposed.chamfer", ep.chamfer, 0.0)?;
+    for size in ep.paste_size.iter().chain(&ep.paste_pitch) {
+        let short = size[0].min(size[1]);
+        least(
+            "pins.exposed.paste_size or paste_pitch",
+            Some(short),
+            MIN_LENGTH,
+        )?;
+    }
+    for (id, o) in &pins.overrides {
+        least(
+            &format!("pins.overrides.{id}.lead_width"),
+            o.lead_width,
+            MIN_LENGTH,
+        )?;
+    }
+    for c in &pins.extra {
+        let name = |field: &str| format!("{field} of pad {}", c.number);
+        least(&name("drill"), c.drill, MIN_LENGTH)?;
+        least(&name("lead_height"), c.lead_height, MIN_LENGTH)?;
+        least(&name("radius"), c.radius, 0.0)?;
+        least(&name("mask_defined"), c.mask_defined, 0.0)?;
+        for r in &c.corner_radii {
+            least(&name("corner_radii"), Some(r[2]), 0.0)?;
+        }
+        for t in &c.terminals {
+            row(&name("terminal width"), &t.width, MIN_LENGTH)?;
+            row(&name("terminal length"), &t.length, MIN_LENGTH)?;
+            least(&name("terminal radius"), Some(t.radius), 0.0)?;
+        }
+    }
+    let f = &spec.footprint;
+    least("footprint.silk_width", f.silk_width, 0.0)?;
+    least("footprint.silk_clearance", f.silk_clearance, 0.0)?;
+    least("footprint.ipc.round_off", f.ipc.round_off, 1e-6)?;
+    least("body.draft", spec.body.draft, 0.0)?;
+    least("body.pin1_chamfer", spec.body.pin1_chamfer, 0.0)?;
+    if let Some(Pin1Mark::Dot { diameter, .. }) = &spec.pin1 {
+        least("pin1.diameter", *diameter, MIN_LENGTH)?;
+    }
+    for m in &spec.markings {
+        least("the height of a marking", m.height, MIN_LENGTH)?;
+    }
+    Ok(())
+}
+
+fn counts(family: &Family, pins: &PinMap) -> Result<(), Error> {
+    let positions = match family {
+        Family::GullWingDual { pins } | Family::NoLeadDual { pins } => *pins,
+        Family::GullWingQuad { pins_x, pins_y } | Family::NoLeadQuad { pins_x, pins_y } => {
+            pins_x.saturating_add(*pins_y).saturating_mul(2)
+        }
+        Family::Bga { rows, cols } if *rows.max(cols) > MAX_ROWS => {
+            return invalid(format!(
+                "a BGA of {rows} x {cols} balls: at most {MAX_ROWS} each way"
+            ));
+        }
+        _ => 0,
+    };
+    if positions > MAX_PINS {
+        return invalid(format!("{positions} pins: at most {MAX_PINS}"));
+    }
+    if let Some([x, y]) = pins.exposed.paste_grid
+        && !(1..=MAX_PER_PAD).contains(&x.saturating_mul(y))
+    {
+        return invalid(format!(
+            "pins.exposed.paste_grid of {x} x {y} windows: 1 to {MAX_PER_PAD}"
+        ));
+    }
+    Ok(())
+}
+
+/// Every number under `v` is finite and of a possible size. `path` is where `v` is.
+fn numbers(v: &Value, path: &mut String) -> Result<(), Error> {
+    let end = path.len();
+    match v {
+        Value::Float(f) if !f.is_finite() => invalid(format!("{path} is {f}, not a finite number")),
+        Value::Float(f) if f.abs() > MAX_VALUE => {
+            invalid(format!("{path} is {f}: at most {MAX_VALUE}"))
+        }
+        Value::Array(a) => a.iter().enumerate().try_for_each(|(i, v)| {
+            let _ = write!(path, "[{i}]");
+            let checked = numbers(v, path);
+            path.truncate(end);
+            checked
+        }),
+        Value::Table(t) => t.iter().try_for_each(|(key, v)| {
+            if end > 0 {
+                path.push('.');
+            }
+            path.push_str(key);
+            let checked = numbers(v, path);
+            path.truncate(end);
+            checked
+        }),
+        _ => Ok(()),
+    }
+}
+
+/// A row in ascending order, no value of it below `least`.
+fn row(name: &str, d: &Dim, least: f64) -> Result<(), Error> {
+    if !d.is_ascending() {
+        return invalid(format!(
+            "{name} is out of order: {d} (minimum, nominal, maximum)"
+        ));
+    }
+    if d.pick(Pick::Min) < least {
+        return invalid(format!(
+            "{name} is {}, less than {least}",
+            d.pick(Pick::Min)
+        ));
+    }
+    Ok(())
+}
+
+/// Checks the body and the lands made for one pick.
+pub(crate) fn made(body: &Body, pins: &[Pin]) -> Result<(), Error> {
+    if body.z1 <= body.z0 {
+        return invalid(format!(
+            "the body has no height: it goes from {:.3} to {:.3} mm (A or A2 against A1, or T)",
+            body.z0, body.z1
+        ));
+    }
+    if let BodyKind::Molded { draft, .. } = body.kind
+        && 2.0 * draft >= body.x.min(body.y)
+    {
+        return invalid(format!("body.draft of {draft} mm leaves no top face"));
+    }
+    if 2.0 * body.pin1_chamfer > body.x.min(body.y) {
+        return invalid(format!(
+            "body.pin1_chamfer of {} mm is more than half the body",
+            body.pin1_chamfer
+        ));
+    }
+    for land in pins.iter().flat_map(|p| &p.lands) {
+        let sized = land.size.iter().all(|v| v.is_finite() && *v > 0.0);
+        if !sized || land.center.iter().any(|v| !v.is_finite()) {
+            return invalid(format!("the land of pad {} has no size", land.number));
+        }
+    }
+    Ok(())
+}

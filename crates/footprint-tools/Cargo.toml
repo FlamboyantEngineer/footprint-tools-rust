@@ -16,14 +16,16 @@ toml = { workspace = true }
 i_overlay = { version = "9.3.0", default-features = false }
 earcut = "0.4"
 hayro-interpret = { version = "0.10", optional = true }
-pcb-scene3d = { workspace = true, features = ["step"], optional = true }
+pcb-scene3d = { workspace = true, optional = true }
 
 [features]
-default = ["pdf"]
+default = []
 # Reading dimension tables from datasheet PDFs.
 pdf = ["dep:hayro-interpret"]
-# Reading supplied STEP, VRML and STL models, to place them on footprints.
+# Reading supplied VRML and STL models, to place them on footprints.
 models = ["dep:pcb-scene3d"]
+# Reading supplied STEP models as well, and colouring their parts (brings in the truck crates).
+step = ["models", "pcb-scene3d/step"]
 
 [dev-dependencies]
 # Reads the reference boards of the explicit tests.

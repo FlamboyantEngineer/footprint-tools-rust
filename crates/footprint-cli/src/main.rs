@@ -13,19 +13,21 @@
 //!
 //! Several spec files and `--jedec` ids can be given at once; the libraries then hold all of
 //! their footprints.
-//!
 
+use std::cell::OnceCell;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::Arc;
 
-use ecad_model::board::{Model3d, ModelFormat, ModelSource};
+use ecad_model::board::{Board, Model3d, ModelFormat, ModelSource};
 use footprint_tools::export::{self, safe_name};
 use footprint_tools::footprint::Footprint;
 use footprint_tools::ipc::{Density, Heels};
 use footprint_tools::spec::{Corners, MarkingDirection, Naming, SuppliedModel, Vias};
-use footprint_tools::{Pick, Settings, Spec, generate_with, jedec};
+use footprint_tools::supplied::{Fit, ModelFile};
+use footprint_tools::{Generated, Pick, Settings, Spec, generate_with, jedec};
 
 fn usage() -> ExitCode {
     eprintln!(
@@ -99,7 +101,7 @@ fn run_parts(args: &[String]) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     let parts = match spec.model.as_ref().filter(|m| !m.file.is_empty()) {
         Some(m) => {
-            let (model, ..) = Supplied::read(m, &path)?.place(&g.footprint)?;
+            let Placed { model, .. } = Supplied::read(m, &path)?.place(&g.footprint)?;
             footprint_tools::parts::of_supplied(&model, &g.footprint).map_err(|e| e.to_string())?
         }
         None => footprint_tools::parts::of_model(&g.model, &g.footprint),
@@ -195,7 +197,7 @@ fn run_extract(args: &[String]) -> Result<(), String> {
     for n in &notes {
         let _ = writeln!(text, "# CHECK: {n}");
     }
-    text.push_str(&spec.to_toml());
+    text.push_str(&spec.to_toml().map_err(|e| e.to_string())?);
     match out {
         Some(p) => {
             std::fs::write(&p, text).map_err(|e| format!("{}: {e}", p.display()))?;
@@ -326,7 +328,7 @@ fn run_generate(args: &[String]) -> Result<(), String> {
         path.clear();
         spec.model.get_or_insert_default().file = model.to_string_lossy().into_owned();
     }
-    let supplied: Vec<Option<Supplied>> = (specs.iter())
+    let mut supplied: Vec<Option<Supplied>> = (specs.iter())
         .map(|(spec, path)| {
             let model = spec.model.as_ref().filter(|m| !m.file.is_empty());
             model.map(|m| Supplied::read(m, path))
@@ -334,48 +336,142 @@ fn run_generate(args: &[String]) -> Result<(), String> {
         .map(Option::transpose)
         .collect::<Result<_, _>>()?;
     std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
-    // One footprint per density level, or one alone where the level makes no difference.
-    let mut jobs: Vec<Job> = Vec::new();
-    for ((spec, _), supplied) in specs.iter().zip(&supplied) {
+    // The library holds a model of every pick, the output folder of those asked for.
+    let made = if kicad.is_some() || altium.is_some() {
+        &Pick::ALL[..]
+    } else {
+        &picks
+    };
+    let mut boards = Vec::new();
+    for ((spec, _), supplied) in specs.iter().zip(&mut supplied) {
+        // One footprint per density level, or one alone where the level makes no difference.
         let fixed = spec.lands_are_drawn() || spec.footprint.ipc.density.is_some();
-        for density in densities
-            .iter()
-            .take(if fixed { 1 } else { densities.len() })
-        {
+        let levels = if fixed { 1 } else { densities.len() };
+        for density in densities.iter().take(levels) {
             let settings = Settings {
                 density: *density,
                 ..settings
             };
-            jobs.push(Job {
-                spec,
-                settings,
-                supplied: supplied.as_ref(),
-            });
-        }
-    }
-    for job in &jobs {
-        write_outputs(job, &values, &out, &picks, &formats)?;
-        if let Some(dir) = &kicad {
-            write_kicad(job, &values, dir, &lib, embed)?;
+            let job = Job::new(spec, &values, &settings, supplied.as_mut(), made)?;
+            write_outputs(&job, &out, &picks, &formats)?;
+            if let Some(dir) = &kicad {
+                write_kicad(&job, dir, &lib, embed)?;
+            }
+            if let Some(dir) = &altium {
+                boards.push(altium_board(&job, dir, &lib)?);
+            }
         }
     }
     if let Some(dir) = &altium {
-        write_altium(&jobs, &values, dir, &lib)?;
+        write_altium(&boards, dir, &lib)?;
     }
     Ok(())
 }
 
-/// One footprint to write.
-struct Job<'a> {
-    spec: &'a Spec,
-    settings: Settings,
-    supplied: Option<&'a Supplied>,
+/// One footprint to write: its picks, each made once for every file they go into.
+struct Job {
+    made: Vec<Made>,
+    supplied: Option<Placed>,
+}
+
+/// One pick of a spec.
+struct Made {
+    g: Generated,
+    /// Its STEP file in a library, written when first asked for.
+    step: OnceCell<Arc<[u8]>>,
+}
+
+impl Job {
+    fn new(
+        spec: &Spec,
+        values: &BTreeMap<String, String>,
+        settings: &Settings,
+        supplied: Option<&mut Supplied>,
+        picks: &[Pick],
+    ) -> Result<Self, String> {
+        // A supplied model is one size, and its file is there already.
+        let picks = if supplied.is_some() {
+            &[Pick::Nom]
+        } else {
+            picks
+        };
+        let made: Vec<Made> = picks
+            .iter()
+            .map(|pick| {
+                Ok(Made {
+                    g: generate_with(spec, *pick, values, settings).map_err(|e| e.to_string())?,
+                    step: OnceCell::new(),
+                })
+            })
+            .collect::<Result<_, String>>()?;
+        let supplied = match (supplied, made.first()) {
+            (Some(s), Some(m)) => Some(s.place(&m.g.footprint)?),
+            _ => None,
+        };
+        Ok(Self { made, supplied })
+    }
+}
+
+impl Made {
+    /// The end of a library model's file name: none for the nominal one.
+    fn suffix(&self) -> String {
+        match self.g.pick {
+            Pick::Nom => String::new(),
+            pick => format!("_{}", pick.name()),
+        }
+    }
+
+    fn step(&self) -> Arc<[u8]> {
+        let write = || {
+            let name = format!("{}{}", self.g.footprint.name, self.suffix());
+            step(&self.g, name).into_bytes().into()
+        };
+        self.step.get_or_init(write).clone()
+    }
+
+    /// Writes the STEP file into a library's model folder and gives the name of the file.
+    fn write_step(&self, shapes: &Path) -> Result<String, String> {
+        let file = format!(
+            "{}{}.step",
+            safe_name(&self.g.footprint.name),
+            self.suffix()
+        );
+        write(&shapes.join(&file), &self.step())?;
+        Ok(file)
+    }
+}
+
+/// The generated model as STEP text.
+fn step(g: &Generated, name: String) -> String {
+    let info = export::step::StepInfo {
+        name,
+        description: g.footprint.description.clone(),
+        timestamp: String::new(),
+    };
+    export::step::write(&g.model, &info)
+}
+
+fn write(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    std::fs::write(path, bytes).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+fn create_dir(path: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(path).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// A generated or supplied STEP file, inside the board it goes with.
+fn embedded(name: String, data: Arc<[u8]>) -> Model3d {
+    Model3d {
+        source: ModelSource::Embedded { name, data },
+        format: ModelFormat::Step,
+        ..Model3d::from_path("x.step")
+    }
 }
 
 /// A 3D model file given with a spec.
 struct Supplied {
     spec: SuppliedModel,
-    bytes: Vec<u8>,
+    file: ModelFile,
 }
 
 impl Supplied {
@@ -384,49 +480,66 @@ impl Supplied {
         let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         Ok(Self {
             spec: spec.clone(),
-            bytes,
+            file: ModelFile::new(&spec.file, &bytes),
         })
     }
 
-    /// The model placed on a footprint, with its file name and contents.
-    fn place(&self, footprint: &Footprint) -> Result<(Model3d, String, Vec<u8>), String> {
-        let (model, _) = footprint_tools::supplied::place(&self.spec, &self.bytes, footprint)
-            .map_err(|e| e.to_string())?;
+    fn place(&mut self, footprint: &Footprint) -> Result<Placed, String> {
+        let placed = self.file.place(&self.spec, footprint);
+        let (model, fit) = placed.map_err(|e| e.to_string())?;
         let ModelSource::Embedded { name, data } = &model.source else {
             return Err(format!("{} is not embedded", self.spec.file));
         };
-        let (name, data) = (name.clone(), data.to_vec());
-        Ok((model, name, data))
+        Ok(Placed {
+            given: self.spec.file.clone(),
+            file: name.clone(),
+            data: data.clone(),
+            model,
+            fit,
+        })
     }
+}
 
-    /// Says where the model goes.
-    fn report(&self, footprint: &Footprint) -> Result<serde_json::Value, String> {
-        let (model, fit) = footprint_tools::supplied::place(&self.spec, &self.bytes, footprint)
-            .map_err(|e| e.to_string())?;
-        let offset = [model.offset.x, model.offset.y, model.offset.z]
-            .map(ecad_model::geometry::to_mm)
-            .map(|v| (v * 1e4).round() / 1e4);
+/// A supplied model on its footprint.
+struct Placed {
+    /// The path the spec or the command line gives.
+    given: String,
+    /// Name and contents of the file in a library.
+    file: String,
+    data: Arc<[u8]>,
+    model: Model3d,
+    /// How it was found to fit, when it was searched for.
+    fit: Option<Fit>,
+}
+
+/// Says where a supplied model goes.
+fn report_supplied(placed: &Placed) -> serde_json::Value {
+    let Placed {
+        given, model, fit, ..
+    } = placed;
+    let offset = [model.offset.x, model.offset.y, model.offset.z]
+        .map(ecad_model::geometry::to_mm)
+        .map(|v| (v * 1e4).round() / 1e4);
+    println!(
+        "{given}: turned {:?} degrees, moved {offset:?} mm",
+        model.rotation
+    );
+    if let Some(f) = fit {
         println!(
-            "{}: turned {:?} degrees, moved {offset:?} mm",
-            self.spec.file, model.rotation
+            "{} contacts and pegs in place, at most {:.3} mm off centre",
+            f.matched, f.error
         );
-        if let Some(f) = fit {
+        if f.alternatives > 0 {
             println!(
-                "{} contacts and pegs in place, at most {:.3} mm off centre",
-                f.matched, f.error
+                "check pin 1: the model also fits turned {} other way(s)",
+                f.alternatives
             );
-            if f.alternatives > 0 {
-                println!(
-                    "check pin 1: the model also fits turned {} other way(s)",
-                    f.alternatives
-                );
-            }
         }
-        Ok(serde_json::json!({
-            "file": self.spec.file, "rotation": model.rotation, "offset": offset,
-            "matched": fit.map(|f| f.matched), "error": fit.map(|f| f.error),
-            "alternatives": fit.map(|f| f.alternatives) }))
     }
+    serde_json::json!({
+        "file": given, "rotation": model.rotation, "offset": offset,
+        "matched": fit.map(|f| f.matched), "error": fit.map(|f| f.error),
+        "alternatives": fit.map(|f| f.alternatives) })
 }
 
 fn corners(option: &str, v: &str) -> Result<Corners, String> {
@@ -453,57 +566,38 @@ fn yes_no(option: &str, v: &str) -> Result<bool, String> {
 }
 
 /// Writes the model and footprint files of one spec into `out`.
-fn write_outputs(
-    job: &Job,
-    values: &BTreeMap<String, String>,
-    out: &Path,
-    picks: &[Pick],
-    formats: &[String],
-) -> Result<(), String> {
-    let Job { spec, settings, .. } = job;
+fn write_outputs(job: &Job, out: &Path, picks: &[Pick], formats: &[String]) -> Result<(), String> {
     let mut report = Vec::new();
-    // A supplied model is one size, and its file is there already.
-    let picks = if job.supplied.is_some() {
-        &[Pick::Nom]
-    } else {
-        picks
+    // The footprint and its name are the same for every pick.
+    let Some(stem) = job.made.first().map(|m| safe_name(&m.g.footprint.name)) else {
+        return Ok(());
     };
-    for (i, pick) in picks.iter().enumerate() {
-        let g = generate_with(spec, *pick, values, settings).map_err(|e| e.to_string())?;
-        let stem = safe_name(&g.footprint.name);
-        let file = |ext: &str| out.join(format!("{stem}_{}.{ext}", pick.name()));
-        let write = |p: PathBuf, bytes: &[u8]| {
-            std::fs::write(&p, bytes).map_err(|e| format!("{}: {e}", p.display()))
-        };
+    let wanted = |m: &&Made| job.supplied.is_some() || picks.contains(&m.g.pick);
+    for (i, Made { g, .. }) in job.made.iter().filter(wanted).enumerate() {
+        let pick = g.pick.name();
+        let file = |ext: &str| out.join(format!("{stem}_{pick}.{ext}"));
         for f in formats {
             match f.as_str() {
                 "step" | "wrl" | "glb" | "stl" if job.supplied.is_some() => {}
                 "step" => {
-                    let info = export::step::StepInfo {
-                        name: format!("{}_{}", g.footprint.name, pick.name()),
-                        description: g.footprint.description.clone(),
-                        timestamp: String::new(),
-                    };
-                    write(
-                        file("step"),
-                        export::step::write(&g.model, &info).as_bytes(),
-                    )?;
+                    let name = format!("{}_{pick}", g.footprint.name);
+                    write(&file("step"), step(g, name).as_bytes())?;
                 }
-                "wrl" => write(file("wrl"), export::wrl::write(&g.model).as_bytes())?,
-                "glb" => write(file("glb"), &export::glb::write(&g.model, &stem))?,
-                "stl" => write(file("stl"), &export::stl::write(&g.model, &stem))?,
+                "wrl" => write(&file("wrl"), export::wrl::write(&g.model).as_bytes())?,
+                "glb" => write(&file("glb"), &export::glb::write(&g.model, &stem))?,
+                "stl" => write(&file("stl"), &export::stl::write(&g.model, &stem))?,
                 "svg" if i == 0 => write(
-                    out.join(format!("{stem}.svg")),
+                    &out.join(format!("{stem}.svg")),
                     export::svg::write(&g.footprint).as_bytes(),
                 )?,
                 "svg" | "json" => {}
                 other => return Err(format!("unknown format {other:?}")),
             }
         }
-        let model = job.supplied.map(|s| s.report(&g.footprint)).transpose()?;
+        let model = job.supplied.as_ref().map(report_supplied);
         report.push(serde_json::json!({
             "supplied_model": model,
-            "pick": pick.name(),
+            "pick": pick,
             "name": g.footprint.name,
             "ipc_name": g.package.ipc_name,
             "body": { "x": g.package.body.x, "y": g.package.body.y, "z0": g.package.body.z0, "z1": g.package.body.z1 },
@@ -517,9 +611,8 @@ fn write_outputs(
             "values": g.values,
         }));
         println!(
-            "{} ({}): {} pads, {} solids",
+            "{} ({pick}): {} pads, {} solids",
             g.footprint.name,
-            pick.name(),
             g.footprint.lands.len(),
             if job.supplied.is_some() {
                 0
@@ -529,15 +622,8 @@ fn write_outputs(
         );
     }
     if formats.iter().any(|f| f == "json") {
-        let stem = generate_with(spec, Pick::Nom, values, settings)
-            .map(|g| safe_name(&g.footprint.name))
-            .map_err(|e| e.to_string())?;
-        let p = out.join(format!("{stem}.json"));
-        std::fs::write(
-            &p,
-            serde_json::to_string_pretty(&report).unwrap_or_default(),
-        )
-        .map_err(|e| e.to_string())?;
+        let text = serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?;
+        write(&out.join(format!("{stem}.json")), text.as_bytes())?;
     }
     Ok(())
 }
@@ -557,142 +643,85 @@ fn read_spec(path: &Path) -> Result<Spec, String> {
 
 /// Writes the footprint to `DIR/LIB.pretty` and the min, nominal and max STEP and VRML models
 /// to `DIR/LIB.3dshapes`; the footprint points at the nominal STEP.
-fn write_kicad(
-    job: &Job,
-    values: &BTreeMap<String, String>,
-    dir: &Path,
-    lib: &str,
-    embed: bool,
-) -> Result<(), String> {
+fn write_kicad(job: &Job, dir: &Path, lib: &str, embed: bool) -> Result<(), String> {
     let pretty = dir.join(format!("{lib}.pretty"));
     let shapes = dir.join(format!("{lib}.3dshapes"));
-    for d in [&pretty, &shapes] {
-        std::fs::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
-    }
-    let Job { spec, settings, .. } = job;
-    let write_footprint = |footprint: &Footprint, model: Model3d, file: &str| {
-        let board = footprint_tools::ecad::to_board(footprint, vec![model]);
-        let options = kicad_tools::write::FootprintOptions {
-            tags: Vec::new(),
-            model_paths: vec![format!("${{KIPRJMOD}}/{lib}.3dshapes/{file}")],
-            embed_models: embed,
-        };
-        let text = kicad_tools::write::footprint(&board, &options).map_err(|e| e.to_string())?;
-        let p = pretty.join(format!("{}.kicad_mod", safe_name(&footprint.name)));
-        std::fs::write(&p, text).map_err(|e| format!("{}: {e}", p.display()))?;
-        println!("KiCad library: {}", p.display());
-        Ok(())
-    };
-    if let Some(supplied) = job.supplied {
-        let g = generate_with(spec, Pick::Nom, values, settings).map_err(|e| e.to_string())?;
-        let (model, file, bytes) = supplied.place(&g.footprint)?;
-        let p = shapes.join(&file);
-        std::fs::write(&p, bytes).map_err(|e| format!("{}: {e}", p.display()))?;
-        return write_footprint(&g.footprint, model, &file);
-    }
-    for pick in Pick::ALL {
-        let g = generate_with(spec, pick, values, settings).map_err(|e| e.to_string())?;
-        let name = safe_name(&g.footprint.name);
-        let suffix = if pick == Pick::Nom {
-            String::new()
-        } else {
-            format!("_{}", pick.name())
-        };
-        let info = export::step::StepInfo {
-            name: format!("{}{suffix}", g.footprint.name),
-            description: g.footprint.description.clone(),
-            timestamp: String::new(),
-        };
-        let step = shapes.join(format!("{name}{suffix}.step"));
-        std::fs::write(&step, export::step::write(&g.model, &info)).map_err(|e| e.to_string())?;
-        let wrl = shapes.join(format!("{name}{suffix}.wrl"));
-        std::fs::write(&wrl, export::wrl::write(&g.model)).map_err(|e| e.to_string())?;
-        if pick == Pick::Nom {
-            let data = if embed {
-                export::step::write(&g.model, &info).into_bytes()
-            } else {
-                Vec::new()
+    create_dir(&pretty)?;
+    create_dir(&shapes)?;
+    let write_footprint =
+        |footprint: &Footprint, model: Model3d, file: &str| -> Result<(), String> {
+            let board = footprint_tools::ecad::to_board(footprint, vec![model]);
+            let options = kicad_tools::write::FootprintOptions {
+                tags: Vec::new(),
+                model_paths: vec![format!("${{KIPRJMOD}}/{lib}.3dshapes/{file}")],
+                embed_models: embed,
             };
-            let model = Model3d {
-                source: ModelSource::Embedded {
-                    name: format!("{name}.step"),
-                    data: data.into(),
-                },
-                format: ModelFormat::Step,
-                ..Model3d::from_path("x.step")
-            };
-            write_footprint(&g.footprint, model, &format!("{name}.step"))?;
+            let text =
+                kicad_tools::write::footprint(&board, &options).map_err(|e| e.to_string())?;
+            let p = pretty.join(format!("{}.kicad_mod", safe_name(&footprint.name)));
+            write(&p, text.as_bytes())?;
+            println!("KiCad library: {}", p.display());
+            Ok(())
+        };
+    for made in &job.made {
+        let g = &made.g;
+        if let Some(own) = &job.supplied {
+            write(&shapes.join(&own.file), &own.data)?;
+            write_footprint(&g.footprint, own.model.clone(), &own.file)?;
+            continue;
+        }
+        let file = made.write_step(&shapes)?;
+        let wrl = shapes.join(&file).with_extension("wrl");
+        write(&wrl, export::wrl::write(&g.model).as_bytes())?;
+        if g.pick == Pick::Nom {
+            let data = if embed { made.step() } else { Arc::default() };
+            write_footprint(&g.footprint, embedded(file.clone(), data), &file)?;
         }
     }
     Ok(())
 }
 
-/// Writes every spec's footprint into `DIR/LIB.PcbLib` with its nominal STEP model embedded,
-/// and the min, nominal and max STEP files to `DIR/LIB.3dshapes`.
-fn write_altium(
-    jobs: &[Job],
-    values: &BTreeMap<String, String>,
-    dir: &Path,
-    lib: &str,
-) -> Result<(), String> {
+/// The footprint with its nominal STEP model for an Altium library, after writing the min,
+/// nominal and max STEP files to `DIR/LIB.3dshapes`.
+fn altium_board(job: &Job, dir: &Path, lib: &str) -> Result<Board, String> {
     let shapes = dir.join(format!("{lib}.3dshapes"));
-    std::fs::create_dir_all(&shapes).map_err(|e| format!("{}: {e}", shapes.display()))?;
-    let mut boards = Vec::new();
-    for job in jobs {
-        let Job { spec, settings, .. } = job;
-        if let Some(supplied) = job.supplied {
-            let g = generate_with(spec, Pick::Nom, values, settings).map_err(|e| e.to_string())?;
-            let (model, ..) = supplied.place(&g.footprint)?;
-            if model.format != ModelFormat::Step {
-                return Err(format!(
-                    "{}: an Altium library takes STEP models only",
-                    supplied.spec.file
-                ));
-            }
-            boards.push(footprint_tools::ecad::to_board(&g.footprint, vec![model]));
-            continue;
+    create_dir(&shapes)?;
+    if let (Some(own), Some(made)) = (&job.supplied, job.made.first()) {
+        if own.model.format != ModelFormat::Step {
+            return Err(format!(
+                "{}: an Altium library takes STEP models only",
+                own.given
+            ));
         }
-        for pick in Pick::ALL {
-            let g = generate_with(spec, pick, values, settings).map_err(|e| e.to_string())?;
-            let name = safe_name(&g.footprint.name);
-            let suffix = if pick == Pick::Nom {
-                String::new()
-            } else {
-                format!("_{}", pick.name())
-            };
-            let info = export::step::StepInfo {
-                name: format!("{}{suffix}", g.footprint.name),
-                description: g.footprint.description.clone(),
-                timestamp: String::new(),
-            };
-            let step = export::step::write(&g.model, &info);
-            let p = shapes.join(format!("{name}{suffix}.step"));
-            std::fs::write(&p, &step).map_err(|e| format!("{}: {e}", p.display()))?;
-            if pick == Pick::Nom {
-                let model = Model3d {
-                    source: ModelSource::Embedded {
-                        name: format!("{name}.step"),
-                        data: std::sync::Arc::from(step.into_bytes()),
-                    },
-                    format: ModelFormat::Step,
-                    ..Model3d::from_path("x.step")
-                };
-                boards.push(footprint_tools::ecad::to_board(&g.footprint, vec![model]));
-            }
+        let models = vec![own.model.clone()];
+        return Ok(footprint_tools::ecad::to_board(&made.g.footprint, models));
+    }
+    let mut board = None;
+    for made in &job.made {
+        let file = made.write_step(&shapes)?;
+        if made.g.pick == Pick::Nom {
+            let model = embedded(file, made.step());
+            board = Some(footprint_tools::ecad::to_board(
+                &made.g.footprint,
+                vec![model],
+            ));
         }
     }
+    board.ok_or_else(|| "no nominal model was made".to_owned())
+}
+
+/// Writes the footprints into `DIR/LIB.PcbLib`.
+fn write_altium(boards: &[Board], dir: &Path, lib: &str) -> Result<(), String> {
     let file = format!("{lib}.PcbLib");
+    let p = dir.join(&file);
     let written = altium_tools::write::pcblib(
-        &boards,
-        &altium_tools::write::LibraryOptions {
-            file_name: file.clone(),
-        },
+        boards,
+        &altium_tools::write::LibraryOptions { file_name: file },
     );
     for d in &written.diagnostics {
         eprintln!("fptool: Altium: {}", d.message);
     }
-    let p = dir.join(&file);
-    std::fs::write(&p, &written.bytes).map_err(|e| format!("{}: {e}", p.display()))?;
+    write(&p, &written.bytes)?;
     println!(
         "Altium library: {} ({} footprints)",
         p.display(),

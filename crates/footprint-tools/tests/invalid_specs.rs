@@ -1,0 +1,233 @@
+//! Specs with impossible, non-finite or huge values are refused with a message, never a panic.
+
+use std::collections::BTreeMap;
+
+use footprint_tools::{Error, Generated, Pick, Spec, ecad, export, generate, jedec};
+
+fn make(text: &str) -> Result<Generated, Error> {
+    generate(&Spec::from_toml(text)?, Pick::Nom, &BTreeMap::new())
+}
+
+/// The message of a spec that must not generate.
+fn refused(text: &str) -> String {
+    match make(text) {
+        Err(Error::Invalid(m) | Error::Parse(m)) => m,
+        Err(e) => panic!("{text}: {e}"),
+        Ok(g) => panic!("{text}: made {}", g.footprint.name),
+    }
+}
+
+const CUSTOM: &str = "family = { type = \"custom\" }\ndims = { A = 1.0, D = 5.0, E = 5.0 }\n";
+
+fn pad(number: &str, more: &str) -> String {
+    format!("[[pins.extra]]\nnumber = \"{number}\"\nsize = [1.0, 1.0]\n{more}\n")
+}
+
+#[test]
+fn impossible_dimensions_are_refused_by_name() {
+    for (jedec, dims, name) in [
+        ("MS-012-AA", "A = 0.05", "A1"),
+        ("MS-012-AA", "A = 0.0", "dims.A "),
+        ("MS-012-AA", "A = nan", "finite"),
+        ("MS-012-AA", "E = inf", "finite"),
+        ("MS-012-AA", "E = { nom = nan }", "finite"),
+        ("MS-012-AA", "E = 1e300", "dims.E"),
+        ("MS-012-AA", "e = 0.0", "dims.e"),
+        ("MS-012-AA", "D = -5.0", "dims.D"),
+        ("MS-012-AA", "b = [0.5, 0.3]", "dims.b"),
+        ("MS-012-AA", "b = [0.3, 0.6, 0.5]", "dims.b"),
+        ("QFN-32-5x5-0.5", "A = 0.0", "dims.A "),
+        ("BGA-64-5x5-0.5", "b = 0.0", "dims.b"),
+        ("BGA-64-5x5-0.5", "b = -0.3", "dims.b"),
+        ("BGA-64-5x5-0.5", "A1 = -0.1", "dims.A1"),
+        ("BGA-64-5x5-0.5", "A1 = 0.0", "dims.A1"),
+        ("0603", "L = 0.0\nW = 0.0\nT = 0.0\nt = 0.0", "dims."),
+    ] {
+        let m = refused(&format!("jedec = \"{jedec}\"\n[dims]\n{dims}"));
+        assert!(m.contains(name), "{jedec} {dims}: {m}");
+    }
+    // A symbol the datasheet names otherwise is checked under that name.
+    let m = refused("jedec = \"MS-012-AA\"\naliases = { L = \"Lp\" }\n[dims]\nLp = 0.0");
+    assert!(m.contains("dims.Lp"), "{m}");
+}
+
+#[test]
+fn impossible_pads_and_markings_are_refused() {
+    let terminal = |t: &str| {
+        pad(
+            "1",
+            &format!("terminals = [{{ edge = \"left\", at = 0.0, {t} }}]"),
+        )
+    };
+    for text in [
+        pad("1", "drill = -2.0"),
+        pad("1", "drill = 0.0"),
+        pad("1", "boxes = [[0.0, 0.0, nan, 1.0]]"),
+        pad("1", "boxes = [[0.0, 0.0, 1.0, 1.0], [0.0, 0.0, inf, 2.0]]"),
+        pad("1", "radius = -0.1"),
+        pad("1", "rotation = nan"),
+        pad("1", "lead_height = 0.0"),
+        terminal("width = 0.3, length = -1.0"),
+        terminal("width = 0.0, length = 1.0"),
+        terminal("width = [0.4, 0.2], length = 1.0"),
+        pad("1", "") + "[[markings]]\ntext = \"A\"\nheight = nan",
+        pad("1", "") + "[[markings]]\ntext = \"A\"\nheight = 0.0",
+        pad("1", "") + "[footprint.ipc]\ntoe = nan",
+        pad("1", "") + "[pin1]\nkind = \"dot\"\ndiameter = 0.0",
+        pad("1", "") + "[body]\ndraft = 4.0",
+    ] {
+        refused(&format!("{CUSTOM}{text}"));
+    }
+    // Overrides that leave no land.
+    refused("jedec = \"MS-012-AA\"\n[footprint.ipc]\nround_off = 0.0");
+    refused("jedec = \"MS-012-AA\"\n[footprint.drawn]\nouter = 4.0\ninner = 5.0\nwidth = 0.6");
+    refused("jedec = \"MS-012-AA\"\n[pins.overrides]\n2 = { lead_width = -3.0 }");
+}
+
+#[test]
+fn counts_are_bounded() {
+    let dims = "dims = { A = 1.0, A1 = 0.1, b = 0.3, e = 0.5, D = 5.0, E = 5.0, E1 = 4.0, D1 = 4.0, L = 0.4 }\n";
+    for family in [
+        "{ type = \"gull_wing_dual\", pins = 4000000000 }",
+        "{ type = \"gull_wing_dual\", pins = 9223372036854775806 }",
+        "{ type = \"no_lead_dual\", pins = 5000 }",
+        "{ type = \"gull_wing_quad\", pins_x = 9223372036854775807, pins_y = 1 }",
+        "{ type = \"no_lead_quad\", pins_x = 1, pins_y = 2000000 }",
+        "{ type = \"bga\", rows = 3000000, cols = 1 }",
+        "{ type = \"bga\", rows = 1, cols = 129 }",
+    ] {
+        refused(&format!("{dims}family = {family}"));
+    }
+    for exposed in [
+        "paste_grid = [1000000, 1000000]",
+        "paste_grid = [9223372036854775807, 9223372036854775807]",
+        "paste_grid = [0, 1]",
+        "vias = { drill = 0.2, diameter = 0.4, pitch = 1e-9 }",
+        "vias = { drill = nan, diameter = 0.4, pitch = 1.0 }",
+    ] {
+        refused(&format!(
+            "jedec = \"QFN-32-5x5-0.5\"\n[pins.exposed]\n{exposed}"
+        ));
+    }
+}
+
+/// Whatever one dimension or option is set to, the answer is a footprint or a message.
+#[test]
+fn no_value_panics() {
+    let values = [
+        "nan",
+        "inf",
+        "-inf",
+        "0.0",
+        "-0.0",
+        "-1.0",
+        "1e-12",
+        "0.001",
+        "0.01",
+        "0.2",
+        "3.0",
+        "50.0",
+        "1000.0",
+        "1e9",
+        "1e300",
+        "[0.0, 1.0]",
+        "[1.0, 0.0]",
+        "[0.001, 1.0, 1000.0]",
+        "[nan, nan, nan]",
+        "\"1.75 MAX 0.069\"",
+    ];
+    let mut panics = Vec::new();
+    let mut run = |text: String| {
+        let made = std::panic::catch_unwind(|| {
+            for pick in Pick::ALL {
+                let Ok(spec) = Spec::from_toml(&text) else {
+                    return;
+                };
+                if let Ok(g) = generate(&spec, pick, &BTreeMap::new()) {
+                    for l in &g.footprint.lands {
+                        let all = l.size.iter().chain(&l.center);
+                        assert!(all.into_iter().all(|v| v.is_finite()), "{l:?}");
+                        assert!(l.size.iter().all(|v| *v > 0.0), "{l:?}");
+                    }
+                    ecad::to_board(&g.footprint, Vec::new());
+                    export::glb::write(&g.model, "x");
+                }
+            }
+        });
+        if made.is_err() {
+            panics.push(text);
+        }
+    };
+    for id in [
+        "0603",
+        "MS-012-AA",
+        "SOT-223",
+        "LQFP-32-7x7-0.8",
+        "QFN-16-3x3-0.5",
+        "BGA-64-5x5-0.5",
+    ] {
+        let table = jedec::find(id).expect("an outline").table();
+        for symbol in table.0.keys().map(String::as_str).chain(["A3", "D2", "E2"]) {
+            for v in values {
+                run(format!("jedec = \"{id}\"\n[dims]\n{symbol} = {v}\n"));
+            }
+        }
+    }
+    for v in &values[..15] {
+        for option in [
+            "[pins.exposed]\nchamfer",
+            "[pins.exposed]\nradius",
+            "[pins.exposed]\npaste_coverage",
+            "[pins.exposed]\nvias = { drill = 0.2, diameter = 0.4 }\nchamfer",
+            "[body]\ndraft",
+            "[body]\nparting",
+            "[body]\npin1_chamfer",
+            "[footprint]\nsilk_width",
+            "[footprint]\nsilk_clearance",
+            "[footprint]\npaste_margin",
+            "[footprint.ipc]\ntoe",
+            "[footprint.ipc]\nheel",
+            "[footprint.ipc]\nside",
+            "[footprint.ipc]\ncourtyard",
+            "[footprint.ipc]\nfabrication",
+            "[footprint.ipc]\nplacement",
+            "[footprint.ipc]\nround_off",
+            "[pin1]\nkind = \"dot\"\ndiameter",
+            "[[markings]]\ntext = \"AB12\"\nheight",
+            "[[markings]]\ntext = \"AB12\"\nrotation",
+        ] {
+            run(format!("jedec = \"QFN-16-3x3-0.5\"\n{option} = {v}\n"));
+        }
+        for option in ["radius", "rotation", "mask_defined", "lead_height", "drill"] {
+            run(format!("{CUSTOM}{}", pad("1", &format!("{option} = {v}"))));
+            let boxes = "boxes = [[0.0, 0.0, 1.0, 1.0], [0.0, 0.0, 0.5, 2.0]]";
+            run(format!(
+                "{CUSTOM}{}",
+                pad("1", &format!("{boxes}\n{option} = {v}"))
+            ));
+        }
+        for t in ["width", "length", "setback", "radius"] {
+            let rest = if t == "width" { "length" } else { "width" };
+            let other = if matches!(t, "width" | "length") {
+                ""
+            } else {
+                "length = 0.5, "
+            };
+            run(format!(
+                "{CUSTOM}{}",
+                pad(
+                    "1",
+                    &format!(
+                        "terminals = [{{ edge = \"top\", at = 0.0, {rest} = 0.4, {other}{t} = {v} }}]"
+                    )
+                )
+            ));
+        }
+    }
+    assert!(
+        panics.is_empty(),
+        "{}:\n{}",
+        panics.len(),
+        panics.join("---\n")
+    );
+}

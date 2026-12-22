@@ -60,6 +60,23 @@ pub enum LandShape {
     Polygon(Vec<[f64; 2]>),
 }
 
+/// Largest corner radius of a rounded land whose spec states none, mm (IPC-7351C).
+const USUAL_RADIUS: f64 = 0.25;
+
+impl LandShape {
+    /// The shape for a land of `size` whose spec states no radius: that of a rounded rectangle
+    /// is at most `USUAL_RADIUS`.
+    #[must_use]
+    pub(crate) fn usual(self, size: [f64; 2]) -> Self {
+        match self {
+            LandShape::RoundRect(k) => {
+                LandShape::RoundRect(k.min(USUAL_RADIUS / size[0].min(size[1])))
+            }
+            other => other,
+        }
+    }
+}
+
 /// A solder paste or mask opening, turned with its land.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Aperture {
