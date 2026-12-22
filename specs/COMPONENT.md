@@ -83,7 +83,9 @@ A manufacturer's model for a generated footprint is [another thing](SUPPLIED-MOD
   keeps its faces.
 - **FP-COMP-4.7** `Diagnostics` holds the pose that was added, where the way around comes from, other
   poses that fit, the distance of every match, the contacts that nothing stands on or belongs to, and
-  conflicts: a seat more than 0.1 mm off the board, or a bound part that is not on its contact.
+  conflicts: a seat more than 0.1 mm off the board, or a bound part that is not on its contact. Where
+  several parts are bound to a contact, one of them on it is enough, and the others stand on no other
+  contact. The seat of a part with pegs is the lowest point over any contact.
 - **FP-COMP-4.8** `Supplied::check` refuses the first unmatched contact, conflict or, when pin 1 matters,
   ambiguous way around.
 - **FP-COMP-4.9** At most 4096 parts, 4 million triangles and 256 MiB a file. Placed parts lie within
