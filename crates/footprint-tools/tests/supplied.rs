@@ -11,6 +11,10 @@ fn generate(text: &str) -> Generated {
     generate_with(&spec, Pick::Nom, &BTreeMap::new(), &Settings::default()).expect("generates")
 }
 
+fn unturned(f: &Fit) -> bool {
+    f.rotation.iter().all(|r| r.abs() < 1e-9)
+}
+
 /// The twelve triangles of a box, its top moved sideways by `lean`.
 fn block(lo: [f64; 3], hi: [f64; 3], lean: f64) -> Vec<Triangle> {
     let p = |i: usize| {
@@ -116,7 +120,7 @@ fn a_header_goes_into_its_holes_from_any_frame() {
     }
     // A model already in the board's frame is left as it is.
     let f = fit(&header(), &fp, None).expect("fits");
-    assert_eq!(f.rotation, [0.0; 3]);
+    assert!(unturned(&f), "{f:?}");
 }
 
 #[test]
@@ -158,7 +162,7 @@ fn generated_models_fit_their_footprints() {
             t.extend(mesh.indices.as_chunks::<3>().0.iter().map(|t| t.map(at)));
         }
         let f = fit(&t, &g.footprint, None).unwrap_or_else(|e| panic!("{}: {e}", o.id));
-        assert_eq!(f.rotation, [0.0; 3], "{}: {f:?}", o.id);
+        assert!(unturned(&f), "{}: {f:?}", o.id);
         assert!(f.offset.iter().all(|v| v.abs() < 0.2), "{}: {f:?}", o.id);
     }
 }
@@ -268,8 +272,10 @@ fn a_step_file_is_placed() {
     spec.offset = Some([1.0, 2.0, 3.0]);
     let (model, fit) = supplied::place(&spec, &step, &g.footprint).expect("as given");
     assert_eq!(fit, None);
-    assert_eq!(model.rotation, [0.0, 0.0, 90.0]);
-    assert_eq!(model.offset.y, mm(2.0));
+    assert_eq!(
+        (model.rotation, model.offset.y),
+        ([0.0, 0.0, 90.0], mm(2.0))
+    );
     assert!(supplied::place(&SuppliedModel::default(), b"nonsense", &g.footprint).is_err());
 }
 
@@ -279,11 +285,11 @@ fn a_generated_model_takes_colors_by_solid() {
     let g = generate(text);
     let color = |name: &str| {
         let s = g.model.solids.iter().find(|s| s.name == name);
-        s.expect("the solid").color
+        s.map(|s| s.color)
     };
-    assert_eq!(color("body"), [1.0; 4]);
-    assert_eq!(color("pin_1"), [1.0, 0.0, 0.0, 1.0]);
-    assert_eq!(color("pin_3"), [0.0, 1.0, 0.0, 1.0]);
+    assert_eq!(color("body"), Some([1.0; 4]));
+    assert_eq!(color("pin_1"), Some([1.0, 0.0, 0.0, 1.0]));
+    assert_eq!(color("pin_3"), Some([0.0, 1.0, 0.0, 1.0]));
 
     let list = parts::of_model(&g.model, &g.footprint);
     let pads = |id: &str| {

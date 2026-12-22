@@ -1064,12 +1064,9 @@ impl View {
                     _ => {}
                 }
             }
-            for k in 0..2 {
-                off[k].sort_by(f64::total_cmp);
-                let step = off[k]
-                    .get(off[k].len() / 2)
-                    .copied()
-                    .or(inner.map(|i| i.1[k]));
+            for (k, off) in off.iter_mut().enumerate() {
+                off.sort_by(f64::total_cmp);
+                let step = off.get(off.len() / 2).copied().or(inner.map(|i| i.1[k]));
                 self.offset[k] += step.unwrap_or(0.0);
             }
         }
@@ -1412,9 +1409,9 @@ mod tests {
     fn reads_a_drawing_without_a_table() {
         let (spec, notes) = draft(&part(), "xyz.pdf").expect("a drawing");
         assert_eq!(spec.description, "XYZ0004A, VQFN, 5 pads");
-        let nominal = |s: &str| spec.dims.get(s).expect(s).nominal();
-        assert_eq!(["E", "D", "A"].map(nominal), [4.0, 3.0, 0.9]);
-        assert_eq!(["E2", "D2"].map(nominal), [1.8, 1.2]);
+        let nominal = |s: &str| spec.dims.get(s).map(Dim::nominal);
+        assert_eq!(["E", "D", "A"].map(nominal), [4.0, 3.0, 0.9].map(Some));
+        assert_eq!(["E2", "D2"].map(nominal), [1.8, 1.2].map(Some));
 
         let pads = &spec.pins.extra;
         let numbers: Vec<&str> = pads.iter().map(|p| p.number.as_str()).collect();

@@ -453,7 +453,7 @@ mod tests {
         assert!((pm.minimum() - 0.8).abs() < 1e-9 && (pm.maximum() - 1.0).abs() < 1e-9);
         let gap = Dim::parse("- 0.90 1.00").unwrap();
         assert_eq!((gap.min, gap.nom, gap.max), (None, Some(0.9), Some(1.0)));
-        assert_eq!(Dim::parse(".25").unwrap().nominal(), 0.25);
+        assert_eq!(Dim::parse(".25"), Some(Dim::basic(0.25)));
         assert!(Dim::parse("abc").is_none());
         // One value alone is basic, as it is written without quotes.
         assert_eq!(Dim::parse("0.5"), Some(Dim::basic(0.5)));
@@ -473,7 +473,7 @@ mod tests {
             (1.75, 1.75, 1.75)
         );
         let b = Dim::basic(1.27);
-        assert_eq!(b.tolerance(), 0.0);
+        assert!(b.tolerance().abs() < 1e-12);
     }
 
     #[test]

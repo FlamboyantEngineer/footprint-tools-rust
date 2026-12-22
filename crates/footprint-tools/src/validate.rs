@@ -2,6 +2,8 @@
 //! before it is drawn. The generators divide by pitches, clamp to heights and hand outlines to a
 //! polygon library that panics on non-finite input, so nothing impossible may reach them.
 
+use std::fmt::Write as _;
+
 use toml::Value;
 
 use crate::Error;
@@ -154,7 +156,7 @@ fn numbers(v: &Value, path: &mut String) -> Result<(), Error> {
             invalid(format!("{path} is {f}: at most {MAX_VALUE}"))
         }
         Value::Array(a) => a.iter().enumerate().try_for_each(|(i, v)| {
-            path.push_str(&format!("[{i}]"));
+            let _ = write!(path, "[{i}]");
             let checked = numbers(v, path);
             path.truncate(end);
             checked
