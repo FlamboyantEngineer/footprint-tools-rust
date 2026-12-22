@@ -421,6 +421,7 @@ mod file {
 
     use super::{Fit, Footprint, Triangle, fit};
     use crate::Error;
+    use crate::parts::color_file;
     use crate::spec::SuppliedModel;
 
     /// Reads the triangles of a STEP, VRML or STL file, in millimetres.
@@ -440,10 +441,11 @@ mod file {
 
     /// Places a supplied model file on a footprint: as the spec says, and by [`fit`] for what
     /// it leaves out. The file is embedded as it is, inflated when it was compressed
-    /// (`.stpz`, `.wrz`).
+    /// (`.stpz`, `.wrz`), with the spec's colours written into it.
     ///
     /// # Errors
-    /// When the file does not read, or does not fit and the spec gives no placement.
+    /// When the file does not read, does not fit and the spec gives no placement, or lacks the
+    /// parts the spec colours.
     pub fn place(
         spec: &SuppliedModel,
         bytes: &[u8],
@@ -464,8 +466,14 @@ mod file {
                 (found.rotation, offset.unwrap_or(found.offset), Some(found))
             }
         };
+        let format = model_format(&name);
+        let data = if spec.colors.is_empty() {
+            Arc::from(bytes)
+        } else {
+            Arc::from(color_file(&name, format, bytes, &spec.colors)?)
+        };
         let model = Model3d {
-            format: model_format(&name),
+            format,
             rotation,
             offset: Point3 {
                 x: mm(offset[0]),
@@ -475,10 +483,7 @@ mod file {
             ..Model3d::from_path(&name)
         };
         let model = Model3d {
-            source: ModelSource::Embedded {
-                name,
-                data: Arc::from(bytes),
-            },
+            source: ModelSource::Embedded { name, data },
             ..model
         };
         Ok((model, found))

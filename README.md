@@ -65,7 +65,8 @@ capacitors get no polarity marks; `polarized = true` or `false` in a spec overri
 A manufacturer's own model (STEP, VRML or STL) can take the place of the generated one: give it as
 `--model`, name it in the spec, or drop it on the previewer. It is turned and moved so that its
 pins and pegs stand in the footprint's holes, or its contacts on the lands of a surface part, and
-its seating plane is on the board. The file itself goes into the libraries unchanged. A model that
+its seating plane is on the board. The file itself goes into the libraries
+unchanged, or with the colors the spec gives its parts. A model that
 does not fit is refused, and one that fits more than one way around is reported, so that pin 1 can
 be checked.
 
@@ -82,6 +83,20 @@ holes = [{ at = [6.0, 2.0], diameter = 1.02 }] # unplated, for pegs and screws
 Pegs need their holes in the footprint, or the part is taken to stand on them. In the library,
 `supplied::fit` works on plain triangles; `supplied::place` reads the files and needs the `models`
 feature. [`molex-43045-0612.toml`](examples/specs/molex-43045-0612.toml) is a header to try it with.
+
+Many manufacturers export a part as one gray solid. `fptool parts <spec> --model header.step` (in
+the library, `parts::of_supplied` and `parts::of_model`) lists what the model is made of: solids,
+and the pins, pegs and posts that stand on them, each with its place on the footprint and the pads
+it belongs to. A spec colors them by id, and the colors go into the STEP file in the libraries as
+well. A key ending in `*` is for every id that starts that way, and the longest key wins:
+
+```toml
+[model]
+file = "header.step"
+colors = { "1*" = "#2c2c30", "1.4" = "#c4c6ca", "1.5" = "#c4c6ca" }
+```
+
+Without a `file`, the ids are the solids of the generated model: `body`, `pin_1`, `pin_*`.
 
 ## Boards from an explicit recommendation
 

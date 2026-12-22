@@ -4,6 +4,16 @@
 # 1.02 mm. The drawing gives no pad diameter: 1.50 mm leaves a 0.24 mm ring.
 #
 # Give Molex's own model with it: fptool generate molex-43045-0612.toml --model 430450612.stp
+# That model is one gray solid. `fptool parts` lists what it is made of, and these lines make the
+# contacts and solder tails metal and the housing, latch, ribs and pegs black:
+#
+# [model]
+# file = "430450612.stp"
+# [model.colors]
+# "1*" = "#2c2c30"
+# "1.4" = "#c4c6ca"
+# "1.5" = "#c4c6ca"
+# ... and so on up to 1.15
 name = "MOLEX_43045-0612"
 description = "Molex Micro-Fit 3.0 vertical header, 2x3, 3.00 mm pitch, with PCB polarizing pegs"
 family = { type = "custom", prefix = "CONN" }

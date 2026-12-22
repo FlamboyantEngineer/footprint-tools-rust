@@ -1,0 +1,289 @@
+//! The parts of a 3D model, and colours for them.
+//!
+//! [`of_model`] lists the solids of a generated model and, with the `models` feature,
+//! `of_supplied` those of a placed STEP file, with what a reader needs to tell them apart:
+//! where each one is on the footprint and which pads it belongs to. The ids are the keys of
+//! [`SuppliedModel::colors`](crate::spec::SuppliedModel::colors):
+//!
+//! ```toml
+//! [model]
+//! file = "header.step"
+//! colors = { "1" = "#1a1a1c", "1.*" = "#c4c6ca", "1.3" = "#1a1a1c" }
+//! ```
+
+use std::collections::BTreeMap;
+
+use crate::Error;
+use crate::footprint::Footprint;
+use crate::model::Model;
+use crate::package::Land;
+use crate::solid::Rgba;
+use crate::spec::Color;
+
+/// A part of a 3D model.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Part {
+    /// What `colors` names it by: a solid's name (`body`, `pin_1`) in a generated model, a
+    /// number in a supplied one (`1`, and `1.1`, `1.2` for what stands on it).
+    pub id: String,
+    /// Its name in the file; often the same for all, or empty.
+    pub name: String,
+    /// sRGB colour; `None` when the file gives none.
+    pub color: Option<Rgba>,
+    /// Lowest corner of its box in footprint coordinates, the board's surface at height 0.
+    pub min: [f64; 3],
+    /// Highest corner of its box.
+    pub max: [f64; 3],
+    /// Numbers of the pads whose hole it goes through, whose land it stands on or whose pad
+    /// it lies above entirely. Empty for the body, pegs and the like.
+    pub pads: Vec<String>,
+}
+
+/// Contacts end at most this far above the board.
+const CONTACT: f64 = 0.1;
+
+type Triangle = [[f64; 3]; 3];
+
+/// The parts of a generated model.
+pub fn of_model(model: &Model, footprint: &Footprint) -> Vec<Part> {
+    let solids = model.solids.iter().filter(|s| !s.faces.is_empty());
+    let parts = solids.map(|s| {
+        let at = |i: u32| s.vertices[i as usize];
+        let fan = |f: &Vec<u32>| -> Vec<Triangle> {
+            f.windows(2)
+                .skip(1)
+                .map(|w| [at(f[0]), at(w[0]), at(w[1])])
+                .collect()
+        };
+        let triangles: Vec<Triangle> = s.faces.iter().flat_map(fan).collect();
+        (s.name.clone(), s.name.clone(), Some(s.color), triangles)
+    });
+    describe(parts.collect(), footprint)
+}
+
+/// Colours the solids of a generated model.
+///
+/// # Errors
+/// When a key names no solid or a colour does not read.
+pub fn color_model(model: &mut Model, colors: &BTreeMap<String, Color>) -> Result<(), Error> {
+    let ids: Vec<&str> = model.solids.iter().map(|s| s.name.as_str()).collect();
+    let found = resolve(colors, &ids)?;
+    for (solid, color) in model.solids.iter_mut().zip(found) {
+        solid.color = color.unwrap_or(solid.color);
+    }
+    Ok(())
+}
+
+/// The colour of each id: its own key's, or that of the longest key ending in `*` that it
+/// starts with.
+fn resolve(colors: &BTreeMap<String, Color>, ids: &[&str]) -> Result<Vec<Option<Rgba>>, Error> {
+    let mut read = Vec::new();
+    for (key, color) in colors {
+        let rgba = (color.rgba())
+            .ok_or_else(|| Error::Invalid(format!("the colour of model part {key:?}")))?;
+        let start = key.strip_suffix('*');
+        if !ids
+            .iter()
+            .any(|id| start.map_or(id == key, |s| id.starts_with(s)))
+        {
+            return Err(Error::Invalid(format!(
+                "the 3D model has no part {key:?}; it has {}",
+                ids.join(", ")
+            )));
+        }
+        read.push((key.as_str(), start, rgba));
+    }
+    let color = |id: &&str| {
+        let own = read.iter().find(|(key, ..)| key == id);
+        own.or_else(|| {
+            read.iter()
+                .filter(|(_, start, _)| start.is_some_and(|s| id.starts_with(s)))
+                .max_by_key(|(key, ..)| key.len())
+        })
+        .map(|(.., rgba)| *rgba)
+    };
+    Ok(ids.iter().map(color).collect())
+}
+
+/// Boxes of the parts, and the pads they belong to.
+fn describe(
+    parts: Vec<(String, String, Option<Rgba>, Vec<Triangle>)>,
+    footprint: &Footprint,
+) -> Vec<Part> {
+    let mut out = Vec::with_capacity(parts.len());
+    let mut shapes = Vec::with_capacity(parts.len());
+    for (id, name, color, triangles) in parts {
+        let mut min = [f64::INFINITY; 3];
+        let mut max = [f64::NEG_INFINITY; 3];
+        for p in triangles.iter().flatten() {
+            for k in 0..3 {
+                min[k] = min[k].min(p[k]);
+                max[k] = max[k].max(p[k]);
+            }
+        }
+        out.push(Part {
+            id,
+            name,
+            color,
+            min,
+            max,
+            pads: Vec::new(),
+        });
+        shapes.push(triangles);
+    }
+    for land in footprint.lands.iter().filter(|l| !l.number.is_empty()) {
+        let owners: Vec<usize> = if land.drill.is_some() {
+            (0..shapes.len())
+                .filter(|&i| in_hole(&shapes[i], land) || above(&shapes[i], land))
+                .collect()
+        } else {
+            // The body may reach as low as the contacts: the smallest part there is the contact.
+            let volume = |i: usize| {
+                (0..3)
+                    .map(|k| out[i].max[k] - out[i].min[k])
+                    .product::<f64>()
+            };
+            (0..shapes.len())
+                .filter(|&i| touches(&shapes[i], land))
+                .min_by(|&a, &b| volume(a).total_cmp(&volume(b)))
+                .into_iter()
+                .collect()
+        };
+        for i in owners {
+            if !out[i].pads.contains(&land.number) {
+                out[i].pads.push(land.number.clone());
+            }
+        }
+    }
+    out
+}
+
+/// Whether a part reaches below the board through a land's hole.
+fn in_hole(part: &[Triangle], land: &Land) -> bool {
+    let radius = land.drill.unwrap_or_default() / 2.0;
+    (part.iter().flatten()).any(|p| {
+        p[2] < -CONTACT && (p[0] - land.center[0]).hypot(p[1] - land.center[1]) <= radius + 1e-6
+    })
+}
+
+/// Whether a part lies within a land's outline, seen from above.
+fn above(part: &[Triangle], land: &Land) -> bool {
+    let [lo, hi] = land.bounds();
+    (part.iter().flatten()).all(|p| (0..2).all(|k| lo[k] - 1e-6 <= p[k] && p[k] <= hi[k] + 1e-6))
+}
+
+/// Whether a part comes down onto a land.
+fn touches(part: &[Triangle], land: &Land) -> bool {
+    let [lo, hi] = land.bounds();
+    part.iter().any(|t| {
+        let span = |k: usize| {
+            let v = t.map(|p| p[k]);
+            (v[0].min(v[1]).min(v[2]), v[0].max(v[1]).max(v[2]))
+        };
+        span(2).0 <= CONTACT
+            && (0..2).all(|k| {
+                let (a, b) = span(k);
+                a <= hi[k] && b >= lo[k]
+            })
+    })
+}
+
+#[cfg(feature = "models")]
+pub(crate) use file::color_file;
+#[cfg(feature = "models")]
+pub use file::of_supplied;
+
+#[cfg(feature = "models")]
+mod file {
+    use std::borrow::Cow;
+    use std::collections::BTreeMap;
+
+    use ecad_model::board::{Model3d, ModelFormat, ModelSource};
+    use ecad_model::geometry::to_mm;
+    use pcb_scene3d::step::{StepPart, parts, recolor};
+
+    use super::{Color, Error, Footprint, Part, describe, resolve};
+
+    /// The parts of a STEP file as [`place`](crate::supplied::place) put it on the footprint,
+    /// in the colours it has now. The same file always gives the same ids.
+    ///
+    /// Many manufacturers join a whole part into one gray solid. What stands on its faces, such
+    /// as pins, pegs and posts, is listed on its own.
+    ///
+    /// # Errors
+    /// When the model is not a STEP file, or does not read.
+    pub fn of_supplied(model: &Model3d, footprint: &Footprint) -> Result<Vec<Part>, Error> {
+        let ModelSource::Embedded { name, data } = &model.source else {
+            return Err(Error::Invalid("the 3D model is not embedded".into()));
+        };
+        let found = step_parts(name, model.format, &String::from_utf8_lossy(data))?;
+        let offset = [model.offset.x, model.offset.y, model.offset.z].map(to_mm);
+        let put = |p: [f32; 3]| {
+            let mut p = p.map(f64::from);
+            for (axis, angle) in model.rotation.iter().enumerate() {
+                let (s, c) = angle.to_radians().sin_cos();
+                let (i, j) = ((axis + 1) % 3, (axis + 2) % 3);
+                (p[i], p[j]) = (p[i] * c - p[j] * s, p[i] * s + p[j] * c);
+            }
+            [0, 1, 2].map(|k| p[k] + offset[k])
+        };
+        let shapes = found.into_iter().map(|p| {
+            let at = |i: u32| put(p.mesh.positions[i as usize]);
+            let (triangles, _) = p.mesh.indices.as_chunks::<3>();
+            let triangles = triangles.iter().map(|t| t.map(at)).collect();
+            (p.id, p.name, p.color, triangles)
+        });
+        Ok(describe(shapes.collect(), footprint))
+    }
+
+    /// Writes the colours of a spec into a STEP file.
+    pub(crate) fn color_file(
+        name: &str,
+        format: ModelFormat,
+        bytes: &[u8],
+        colors: &BTreeMap<String, Color>,
+    ) -> Result<Vec<u8>, Error> {
+        let text: Cow<str> = String::from_utf8_lossy(bytes);
+        let found = step_parts(name, format, &text)?;
+        let ids: Vec<&str> = found.iter().map(|p| p.id.as_str()).collect();
+        let chosen: Vec<_> = (found.iter().zip(resolve(colors, &ids)?))
+            .filter_map(|(p, c)| Some((p, c?)))
+            .collect();
+        recolor(&text, &chosen)
+            .map(String::into_bytes)
+            .ok_or_else(|| Error::Invalid(format!("{name} takes no colours")))
+    }
+
+    fn step_parts(name: &str, format: ModelFormat, text: &str) -> Result<Vec<StepPart>, Error> {
+        if format != ModelFormat::Step {
+            return Err(Error::Invalid(format!(
+                "{name} is not a STEP file: only those have parts to colour"
+            )));
+        }
+        parts(text).ok_or_else(|| Error::Parse(format!("{name} does not read as a STEP model")))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_closest_key_gives_the_colour() {
+        let hex = |s: &str| Color::Hex(s.into());
+        let colors = BTreeMap::from([
+            ("1*".to_owned(), hex("#ff0000")),
+            ("1.2*".to_owned(), hex("#00ff00")),
+            ("1.2".to_owned(), hex("#0000ff")),
+        ]);
+        let got = resolve(&colors, &["1", "1.1", "1.2", "1.21", "2"]).expect("resolves");
+        let c = |v: [f32; 3]| Some([v[0], v[1], v[2], 1.0]);
+        let (red, green, blue) = (c([1., 0., 0.]), c([0., 1., 0.]), c([0., 0., 1.]));
+        assert_eq!(got, [red, red, blue, green, None]);
+
+        let e = resolve(&colors, &["2", "3"]).expect_err("no such part");
+        assert!(e.to_string().contains("2, 3"), "{e}");
+        let bad = BTreeMap::from([("2".to_owned(), hex("gray"))]);
+        resolve(&bad, &["2"]).expect_err("no such colour");
+    }
+}
