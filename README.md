@@ -66,6 +66,24 @@ tighter (EIA-96 on 0603), three above. Set `resistance` (default `10k`, empty fo
 and `tolerance` (default `1`). Two-terminal resistors, inductors, fuses and non-polarized
 capacitors get no polarity marks; `polarized = true` or `false` in a spec overrides that.
 
+## Boards from an explicit recommendation
+
+`footprint_tools::explicit` builds a board from a land pattern the caller already has, in integer
+nanometres: contacts, lands, mask, stencil windows, drills, holes, keep-outs, minima and placement
+go in, and exactly those come out as an `ecad_model::Board`, or an error that names the rule and
+the feature. It never calculates, rounds or styles a land; the settings above do not apply.
+
+```rust
+let board = explicit::build(&spec, Population::Populated)?;
+let unfitted = explicit::build(&spec, Population::DoNotPopulate)?; // same copper, no paste
+explicit::verify(&spec, &board, Population::Populated)?; // rebuilds and compares
+```
+
+`pickup_to_board` and `model_to_board` map the pickup centroid and 3D model points through the
+placement. The module needs no default feature and runs on `wasm32-unknown-unknown`. See
+[`examples/explicit_qfn.rs`](crates/footprint-tools/examples/explicit_qfn.rs); the profile's
+limits are the constants of `explicit::limits`.
+
 The ecosystem crates are used from sibling checkouts: `pcb-viewer-rust` (`ecad-model`,
 `ecad-draw`, `ecad-egui`, `pcb-scene3d`), `kicad-tools-rust` and `altium-tools-rust` (the
 `.kicad_mod` and `.PcbLib` writers) and `rusty-components`.
