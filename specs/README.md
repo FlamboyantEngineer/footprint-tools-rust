@@ -30,7 +30,6 @@ same commit. What is not supported is said so in the area it belongs to, under "
 - [`spec.md`](../crates/footprint-tools/src/spec.md) is the short guide that people and models
   write specs from. The library carries it as `spec::GUIDE`. [SPEC-FORMAT.md](SPEC-FORMAT.md) is
   the complete reference.
-- [docs/ipc-7352.md](../docs/ipc-7352.md) collects the design rules that [LANDS.md](LANDS.md)
-  implements a part of. [docs/ipc-7351b.md](../docs/ipc-7351b.md) covers the older edition, which
-  the library does not implement.
+- [docs/ipc-sources.md](../docs/ipc-sources.md) names the IPC section or table behind each rule of
+  [LANDS.md](LANDS.md).
 - The API documentation: `cargo doc -p footprint-tools --all-features --no-deps --open`.
