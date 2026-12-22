@@ -1,8 +1,8 @@
 //! Family generators: from a dimension table to lead positions with their lands and leads.
 //!
 //! Lands come from the toleranced table through IPC-7352 ([`crate::ipc`]), or as a
-//! datasheet draws them, and do not depend on the pick; leads and the body use the picked values, so the min, nominal and max models
-//! share one footprint.
+//! datasheet draws them, and do not depend on the pick. Leads and the body use the picked values,
+//! so the min, nominal and max models share one footprint.
 
 use crate::Error;
 use crate::dim::{Dim, Pick, Table};

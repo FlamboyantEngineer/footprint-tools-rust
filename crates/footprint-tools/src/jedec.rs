@@ -586,6 +586,14 @@ fn outlines() -> Vec<Outline> {
 
 /// Finds an outline by id (case-insensitive); the metric chip codes are accepted with an `M`
 /// suffix (`1608M`).
+///
+/// ```
+/// use footprint_tools::jedec;
+///
+/// let outline = jedec::find("ms-012-aa").unwrap();
+/// assert_eq!(outline.table().get("e").unwrap().nominal(), 1.27);
+/// assert!(jedec::find("MS-999").is_none());
+/// ```
 pub fn find(id: &str) -> Option<Outline> {
     let want = id.trim().to_ascii_uppercase();
     let all = built_in();

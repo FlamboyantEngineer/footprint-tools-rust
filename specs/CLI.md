@@ -1,0 +1,90 @@
+# `fptool`
+
+The command line. Its source is one file,
+[`crates/footprint-cli/src/main.rs`](../crates/footprint-cli/src/main.rs); it has no tests of its own
+beyond the library's.
+
+```sh
+fptool list
+fptool generate <spec.toml|spec.json>... [--jedec ID]... [options]
+fptool parts <spec> | --jedec ID [--model FILE]
+fptool extract <datasheet.pdf|table.txt> [--out spec.toml] [--page N] [--dump]
+```
+
+## 1. Common
+
+- **FP-CLI-1.1** Success exits with 0. An error exits with 1 and prints `fptool: <message>` to standard
+  error. A missing or unknown command prints the usage and exits with 2.
+- **FP-CLI-1.2** A file ending in `.json` is read as JSON, any other as TOML.
+- **FP-CLI-1.3** `list` prints the id, standard and description of every built-in outline.
+- **FP-CLI-1.4** There is no `--help` or `--version`.
+
+## 2. `generate`
+
+| Option | Meaning | Default |
+| --- | --- | --- |
+| `--jedec ID` | A built-in outline as a spec; may be repeated and mixed with files | |
+| `--out DIR` | Folder for the models, drawings and reports, made when missing | `.` |
+| `--pick min\|nom\|max\|all` | The models to write into it | `all` |
+| `--format LIST` | Of `step,wrl,glb,stl,svg,json` | all |
+| `--set KEY=VALUE` | A marking value; may be repeated | the spec's |
+| `--kicad DIR` | Also write a KiCad library | |
+| `--embed` | Put the STEP model inside the `.kicad_mod` | off |
+| `--altium DIR` | Also write an Altium library | |
+| `--lib NAME` | Name of the libraries | `footprint-tools` |
+| `--model FILE` | A supplied 3D model, for exactly one spec | the spec's `model.file` |
+| `--density A\|B\|C\|all` | IPC-7352 density level | `B` |
+| `--heels goals\|equation` | What the inner land edges are measured from | `goals` |
+| `--naming ipc\|kicad` | Style of generated names | `ipc` |
+| `--pads`, `--exposed-pads`, `--paste` | Corners: `rounded` or `square` | `rounded` |
+| `--exposed-pin1-corner yes\|no` | Angled corner of the exposed pad | `no` |
+| `--silk-pin1-corner yes\|no` | Angled corner of the silkscreen outline | `yes` |
+| `--markings along\|across` | Reading direction on two-row packages | `along` |
+| `--vias package\|always\|never` | Thermal vias | `package` |
+| `--via-drill MM`, `--via-diameter MM` | Via size | the spec's |
+
+- **FP-CLI-2.1** Models are `<name>_<pick>.<format>`. The drawing is `<name>.svg`, because the footprint
+  is the same for every pick, and the report `<name>.json`.
+- **FP-CLI-2.2** The report is a list with one entry per pick: `pick`, `name`, `ipc_name`, `body`,
+  `lands` (`number`, `at`, `size`, `drill`), `holes`, `markings`, the names of the `solids`, `values`
+  and `supplied_model`.
+- **FP-CLI-2.3** `--density all` writes a footprint for each level. A spec whose lands are drawn, or
+  that states its own level, gives one.
+- **FP-CLI-2.4** A supplied model is placed and reported on standard output with its rotation, offset
+  and error, and a warning when it fits more than one way around. No generated model is written.
+- **FP-CLI-2.5** `--model` is relative to the current folder, `model.file` to the spec.
+- **FP-CLI-2.6** Existing files are overwritten without a question.
+
+## 3. Libraries
+
+- **FP-CLI-3.1** `--kicad DIR` writes `DIR/<lib>.pretty/<name>.kicad_mod`, and into
+  `DIR/<lib>.3dshapes/` the nominal model as `<name>.step` and `.wrl` and the others with `_min` and
+  `_max`, whatever `--pick` says.
+- **FP-CLI-3.2** The footprint refers to `${KIPRJMOD}/<lib>.3dshapes/<name>.step`. The library therefore
+  works from the project's folder. A supplied model is copied there under its own file name.
+- **FP-CLI-3.3** `--altium DIR` writes `DIR/<lib>.PcbLib` with every footprint and its nominal STEP
+  model inside, and the three STEP files into `DIR/<lib>.3dshapes/`.
+- **FP-CLI-3.4** An Altium library takes STEP models only. A supplied VRML or STL model is an error.
+- **FP-CLI-3.5** What the Altium writer leaves out is printed to standard error.
+
+## 4. `parts`
+
+- **FP-CLI-4.1** Prints the [parts](SUPPLIED-MODELS.md#3-parts-and-colours) of the 3D model: id, colour,
+  pads, bounds and name. `--model` tries a file on a spec that names none. A supplied file must be STEP.
+
+## 5. `extract`
+
+- **FP-CLI-5.1** Drafts a spec from a PDF, or from text when the file does not start with `%PDF`. See
+  [EXTRACTION.md](EXTRACTION.md).
+- **FP-CLI-5.2** It prints what was found and each row beside the text it came from. The draft goes to
+  `--out`, or to standard output.
+- **FP-CLI-5.3** Every note stands in the draft as a comment, `# CHECK: ...`.
+- **FP-CLI-5.4** `--page N` reads one page only, counted from 1. `--dump` prints the text of the pages.
+
+## Known gaps
+
+- An unknown `--format` is reported only when it is its turn, after files of earlier formats are
+  written.
+- Two specs that give the same name overwrite each other's files.
+- Without `--out`, `extract` prints the summary and the draft to the same stream. Use `--out` to get a
+  file that parses.

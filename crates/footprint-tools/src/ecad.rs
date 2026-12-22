@@ -138,6 +138,17 @@ fn contour(points: &[[f64; 2]]) -> Contour {
 }
 
 /// The footprint with its 3D model inside as a STEP file, ready for a library writer.
+///
+/// ```
+/// use std::collections::BTreeMap;
+/// use footprint_tools::{Pick, Spec, ecad, generate};
+///
+/// let spec = Spec::from_toml("jedec = 'SOT-23'")?;
+/// let board = ecad::library_board(&generate(&spec, Pick::Nom, &BTreeMap::new())?);
+/// assert_eq!(board.pads.len(), 3);
+/// assert_eq!(board.components[0].models.len(), 1);
+/// # Ok::<(), footprint_tools::Error>(())
+/// ```
 pub fn library_board(g: &crate::Generated) -> Board {
     let info = crate::export::step::StepInfo {
         name: g.footprint.name.clone(),

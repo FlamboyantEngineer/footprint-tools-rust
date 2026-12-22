@@ -189,6 +189,16 @@ impl Dim {
     /// `0.50 BSC`, `0.20 REF`, `1.75 MAX`, `0.10 MIN`, `0.90 ±0.10`, `-- 0.90 1.00` (a dash
     /// or `-` stands for an empty cell when there are three cells). `None` for values out of
     /// order, such as those of two units in one cell.
+    ///
+    /// ```
+    /// use footprint_tools::{Dim, Pick};
+    ///
+    /// assert_eq!(Dim::parse("0.50 BSC"), Some(Dim::basic(0.5)));
+    /// assert_eq!(Dim::parse("0.80 - 1.00"), Some(Dim::range(0.8, 1.0)));
+    /// let height = Dim::parse("1.75 MAX").unwrap();
+    /// assert_eq!(height.pick(Pick::Max), 1.75);
+    /// assert_eq!(Dim::parse("1.75 0.069"), None);
+    /// ```
     pub fn parse(text: &str) -> Option<Dim> {
         let upper = text.trim().to_ascii_uppercase();
         let mut qualifier = None;

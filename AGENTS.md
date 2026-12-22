@@ -12,6 +12,7 @@ cargo fmt --all --check
 cargo clippy --locked -p footprint-tools --all-targets -- -D warnings   # also with --features pdf, models, step
 cargo clippy --locked --workspace --all-features --all-targets -- -D warnings
 cargo test --locked --workspace --all-features
+RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --all-features --no-deps
 ```
 
 - Never weaken a lint or skip a test. The reference boards in `crates/footprint-tools/tests/explicit`
@@ -19,5 +20,6 @@ cargo test --locked --workspace --all-features
 - Every number of a spec comes from a person, a model or a PDF: check it in
   `crates/footprint-tools/src/validate.rs` and refuse it with `Error::Invalid`; nothing panics on it.
 - Library features are opt-in. `fptool` and the previewer turn all of them on.
+- A behaviour change updates its specification in [specs/](specs/README.md) in the same commit.
 - `src/spec.md` is the guide that people and models write specs from: keep it true.
 - Lock crates that the sibling repositories share at the versions they have.

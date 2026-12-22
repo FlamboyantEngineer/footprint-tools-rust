@@ -1,0 +1,34 @@
+# Specifications
+
+Each file specifies one area. A requirement has an id, `FP-<AREA>-<n>.<m>`, and states one
+behaviour that can be checked. A behaviour change updates its requirement and its tests in the
+same commit. What is not supported is said so in the area it belongs to, under "Known gaps".
+
+| File | Ids | Area |
+| --- | --- | --- |
+| [CONVENTIONS.md](CONVENTIONS.md) | `FP-CONV` | Units, coordinates, picks, generation as a whole, features |
+| [SPEC-FORMAT.md](SPEC-FORMAT.md) | `FP-SPEC` | The package spec file: every key, its default and its meaning |
+| [DIMENSIONS.md](DIMENSIONS.md) | `FP-DIM` | Dimension rows and tables, aliases |
+| [FAMILIES.md](FAMILIES.md) | `FP-FAM` | Package families: the symbols they read, their pads and bodies |
+| [OUTLINES.md](OUTLINES.md) | `FP-OUT` | Built-in JEDEC and EIA outlines |
+| [LANDS.md](LANDS.md) | `FP-LAND` | Land sizes, density levels, courtyard excess, drawn lands |
+| [PIN-MAP.md](PIN-MAP.md) | `FP-PIN` | Missing, merged and renamed pins, extra pads, exposed pad, paste, vias |
+| [FOOTPRINT.md](FOOTPRINT.md) | `FP-ART` | Silkscreen, fabrication, courtyard, names, house style |
+| [MODELS.md](MODELS.md) | `FP-BODY` | 3D bodies, leads, pin 1 mark, markings, resistance codes |
+| [SUPPLIED-MODELS.md](SUPPLIED-MODELS.md) | `FP-SUP` | A manufacturer's 3D model: placement, parts, colours |
+| [EXPLICIT.md](EXPLICIT.md) | `FP-EXP` | Boards from an explicit land recommendation |
+| [EXTRACTION.md](EXTRACTION.md) | `FP-PDF` | Draft specs from datasheet tables and drawings |
+| [EXPORTS.md](EXPORTS.md) | `FP-FILE` | STEP, VRML, GLB, STL, SVG, JSON, KiCad and Altium |
+| [VALIDATION.md](VALIDATION.md) | `FP-VAL` | Limits and errors |
+| [CLI.md](CLI.md) | `FP-CLI` | The `fptool` command line |
+| [PREVIEWER.md](PREVIEWER.md) | `FP-VIEW` | The previewer, native and web |
+
+## Related documents
+
+- [`spec.md`](../crates/footprint-tools/src/spec.md) is the short guide that people and models
+  write specs from. The library carries it as `spec::GUIDE`. [SPEC-FORMAT.md](SPEC-FORMAT.md) is
+  the complete reference.
+- [docs/ipc-7352.md](../docs/ipc-7352.md) collects the design rules that [LANDS.md](LANDS.md)
+  implements a part of. [docs/ipc-7351b.md](../docs/ipc-7351b.md) covers the older edition, which
+  the library does not implement.
+- The API documentation: `cargo doc -p footprint-tools --all-features --no-deps --open`.

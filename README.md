@@ -1,143 +1,165 @@
 # footprint-tools-rust
 
-Generates PCB footprints and 3D package models from dimension tables: JEDEC and EIA outlines
-built in, or a datasheet's own table. Every dimension has a minimum, nominal and maximum, and
-every model is exported for each pick, so one spec yields the least-material, nominal and
-most-material models over one IPC-7352 footprint at the density level
-you choose.
+[![CI](https://github.com/FlamboyantEngineer/footprint-tools-rust/actions/workflows/ci.yml/badge.svg)](https://github.com/FlamboyantEngineer/footprint-tools-rust/actions/workflows/ci.yml)
 
-- `crates/footprint-tools` (`footprint-tools`): the library (spec format, families, pin map, IPC land math, solids,
-  markings, STEP/VRML/GLB/STL/SVG export).
-- `crates/footprint-cli` (binary `fptool`): the command line.
-- `crates/footprint-viewer` (binary `fpview`, and a web build): the previewer, the footprint in
-  2D and the 3D model side by side, using the PCB viewer's GPU canvas and 3D view. Pick a spec,
-  min/nom/max, edit markings or the spec itself, or drop a spec, a datasheet PDF or
-  a supplied 3D model on it.
-  `scripts/build-web.sh` builds the web version into `dist/web`.
-  On Windows, `scripts\demo-web.cmd` (double-click it, or run it from any folder) builds the
-  web version, serves it on http://localhost:8000 and opens the browser; it needs Rust and
-  Python on the PATH and the sibling checkouts below.
+Generates PCB footprints and 3D package models from the dimension table of a datasheet. Name a
+built-in JEDEC or EIA outline, or give the table with its minimum, nominal and maximum values. One
+short spec gives an IPC-7352 footprint at the density level you choose, and a 3D model of the
+smallest, nominal and largest part, for KiCad, Altium and mechanical CAD. There is a Rust library,
+a command line tool (`fptool`) and a previewer (`fpview`, also for the web).
+
+![Eight generated packages in 3D on their footprints: SOIC-8, LQFP-48, QFN-32, BGA, SOT-223, a 1206 resistor, an 0603 capacitor and a DPAK](docs/images/packages.webp)
+
+| The land pattern of a QFN with left out and joined pins |
+| --- |
+| ![Land pattern with copper, paste windows, mask openings, vias, silkscreen, fabrication and courtyard, and a legend of the layers](docs/images/land-pattern.webp) |
+
+| One SOIC-8 at the three IPC-7352 density levels |
+| --- |
+| ![The same SOIC-8 footprint three times: the lands and the courtyard get smaller from level A to level C](docs/images/density.webp) |
+
+| The previewer |
+| --- |
+| ![The previewer: settings, markings and dimension table on the left, the footprint in 2D in the middle, the package in 3D on the right](docs/images/previewer.webp) |
+
+## What it supports
+
+| | Supported | Not supported |
+| --- | --- | --- |
+| Packages | Chips; SOIC, SOP, TSSOP, MSOP, SOT; QFP; QFN, SON, DFN; BGA; molded two-pin parts; anything else as custom pads | J-leads, MELF, castellations and generated connectors as families |
+| Built-in outlines | [56 JEDEC and EIA outlines](specs/OUTLINES.md) | |
+| Pins | Missing, joined, renamed and resized pins, free-form and mask-defined pads, exposed pads with paste windows and vias | Pin names and schematic symbols |
+| Lands | IPC-7352 levels A, B and C, or the datasheet's own | Clearance checks between lands |
+| 3D | Leads, balls, body, pin 1 mark, text markings, resistance codes; or a supplied STEP, VRML or STL model | Logos; glTF or OBJ as input |
+| Datasheets | Dimension tables in PDF or text, and scale drawings in Texas Instruments' style, as a draft to check | Scanned pages |
+| Output | KiCad and Altium libraries, STEP, VRML, glTF, STL, SVG, JSON | |
+
+## Install
+
+Rust 1.95 or later. The repository uses five others from folders next to it, so clone them all side
+by side:
 
 ```sh
-fptool list
-fptool extract datasheet.pdf --out draft.toml       # table or scale drawing -> draft spec
-fptool generate a.toml b.toml --jedec SOT-23 --kicad lib --altium lib
-fptool generate examples/specs/qfn-odd.toml --out out --set date_code=2451
-fptool generate --jedec MS-012-AA --pick nom --format step,wrl
-fptool generate --jedec 0805 --set resistance=4.7k --set tolerance=1
-fptool generate --jedec MS-012-AA --kicad lib --naming kicad --pads square
-fptool generate header.toml --model header.step --kicad lib --altium lib
+for repo in footprint-tools-rust pcb-viewer-rust rusty-components kicad-tools-rust altium-tools-rust; do
+  git clone https://github.com/FlamboyantEngineer/$repo
+done
+cd footprint-tools-rust
+cargo install --locked --path crates/footprint-cli       # fptool
+cargo install --locked --path crates/footprint-viewer    # fpview
 ```
 
-`extract` reads a table with a MIN/NOM/MAX header, or a drawing in Texas Instruments' style that
-prints its dimensions in place: a package outline, example board layout and example stencil to
-scale, for packages whose terminals show in the bottom view (QFN, SON and the like). It lists what
-to check in the draft; scanned pages cannot be read.
+As a library:
 
-House style settings apply to every spec (`Settings` in the library, a panel in the previewer):
+```toml
+[dependencies]
+footprint-tools = { path = "../footprint-tools-rust/crates/footprint-tools" }
+```
 
-| Option | Values | Default |
+No feature is on by default. Specs, footprints, generated models and all exports need none.
+
+| Feature | Adds | Other crates built |
 | --- | --- | --- |
-| `--density` (IPC-7352 density level) | `A` (most material), `B` (nominal), `C` (least), `all` | `B` |
-| `--heels` (inner edges of calculated pads) | `goals`, `equation` | `goals` |
-| `--naming` | `ipc`, `kicad` | `ipc` |
-| `--pads` | `rounded`, `square` | `rounded` |
-| `--exposed-pads` | `rounded`, `square` | `rounded` |
-| `--paste` (solder paste openings) | `rounded`, `square` | `rounded` |
-| `--exposed-pin1-corner` (angled corner on the exposed pad) | `yes`, `no` | `no` |
-| `--silk-pin1-corner` (angled corner on the silkscreen outline) | `yes`, `no` | `yes` |
-| `--markings` (direction on two-row packages) | `along`, `across` | `along` |
-| `--vias` (in exposed pads) | `package` (those in the spec), `always`, `never` | `package` |
-| `--via-drill`, `--via-diameter` | millimetres | the spec's |
+| none | | 28 |
+| `pdf` | Reading the pages of a datasheet PDF | 74 |
+| `models` | Supplied VRML and STL models | 31 |
+| `step` | `models`, and supplied STEP models with colours for their parts | 109 |
 
-Calculated lands follow IPC-7352 (equations 3-5 to 3-7 and tables 3-1 to 3-15, see
-[docs/ipc-7352.md](docs/ipc-7352.md)), with one choice: `--heels goals` starts the gap between
-lands from the least span between heels, so that the heel goal is met on every part, and
-`--heels equation` from the greatest, exactly as equation 3-6 has it, for shorter lands; the density level sets their solder fillets and the
-courtyard. An exposed pad gets solder paste on its whole land, for the assembler to divide and
-reduce, unless the spec gives paste windows or a coverage. Lands a drawing gives (`pins.extra`, or `footprint.drawn` for a family's rows) are used as drawn at every level.
+## Command line
 
-A spec's own `name`, pad `shape` or `body.marking_direction` (it differs between
-manufacturers) wins over the settings.
+```sh
+fptool list                                                        # the built-in outlines
+fptool generate --jedec MS-012-AA --out out                        # every format, min, nom and max
+fptool generate examples/specs/qfn-odd.toml --set date_code=2451 --out out
+fptool generate a.toml b.toml --jedec SOT-23 --kicad lib --altium lib   # libraries
+fptool generate --jedec 0805 --set resistance=4.7k --density all --naming kicad
+fptool extract datasheet.pdf --out draft.toml                      # a draft spec, to be checked
+```
 
-Chip resistors of 0603 and larger carry their resistance code: four characters at 1 % and
-tighter (EIA-96 on 0603), three above. Set `resistance` (default `10k`, empty for a blank part)
-and `tolerance` (default `1`). Two-terminal resistors, inductors, fuses and non-polarized
-capacitors get no polarity marks; `polarized = true` or `false` in a spec overrides that.
+`--density`, `--heels`, `--naming`, `--pads`, `--vias` and others set the house style for every
+footprint. [specs/CLI.md](specs/CLI.md) lists all options, defaults and files.
+
+## Write a spec
+
+A spec is TOML or JSON. It starts from an outline or a family, and gives the datasheet's rows and
+what differs:
+
+```toml
+jedec = "QFN-32-5x5-0.5"
+
+[dims]                          # the datasheet's symbols, in millimetres
+A = [0.80, 0.85, 0.90]          # minimum, nominal, maximum
+b = "0.20 0.25 0.30"            # or as it is printed
+D2 = [3.35, 3.45, 3.55]
+E2 = [3.35, 3.45, 3.55]
+
+[pins]
+missing = ["8", "9"]
+merge = [{ pins = ["15", "16"], leads = "fused" }]
+
+[pins.exposed]
+paste_grid = [3, 3]
+vias = { drill = 0.3, diameter = 0.6, pitch = 1.1 }
+
+[values]
+part = "ACME42"
+
+[[markings]]
+name = "part"
+text = "{part}"
+```
+
+[`spec.md`](crates/footprint-tools/src/spec.md) is the short guide, for people and for language
+models. [specs/SPEC-FORMAT.md](specs/SPEC-FORMAT.md) is the full reference, and
+[`examples/specs`](examples/specs) has complete specs.
+
+## Library
+
+Generate a footprint and its 3D model, and write them:
+
+```rust
+use std::collections::BTreeMap;
+use footprint_tools::{Pick, Spec, ecad, export, generate};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let spec = Spec::from_toml("jedec = 'MS-012-AA'\ndims = { A = '1.75 MAX' }")?;
+    for pick in Pick::ALL {
+        let made = generate(&spec, pick, &BTreeMap::new())?;
+        let step: String = export::step::write(&made.model, &export::step::StepInfo::default());
+        let glb: Vec<u8> = export::glb::write(&made.model, &made.footprint.name);
+        // For the writers of kicad-tools-rust and altium-tools-rust:
+        let board = ecad::library_board(&made);
+    }
+    Ok(())
+}
+```
+
+Draft a spec from a table copied out of a datasheet. With the feature `pdf`, `pdf::pages` gives the
+pages of a file instead:
+
+```rust
+use footprint_tools::{drawing, table::Page};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let text = "SOIC 8-PIN, MILLIMETERS\n\
+                SYMBOL  MIN   NOM   MAX\n\
+                A       1.35  1.55  1.75\n\
+                e             1.27\n";
+    let (spec, to_check) = drawing::draft(&[Page::from_text(1, text)], "datasheet.pdf")?;
+    assert_eq!(spec.dims.get("A").unwrap().max, Some(1.75));
+    Ok(())
+}
+```
+
+`footprint_tools::explicit` takes a land pattern you already have, in integer nanometres, and builds
+exactly that board or names the rule it breaks. See
+[specs/EXPLICIT.md](specs/EXPLICIT.md) and
+[`explicit_qfn.rs`](crates/footprint-tools/examples/explicit_qfn.rs).
 
 ## Editing a footprint of a library
 
 `edit::apply` changes a footprint that a library reader gave: its name, description, pads and 3D
 model. The writers in kicad-tools-rust and altium-tools-rust then put only the difference into the
 library.
-
-## Supplied 3D models
-
-A manufacturer's own model (STEP, VRML or STL) can take the place of the generated one: give it as
-`--model`, name it in the spec, or drop it on the previewer. It is turned and moved so that its
-pins and pegs stand in the footprint's holes, or its contacts on the lands of a surface part, and
-its seating plane is on the board. The file itself goes into the libraries
-unchanged, or with the colors the spec gives its parts. A model that
-does not fit is refused, and one that fits more than one way around is reported, so that pin 1 can
-be checked.
-
-```toml
-[model]
-file = "header.step"        # relative to the spec
-rotation = [0.0, 0.0, 90.0] # both optional: found when left out
-offset = [0.0, 0.0, 1.5]
-
-[footprint]
-holes = [{ at = [6.0, 2.0], diameter = 1.02 }] # unplated, for pegs and screws
-```
-
-Pegs need their holes in the footprint, or the part is taken to stand on them. In the library,
-`supplied::fit` works on plain triangles; `supplied::place` reads VRML and STL files with the
-`models` feature, and STEP files with `step`. [`molex-43045-0612.toml`](examples/specs/molex-43045-0612.toml) is a header to try it with.
-
-Many manufacturers export a part as one gray solid. `fptool parts <spec> --model header.step` (in
-the library, `parts::of_supplied` and `parts::of_model`) lists what the model is made of: solids,
-and the pins, pegs and posts that stand on them, each with its place on the footprint and the pads
-it belongs to. A spec colors them by id, and the colors go into the STEP file in the libraries as
-well. A key ending in `*` is for every id that starts that way, and the longest key wins:
-
-```toml
-[model]
-file = "header.step"
-colors = { "1*" = "#2c2c30", "1.4" = "#c4c6ca", "1.5" = "#c4c6ca" }
-```
-
-Without a `file`, the ids are the solids of the generated model: `body`, `pin_1`, `pin_*`.
-
-## Boards from an explicit recommendation
-
-`footprint_tools::explicit` builds a board from a land pattern the caller already has, in integer
-nanometres: contacts, lands, mask, stencil windows, drills, holes, keep-outs, minima and placement
-go in, and exactly those come out as an `ecad_model::Board`, or an error that names the rule and
-the feature. It never calculates, rounds or styles a land; the settings above do not apply.
-
-```rust
-let board = explicit::build(&spec, Population::Populated)?;
-let unfitted = explicit::build(&spec, Population::DoNotPopulate)?; // same copper, no paste
-explicit::verify(&spec, &board, Population::Populated)?; // rebuilds and compares
-```
-
-`pickup_to_board` and `model_to_board` map the pickup centroid and 3D model points through the
-placement. The module needs no default feature and runs on `wasm32-unknown-unknown`. See
-[`examples/explicit_qfn.rs`](crates/footprint-tools/examples/explicit_qfn.rs); the profile's
-limits are the constants of `explicit::limits`.
-
-## Features of the library
-
-None is on by default: specs, footprints, generated models and their exports need none.
-
-| Feature | Adds |
-| --- | --- |
-| `pdf` | `pdf`: reading a datasheet's pages, for `drawing::draft` and `table::extract` |
-| `models` | `supplied::place` and `ModelFile`: supplied VRML and STL models |
-| `step` | `models`, and STEP files with `parts::of_supplied` and colors for their parts |
-
-`fptool` and the previewer have them all.
 
 ## Component models from drawings or ECAD libraries
 
@@ -146,7 +168,7 @@ whose every contact and dimension is given, or an existing ECAD model placed ove
 Both come out in the package frame (body centre on the seating plane, Z up) with each part named
 and tied to its contact, and draw through the same call.
 
-```rust
+```rust,ignore
 let package = component::build(&drawing, &Selection::Pick(Pick::Nom))?; // blocks and balls, in nm
 component::validate(&drawing, &selection, &package)?; // geometry from anywhere, against the drawing
 let areas = component::measure(&package.solids)?; // volume, shared and exposed area of every face
@@ -161,6 +183,58 @@ It needs no feature and runs on `wasm32-unknown-unknown`; reading model files ta
 STL) or `step`. See [`examples/component_drawing.rs`](crates/footprint-tools/examples/component_drawing.rs)
 and [`examples/component_ecad.rs`](crates/footprint-tools/examples/component_ecad.rs).
 
-The ecosystem crates are used from sibling checkouts: `pcb-viewer-rust` (`ecad-model`,
-`ecad-draw`, `ecad-egui`, `pcb-scene3d`), `kicad-tools-rust` and `altium-tools-rust` (the
-`.kicad_mod` and `.PcbLib` writers) and `rusty-components`.
+## Supplied 3D models
+
+A manufacturer's own model can take the place of the generated one. It is turned and moved until
+its contacts stand in the holes or on the lands, and refused when they do not fit:
+
+```sh
+fptool generate header.toml --model header.step --kicad lib --altium lib
+fptool parts header.toml --model header.step       # its parts, to colour them in the spec
+```
+
+```toml
+[model]
+file = "header.step"                               # relative to the spec
+colors = { "1*" = "#2c2c30", "1.4" = "#c4c6ca" }   # optional, by part
+```
+
+See [specs/SUPPLIED-MODELS.md](specs/SUPPLIED-MODELS.md).
+
+## Previewer
+
+`fpview` shows the footprint and the model side by side and follows every change of the spec. Drop
+a spec, a datasheet or a 3D model on it. `scripts/build-web.sh` builds the web version into
+`dist/web`; on Windows, `scripts\demo-web.cmd` builds, serves and opens it. See
+[specs/PREVIEWER.md](specs/PREVIEWER.md).
+
+## Documentation
+
+- [specs/](specs/README.md): what everything does, with units, defaults, limits and known gaps.
+- API: `cargo doc -p footprint-tools --all-features --no-deps --open`
+- [docs/ipc-7352.md](docs/ipc-7352.md): the land pattern rules behind the density levels.
+
+## Build and test
+
+```sh
+cargo test --workspace --all-features
+cargo clippy --workspace --all-features --all-targets -- -D warnings
+```
+
+[AGENTS.md](AGENTS.md) lists every check that CI runs. [docs/images](docs/images/README.md) says how
+the pictures are made.
+
+| Crate | Holds |
+| --- | --- |
+| [`crates/footprint-tools`](crates/footprint-tools) | The library |
+| [`crates/footprint-cli`](crates/footprint-cli) | `fptool` |
+| [`crates/footprint-viewer`](crates/footprint-viewer) | `fpview` and the web previewer |
+
+## License
+
+Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or [MIT license](LICENSE-MIT)
+at your option. Third-party material is listed in [THIRD-PARTY.md](THIRD-PARTY.md).
+
+Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in the
+work by you, as defined in the Apache-2.0 license, shall be dual licensed as above, without any
+additional terms or conditions.

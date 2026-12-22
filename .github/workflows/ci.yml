@@ -64,6 +64,12 @@ jobs:
         run: |
           cargo test --locked --workspace --all-features
           cargo test --locked -p footprint-tools --features models --test supplied
+      # Every public item is documented and every link in the documentation resolves.
+      - name: Document
+        working-directory: footprint-tools-rust
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo doc --locked --workspace --all-features --no-deps
       - name: Lint the web previewer
         working-directory: footprint-tools-rust
         env:
