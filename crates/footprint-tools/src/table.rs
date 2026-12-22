@@ -18,10 +18,9 @@
 //! an `N` row, …). Everything guessed is listed in [`Extracted::notes`], to be checked before
 //! the spec is used.
 
-use std::collections::BTreeMap;
-
 use crate::dim::{Dim, Qualifier, Table, Unit};
 use crate::spec::{Family, Source, Spec};
+use crate::validate::{MAX_PINS, MAX_ROWS};
 
 /// A word with its place on the page: x from the left, y from the top, in points (or in
 /// character cells for text).
@@ -558,7 +557,7 @@ fn choose(page: &Page, groups: &[Group], raw: Vec<RawRow>) -> Extracted {
         }
         if matches!(r.symbol.as_str(), "N" | "ND" | "NE") {
             if r.symbol == "N" {
-                out.pins_hint = Some(dim.nominal().round() as usize);
+                out.pins_hint = count(dim.nominal(), MAX_PINS);
             }
             continue;
         }
@@ -576,6 +575,13 @@ fn choose(page: &Page, groups: &[Group], raw: Vec<RawRow>) -> Extracted {
         });
     }
     out
+}
+
+/// A printed or measured number as a count from 1 to `most`; `None` for a misread one, which
+/// would otherwise ask for millions of pads.
+fn count(v: f64, most: usize) -> Option<usize> {
+    let v = v.round();
+    (v >= 1.0 && v <= most as f64).then_some(v as usize)
 }
 
 /// Family keywords, most specific first, with the family kind they mean.
@@ -635,7 +641,7 @@ fn pins_from_text(text: &str, keyword: Option<&str>) -> Option<usize> {
                 .iter()
                 .any(|k| unit.starts_with(k))
         {
-            return num.parse().ok();
+            return num.parse().ok().and_then(|n| count(n, MAX_PINS));
         }
         if let Some(k) = keyword
             && let Some(tail) = w.strip_prefix(k)
@@ -646,7 +652,7 @@ fn pins_from_text(text: &str, keyword: Option<&str>) -> Option<usize> {
                 .take_while(char::is_ascii_digit)
                 .collect();
             if let Ok(n) = digits.parse::<usize>()
-                && n > 1
+                && (2..=MAX_PINS).contains(&n)
             {
                 return Some(n);
             }
@@ -732,14 +738,15 @@ pub fn draft_spec(found: &Extracted, document: &str) -> (Spec, Vec<String>) {
             let size = |s: &str| table.get(s).map(Dim::nominal);
             // Balls along an axis: the ball span (D1/E1) over the pitch, else the body less a
             // pitch.
-            let count = |span: &str, body: &str| {
+            let balls = |span: &str, body: &str| {
                 let e = e?;
-                size(span)
-                    .map(|s| (s / e).round() as usize + 1)
-                    .or_else(|| size(body).map(|b| ((b - e) / e).round() as usize))
+                let n = size(span)
+                    .map(|s| s / e + 1.0)
+                    .or_else(|| size(body).map(|b| (b - e) / e))?;
+                count(n, MAX_ROWS)
             };
-            match (count("D1", "D"), count("E1", "E")) {
-                (Some(rows), Some(cols)) if rows > 0 && cols > 0 => {
+            match (balls("D1", "D"), balls("E1", "E")) {
+                (Some(rows), Some(cols)) => {
                     notes.push(format!(
                         "ball matrix {rows} x {cols} derived from the pitch and body"
                     ));
@@ -768,10 +775,6 @@ pub fn draft_spec(found: &Extracted, document: &str) -> (Spec, Vec<String>) {
             "the table has E but no E1: check which is the lead span and which the body".into(),
         );
     }
-    let mut rows = BTreeMap::new();
-    for r in &found.rows {
-        rows.insert(r.symbol.clone(), r.text.clone());
-    }
     spec.description = format!(
         "Drafted from {document}, page {}{}",
         found.page,
@@ -786,6 +789,8 @@ pub fn draft_spec(found: &Extracted, document: &str) -> (Spec, Vec<String>) {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use super::*;
 
     const MICROCHIP: &str = "\
@@ -876,6 +881,35 @@ Lead Width               b      0.31        -       0.51
             33,
             "32 terminals and the exposed pad"
         );
+    }
+
+    /// A misread count gives no family, not a package with millions of pads.
+    #[test]
+    fn absurd_counts_are_dropped() {
+        for (from, to) in [("  8\n", "  4000000000\n"), ("  8\n", "  0\n")] {
+            let text = MICROCHIP.replacen(from, to, 1).replace("8-Lead", "Small");
+            assert!(text.contains(to.trim_end()));
+            let found = extract(&[Page::from_text(1, &text)]).unwrap();
+            assert_eq!(found.pins_hint, None);
+            assert_eq!(draft_spec(&found, "x").0.family, None);
+        }
+        assert_eq!(pins_from_text("99999-PIN QFN", None), None);
+        let bga = "\
+64-BALL BGA              MILLIMETERS
+ DIM    MIN    NOM    MAX
+  A     0.80   0.90   1.00
+  A1    0.15   0.20   0.25
+  b     0.25   0.30   0.35
+  D     4.90   5.00   5.10
+  E     4.90   5.00   5.10
+  e     PITCH BSC
+";
+        let family = |pitch: &str| {
+            let found = extract(&[Page::from_text(1, &bga.replace("PITCH", pitch))]).unwrap();
+            draft_spec(&found, "x").0.family
+        };
+        assert_eq!(family("0.50"), Some(Family::Bga { rows: 9, cols: 9 }));
+        assert_eq!(family("0.001"), None);
     }
 
     #[test]

@@ -10,6 +10,7 @@ use crate::plan;
 use crate::spec::{
     Corners, CustomPad, LeadJoin, PadJoin, PinMap, Settings, Terminal, ViaGrid, Vias,
 };
+use crate::validate::MAX_PER_PAD;
 
 /// Whether `id` is listed in `missing`, BGA ranges (`C3:F6`) included.
 fn listed(list: &[String], id: &str) -> bool {
@@ -68,9 +69,22 @@ pub fn apply(
             )))
         }
     };
-    for m in &map.merge {
+    // Merge groups by their members.
+    let mut group_of: BTreeMap<&str, usize> = BTreeMap::new();
+    for (g, m) in map.merge.iter().enumerate() {
         for p in &m.pins {
             check(p, "pins.merge")?;
+            if group_of.insert(p, g).is_some_and(|other| other != g) {
+                return Err(Error::Invalid(format!(
+                    "position {p:?} is in two groups of pins.merge"
+                )));
+            }
+        }
+    }
+    for m in &map.missing {
+        let one = std::slice::from_ref(m);
+        if !ids.contains(m.as_str()) && !raw.slots.iter().any(|s| listed(one, &s.id)) {
+            check(m, "pins.missing")?;
         }
     }
     for k in map.rename.keys().chain(map.overrides.keys()) {
@@ -100,13 +114,6 @@ pub fn apply(
             continue;
         }
         slots.push(s);
-    }
-    // Merge groups, keyed by their first member.
-    let mut group_of: BTreeMap<&str, usize> = BTreeMap::new();
-    for (g, m) in map.merge.iter().enumerate() {
-        for p in &m.pins {
-            group_of.insert(p.as_str(), g);
-        }
     }
     let mut pins: Vec<Pin> = Vec::new();
     let mut done: HashSet<usize> = HashSet::new();
@@ -206,14 +213,22 @@ pub fn apply(
         if map.no_lead.contains(&p.id) {
             p.leads.clear();
         }
+        // Only now have the lands their final sizes.
+        for l in &mut p.lands {
+            l.shape = l.shape.clone().usual(l.size);
+        }
     }
     for c in &map.extra {
         pins.push(custom_pin(c, &raw.body, pick, thickness, settings)?);
     }
     if let Some((land, lead)) = &raw.exposed {
+        let mut land = land.clone();
+        if raw.slots.is_empty() && map.exposed.number.is_none() {
+            land.number = next_number(&map.extra);
+        }
         let mut lands = vec![land.clone()];
         if let Some(v) = vias(map.exposed.vias.as_ref(), settings)? {
-            lands.extend(thermal_vias(land, &v));
+            lands.extend(thermal_vias(&land, &v)?);
         }
         pins.push(Pin {
             id: "EP".into(),
@@ -227,6 +242,14 @@ pub fn apply(
     Ok(pins)
 }
 
+/// The number after those of a custom package's pads: one past the highest, or past their count
+/// when none is a number.
+fn next_number(pads: &[CustomPad]) -> String {
+    let highest = pads.iter().filter_map(|p| p.number.parse::<u32>().ok());
+    let last = highest.max().map_or(pads.len() as u64, u64::from);
+    (last + 1).to_string()
+}
+
 /// Gives a rectangular land a paste opening of its own when the corners asked for differ from
 /// the land's.
 fn own_paste(l: &mut Land, paste: Corners) {
@@ -235,10 +258,11 @@ fn own_paste(l: &mut Land, paste: Corners) {
         (LandShape::Rect, Corners::Rounded) | (LandShape::RoundRect(_), Corners::Square)
     );
     if differs && l.paste.is_none() && l.drill.is_none() {
+        let size = l.size.map(|v| v + 2.0 * l.paste_margin);
         l.paste = Some(vec![Aperture {
             center: [0.0, 0.0],
-            size: l.size.map(|v| v + 2.0 * l.paste_margin),
-            shape: corners(paste),
+            size,
+            shape: corners(paste).usual(size),
         }]);
     }
 }
@@ -258,7 +282,7 @@ fn vias(own: Option<&ViaGrid>, settings: &Settings) -> Result<Option<ViaGrid>, E
     let ring = v.diameter - v.drill;
     v.drill = settings.via_drill.unwrap_or(v.drill);
     v.diameter = settings.via_diameter.unwrap_or(v.drill + ring);
-    if v.drill > 0.0 && v.diameter > v.drill {
+    if v.drill > 0.0 && v.diameter > v.drill && v.diameter.is_finite() {
         Ok(Some(v))
     } else {
         Err(Error::Invalid(format!(
@@ -269,7 +293,7 @@ fn vias(own: Option<&ViaGrid>, settings: &Settings) -> Result<Option<ViaGrid>, E
 }
 
 /// Plated holes inside the exposed pad, at the given positions or on a grid, sharing its number, without paste.
-fn thermal_vias(ep: &Land, v: &ViaGrid) -> Vec<Land> {
+fn thermal_vias(ep: &Land, v: &ViaGrid) -> Result<Vec<Land>, Error> {
     let via = |x: f64, y: f64| Land {
         number: ep.number.clone(),
         center: [ep.center[0] + x, ep.center[1] + y],
@@ -284,13 +308,19 @@ fn thermal_vias(ep: &Land, v: &ViaGrid) -> Vec<Land> {
         side: None,
     };
     if !v.positions.is_empty() {
-        return v.positions.iter().map(|p| via(p[0], p[1])).collect();
+        return Ok(v.positions.iter().map(|p| via(p[0], p[1])).collect());
     }
     if v.pitch <= 0.0 || v.diameter <= 0.0 {
-        return Vec::new();
+        return Ok(Vec::new());
     }
     let count = |w: f64| (((w - v.diameter) / v.pitch).floor() as i64 + 1).max(1) as usize;
     let (nx, ny) = (count(ep.size[0]), count(ep.size[1]));
+    if nx.saturating_mul(ny) > MAX_PER_PAD {
+        return Err(Error::Invalid(format!(
+            "a via pitch of {} mm gives {nx} x {ny} vias: at most {MAX_PER_PAD}",
+            v.pitch
+        )));
+    }
     let mut out = Vec::new();
     for j in 0..ny {
         for i in 0..nx {
@@ -299,7 +329,7 @@ fn thermal_vias(ep: &Land, v: &ViaGrid) -> Vec<Land> {
             out.push(via(x, y));
         }
     }
-    out
+    Ok(out)
 }
 
 /// One wide lead spanning the group of row leads on the same side.
@@ -370,6 +400,9 @@ fn custom_pin(
         }
         land.mask_margin = Some(-m);
         land.paste_margin = -m;
+    }
+    if c.radius.is_none() {
+        land.shape = land.shape.usual(land.size);
     }
     let mut leads: Vec<Lead> = c
         .lead_height

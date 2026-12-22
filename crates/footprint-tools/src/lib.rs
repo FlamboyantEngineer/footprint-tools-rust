@@ -10,6 +10,10 @@
 //! Built-in JEDEC and EIA outlines ([`jedec`]) give the dimensions of common packages; a
 //! datasheet table read from a PDF ([`table`]) overrides them row by row.
 //!
+//! [`explicit`] is for a caller that already has a land pattern and wants exactly that one on a
+//! board: it calculates and styles nothing. Its `Spec`, `Land` and `Error` are its own and have
+//! nothing to do with the types of the same names here.
+//!
 //! Exports: STEP AP214 with exact planar B-rep faces and named, coloured solids
 //! ([`export::step`]), VRML for KiCad ([`export::wrl`]), binary glTF ([`export::glb`]) and STL
 //! ([`export::stl`]); [`ecad`] converts a footprint into an `ecad-model` board for the viewers
@@ -37,6 +41,7 @@ pub mod solid;
 pub mod spec;
 pub mod supplied;
 pub mod table;
+mod validate;
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -91,8 +96,11 @@ impl Spec {
     }
 
     /// Writes the spec as TOML.
-    pub fn to_toml(&self) -> String {
-        toml::to_string(self).unwrap_or_default()
+    ///
+    /// # Errors
+    /// When TOML cannot hold a value of it.
+    pub fn to_toml(&self) -> Result<String, Error> {
+        toml::to_string(self).map_err(|e| Error::Invalid(format!("cannot write the spec: {e}")))
     }
 
     /// The family, table and pin map after the JEDEC outline has filled the gaps, in
@@ -181,6 +189,7 @@ pub fn generate_with(
     settings: &Settings,
 ) -> Result<Generated, Error> {
     let (family, table, pinmap) = spec.resolved()?;
+    validate::spec(spec, &family, &table, &pinmap)?;
     let dims = family::Dims {
         table: &table,
         aliases: &spec.aliases,
@@ -212,6 +221,7 @@ pub fn generate_with(
     if pins.is_empty() {
         return Err(Error::Invalid("the package has no pads".into()));
     }
+    validate::made(&raw.body, &pins)?;
     let numbered =
         pins.iter().filter(|p| p.id != "EP").count() + usize::from(raw.exposed.is_some());
     // `T345` or `T345X200`: the exposed pad's size, last before the density level.
@@ -243,10 +253,10 @@ pub fn generate_with(
         pitch: raw.pitch,
     };
     // The footprint outlines the largest body.
-    let body_max = if pick == Pick::Max {
-        raw.body.clone()
+    let largest = if pick == Pick::Max {
+        raw
     } else {
-        family::generate(&family, &dims, Pick::Max, &opts)?.body
+        family::generate(&family, &dims, Pick::Max, &opts)?
     };
     // The IPC name ends in the density level; other names tell when it is not the nominal one.
     let level = if density == ipc::Density::B {
@@ -291,7 +301,21 @@ pub fn generate_with(
             h.diameter
         )));
     }
-    let fp = footprint::build(&name, &description, &tags, &package, holes, &body_max, draw);
+    let mut fp = footprint::build(
+        &name,
+        &description,
+        &tags,
+        &package,
+        holes,
+        &largest.body,
+        draw,
+    );
+    // The end caps of a chip stand higher than its body.
+    for slot in &largest.slots {
+        if let Some(package::Lead::EndCap { max, .. }) = &slot.lead {
+            fp.height = fp.height.max(max[2]);
+        }
+    }
     let mut all_values = spec.values.clone();
     all_values
         .entry("part".into())

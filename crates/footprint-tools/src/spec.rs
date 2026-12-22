@@ -51,7 +51,7 @@ pub struct Spec {
     /// A built-in JEDEC outline (see [`crate::jedec`]) whose dimensions fill the rows this
     /// table leaves out, and whose family is used when `family` is not given.
     pub jedec: Option<String>,
-    /// Unit of `dims`.
+    /// Unit of `dims`, and of nothing else: every other length of the spec is in millimetres.
     pub units: Unit,
     /// Package family and counts.
     pub family: Option<Family>,

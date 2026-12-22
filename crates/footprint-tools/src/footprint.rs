@@ -97,7 +97,7 @@ pub struct Footprint {
     pub fields: Vec<Field>,
     /// Courtyard bounds.
     pub courtyard: [[f64; 2]; 2],
-    /// Body height (for the library's height property).
+    /// Height of the part at its largest (for the library's height property).
     pub height: f64,
 }
 
