@@ -5,7 +5,7 @@ use std::f64::consts::PI;
 use ecad_model::geometry::to_mm;
 
 use super::check::{Touch, primitives, strangers, touches};
-use super::{Error, Primitive, Role, Rule, Shape, Subject};
+use super::{Error, Piece, Primitive, Role, Rule, Shape, Subject};
 
 /// A face of a solid.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -70,6 +70,13 @@ pub struct SolidReport {
     pub exposed: f64,
     /// The faces: −X, +X, −Y, +Y, bottom and top of a block, or the one of a ball.
     pub faces: Vec<FaceReport>,
+}
+
+impl SolidReport {
+    /// As [`Primitive::piece`].
+    pub fn piece(&self) -> Option<Piece> {
+        Piece::of(&self.name, self.role, self.contact.as_deref())
+    }
 }
 
 /// Measures solids that may touch but not intersect, in their order. What two of them share is

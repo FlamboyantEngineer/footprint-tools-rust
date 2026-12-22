@@ -52,6 +52,9 @@ A manufacturer's model for a generated footprint is [another thing](SUPPLIED-MOD
   two contacts do not touch.
 - **FP-COMP-2.8** `validate` checks geometry from anywhere against a drawing: that it was made from it
   and from the values selected, the rules of 2.7, and that every solid is the one `build` gives.
+- **FP-COMP-2.9** `Primitive::piece`, and the same of a `SolidReport`, says which piece a solid of
+  `build` is, such as a foot, riser, flank or post, by its name, role and contact. It is `None` for a
+  solid named otherwise. `Piece::is_seated` says whether such a piece stands on the board.
 
 ## 3. Measuring
 
@@ -102,6 +105,8 @@ A manufacturer's model for a generated footprint is [another thing](SUPPLIED-MOD
 - **FP-COMP-5.5** The pitch is the smallest of 1/16 of the width, 1/11 of the depth and 0.17 mm. Below
   0.02 mm, or when the text is wider than the body, the marking is refused.
 - **FP-COMP-5.6** `View::with` adds a marking only where its body is visible.
+- **FP-COMP-5.7** `mark_text` is `mark` without the dot and needs no first contact. It refuses a text
+  without ink.
 
 ## 6. Files
 

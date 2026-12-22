@@ -74,7 +74,7 @@ pub use ecad::{
     Supplied, from_ecad,
 };
 pub use exchange::{MAX_STEP_SOLIDS, MIN_STEP_LENGTH, glb, step};
-pub use marking::{Glyph, Marking, mark};
+pub use marking::{Glyph, Marking, mark, mark_text};
 pub use measure::{Face, FaceReport, SolidReport, measure};
 pub use mesh::{Appearance, Finish, NamedMesh, View, Visibility, meshes};
 pub use template::Template;
@@ -102,6 +102,63 @@ pub enum Role {
     ExposedPad,
     /// A solder ball.
     Ball,
+}
+
+/// Which piece of a contact, or of the package, a solid of [`build`] is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[non_exhaustive]
+pub enum Piece {
+    /// The body, or any block of a housing.
+    Body,
+    /// The seated end of a formed lead.
+    Foot,
+    /// The upright part of a formed lead.
+    Riser,
+    /// The part of a formed lead that enters the body.
+    Shoulder,
+    /// The seated part of a wrapped chip's termination.
+    Contact,
+    /// The end of a wrapped chip's termination, above its seated part.
+    Cap,
+    /// A terminal under the edge of a no-lead body.
+    Flank,
+    /// The exposed pad.
+    Exposed,
+    /// A solder ball.
+    Ball,
+    /// A post through a housing.
+    Post,
+}
+
+impl Piece {
+    /// From the name that [`build`] gives, `pin-<contact>-<piece>`.
+    fn of(name: &str, role: Role, contact: Option<&str>) -> Option<Self> {
+        let Some(contact) = contact else {
+            return (role == Role::Body).then_some(Piece::Body);
+        };
+        let suffix = (name.strip_prefix("pin-")?.strip_prefix(contact)?).strip_prefix('-')?;
+        let (piece, of) = match suffix {
+            "foot" => (Piece::Foot, Role::Terminal),
+            "riser" => (Piece::Riser, Role::Terminal),
+            "shoulder" => (Piece::Shoulder, Role::Terminal),
+            "contact" => (Piece::Contact, Role::Terminal),
+            "cap" => (Piece::Cap, Role::Terminal),
+            "flank" => (Piece::Flank, Role::Terminal),
+            "post" => (Piece::Post, Role::Terminal),
+            "exposed" => (Piece::Exposed, Role::ExposedPad),
+            "ball" => (Piece::Ball, Role::Ball),
+            _ => return None,
+        };
+        (role == of).then_some(piece)
+    }
+
+    /// Whether it stands on the board. A post goes through it.
+    pub fn is_seated(self) -> bool {
+        matches!(
+            self,
+            Piece::Foot | Piece::Contact | Piece::Flank | Piece::Exposed | Piece::Ball
+        )
+    }
 }
 
 /// An exact shape.
@@ -147,6 +204,14 @@ pub struct Primitive {
     pub contact: Option<String>,
     /// Its shape.
     pub shape: Shape,
+}
+
+impl Primitive {
+    /// Which piece it is, by the name, role and contact that [`build`] gives; `None` for a solid
+    /// that is named otherwise.
+    pub fn piece(&self) -> Option<Piece> {
+        Piece::of(&self.name, self.role, self.contact.as_deref())
+    }
 }
 
 /// The exact geometry of a drawing, for one selection of its dimensions.

@@ -2,7 +2,7 @@
 
 use footprint_tools::component::{
     Appearance, Component, Finish, Geometry, Glyph, Marking, Rule, Shape, Subject, Visibility,
-    mark, meshes,
+    mark, mark_text, meshes,
 };
 
 use crate::fixture::{all, bga, made, mini4, qfn};
@@ -37,7 +37,7 @@ fn text_is_centred_with_a_dot_at_the_first_contact() {
     // 4 mm of body: the pitch is at its largest.
     assert_eq!((m.pitch, m.anchor), (170_000, [0, 0, 900_000]));
     // Contact 1 is on the left, above the middle.
-    assert_eq!(m.dot, [-1_830_000, 1_830_000]);
+    assert_eq!(m.dot, Some([-1_830_000, 1_830_000]));
     let p = pixels(&m);
     assert_eq!(p.len(), 11 + 11);
     let pitch = 0.17;
@@ -63,6 +63,27 @@ fn text_is_centred_with_a_dot_at_the_first_contact() {
         [m.mesh.bounds[0][0], m.mesh.bounds[1][1]],
         [-reach, reach]
     ));
+}
+
+#[test]
+fn text_without_a_dot_is_the_same_text() {
+    let mut g = made(&qfn());
+    let (dotted, plain) = (marked(&g), mark_text(&g, &[L, T], INK).expect("a marking"));
+    assert_eq!(plain.dot, None);
+    assert_eq!((plain.anchor, plain.pitch), (dotted.anchor, dotted.pitch));
+    let (all, text) = (&dotted.mesh.mesh.positions, &plain.mesh.mesh.positions);
+    assert_eq!(text.len(), 4 * 22);
+    assert_eq!(all[..text.len()], text[..]);
+    // Eleven columns, less the 0.08 of a pitch that the pixels leave.
+    let width = plain.mesh.bounds[1][0] - plain.mesh.bounds[0][0];
+    assert!((width - 10.92 * 0.17).abs() < 1e-9);
+    // Pin 1 does not matter, but some ink does.
+    g.first_contact = "99".into();
+    assert_eq!(mark_text(&g, &[L, T], INK), Ok(plain));
+    for nothing in [&[][..], &[[0; 7]]] {
+        let e = mark_text(&g, nothing, INK).expect_err("nothing");
+        assert_eq!((e.rule, e.subject), (Rule::Empty, Subject::Marking));
+    }
 }
 
 #[test]
