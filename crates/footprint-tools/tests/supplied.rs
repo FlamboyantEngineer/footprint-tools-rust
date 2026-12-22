@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use footprint_tools::supplied::{Fit, Triangle, fit};
-use footprint_tools::{Generated, Pick, Settings, Spec, generate_with, jedec};
+use footprint_tools::{Generated, Pick, Settings, Spec, generate_with, jedec, parts};
 
 fn generate(text: &str) -> Generated {
     let spec = Spec::from_toml(text).expect("a spec");
@@ -271,4 +271,77 @@ fn a_step_file_is_placed() {
     assert_eq!(model.rotation, [0.0, 0.0, 90.0]);
     assert_eq!(model.offset.y, mm(2.0));
     assert!(supplied::place(&SuppliedModel::default(), b"nonsense", &g.footprint).is_err());
+}
+
+#[test]
+fn a_generated_model_takes_colors_by_solid() {
+    let text = "jedec = \"SOT-23\"\n[model]\ncolors = { body = \"#ffffff\", \"pin_*\" = \"#ff0000\", pin_3 = [0.0, 1.0, 0.0] }\n";
+    let g = generate(text);
+    let color = |name: &str| {
+        let s = g.model.solids.iter().find(|s| s.name == name);
+        s.expect("the solid").color
+    };
+    assert_eq!(color("body"), [1.0; 4]);
+    assert_eq!(color("pin_1"), [1.0, 0.0, 0.0, 1.0]);
+    assert_eq!(color("pin_3"), [0.0, 1.0, 0.0, 1.0]);
+
+    let list = parts::of_model(&g.model, &g.footprint);
+    let pads = |id: &str| {
+        let p = list.iter().find(|p| p.id == id);
+        p.expect("the part").pads.clone()
+    };
+    for n in ["1", "2", "3"] {
+        assert_eq!(pads(&format!("pin_{n}")), [n]);
+    }
+    assert_eq!(pads("body"), [""; 0]);
+
+    let spec = Spec::from_toml(&text.replace("pin_3", "pin_9")).expect("a spec");
+    let e = generate_with(&spec, Pick::Nom, &BTreeMap::new(), &Settings::default());
+    let e = e.expect_err("no such pin").to_string();
+    assert!(e.contains("pin_9") && e.contains("pin_3"), "{e}");
+}
+
+#[cfg(feature = "models")]
+#[test]
+fn a_supplied_step_file_takes_colors_by_part() {
+    use ecad_model::board::ModelSource;
+    use footprint_tools::spec::{Color, SuppliedModel};
+    use footprint_tools::{export, supplied};
+
+    let g = generate("jedec = \"SOT-23\"");
+    let info = export::step::StepInfo::default();
+    let step = export::step::write(&g.model, &info).into_bytes();
+    let mut spec = SuppliedModel {
+        file: "sot23.step".into(),
+        rotation: Some([0.0; 3]),
+        offset: Some([0.0; 3]),
+        ..SuppliedModel::default()
+    };
+    let (plain, _) = supplied::place(&spec, &step, &g.footprint).expect("placed");
+    let list = parts::of_supplied(&plain, &g.footprint).expect("parts");
+    let pin = list.iter().find(|p| p.pads == ["2"]).expect("pin 2");
+    let body = list.iter().find(|p| p.pads.is_empty()).expect("the body");
+    assert_ne!(pin.id, body.id);
+
+    spec.colors = BTreeMap::from([
+        ("*".to_owned(), Color::Hex("#101010".into())),
+        (pin.id.clone(), Color::Hex("#c0c0c0".into())),
+    ]);
+    let (colored, _) = supplied::place(&spec, &step, &g.footprint).expect("placed");
+    for p in parts::of_supplied(&colored, &g.footprint).expect("parts") {
+        let want = if p.id == pin.id { 192.0 } else { 16.0 } / 255.0;
+        let got = p.color.expect("a color")[0];
+        assert!((got - want).abs() < 0.005, "{}: {got}", p.id);
+    }
+
+    // Only STEP files have parts.
+    spec.file = "sot23.wrl".into();
+    let wrl = export::wrl::write(&g.model).into_bytes();
+    supplied::place(&spec, &wrl, &g.footprint).expect_err("no parts in VRML");
+    spec.colors.clear();
+    let (model, _) = supplied::place(&spec, &wrl, &g.footprint).expect("placed");
+    let ModelSource::Embedded { data, .. } = &model.source else {
+        panic!("not embedded");
+    };
+    assert_eq!(data[..], wrl[..]);
 }

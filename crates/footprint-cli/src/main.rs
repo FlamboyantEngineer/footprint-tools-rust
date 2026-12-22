@@ -4,8 +4,12 @@
 //! fptool list
 //! fptool generate <spec.toml|spec.json> [options]
 //! fptool generate --jedec MS-012-AA [options]
+//! fptool parts <spec.toml|spec.json> | --jedec ID [--model FILE]
 //! fptool extract <datasheet.pdf|table.txt> [--out spec.toml] [--page N] [--dump]
 //! ```
+//!
+//! `parts` lists the parts of the 3D model with their colors, places and pads, for the `colors`
+//! of a spec's `[model]`.
 //!
 //! Several spec files and `--jedec` ids can be given at once; the libraries then hold all of
 //! their footprints.
@@ -25,7 +29,7 @@ use footprint_tools::{Pick, Settings, Spec, generate_with, jedec};
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage:\n  fptool list\n  fptool generate <spec.toml|spec.json> | --jedec ID [--out DIR] [--pick min|nom|max|all] [--format step,wrl,glb,stl,svg,json] [--set KEY=VALUE]... [--kicad DIR] [--embed] [--altium DIR] [--model FILE] [--lib NAME] [--density A|B|C|all] [--naming ipc|kicad] [--pads rounded|square] [--exposed-pads rounded|square] [--paste rounded|square] [--exposed-pin1-corner yes|no] [--silk-pin1-corner yes|no] [--markings along|across] [--vias package|always|never] [--via-drill MM] [--via-diameter MM]"
+        "usage:\n  fptool list\n  fptool parts <spec.toml|spec.json> | --jedec ID [--model FILE]\n  fptool generate <spec.toml|spec.json> | --jedec ID [--out DIR] [--pick min|nom|max|all] [--format step,wrl,glb,stl,svg,json] [--set KEY=VALUE]... [--kicad DIR] [--embed] [--altium DIR] [--model FILE] [--lib NAME] [--density A|B|C|all] [--naming ipc|kicad] [--pads rounded|square] [--exposed-pads rounded|square] [--paste rounded|square] [--exposed-pin1-corner yes|no] [--silk-pin1-corner yes|no] [--markings along|across] [--vias package|always|never] [--via-drill MM] [--via-diameter MM]"
     );
     ExitCode::from(2)
 }
@@ -46,6 +50,13 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
+        Some("parts") => match run_parts(&args[1..]) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("fptool: {e}");
+                ExitCode::FAILURE
+            }
+        },
         Some("extract") => match run_extract(&args[1..]) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
@@ -55,6 +66,64 @@ fn main() -> ExitCode {
         },
         _ => usage(),
     }
+}
+
+/// Lists the parts of a spec's 3D model, to colour them.
+fn run_parts(args: &[String]) -> Result<(), String> {
+    let mut spec = None;
+    let mut model = None;
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--jedec" => {
+                let id = it.next().ok_or("--jedec needs an ID")?;
+                let own = Spec {
+                    jedec: Some(id.clone()),
+                    ..Spec::default()
+                };
+                spec = Some((own, PathBuf::new()));
+            }
+            "--model" => model = Some(it.next().ok_or("--model needs a file")?.clone()),
+            path if !path.starts_with("--") => {
+                spec = Some((read_spec(Path::new(path))?, PathBuf::from(path)));
+            }
+            other => return Err(format!("unknown option {other}")),
+        }
+    }
+    let (mut spec, mut path) = spec.ok_or("give a spec file or --jedec ID")?;
+    if let Some(file) = model {
+        path.clear();
+        spec.model.get_or_insert_default().file = file;
+    }
+    let g = generate_with(&spec, Pick::Nom, &BTreeMap::new(), &Settings::default())
+        .map_err(|e| e.to_string())?;
+    let parts = match spec.model.as_ref().filter(|m| !m.file.is_empty()) {
+        Some(m) => {
+            let (model, ..) = Supplied::read(m, &path)?.place(&g.footprint)?;
+            footprint_tools::parts::of_supplied(&model, &g.footprint).map_err(|e| e.to_string())?
+        }
+        None => footprint_tools::parts::of_model(&g.model, &g.footprint),
+    };
+    println!(
+        "{:<20} {:<8} {:<10} {:<28} {:<28} name",
+        "id", "color", "pads", "from (mm)", "to (mm)"
+    );
+    for p in parts {
+        let color = p.color.map_or("none".to_owned(), |c| {
+            let [r, g, b] = [c[0], c[1], c[2]].map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8);
+            format!("#{r:02x}{g:02x}{b:02x}")
+        });
+        let point = |v: [f64; 3]| format!("{:.2}, {:.2}, {:.2}", v[0], v[1], v[2]);
+        println!(
+            "{:<20} {color:<8} {:<10} {:<28} {:<28} {}",
+            p.id,
+            p.pads.join(","),
+            point(p.min),
+            point(p.max),
+            p.name
+        );
+    }
+    Ok(())
 }
 
 /// Finds the dimension table in a datasheet and writes a draft spec.
@@ -251,7 +320,10 @@ fn run_generate(args: &[String]) -> Result<(), String> {
         spec.model.get_or_insert_default().file = model.to_string_lossy().into_owned();
     }
     let supplied: Vec<Option<Supplied>> = (specs.iter())
-        .map(|(spec, path)| spec.model.as_ref().map(|m| Supplied::read(m, path)))
+        .map(|(spec, path)| {
+            let model = spec.model.as_ref().filter(|m| !m.file.is_empty());
+            model.map(|m| Supplied::read(m, path))
+        })
         .map(Option::transpose)
         .collect::<Result<_, _>>()?;
     std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
