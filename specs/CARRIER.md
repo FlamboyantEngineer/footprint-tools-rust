@@ -52,12 +52,14 @@ STEP file or measurements and claims no compliance with a standard. It needs no 
 - **FP-CAR-4.2** `Molding` has the bore, keyways, clearance, thicknesses and windows.
   `Details::Illustration` fills them in for a typical reel: four slim spokes, or three broad webs from
   250 mm on. `Loaded::illustrated` and `Loaded::estimated` say which figures are not the caller's.
+  Windows span 20° or more, and the spokes between them are wider than the ribs on both sides.
 
 ## 5. Limits
 
 - **FP-CAR-5.1** `Sample` holds the number of pockets and the caller's limits, 80 pockets and 192 holes
   by default. Beyond them, or beyond 512 pockets, 1024 holes or 4 million triangles of packages, it is
-  refused before anything is drawn.
+  refused before anything is drawn. `Sample::readable` gives as many pockets as three quarters of the
+  flange, at most all parts and at most what these defaults and the tape left on the roll allow.
 - **FP-CAR-5.2** Lengths are at most 1 m.
 
 ## Known gaps
