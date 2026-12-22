@@ -1,4 +1,4 @@
-A package spec is an object with these keys. Unknown keys are errors. Lengths are millimetres unless `units` is `inch` or `mil`.
+A package spec is an object with these keys. Unknown keys are errors. `units` (`mm`, `inch` or `mil`) applies to `dims` only; every other length is in millimetres, whatever `units` says.
 
 Orientation: top view, X right, Y up, package centre at the origin, pin 1 at the top left, numbers counter-clockwise. `E`/`E1`/`E2` run along X and `D`/`D1`/`D2` along Y. A drawing turned the other way swaps D and E; a bottom view is mirrored.
 

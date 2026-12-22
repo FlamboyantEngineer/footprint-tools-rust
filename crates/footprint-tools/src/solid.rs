@@ -159,8 +159,10 @@ impl Solid {
         segments: usize,
         rings: usize,
     ) -> Self {
-        let lo = (z.0 - center[2]).clamp(-radius * 0.999, radius * 0.999);
-        let hi = (z.1 - center[2]).clamp(lo + 1e-6, radius * 0.999);
+        // Not `clamp`, which panics when a tiny radius turns the bounds around.
+        let within = |v: f64, least: f64| v.min(radius * 0.999).max(least);
+        let lo = within(z.0 - center[2], -radius * 0.999);
+        let hi = within(z.1 - center[2], lo + 1e-6);
         let (a0, a1) = ((lo / radius).asin(), (hi / radius).asin());
         let mut sections: Vec<(Vec<[f64; 2]>, f64)> = Vec::new();
         for k in 0..=rings {
@@ -231,7 +233,8 @@ impl Solid {
     /// A solid lofted through parallel horizontal sections of the same polygon count, bottom
     /// first. Each section is a polygon (counter-clockwise from above) at a height; the
     /// sections must be similar so each side face is planar (an inset or a scaled copy of
-    /// the same convex polygon, or the same polygon).
+    /// the same convex polygon, or the same polygon). Without sections, or with rings of
+    /// different counts, the solid is empty.
     pub fn loft(
         name: &str,
         color: Rgba,
@@ -239,9 +242,11 @@ impl Solid {
         sections: &[(&[[f64; 2]], f64)],
     ) -> Self {
         let mut s = Solid::new(name, color, material);
-        let n = sections[0].0.len();
+        let n = sections.first().map_or(0, |(ring, _)| ring.len());
+        if n < 3 || sections.iter().any(|(ring, _)| ring.len() != n) {
+            return s;
+        }
         for (ring, z) in sections {
-            debug_assert_eq!(ring.len(), n);
             for p in *ring {
                 s.vertices.push([p[0], p[1], *z]);
             }
@@ -396,54 +401,6 @@ impl Solid {
                 concave: a.concave,
             })
             .collect();
-        s
-    }
-
-    /// A faceted sphere (`segments` around, `rings` from pole to pole).
-    pub fn sphere(
-        name: &str,
-        color: Rgba,
-        material: Material,
-        center: P3,
-        radius: f64,
-        segments: usize,
-        rings: usize,
-    ) -> Self {
-        let mut s = Solid::new(name, color, material);
-        s.vertices.push([center[0], center[1], center[2] - radius]);
-        for r in 1..rings {
-            let phi =
-                std::f64::consts::PI * (r as f64 / rings as f64) - std::f64::consts::FRAC_PI_2;
-            let (z, rr) = (radius * phi.sin(), radius * phi.cos());
-            for i in 0..segments {
-                let a = std::f64::consts::TAU * i as f64 / segments as f64;
-                s.vertices.push([
-                    center[0] + rr * a.cos(),
-                    center[1] + rr * a.sin(),
-                    center[2] + z,
-                ]);
-            }
-        }
-        s.vertices.push([center[0], center[1], center[2] + radius]);
-        let top = (s.vertices.len() - 1) as u32;
-        let ring = |r: usize, i: usize| (1 + (r - 1) * segments + i % segments) as u32;
-        for i in 0..segments {
-            s.faces.push(vec![0, ring(1, i + 1), ring(1, i)]);
-        }
-        for r in 1..rings - 1 {
-            for i in 0..segments {
-                s.faces.push(vec![
-                    ring(r, i),
-                    ring(r, i + 1),
-                    ring(r + 1, i + 1),
-                    ring(r + 1, i),
-                ]);
-            }
-        }
-        for i in 0..segments {
-            s.faces
-                .push(vec![ring(rings - 1, i), ring(rings - 1, i + 1), top]);
-        }
         s
     }
 
@@ -688,9 +645,6 @@ impl Solid {
         let f = &self.faces[i];
         let n = self.face_normal(f);
         let holes = self.face_holes(i);
-        if holes.is_empty() {
-            return triangulate(&self.vertices, f, n);
-        }
         let corners = self.face_corners(i);
         let (u, w) = plane_axes(n);
         let data = corners.iter().map(|&k| {
@@ -769,69 +723,6 @@ fn plane_axes(n: P3) -> (P3, P3) {
     (u, cross(n, u))
 }
 
-/// Ear-clipping triangulation of a planar face; returns local corner indices.
-fn triangulate(v: &[P3], f: &[u32], n: P3) -> Vec<[u32; 3]> {
-    // Project on the plane most aligned with the normal, keeping counter-clockwise order.
-    let ax = (0..3)
-        .max_by(|&a, &b| n[a].abs().total_cmp(&n[b].abs()))
-        .unwrap_or(2);
-    let (i, j) = match ax {
-        0 => (1, 2),
-        1 => (2, 0),
-        _ => (0, 1),
-    };
-    let flip = n[ax] < 0.0;
-    let pts: Vec<[f64; 2]> = f
-        .iter()
-        .map(|&k| {
-            let p = v[k as usize];
-            if flip { [p[j], p[i]] } else { [p[i], p[j]] }
-        })
-        .collect();
-    let mut idx: Vec<u32> = (0..f.len() as u32).collect();
-    let mut out = Vec::with_capacity(f.len().saturating_sub(2));
-    let cross2 = |a: [f64; 2], b: [f64; 2], c: [f64; 2]| {
-        (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
-    };
-    let mut guard = 0;
-    while idx.len() > 3 && guard < 10_000 {
-        guard += 1;
-        let m = idx.len();
-        let mut clipped = false;
-        for k in 0..m {
-            let (a, b, c) = (idx[(k + m - 1) % m], idx[k], idx[(k + 1) % m]);
-            let (pa, pb, pc) = (pts[a as usize], pts[b as usize], pts[c as usize]);
-            if cross2(pa, pb, pc) <= 1e-15 {
-                continue;
-            }
-            let inside = idx.iter().any(|&q| {
-                if q == a || q == b || q == c {
-                    return false;
-                }
-                let p = pts[q as usize];
-                cross2(pa, pb, p) > 0.0 && cross2(pb, pc, p) > 0.0 && cross2(pc, pa, p) > 0.0
-            });
-            if !inside {
-                out.push([a, b, c]);
-                idx.remove(k);
-                clipped = true;
-                break;
-            }
-        }
-        if !clipped {
-            // Degenerate remainder: fan it.
-            for k in 1..idx.len() - 1 {
-                out.push([idx[0], idx[k], idx[k + 1]]);
-            }
-            return out;
-        }
-    }
-    if idx.len() == 3 {
-        out.push([idx[0], idx[1], idx[2]]);
-    }
-    out
-}
-
 /// `a + b`.
 pub fn add(a: P3, b: P3) -> P3 {
     [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
@@ -888,13 +779,10 @@ mod tests {
         let b = Solid::cuboid("b", C, Material::Body, [0.0; 3], [1.0, 2.0, 3.0]);
         assert!(b.is_closed());
         assert!((b.volume() - 6.0).abs() < 1e-9);
-        let s = Solid::sphere("s", C, Material::Metal, [0.0; 3], 1.0, 12, 8);
-        assert!(s.is_closed());
         let t = Solid::truncated_sphere("t", C, Material::Metal, [0.0; 3], 1.0, (-0.8, 0.7), 16, 6);
         assert!(t.is_closed() && t.volume() > 0.0);
         let c = Solid::cylinder("c", C, Material::Marking, [0.0; 3], 1.0, 0.1, 24);
         assert!(c.is_closed() && (c.volume() - 0.1 * std::f64::consts::PI).abs() < 0.01);
-        assert!(s.volume() > 3.0 && s.volume() < 4.19);
         let l = Solid::sweep(
             "l",
             C,
@@ -946,7 +834,13 @@ mod tests {
         let s = Solid::loft("b", C, Material::Body, &[(&b, 0.0), (&a, 0.5), (&b, 1.0)]);
         assert!(s.is_closed());
         assert!(s.volume() > 0.0);
+        // Nothing to loft, or rings that do not go together: nothing comes out.
+        for sections in [&[][..], &[(&a[..], 0.0), (&b[..3], 1.0)]] {
+            let s = Solid::loft("b", C, Material::Body, sections);
+            assert!(s.vertices.is_empty() && s.faces.is_empty());
+        }
     }
+
     #[test]
     fn curves_shade_smoothly_and_flats_stay_flat() {
         let look = ([0.8; 4], Material::Metal);

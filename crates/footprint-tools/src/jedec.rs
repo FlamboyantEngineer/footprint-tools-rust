@@ -7,6 +7,8 @@
 //! datasheet's own rows should replace them. A spec names an outline with `jedec = "<id>"` and
 //! its own `[dims]` rows win over the outline's.
 
+use std::sync::OnceLock;
+
 use crate::dim::{Dim, Table};
 use crate::spec::{Family, PadOverride, PinMap};
 
@@ -89,6 +91,16 @@ fn outline(
 
 /// Every built-in outline.
 pub fn all() -> Vec<Outline> {
+    built_in().to_vec()
+}
+
+/// The outlines, made once: every generation looks one up.
+fn built_in() -> &'static [Outline] {
+    static OUTLINES: OnceLock<Vec<Outline>> = OnceLock::new();
+    OUTLINES.get_or_init(outlines)
+}
+
+fn outlines() -> Vec<Outline> {
     let mut out = Vec::new();
     // EIA chip sizes: imperial code, metric code, L, W, T (thick-film resistor height), band.
     let chips: [(&str, &str, Dim, Dim, Dim, Dim); 8] = [
@@ -576,15 +588,16 @@ pub fn all() -> Vec<Outline> {
 /// suffix (`1608M`).
 pub fn find(id: &str) -> Option<Outline> {
     let want = id.trim().to_ascii_uppercase();
-    let all = all();
+    let all = built_in();
     if let Some(o) = all.iter().find(|o| o.id.to_ascii_uppercase() == want) {
         return Some(o.clone());
     }
     let metric = want.strip_suffix('M')?;
-    all.into_iter().find(|o| {
+    let chip = all.iter().find(|o| {
         matches!(o.family, Family::Chip { .. })
             && o.description.contains(&format!("({metric} metric)"))
-    })
+    });
+    chip.cloned()
 }
 
 #[cfg(test)]

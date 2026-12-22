@@ -32,9 +32,10 @@ fn layer(l: footprint::Layer) -> Layer {
     }
 }
 
-/// Corner radius of a round-rectangle land: the ratio of the shorter side, capped at 0.25 mm.
+/// Corner radius of a round-rectangle land: the ratio of the shorter side. The generators have
+/// capped the usual ratio at 0.25 mm already; a radius that a spec states is as large as it says.
 pub fn corner_radius(land: &Land, ratio: f64) -> f64 {
-    (ratio * land.size[0].min(land.size[1])).min(0.25)
+    ratio * land.size[0].min(land.size[1])
 }
 
 fn pad_shape(l: &Land) -> PadShape {

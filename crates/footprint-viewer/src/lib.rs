@@ -13,14 +13,16 @@ use std::sync::Arc;
 
 use ecad_draw::LayerKind;
 use ecad_draw::board::{BoardOptions, board_drawing};
-use ecad_egui::{DrawingView, Highlight, MemoryModels, Projection, Scene3dData, Scene3dView};
+use ecad_egui::{DrawingView, Highlight, Projection, Scene3dData, Scene3dView};
 use ecad_model::board::{Model3d, ModelFormat, ModelSource};
 use ecad_model::geometry::to_mm;
 use eframe::egui;
 use footprint_tools::footprint::Footprint;
 use footprint_tools::ipc::{Density, Heels};
 use footprint_tools::spec::{Corners, MarkingDirection, Naming, SuppliedModel, Vias};
-use footprint_tools::{Pick, Settings, Spec, export, generate_with, jedec, supplied};
+use footprint_tools::supplied::ModelFile;
+use footprint_tools::{Pick, Settings, Spec, export, generate_with, jedec};
+use pcb_scene3d::loaders::{LoadedModel, ModelLoader, load_bytes};
 
 /// Example specs shipped with the repository.
 pub const EXAMPLES: &[(&str, &str)] = &[
@@ -69,6 +71,30 @@ pub const EXAMPLES: &[(&str, &str)] = &[
 /// Files read in the background: name and bytes.
 type Inbox = Arc<std::sync::Mutex<Vec<(String, Vec<u8>)>>>;
 
+/// How long typing has to pause before the footprint is made again, seconds.
+const PAUSE: f64 = 0.2;
+
+/// Reads the model of the one component, and keeps the last one read: a supplied STEP file takes
+/// seconds, and [`ModelFile`] gives the same allocation while it stays the same.
+#[derive(Default)]
+struct LastModel(Option<(Arc<[u8]>, LoadedModel)>);
+
+impl ModelLoader for LastModel {
+    fn load(&mut self, model: &Model3d) -> Option<LoadedModel> {
+        let ModelSource::Embedded { data, .. } = &model.source else {
+            return None;
+        };
+        if let Some((last, read)) = &self.0
+            && Arc::ptr_eq(last, data)
+        {
+            return Some(read.clone());
+        }
+        let read = load_bytes(data, model.format)?;
+        self.0 = Some((data.clone(), read.clone()));
+        Some(read)
+    }
+}
+
 /// What the last generation produced.
 struct Shown {
     name: String,
@@ -84,18 +110,24 @@ pub struct ViewerApp {
     spec_text: String,
     pick: Pick,
     settings: Settings,
+    /// Values of the marking parameters, as shown to edit.
     values: BTreeMap<String, String>,
+    /// Those the user changed in their fields; they win over the spec's.
+    edited: BTreeMap<String, String>,
     /// Why the density level setting has no effect on the spec shown.
     fixed_lands: Option<&'static str>,
     status: Result<Shown, String>,
     notes: Vec<String>,
-    /// A supplied 3D model shown instead of the generated one: its name and contents.
-    supplied: Option<(String, Vec<u8>)>,
+    /// A supplied 3D model shown instead of the generated one, and its name.
+    supplied: Option<(String, ModelFile)>,
     /// How the supplied model was placed.
     placed: String,
+    model: LastModel,
     view2d: Option<DrawingView>,
     view3d: Option<Scene3dView>,
     dirty: bool,
+    /// When the last key was typed into the spec or a value, until the footprint follows.
+    typed: Option<f64>,
     /// Fit the views to the next footprint: another one was chosen.
     refit: bool,
     /// Layers over the 2D view that start hidden: kind, label, shown.
@@ -109,22 +141,29 @@ impl ViewerApp {
     /// A previewer showing the first example, or the spec named by `initial` (an example title
     /// or a JEDEC outline id).
     pub fn new(cc: &eframe::CreationContext<'_>, initial: Option<&str>) -> Self {
-        rusty_components::theme::install(&cc.egui_ctx, rusty_components::theme::Flavor::default());
+        rusty_theme::install(&cc.egui_ctx, rusty_theme::Flavor::default());
         cc.egui_ctx.set_theme(egui::Theme::Dark);
+        Self::open(initial)
+    }
+
+    fn open(initial: Option<&str>) -> Self {
         let mut app = Self {
             source: String::new(),
             spec_text: String::new(),
             pick: Pick::Nom,
             settings: Settings::default(),
             values: BTreeMap::new(),
+            edited: BTreeMap::new(),
             fixed_lands: None,
             status: Err(String::new()),
             notes: Vec::new(),
             supplied: None,
             placed: String::new(),
+            model: LastModel::default(),
             view2d: None,
             view3d: None,
             dirty: true,
+            typed: None,
             refit: true,
             extra_layers: [
                 (LayerKind::SolderMask, "Solder mask", false),
@@ -149,6 +188,7 @@ impl ViewerApp {
         source.clone_into(&mut self.source);
         self.spec_text = text;
         self.values.clear();
+        self.edited.clear();
         self.notes.clear();
         self.supplied = None;
         self.refit = true;
@@ -157,6 +197,7 @@ impl ViewerApp {
 
     fn regenerate(&mut self) {
         self.dirty = false;
+        self.typed = None;
         let mut spec = match Spec::from_toml(&self.spec_text) {
             Ok(s) => s,
             Err(e) => {
@@ -173,16 +214,17 @@ impl ViewerApp {
                 Density::C => "C, set by the spec",
             })
         };
-        for (k, v) in &spec.values {
-            self.values.entry(k.clone()).or_insert_with(|| v.clone());
-        }
+        let mut values = spec.values.clone();
+        values.extend(self.edited.clone());
         // A dropped model takes the spec's colours, whether or not the spec names it.
         if let (Some(own), Some((name, _))) = (&mut spec.model, &self.supplied) {
             own.file.clone_from(name);
         }
-        let g = match generate_with(&spec, self.pick, &self.values, &self.settings) {
+        let g = match generate_with(&spec, self.pick, &self.edited, &self.settings) {
             Ok(g) => g,
             Err(e) => {
+                // Every field stays, to correct the one that is wrong.
+                self.values.extend(values);
                 self.status = Err(e.to_string());
                 return;
             }
@@ -190,9 +232,10 @@ impl ViewerApp {
         // Values the generator filled in, to edit like the spec's own.
         for key in ["resistance", "tolerance"] {
             if let Some(v) = g.values.get(key) {
-                self.values.entry(key.into()).or_insert_with(|| v.clone());
+                values.entry(key.into()).or_insert_with(|| v.clone());
             }
         }
+        self.values = values;
         self.placed.clear();
         let supplied = match self.place_supplied(&spec, &g.footprint) {
             Ok(m) => m,
@@ -219,11 +262,7 @@ impl ViewerApp {
             self.view2d = Some(v);
         }
         let scene = pcb_scene3d::build_scene(&board, &pcb_scene3d::SceneOptions::default());
-        let data = Arc::new(Scene3dData::from_scene(
-            &scene,
-            &board,
-            &mut MemoryModels::default(),
-        ));
+        let data = Arc::new(Scene3dData::from_scene(&scene, &board, &mut self.model));
         if let Some(v) = &mut self.view3d {
             v.set_data(data);
         } else {
@@ -266,7 +305,7 @@ impl ViewerApp {
         spec: &Spec,
         footprint: &Footprint,
     ) -> Result<Option<Model3d>, String> {
-        let Some((name, bytes)) = &self.supplied else {
+        let Some((name, file)) = &mut self.supplied else {
             if let Some(m) = spec.model.as_ref().filter(|m| !m.file.is_empty()) {
                 self.placed = format!("Drop {} here to see it on the footprint.", m.file);
             }
@@ -276,8 +315,9 @@ impl ViewerApp {
             file: name.clone(),
             ..spec.model.clone().unwrap_or_default()
         };
-        let (model, fit) =
-            supplied::place(&at, bytes, footprint).map_err(|e| format!("{name}: {e}"))?;
+        let (model, fit) = file
+            .place(&at, footprint)
+            .map_err(|e| format!("{name}: {e}"))?;
         let [rx, ry, rz] = model.rotation;
         let [x, y, z] = [model.offset.x, model.offset.y, model.offset.z].map(to_mm);
         self.placed =
@@ -341,7 +381,7 @@ impl ViewerApp {
             ModelFormat::from_path(name),
             ModelFormat::Unknown | ModelFormat::Gltf | ModelFormat::Obj
         ) {
-            self.supplied = Some((name.to_owned(), bytes));
+            self.supplied = Some((name.to_owned(), ModelFile::new(name, &bytes)));
             self.refit = true;
             self.dirty = true;
             return;
@@ -349,10 +389,11 @@ impl ViewerApp {
         if bytes.starts_with(b"%PDF") {
             let found = footprint_tools::pdf::pages(bytes)
                 .map_err(|e| e.to_string())
-                .and_then(|p| footprint_tools::drawing::draft(&p, name));
+                .and_then(|p| footprint_tools::drawing::draft(&p, name))
+                .and_then(|(spec, notes)| Ok((spec.to_toml().map_err(|e| e.to_string())?, notes)));
             match found {
-                Ok((spec, notes)) => {
-                    self.load(name, spec.to_toml());
+                Ok((text, notes)) => {
+                    self.load(name, text);
                     self.notes = notes;
                     self.show_editor = true;
                 }
@@ -362,8 +403,8 @@ impl ViewerApp {
         }
         let text = String::from_utf8_lossy(&bytes).into_owned();
         let text = if name.to_ascii_lowercase().ends_with(".json") {
-            match Spec::from_json(&text) {
-                Ok(s) => s.to_toml(),
+            match Spec::from_json(&text).and_then(|s| s.to_toml()) {
+                Ok(s) => s,
                 Err(e) => {
                     self.status = Err(e.to_string());
                     return;
@@ -517,7 +558,8 @@ impl ViewerApp {
                 for (k, v) in &mut self.values {
                     ui.label(k.as_str());
                     if ui.text_edit_singleline(v).changed() {
-                        self.dirty = true;
+                        self.edited.insert(k.clone(), v.clone());
+                        self.typed = Some(ui.input(|i| i.time));
                     }
                     ui.end_row();
                 }
@@ -592,8 +634,11 @@ impl eframe::App for ViewerApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.dropped(&ctx);
-        if self.dirty {
+        let left = (self.typed).map(|t| t + PAUSE - ctx.input(|i| i.time));
+        if self.dirty || left.is_some_and(|s| s <= 0.0) {
             self.regenerate();
+        } else if let Some(s) = left {
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64(s));
         }
         egui::Panel::left("side")
             .resizable(true)
@@ -611,7 +656,7 @@ impl eframe::App for ViewerApp {
                             .code_editor()
                             .desired_width(f32::INFINITY);
                         if ui.add(edit).changed() {
-                            self.dirty = true;
+                            self.typed = Some(ui.input(|i| i.time));
                         }
                     });
                 });
@@ -709,4 +754,85 @@ pub fn start() {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn text(app: &mut ViewerApp, text: &str) {
+        text.clone_into(&mut app.spec_text);
+        app.regenerate();
+    }
+
+    fn name(app: &ViewerApp) -> &str {
+        match &app.status {
+            Ok(shown) => &shown.name,
+            Err(e) => panic!("{e}"),
+        }
+    }
+
+    /// A value changed in the spec text takes effect, one changed in its field wins, and one
+    /// taken out of the text is gone.
+    #[test]
+    fn values_follow_the_spec_text() {
+        let spec = |r: &str| format!("jedec = \"1206\"\n[values]\nresistance = \"{r}\"\n");
+        let mut app = ViewerApp::open(None);
+        app.load("a resistor", spec("4.7k"));
+        app.regenerate();
+        name(&app);
+        assert_eq!(app.values["resistance"], "4.7k");
+        assert_eq!(app.values["tolerance"], "1");
+        text(&mut app, &spec("22k"));
+        assert_eq!(app.values["resistance"], "22k");
+        // An error keeps every field.
+        text(&mut app, &spec("22 what"));
+        assert!(app.status.is_err());
+        assert_eq!(app.values["tolerance"], "1");
+
+        app.edited.insert("resistance".into(), "1k".into());
+        text(&mut app, &spec("33k"));
+        assert_eq!(app.values["resistance"], "1k");
+        app.edited.clear();
+        text(&mut app, "jedec = \"1206\"\n");
+        assert_eq!(app.values["resistance"], "10k");
+    }
+
+    /// Half-typed numbers give a message, not a crash.
+    #[test]
+    fn a_spec_in_the_middle_of_typing_is_an_error() {
+        let mut app = ViewerApp::open(Some("MS-012-AA"));
+        app.regenerate();
+        name(&app);
+        for a in ["", "0", "0.0", "0.05", "-1", "nan", "4000000000"] {
+            text(
+                &mut app,
+                &format!("jedec = \"MS-012-AA\"\n[dims]\nA = {a}\n"),
+            );
+            assert!(app.status.is_err(), "{a}");
+        }
+        text(&mut app, "jedec = \"MS-012-AA\"\n[dims]\nA = 1.6\n");
+        name(&app);
+    }
+
+    /// A supplied model is read once while only the footprint changes.
+    #[test]
+    fn a_supplied_model_is_kept() {
+        let mut app = ViewerApp::open(Some("MS-012-AA"));
+        app.regenerate();
+        let spec = Spec::from_toml("jedec = \"MS-012-AA\"").expect("a spec");
+        let made = generate_with(&spec, Pick::Nom, &BTreeMap::new(), &Settings::default());
+        let model = made.expect("generates").model;
+        let step = export::step::write(&model, &export::step::StepInfo::default());
+        app.open_bytes("part.step", step.into_bytes());
+        app.regenerate();
+        name(&app);
+        let kept = |app: &ViewerApp| app.model.0.as_ref().expect("a model").0.clone();
+        let first = kept(&app);
+        app.settings.density = Density::C;
+        app.regenerate();
+        name(&app);
+        assert!(app.placed.starts_with("part.step"), "{}", app.placed);
+        assert!(Arc::ptr_eq(&first, &kept(&app)));
+    }
 }
