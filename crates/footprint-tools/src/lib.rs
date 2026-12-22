@@ -37,6 +37,7 @@ pub mod solid;
 pub mod spec;
 pub mod supplied;
 pub mod table;
+mod validate;
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -181,6 +182,7 @@ pub fn generate_with(
     settings: &Settings,
 ) -> Result<Generated, Error> {
     let (family, table, pinmap) = spec.resolved()?;
+    validate::spec(spec, &family, &table, &pinmap)?;
     let dims = family::Dims {
         table: &table,
         aliases: &spec.aliases,
@@ -212,6 +214,7 @@ pub fn generate_with(
     if pins.is_empty() {
         return Err(Error::Invalid("the package has no pads".into()));
     }
+    validate::made(&raw.body, &pins)?;
     let numbered =
         pins.iter().filter(|p| p.id != "EP").count() + usize::from(raw.exposed.is_some());
     // `T345` or `T345X200`: the exposed pad's size, last before the density level.

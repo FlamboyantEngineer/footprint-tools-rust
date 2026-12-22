@@ -487,8 +487,13 @@ fn overlap(a: &Ring, b: &Ring) -> f64 {
         .sum()
 }
 
+/// Most corners of a pad read as boxes, a comb of 12 teeth. The work of [`boxes`] grows with
+/// the sixth power of the corners of a staircase.
+const MAX_CORNERS: usize = 48;
+
 /// The sharp corners of an outline of level and upright edges, each with the radius that
-/// rounds it. A round end counts as two corners. `None` for other shapes.
+/// rounds it. A round end counts as two corners. `None` for other shapes and for more than
+/// [`MAX_CORNERS`].
 fn corners(ring: &[P2]) -> Option<Vec<(P2, f64)>> {
     // Edges as (axis they run along, direction, first point, last point), runs joined.
     struct Edge {
@@ -568,7 +573,7 @@ fn corners(ring: &[P2]) -> Option<Vec<(P2, f64)>> {
             return None;
         }
     }
-    (out.len() >= 4).then_some(out)
+    (4..=MAX_CORNERS).contains(&out.len()).then_some(out)
 }
 
 /// The leg of a 45 degree corner, if the outline has one.
@@ -801,7 +806,7 @@ impl Pad {
         let b = bounds(&self.ring);
         let shape = corners(&self.ring).unwrap_or_else(|| {
             notes.push(format!(
-                "pad {number} has slanted or curved sides: its bounding box is used"
+                "pad {number} has slanted or curved sides, or too many corners: its bounding box is used"
             ));
             plan::rect([b[0][0], b[0][1], b[1][0], b[1][1]])
                 .into_iter()
@@ -1440,6 +1445,32 @@ mod tests {
         // The draft builds as it is.
         let made = crate::generate(&spec, crate::Pick::Nom, &std::collections::BTreeMap::new());
         assert!(made.is_ok(), "{:?}", made.err());
+    }
+
+    /// A staircase outline would take [`boxes`] hours: it is read as its bounding box.
+    #[test]
+    fn a_staircase_is_not_cut_into_boxes() {
+        let steps = |n: u32| -> Ring {
+            let at = |k: u32| f64::from(k) * 0.1;
+            let stairs = (0..n).flat_map(|k| [[at(k), at(k)], [at(k + 1), at(k)]]);
+            stairs.chain([[at(n), at(n)], [0.0, at(n)]]).collect()
+        };
+        assert_eq!(corners(&steps(4)).map(|c| c.len()), Some(10));
+        assert_eq!(corners(&steps(100)), None);
+        let pad = Pad {
+            ring: steps(100),
+            metal: None,
+        };
+        let lands = Lands {
+            pads: Vec::new(),
+            holes: Vec::new(),
+            labels: Vec::new(),
+            radii: Vec::new(),
+        };
+        let mut notes = Vec::new();
+        let made = pad.custom("1", &lands, &mut notes);
+        assert_eq!((made.at, made.size), ([5.0, 5.0], [10.0, 10.0]));
+        assert_eq!(notes.len(), 1, "{notes:?}");
     }
 
     #[test]

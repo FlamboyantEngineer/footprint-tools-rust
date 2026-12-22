@@ -159,8 +159,10 @@ impl Solid {
         segments: usize,
         rings: usize,
     ) -> Self {
-        let lo = (z.0 - center[2]).clamp(-radius * 0.999, radius * 0.999);
-        let hi = (z.1 - center[2]).clamp(lo + 1e-6, radius * 0.999);
+        // Not `clamp`, which panics when a tiny radius turns the bounds around.
+        let within = |v: f64, least: f64| v.min(radius * 0.999).max(least);
+        let lo = within(z.0 - center[2], -radius * 0.999);
+        let hi = within(z.1 - center[2], lo + 1e-6);
         let (a0, a1) = ((lo / radius).asin(), (hi / radius).asin());
         let mut sections: Vec<(Vec<[f64; 2]>, f64)> = Vec::new();
         for k in 0..=rings {
