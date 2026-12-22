@@ -73,13 +73,13 @@ Main tests: [`tests/rules.rs`](../crates/footprint-tools/tests/rules.rs),
   any key of `pins.exposed` but `omit` and neither row, the other is an error. A chip, a molded flat
   package and a BGA have no exposed pad, and a note says that `pins.exposed` is not used.
 - **FP-PIN-4.2** Its number is `number`, or, absent or blank, one past the family's count of
-  positions. In a custom
-  package it is one past the highest numeric pad, or past the count of pads when none is numeric.
+  positions. In a custom package it is one past the highest numeric pad, or past the count of pads when none is numeric.
 - **FP-PIN-4.3** Its corners are rounded to `radius`, by default a quarter of the shorter side, at most
   0.25 mm. The setting `exposed_pads = "square"` turns this off.
 - **FP-PIN-4.4** `chamfer` cuts the pin 1 corner of the 3D pad. The land gets an angled corner only
   with the setting `exposed_pin1_corner`: `chamfer`, or 20 % of the shorter side up to 0.5 mm.
-  `chamfer` is less than the shorter side.
+  `chamfer` is less than the shorter side. The corner is the top left one, whatever the numbers of the
+  pads are.
 - **FP-PIN-4.5** Without a paste option, or with only `paste_coverage = 1`, the whole land gets paste.
 - **FP-PIN-4.6** Any other paste option divides the paste into windows. `paste_grid` is their count
   `[columns, rows]`, by default as many as fit on the land at `paste_pitch`, or without that the side

@@ -1,4 +1,4 @@
-//! Corner cases of the STEP and SVG writers (FP-FILE-1.2, FP-FILE-2.3).
+//! Corner cases of the STEP and SVG writers (FP-FILE-1.2, FP-FILE-2.4).
 
 use std::collections::BTreeMap;
 

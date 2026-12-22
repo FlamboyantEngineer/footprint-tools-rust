@@ -37,9 +37,9 @@ All writers return bytes or text and cannot fail. Heights are measured from the 
 - **FP-FILE-2.1** The SVG shows copper, the mask opening (dashed), paste, holes, silkscreen,
   fabrication and courtyard, pad numbers and the footprint's name, at 60 pixels per millimetre.
 - **FP-FILE-2.2** A pad without a mask margin of its own is drawn with 0.05 mm.
-- **FP-FILE-2.3** Characters that XML forbids become U+FFFD in the drawing's text.
 - **FP-FILE-2.3** An exposed pad with an angled corner is drawn with its other corners rounded, as the
   libraries have it.
+- **FP-FILE-2.4** Characters that XML forbids become U+FFFD in the drawing's text.
 
 ## 3. Boards and libraries
 
