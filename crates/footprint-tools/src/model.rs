@@ -136,7 +136,7 @@ pub fn build(
         } else {
             palette.lead
         };
-        if let Some(s) = lead_solid(&name, color, lead) {
+        if let Some(s) = lead_solid(&name, color, lead, b) {
             solids.push(s);
         }
     }
@@ -556,7 +556,7 @@ pub fn check(pkg: &Package) -> Result<(), Error> {
                 2.0 * edge
             )));
         }
-        if let Some(s) = lead_solid("", colors::TIN, lead)
+        if let Some(s) = lead_solid("", colors::TIN, lead, &pkg.body)
             && s.vertices.iter().flatten().any(|v| !v.is_finite())
         {
             return Err(Error::Invalid(format!(
@@ -608,7 +608,36 @@ fn lead_profile(edge: f64, tip: f64, foot: f64, t: f64, exit_z: f64) -> Vec<[f64
     ]
 }
 
-fn lead_solid(name: &str, color: Rgba, lead: &Lead) -> Option<Solid> {
+/// A metal lead of a constant `width` from its outline, distances from the package's centre and
+/// heights.
+fn plan_sweep(
+    name: &str,
+    color: Rgba,
+    side: Side,
+    along: f64,
+    width: f64,
+    profile: &[[f64; 2]],
+) -> Solid {
+    let (o, a) = (side.out(), side.along());
+    let end = along + width / 2.0;
+    Solid::sweep(
+        name,
+        color,
+        Material::Metal,
+        profile,
+        [a[0] * end, a[1] * end, 0.0],
+        [o[0], o[1], 0.0],
+        [0.0, 0.0, 1.0],
+        width,
+    )
+}
+
+/// How far a lead goes into the bottom of a body that stands higher than the lead is thick.
+fn overlap(body: &Body) -> f64 {
+    (0.5 * (body.z1 - body.z0)).min(0.05)
+}
+
+fn lead_solid(name: &str, color: Rgba, lead: &Lead, body: &Body) -> Option<Solid> {
     let m = Material::Metal;
     Some(match lead {
         Lead::GullWing {
@@ -625,23 +654,7 @@ fn lead_solid(name: &str, color: Rgba, lead: &Lead) -> Option<Solid> {
                 return None;
             }
             let profile = lead_profile(*edge, *tip, *foot, *thickness, *exit_z);
-            let o = side.out();
-            let a = side.along();
-            let origin = [
-                a[0] * (along + width / 2.0),
-                a[1] * (along + width / 2.0),
-                0.0,
-            ];
-            Solid::sweep(
-                name,
-                color,
-                m,
-                &profile,
-                origin,
-                [o[0], o[1], 0.0],
-                [0.0, 0.0, 1.0],
-                *width,
-            )
+            plan_sweep(name, color, *side, *along, *width, &profile)
         }
         Lead::Flat {
             side,
@@ -651,9 +664,21 @@ fn lead_solid(name: &str, color: Rgba, lead: &Lead) -> Option<Solid> {
             foot,
             thickness,
             edge,
-            ..
+            body_bottom,
         } => {
             let s0 = (tip - foot).min(edge - 0.2 * edge.min(*foot));
+            // The bottom of the body, which its draft makes smaller, ends here.
+            let rise = tip.min(edge - draft_of(body));
+            if body_bottom > thickness && rise > 0.0 {
+                // The body stands higher: the lead goes up to it, just inside its side.
+                let top = body_bottom + overlap(body);
+                let back = (rise - thickness).max(0.0);
+                let s0 = s0.min(back);
+                let mut profile = vec![[s0, 0.0], [*tip, 0.0], [*tip, *thickness]];
+                profile.extend([[rise, *thickness], [rise, top], [back, top]]);
+                profile.extend([[back, *thickness], [s0, *thickness]]);
+                return Some(plan_sweep(name, color, *side, *along, *width, &profile));
+            }
             let (lo, hi) = plan_box(side.out(), side.along(), s0, *tip, *along, *width);
             Solid::cuboid(
                 name,
@@ -679,13 +704,12 @@ fn lead_solid(name: &str, color: Rgba, lead: &Lead) -> Option<Solid> {
                 *along,
                 *width,
             );
-            Solid::cuboid(
-                name,
-                color,
-                m,
-                [lo[0], lo[1], 0.0],
-                [hi[0], hi[1], *thickness],
-            )
+            let top = if *thickness > body.z0 {
+                *thickness
+            } else {
+                body.z0 + overlap(body)
+            };
+            Solid::cuboid(name, color, m, [lo[0], lo[1], 0.0], [hi[0], hi[1], top])
         }
         Lead::Ball {
             at,
@@ -694,10 +718,23 @@ fn lead_solid(name: &str, color: Rgba, lead: &Lead) -> Option<Solid> {
         } => {
             // The ball sits on the board, flattened a little where it was reflowed onto the
             // package land, and reaches up to the substrate at `height`.
-            let r = diameter / 2.0;
-            let top = height.min(diameter * 0.95);
-            let center = [at[0], at[1], top - r * 0.94];
-            Solid::truncated_sphere(name, color, m, center, r, (0.0, top), 16, 6)
+            if height > diameter {
+                // Higher than a ball can be: a column.
+                let foot = [at[0], at[1], 0.0];
+                return Some(Solid::cylinder(
+                    name,
+                    color,
+                    m,
+                    foot,
+                    diameter / 2.0,
+                    *height,
+                    16,
+                ));
+            }
+            // One that is hardly flattened is a little larger, so that it reaches the body.
+            let r = (diameter / 2.0).max(height / 1.9);
+            let center = [at[0], at[1], height - r * 0.94];
+            Solid::truncated_sphere(name, color, m, center, r, (0.0, *height), 16, 6)
         }
         Lead::Box { min, max } => {
             if (0..3).any(|k| max[k] - min[k] <= 0.0) {

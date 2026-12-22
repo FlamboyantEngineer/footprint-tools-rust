@@ -35,12 +35,18 @@ Main tests: the tests of [`src/model.rs`](../crates/footprint-tools/src/model.rs
 - **FP-BODY-2.2** Bends are arcs of a 16-sided circle with a centre-line radius of up to 1.25 times the
   thickness. Where there is no room the corner is plain.
 - **FP-BODY-2.3** A no-lead terminal is a box from the body edge inward, `A3` thick, at most 90 % of the
-  height. It stands out of the side by 0.005 mm so that it shows.
-- **FP-BODY-2.4** A ball is a sphere cut flat at the board and where it meets the body.
+  height. It stands out of the side by 0.005 mm so that it shows. It goes on up to a body that stands
+  higher than that.
+- **FP-BODY-2.4** A ball is a sphere cut flat at the board and where it meets the body. One with `A1`
+  above 0.95 `b` is up to 5 % wider so that it reaches the body, and one with `A1` above `b` is a
+  column of the diameter `b`.
 - **FP-BODY-2.5** End caps and the ceramic between them have rounded edges: 12 % of the shorter of width
   and height, at most 0.1 mm.
 - **FP-BODY-2.6** An exposed pad is a box, or a prism with a cut corner when it has a `chamfer`. On a
   gull-wing package it ends 0.01 mm above the bottom of the body.
+- **FP-BODY-2.7** The lead of a molded flat package is a bar on the board. Under a body whose `A1` is
+  above the lead's thickness it also rises, one thickness wide, just inside the body's side into its
+  bottom.
 
 ## 3. Pin 1 mark
 
