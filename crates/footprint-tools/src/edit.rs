@@ -1,0 +1,689 @@
+//! Edits to a footprint of a library.
+//!
+//! A [`FootprintEdit`] says what changes; [`apply`] makes the changed footprint from the board a
+//! library reader gives, and the library writers put the difference into the file.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use ecad_model::board::{Board, Drill, Model3d, Pad, PadKind, PadShape};
+use ecad_model::geometry::{Coord, Point, Point3, mm, to_mm};
+use serde::{Deserialize, Serialize};
+
+use crate::footprint::Footprint;
+use crate::package::{Land, LandShape};
+use crate::spec::{MountingHole, SuppliedModel};
+use crate::{Error, export};
+
+/// What changes in a footprint. What is absent stays as it is. Lengths are in millimetres, x to
+/// the right and y up.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct FootprintEdit {
+    /// The new name in the library.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Description.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// Pads to change, in this order.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub pads: Vec<PadEdit>,
+    /// Pads to add.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub add_pads: Vec<NewPad>,
+    /// Numbers of the pads to remove.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub remove_pads: Vec<String>,
+    /// The 3D model.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<ModelEdit>,
+}
+
+/// What changes in pads.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PadEdit {
+    /// The numbers the pads have now; `*` for every pad with a number.
+    pub numbers: Vec<String>,
+    /// Only the pad at this place, when several have the number.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<[f64; 2]>,
+    /// The new number.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub new_number: Option<String>,
+    /// The new center.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub center: Option<[f64; 2]>,
+    /// Moves the pads by this much.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shift: Option<[f64; 2]>,
+    /// Moves the pads away from the origin by this much, along the axis they are further out on;
+    /// negative towards it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outward: Option<f64>,
+    /// Width and height before rotation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<[f64; 2]>,
+    /// Degrees counter-clockwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rotation: Option<f64>,
+    /// Shape.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shape: Option<Outline>,
+    /// Corner radius of a rounded rectangle, as a part of the shorter side, up to 0.5.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub corner: Option<f64>,
+    /// Hole diameter of a through-hole pad.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drill: Option<f64>,
+}
+
+/// A pad to add.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NewPad {
+    /// Number.
+    pub number: String,
+    /// Center.
+    pub center: [f64; 2],
+    /// The pad it copies everything else from: its size, shape, layers and hole.
+    pub like: String,
+    /// Width and height before rotation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<[f64; 2]>,
+    /// Degrees counter-clockwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rotation: Option<f64>,
+}
+
+/// The shapes an edit can give a pad.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Outline {
+    /// Rectangle.
+    Rect,
+    /// Rectangle with rounded corners.
+    RoundRect,
+    /// Circle.
+    Circle,
+    /// Stadium.
+    Oval,
+}
+
+/// What changes in the 3D model.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ModelEdit {
+    /// A STEP, VRML or STL file to use instead.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub file: String,
+    /// Degrees about X, then Y, then Z. For a new file, found when absent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rotation: Option<[f64; 3]>,
+    /// Offset after the turn.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub offset: Option<[f64; 3]>,
+    /// Colours by part id, as in [`SuppliedModel::colors`].
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub colors: BTreeMap<String, crate::spec::Color>,
+    /// Takes the model out.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub remove: bool,
+}
+
+fn invalid<T>(why: impl Into<String>) -> Result<T, Error> {
+    Err(Error::Invalid(why.into()))
+}
+
+fn pt(p: [f64; 2]) -> Point {
+    Point::from_mm(p[0], p[1])
+}
+
+/// The corner radius as a part of the shorter side.
+fn corner_ratio(p: &Pad) -> Option<f64> {
+    let side = p.size.width.min(p.size.height);
+    match p.shape {
+        PadShape::RoundRect { corner_radius } if side > 0 => {
+            Some(corner_radius as f64 / side as f64)
+        }
+        _ => None,
+    }
+}
+
+fn change(p: &mut Pad, e: &PadEdit) -> Result<(), Error> {
+    let bad = |what: &str| invalid(format!("pad {}: {what}", p.number));
+    if e.size.is_some_and(|s| s.iter().any(|v| *v <= 0.0)) {
+        return bad("the size has to be more than 0");
+    }
+    if e.corner.is_some_and(|c| !(0.0..=0.5).contains(&c)) {
+        return bad("the corner is a part of the shorter side, from 0 to 0.5");
+    }
+    if e.drill.is_some() && p.drill.is_none() {
+        return bad("it has no hole; copy a pad with one through add_pads");
+    }
+    let free = matches!(
+        p.shape,
+        PadShape::Custom { .. } | PadShape::Chamfered { .. } | PadShape::Trapezoid { .. }
+    );
+    if free && e.shape.is_none() && (e.size.is_some() || e.corner.is_some()) {
+        return bad("it has a shape of its own; give it another shape along with the size");
+    }
+    let ratio = e.corner.or_else(|| corner_ratio(p));
+    if let Some(n) = &e.new_number {
+        p.number.clone_from(n);
+    }
+    if let Some(c) = e.center {
+        p.position = pt(c);
+    }
+    if let Some([x, y]) = e.shift {
+        p.position = Point::new(p.position.x + mm(x), p.position.y + mm(y));
+    }
+    if let Some(d) = e.outward {
+        let away = |v: Coord| v + mm(d) * v.signum();
+        let at = p.position;
+        if at.x.abs() > at.y.abs() {
+            p.position.x = away(at.x);
+        } else {
+            p.position.y = away(at.y);
+        }
+    }
+    if let Some([w, h]) = e.size {
+        p.size.width = mm(w);
+        p.size.height = mm(h);
+    }
+    if let Some(r) = e.rotation {
+        p.rotation = r.rem_euclid(360.0);
+    }
+    let side = p.size.width.min(p.size.height);
+    let rounded = |r: f64| PadShape::RoundRect {
+        corner_radius: (r * side as f64).round() as Coord,
+    };
+    match e.shape {
+        Some(Outline::Rect) => p.shape = PadShape::Rect,
+        Some(Outline::Circle) => p.shape = PadShape::Circle,
+        Some(Outline::Oval) => p.shape = PadShape::Oval,
+        Some(Outline::RoundRect) => p.shape = rounded(ratio.unwrap_or(0.25)),
+        None if e.corner.is_some()
+            || e.size.is_some() && matches!(p.shape, PadShape::RoundRect { .. }) =>
+        {
+            p.shape = rounded(ratio.unwrap_or(0.0));
+        }
+        None => {}
+    }
+    if matches!(p.shape, PadShape::Circle) && p.size.width != p.size.height {
+        if e.shape.is_some() || e.size.is_none() {
+            return invalid(format!(
+                "pad {}: a circle is as wide as it is high",
+                p.number
+            ));
+        }
+        p.shape = PadShape::Oval;
+    }
+    if let (Some(d), Some(drill)) = (e.drill, &mut p.drill) {
+        if d <= 0.0 {
+            return invalid(format!("pad {}: the hole has to be more than 0", p.number));
+        }
+        // A slot keeps its proportions.
+        if let Some(length) = &mut drill.slot_length {
+            *length += mm(d) - drill.diameter;
+        }
+        *drill = Drill {
+            diameter: mm(d),
+            ..*drill
+        };
+    }
+    Ok(())
+}
+
+fn change_pads(board: &mut Board, edit: &FootprintEdit) -> Result<(), Error> {
+    let known: BTreeSet<String> = board
+        .pads
+        .iter()
+        .map(|p| p.number.clone())
+        .filter(|n| !n.is_empty())
+        .collect();
+    let named = edit.pads.iter().flat_map(|e| &e.numbers);
+    let named = named.filter(|n| *n != "*").chain(&edit.remove_pads);
+    for n in named.chain(edit.add_pads.iter().map(|p| &p.like)) {
+        if !known.contains(n) {
+            let all: Vec<&str> = known.iter().map(String::as_str).collect();
+            return invalid(format!(
+                "the footprint has no pad {n}; its pads are {}",
+                all.join(", ")
+            ));
+        }
+    }
+    let mut added = Vec::new();
+    for new in &edit.add_pads {
+        if new.number.trim().is_empty() {
+            return invalid("a new pad needs a number");
+        }
+        // Of several pads of one number the largest is the pad, the others its vias.
+        let like = board.pads.iter().filter(|p| p.number == new.like);
+        let like = like.max_by_key(|p| i128::from(p.size.width) * i128::from(p.size.height));
+        let mut pad = like.cloned().unwrap_or_default();
+        pad.number.clone_from(&new.number);
+        pad.net = None;
+        let look = PadEdit {
+            center: Some(new.center),
+            size: new.size,
+            rotation: new.rotation,
+            ..PadEdit::default()
+        };
+        change(&mut pad, &look)?;
+        added.push(pad);
+    }
+    // Numbers can be swapped, so every edit looks a pad up by the number it had.
+    let was: Vec<(String, Point)> = board
+        .pads
+        .iter()
+        .map(|p| (p.number.clone(), p.position))
+        .collect();
+    for e in &edit.pads {
+        if e.numbers.is_empty() {
+            return invalid("say the numbers of the pads to change");
+        }
+        let every = e.numbers.iter().any(|n| n == "*");
+        let near = |p: Point, at: [f64; 2]| {
+            let at = pt(at);
+            (p.x - at.x).abs() < 5_000 && (p.y - at.y).abs() < 5_000
+        };
+        let found: Vec<usize> = (0..was.len())
+            .filter(|&i| {
+                let (n, at) = &was[i];
+                !n.is_empty()
+                    && (every || e.numbers.contains(n))
+                    && e.at.is_none_or(|place| near(*at, place))
+            })
+            .collect();
+        if found.is_empty() {
+            return invalid(format!("there is no pad {} there", e.numbers.join(", ")));
+        }
+        if e.center.is_some() && found.len() > 1 {
+            return invalid("a center is for one pad; use shift, or `at` to choose among several");
+        }
+        // The vias of an exposed pad have its number and must not get its size.
+        let mixed = found.iter().any(|&i| {
+            let (a, b) = (&board.pads[found[0]], &board.pads[i]);
+            a.kind != b.kind && a.number == b.number
+        });
+        if mixed && (e.size.is_some() || e.shape.is_some() || e.drill.is_some()) {
+            return invalid(format!(
+                "pad {} has several pads of different kinds, such as thermal vias; choose one with `at`",
+                e.numbers.join(", ")
+            ));
+        }
+        for i in found {
+            change(&mut board.pads[i], e)?;
+        }
+    }
+    let mut old = was.iter();
+    (board.pads).retain(|_| {
+        old.next()
+            .is_none_or(|(n, _)| !edit.remove_pads.contains(n))
+    });
+    board.pads.extend(added);
+    Ok(())
+}
+
+/// The changed footprint. `file` holds the bytes of the model file the edit names.
+///
+/// # Errors
+/// When the edit names a pad or part that does not exist, or asks for what a pad cannot take.
+pub fn apply(
+    before: &Board,
+    edit: &FootprintEdit,
+    #[cfg_attr(not(feature = "models"), allow(unused_variables))] file: Option<&[u8]>,
+) -> Result<Board, Error> {
+    crate::validate::edit(edit)?;
+    let mut board = before.clone();
+    let Some(component) = board.components.first_mut() else {
+        return invalid("the footprint is empty");
+    };
+    if let Some(name) = &edit.name {
+        let name = export::safe_name(name.trim());
+        if name.is_empty() {
+            return invalid("the footprint needs a name");
+        }
+        component.footprint = name;
+    }
+    if let Some(text) = &edit.description {
+        // Altium's reader gives the description under both spellings.
+        let keys = ["description", "Description"];
+        let has = |k: &&str| component.properties.contains_key(*k);
+        let own: Vec<&str> = keys.iter().copied().filter(|k| has(k)).collect();
+        for key in if own.is_empty() { vec![keys[0]] } else { own } {
+            component.properties.insert(key.to_owned(), text.clone());
+        }
+    }
+    change_pads(&mut board, edit)?;
+    if let Some(model) = &edit.model {
+        let models = change_model(&board, model, file)?;
+        board.components[0].models = models;
+    }
+    if board == *before {
+        return invalid("the edit changes nothing");
+    }
+    Ok(board)
+}
+
+fn change_model(board: &Board, e: &ModelEdit, file: Option<&[u8]>) -> Result<Vec<Model3d>, Error> {
+    let old = &board.components[0].models;
+    if e.remove {
+        return Ok(Vec::new());
+    }
+    let shape = outline(board);
+    if e.file.is_empty() {
+        let Some(first) = old.first() else {
+            return invalid("the footprint has no 3D model; name a file");
+        };
+        let mut model = first.clone();
+        if !e.colors.is_empty() {
+            model = color(&model, e, &shape)?;
+        }
+        if let Some(r) = e.rotation {
+            model.rotation = r;
+        }
+        if let Some([x, y, z]) = e.offset {
+            model.offset = Point3 {
+                x: mm(x),
+                y: mm(y),
+                z: mm(z),
+            };
+        }
+        let rest = old.iter().skip(1).cloned();
+        return Ok(std::iter::once(model).chain(rest).collect());
+    }
+    let Some(bytes) = file else {
+        return invalid(format!("{} was not read", e.file));
+    };
+    let spec = SuppliedModel {
+        file: e.file.clone(),
+        rotation: e.rotation,
+        offset: e.offset,
+        colors: e.colors.clone(),
+    };
+    supplied(&spec, bytes, &shape).map(|m| vec![m])
+}
+
+#[cfg(feature = "models")]
+fn supplied(spec: &SuppliedModel, bytes: &[u8], shape: &Footprint) -> Result<Model3d, Error> {
+    crate::supplied::place(spec, bytes, shape).map(|(m, _)| m)
+}
+
+#[cfg(feature = "models")]
+fn color(model: &Model3d, e: &ModelEdit, shape: &Footprint) -> Result<Model3d, Error> {
+    use ecad_model::board::ModelSource;
+    let ModelSource::Embedded { name, data } = &model.source else {
+        return invalid(
+            "the 3D model is a file outside the library; name it in `file` to color and embed it",
+        );
+    };
+    let at = model.offset;
+    let spec = SuppliedModel {
+        file: name.clone(),
+        rotation: Some(model.rotation),
+        offset: Some([to_mm(at.x), to_mm(at.y), to_mm(at.z)]),
+        colors: e.colors.clone(),
+    };
+    let colored = supplied(&spec, data, shape)?;
+    Ok(Model3d {
+        source: colored.source,
+        ..model.clone()
+    })
+}
+
+#[cfg(not(feature = "models"))]
+fn supplied(_: &SuppliedModel, _: &[u8], _: &Footprint) -> Result<Model3d, Error> {
+    invalid("3D model files need the feature `models`")
+}
+
+#[cfg(not(feature = "models"))]
+fn color(_: &Model3d, _: &ModelEdit, _: &Footprint) -> Result<Model3d, Error> {
+    invalid("coloring a 3D model needs the feature `models`")
+}
+
+/// The lands and holes of a footprint a library reader gave, by which 3D models are placed and
+/// their parts told apart.
+pub fn outline(board: &Board) -> Footprint {
+    let name = board.components.first().map(|c| c.footprint.clone());
+    let xy = |p: Point| [to_mm(p.x), to_mm(p.y)];
+    let plated = |p: &&Pad| p.kind != PadKind::NonPlated;
+    let hole = |p: &Pad| p.drill.as_ref().map(|d| to_mm(d.diameter));
+    Footprint {
+        name: name.unwrap_or_default(),
+        description: String::new(),
+        tags: Vec::new(),
+        lands: board
+            .pads
+            .iter()
+            .filter(plated)
+            .filter(|p| !p.number.is_empty())
+            .map(|p| Land {
+                number: p.number.clone(),
+                center: xy(p.position),
+                size: [to_mm(p.size.width), to_mm(p.size.height)],
+                rotation: p.rotation,
+                shape: match p.shape {
+                    PadShape::Circle => LandShape::Circle,
+                    PadShape::Oval => LandShape::Oval,
+                    _ => LandShape::Rect,
+                },
+                drill: hole(p),
+                paste: None,
+                paste_margin: 0.0,
+                mask: None,
+                mask_margin: None,
+                side: None,
+            })
+            .collect(),
+        holes: board
+            .pads
+            .iter()
+            .filter(|p| p.kind == PadKind::NonPlated)
+            .filter_map(|p| {
+                Some(MountingHole {
+                    at: xy(p.position),
+                    diameter: hole(p)?,
+                })
+            })
+            .collect(),
+        draws: Vec::new(),
+        fields: Vec::new(),
+        courtyard: [[0.0; 2]; 2],
+        height: 0.0,
+    }
+}
+
+/// The differences between two versions of a footprint, a line each, for people.
+pub fn changes(before: &Board, after: &Board) -> Vec<String> {
+    let mut out = Vec::new();
+    let (Some(old), Some(new)) = (before.components.first(), after.components.first()) else {
+        return out;
+    };
+    if old.footprint != new.footprint {
+        out.push(format!("Name: {} is now {}", old.footprint, new.footprint));
+    }
+    let text = |c: &ecad_model::board::Component| {
+        let keys = ["description", "Description"].iter();
+        keys.clone()
+            .find_map(|k| c.properties.get(*k))
+            .cloned()
+            .unwrap_or_default()
+    };
+    if text(old) != text(new) {
+        out.push(format!("Description: {}", text(new)));
+    }
+    let mut left: Vec<&Pad> = (before.pads.iter())
+        .filter(|p| !after.pads.contains(p))
+        .collect();
+    let mut fresh: Vec<&Pad> = (after.pads.iter())
+        .filter(|p| !before.pads.contains(p))
+        .collect();
+    // Many pads often change alike: one line for them.
+    let mut lines: Vec<(String, Vec<&str>)> = Vec::new();
+    let mut line = |what: String, number| match lines.iter_mut().find(|(w, _)| *w == what) {
+        Some((_, all)) => all.push(number),
+        None => lines.push((what, vec![number])),
+    };
+    left.retain(|b| {
+        let same = |a: &&Pad| a.number == b.number && a.kind == b.kind;
+        let place = fresh
+            .iter()
+            .position(|a| same(a) && a.position == b.position)
+            .or_else(|| fresh.iter().position(same))
+            .or_else(|| fresh.iter().position(|a| a.position == b.position));
+        let Some(a) = place.map(|i| fresh.remove(i)) else {
+            return true;
+        };
+        let mut what = Vec::new();
+        if a.number != b.number {
+            what.push(format!("number {}", a.number));
+        }
+        if a.position != b.position {
+            let (x, y) = (a.position.x - b.position.x, a.position.y - b.position.y);
+            let far = to_mm(x).hypot(to_mm(y));
+            what.push(format!("moved {far:.3} mm"));
+        }
+        let size = |p: &Pad| {
+            format!(
+                "{:.3} x {:.3} mm",
+                to_mm(p.size.width),
+                to_mm(p.size.height)
+            )
+        };
+        if a.size != b.size {
+            what.push(format!("{}, was {}", size(a), size(b)));
+        } else if a.shape != b.shape {
+            what.push("another shape".to_owned());
+        }
+        if a.drill != b.drill {
+            let d = a.drill.as_ref().map_or(0.0, |d| to_mm(d.diameter));
+            what.push(format!("hole {d:.3} mm"));
+        }
+        if what.is_empty() {
+            what.push("turned".to_owned());
+        }
+        line(what.join(", "), b.number.as_str());
+        false
+    });
+    for p in left {
+        line("removed".to_owned(), &p.number);
+    }
+    for p in fresh {
+        line("added".to_owned(), &p.number);
+    }
+    out.extend(lines.into_iter().map(|(what, numbers)| {
+        let pads = if numbers.len() > 1 { "Pads" } else { "Pad" };
+        format!("{pads} {}: {what}", numbers.join(", "))
+    }));
+    if old.models != new.models {
+        let what = match (old.models.is_empty(), new.models.is_empty()) {
+            (true, _) => "3D model added",
+            (_, true) => "3D model removed",
+            _ => "3D model changed",
+        };
+        out.push(what.to_owned());
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Pick, Spec, ecad, generate};
+
+    fn board(spec: &str) -> Board {
+        ecad::library_board(
+            &generate(&Spec::from_toml(spec).unwrap(), Pick::Nom, &BTreeMap::new()).unwrap(),
+        )
+    }
+
+    fn soic() -> Board {
+        board("jedec = \"MS-012-AA\"")
+    }
+
+    fn edit(json: &str) -> FootprintEdit {
+        serde_json::from_str(json).unwrap()
+    }
+
+    #[test]
+    fn pads_change() {
+        let before = soic();
+        let after = apply(
+            &before,
+            &edit(
+                r#"{"name":"SO 8","description":"New","pads":[
+                {"numbers":["*"],"size":[2.0,0.5],"outward":0.1},
+                {"numbers":["1"],"new_number":"8"},{"numbers":["8"],"new_number":"1"}],
+                "add_pads":[{"number":"9","like":"1","center":[0,0],"size":[2,3]}],
+                "remove_pads":["4"]}"#,
+            ),
+            None,
+        )
+        .unwrap();
+        let (a, b) = (&before.pads[0], &after.pads[0]);
+        assert_eq!((&*a.number, &*b.number), ("1", "8"));
+        assert_eq!(b.position.x, a.position.x - 100_000);
+        assert_eq!((b.size.width, b.size.height), (2_000_000, 500_000));
+        assert_eq!(
+            corner_ratio(a).map(|r| (r * 100.0).round()),
+            corner_ratio(b).map(|r| (r * 100.0).round())
+        );
+        assert_eq!(after.pads.len(), before.pads.len());
+        let lines = changes(&before, &after);
+        assert!(lines.contains(&"Pad 4: removed".to_owned()), "{lines:?}");
+        assert!(lines.contains(&"Pad 9: added".to_owned()), "{lines:?}");
+        assert!(lines[0].starts_with("Name:"), "{lines:?}");
+    }
+
+    #[test]
+    fn mistakes_are_refused() {
+        let b = soic();
+        for (json, why) in [
+            (r#"{"pads":[{"numbers":["77"],"size":[1,1]}]}"#, "no pad 77"),
+            (r#"{"pads":[{"numbers":["1"],"drill":1}]}"#, "no hole"),
+            (r#"{"pads":[{"numbers":["*"],"center":[0,0]}]}"#, "one pad"),
+            (
+                r#"{"pads":[{"numbers":["1"],"size":[0,1]}]}"#,
+                "more than 0",
+            ),
+            (
+                r#"{"pads":[{"numbers":["1"],"size":[1,2],"shape":"circle"}]}"#,
+                "as wide",
+            ),
+            (
+                r#"{"pads":[{"numbers":["1"],"shift":[1e300,0]}]}"#,
+                "at most",
+            ),
+            (r#"{"model":{"file":"a.step"}}"#, "not read"),
+            ("{}", "changes nothing"),
+        ] {
+            let e = apply(&b, &edit(json), None).unwrap_err().to_string();
+            assert!(e.contains(why), "{json}: {e}");
+        }
+    }
+
+    #[cfg(feature = "step")]
+    #[test]
+    fn the_model_changes_color_and_place() {
+        let before = soic();
+        let model = &before.components[0].models[0];
+        let parts = crate::parts::of_supplied(model, &outline(&before)).unwrap();
+        let lead = parts.iter().find(|p| p.pads == ["1"]).unwrap();
+        let json = format!(
+            r##"{{"model":{{"colors":{{"{}":"#ff0000"}},"offset":[0,0,1]}}}}"##,
+            lead.id
+        );
+        let after = apply(&before, &edit(&json), None).unwrap();
+        let model = &after.components[0].models[0];
+        assert_eq!(model.offset.z, 1_000_000);
+        let parts = crate::parts::of_supplied(model, &outline(&after)).unwrap();
+        let red = parts
+            .iter()
+            .filter(|p| p.color == Some([1.0, 0.0, 0.0, 1.0]));
+        assert_eq!(red.count(), 1);
+        let gone = apply(&after, &edit(r#"{"model":{"remove":true}}"#), None).unwrap();
+        assert_eq!(changes(&after, &gone), ["3D model removed"]);
+    }
+}
