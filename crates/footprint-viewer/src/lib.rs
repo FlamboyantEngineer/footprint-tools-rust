@@ -7,6 +7,11 @@
 //! `.json` spec, a datasheet PDF whose dimension table becomes a draft
 //! spec, or a supplied 3D model, which takes the place of the generated one.
 
+#![cfg_attr(
+    not(test),
+    warn(clippy::print_stderr, clippy::print_stdout, clippy::unwrap_used)
+)]
+
 mod lab;
 mod params;
 
@@ -962,7 +967,8 @@ impl eframe::App for ViewerApp {
 #[wasm_bindgen::prelude::wasm_bindgen(start)]
 pub fn start() {
     use wasm_bindgen::JsCast;
-    eframe::WebLogger::init(log::LevelFilter::Warn).ok();
+    // It fails when the page has a logger already, which then goes on.
+    let _ = eframe::WebLogger::init(log::LevelFilter::Warn);
     wasm_bindgen_futures::spawn_local(async {
         let window = web_sys::window().expect("a window");
         let document = window.document().expect("a document");

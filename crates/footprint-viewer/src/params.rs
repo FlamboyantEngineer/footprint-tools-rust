@@ -342,7 +342,11 @@ fn color(ui: &mut egui::Ui, label: &str, now: &mut Option<Color>, made: [u8; 3])
 
 /// The colour in sRGB bytes.
 pub(crate) fn bytes(c: [f32; 4]) -> [u8; 3] {
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // within 0 to 255
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "within 0 to 255"
+    )]
     [c[0], c[1], c[2]].map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8)
 }
 

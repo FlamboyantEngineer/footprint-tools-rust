@@ -48,7 +48,7 @@ fn pads<'a>(b: &'a Board, number: &'a str) -> impl Iterator<Item = &'a Pad> {
     b.pads.iter().filter(move |p| p.number == number)
 }
 
-// --- reference boards --------------------------------------------------------------------
+// Reference boards.
 
 #[test]
 fn reference_boards_are_reproduced_exactly() {
@@ -99,7 +99,7 @@ fn the_eight_families_have_87_lands_and_four_windows() {
     }
 }
 
-// --- independent figures -----------------------------------------------------------------
+// Independent figures.
 
 #[test]
 fn ball_a1_has_its_three_diameters() {
@@ -475,7 +475,7 @@ fn a_spec_without_a_reference_case_builds() {
     assert_eq!(b.components[0].position, Point::ZERO);
 }
 
-// --- refusals ----------------------------------------------------------------------------
+// Refusals.
 
 /// Edits a case, then gives the rule it breaks.
 fn rule(case: &str, edit: impl FnOnce(&mut Spec)) -> Rule {

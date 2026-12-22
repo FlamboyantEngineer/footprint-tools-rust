@@ -284,7 +284,7 @@ pub fn kicad(spec: &Spec, family: &Family, d: &Dims, pkg: &Package, pins: usize)
             None => full(prefix, nom("D"), nom("E1"), pkg.pitch),
         },
         Family::Flange { prefix, lying, .. } => {
-            let class = outline.clone().unwrap_or(format!("{prefix}-{pins}"));
+            let class = outline.unwrap_or(format!("{prefix}-{pins}"));
             let class = class.trim_end_matches("-LYING");
             if *lying {
                 format!("{class}_Horizontal_TabDown")

@@ -160,7 +160,7 @@ pub fn apply(
                 let [lo, hi] = bbox(&all);
                 let size = [hi[0] - lo[0], hi[1] - lo[1]];
                 vec![Land {
-                    number: number.clone(),
+                    number,
                     center: [f64::midpoint(lo[0], hi[0]), f64::midpoint(lo[1], hi[1])],
                     size,
                     shape: around(&members[0].land, size),

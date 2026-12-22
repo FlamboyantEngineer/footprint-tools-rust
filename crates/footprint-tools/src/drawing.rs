@@ -256,7 +256,7 @@ fn assemble(
     Ok((spec, notes))
 }
 
-// --- Words -------------------------------------------------------------------------------
+// Words.
 
 /// The first word of `phrase` where its words follow each other on a line.
 fn find<'a>(page: &'a Page, phrase: &str) -> Option<&'a Word> {
@@ -394,7 +394,7 @@ fn height(page: &Page, pairs: &[Dim], dims: &mut Table, notes: &mut Vec<String>)
     );
 }
 
-// --- Lines -------------------------------------------------------------------------------
+// Lines.
 
 #[derive(Clone, Copy, PartialEq)]
 enum Ink {
@@ -658,7 +658,7 @@ fn boxes(ring: &[P2]) -> Vec<[f64; 4]> {
     out
 }
 
-// --- Board layout ------------------------------------------------------------------------
+// Board layout.
 
 /// A land: the metal, or the mask opening over larger metal.
 struct Pad {
@@ -913,7 +913,7 @@ fn pitch(pads: &[CustomPad]) -> Option<f64> {
         .max_by(|a, b| count(*a).cmp(&count(*b)).then(b.total_cmp(a)))
 }
 
-// --- Package outline ---------------------------------------------------------------------
+// Package outline.
 
 /// The bottom view, turned to be seen from the top, its centre at the origin.
 struct View {
@@ -1198,7 +1198,7 @@ fn terminals(ring: &Ring, body: P2, size: &mut impl FnMut(f64, Extent) -> Dim) -
         .collect()
 }
 
-// --- Stencil -----------------------------------------------------------------------------
+// Stencil.
 
 /// The exposed pad's paste windows as a grid: count, window size and pitch.
 fn windows(page: &Page, lands: &Lands, exposed: &Ring) -> Option<([usize; 2], P2, P2)> {

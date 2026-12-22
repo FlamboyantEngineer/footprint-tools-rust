@@ -78,8 +78,10 @@ pub struct Dim {
     pub qualifier: Qualifier,
 }
 
-// serde passes the field by reference.
-#[allow(clippy::trivially_copy_pass_by_ref)]
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde passes the field by reference"
+)]
 fn is_toleranced(q: &Qualifier) -> bool {
     *q == Qualifier::Toleranced
 }
