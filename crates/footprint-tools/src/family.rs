@@ -519,7 +519,8 @@ fn exposed_pad(
         return Err(Error::Invalid("exposed pad size must be positive".into()));
     }
     let chamfer = opt.chamfer.unwrap_or(0.0);
-    let number = opt.number.clone().unwrap_or_else(|| (pins + 1).to_string());
+    let number = crate::pinmap::given(opt.number.as_deref())
+        .map_or_else(|| (pins + 1).to_string(), str::to_owned);
     // IPC-7352 §5.3: the artwork starts with paste on the whole land, and the assembler divides
     // and reduces it. Windows are for a spec that asks for them.
     let windows = opt.paste_grid.is_some()
@@ -629,13 +630,17 @@ pub fn bga_row_name(mut r: usize) -> String {
     String::from_utf8(s).unwrap_or_default()
 }
 
-/// Index of a BGA row name.
+/// Index of a BGA row name; `None` for a name that is not one, or too long to count.
 pub fn bga_row_index(name: &str) -> Option<usize> {
     const L: &[u8] = b"ABCDEFGHJKLMNPRTUVWY";
     let mut v = 0usize;
     for (i, c) in name.bytes().enumerate() {
         let k = L.iter().position(|&x| x == c.to_ascii_uppercase())?;
-        v = if i == 0 { k } else { (v + 1) * L.len() + k };
+        v = if i == 0 {
+            k
+        } else {
+            (v.checked_add(1)?.checked_mul(L.len())?).checked_add(k)?
+        };
     }
     (!name.is_empty()).then_some(v)
 }

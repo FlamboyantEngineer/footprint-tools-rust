@@ -15,12 +15,13 @@ Main tests: [`tests/rules.rs`](../crates/footprint-tools/tests/rules.rs),
 - **FP-PIN-1.4** `missing` removes positions: no land and no lead. `"C3:F6"` is a rectangle of BGA rows
   and columns, its corners in any order. An entry must remove at least one position.
 - **FP-PIN-1.5** `no_lead` keeps the land and leaves the lead out of the 3D model.
-- **FP-PIN-1.6** `rename` changes the number of a pad. Two pads may share a number; that joins them.
+- **FP-PIN-1.6** `rename` changes the number of a pad. Two pads may share a number; that joins them. A
+  blank number is an error.
 
 ## 2. Merged pins and overrides
 
 - **FP-PIN-2.1** `merge` joins the listed positions into one pin with the id of its first position. Its
-  `number` is given or that of the first position.
+  `number` is given or, absent or blank, that of the first position.
 - **FP-PIN-2.2** `pad = "bbox"` (default) makes one land over the bounds of the lands. `pad =
   "separate"` keeps them, under one number.
 - **FP-PIN-2.3** `leads = "separate"` (default) keeps the 3D leads. `leads = "fused"` makes one lead as
@@ -42,7 +43,8 @@ Main tests: [`tests/rules.rs`](../crates/footprint-tools/tests/rules.rs),
 - **FP-PIN-3.2** The corner radius of a round rectangle is `radius`, at most half the shorter side.
   Without it, it is a quarter of the shorter side, at most 0.25 mm.
 - **FP-PIN-3.3** `drill` makes a plated through hole, with copper and mask openings on both faces and no
-  paste.
+  paste. It is smaller than the shorter side of its copper. An extra pad may have a blank number, as a
+  mechanical one that no net reaches.
 - **FP-PIN-3.4** `boxes` gives a free-form land as a union of boxes `[x0, y0, x1, y1]` in footprint
   coordinates. It replaces `at`, `size`, `rotation` and `shape`. The boxes must join into one piece
   without a hole.
@@ -50,7 +52,9 @@ Main tests: [`tests/rules.rs`](../crates/footprint-tools/tests/rules.rs),
   narrowest box, at most 0.25 mm. `corner_radii` lists corners with another radius as
   `[x, y, radius]`, matched within 0.001 mm.
 - **FP-PIN-3.6** `mask_defined = m` takes the land as given for the mask opening. The copper reaches
-  `m` beyond it, and mask and paste keep the given size.
+  `m` beyond it, and mask and paste keep the given size. Of a free-form land, each box grows by `m`
+  before they are joined, so that the copper closes a slit up to `2 m` wide. Copper that closes around
+  a hole is an error.
 - **FP-PIN-3.7** `metal` gives the copper of a mask-defined free-form pad as its own union of boxes. It
   needs `boxes`, and then `mask_defined` is not used.
 - **FP-PIN-3.8** `no_paste` leaves the paste out.
@@ -64,7 +68,8 @@ Main tests: [`tests/rules.rs`](../crates/footprint-tools/tests/rules.rs),
 
 - **FP-PIN-4.1** The land is the nominal `E2` by `D2`, or `pins.exposed.size`, centred at `at` or on the
   package. The 3D pad follows the picked `E2` and `D2`.
-- **FP-PIN-4.2** Its number is `number`, or one past the family's count of positions. In a custom
+- **FP-PIN-4.2** Its number is `number`, or, absent or blank, one past the family's count of
+  positions. In a custom
   package it is one past the highest numeric pad, or past the count of pads when none is numeric.
 - **FP-PIN-4.3** Its corners are rounded to `radius`, by default a quarter of the shorter side, at most
   0.25 mm. The setting `exposed_pads = "square"` turns this off.

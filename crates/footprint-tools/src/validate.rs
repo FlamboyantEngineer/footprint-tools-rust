@@ -104,6 +104,13 @@ pub(crate) fn spec(
             row(&name("terminal width"), &t.width, MIN_LENGTH)?;
             row(&name("terminal length"), &t.length, MIN_LENGTH)?;
             least(&name("terminal radius"), Some(t.radius), 0.0)?;
+            least(&name("terminal setback"), Some(t.setback), 0.0)?;
+            // The outer end is outside the inner one at every pick.
+            least(
+                &name("terminal length less its setback"),
+                Some(t.length.pick(Pick::Min) - t.setback),
+                MIN_LENGTH,
+            )?;
         }
     }
     let f = &spec.footprint;
