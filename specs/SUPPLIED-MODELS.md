@@ -53,7 +53,7 @@ on triangles and needs no feature. Reading files needs `models`, and STEP files 
 - **FP-SUP-3.4** `model.colors` maps ids to colours. A key that ends in `*` is for every id that starts
   with the rest. The exact id wins, then the longest key.
 - **FP-SUP-3.5** A key that names no part is an error that lists the ids. So is a colour that does not
-  read.
+  read: a component outside 0 to 1, or a text that is not `#` and six hexadecimal digits.
 - **FP-SUP-3.6** Without `model.file` the colours are for the generated model. With it, the file must
   be STEP, and the colours are written into it.
 
