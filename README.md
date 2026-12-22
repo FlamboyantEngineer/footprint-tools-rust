@@ -27,6 +27,14 @@ fptool generate --jedec 0805 --set resistance=4.7k --set tolerance=1
 fptool generate --jedec MS-012-AA --kicad lib --naming kicad --pads square
 ```
 
+`footprint_tools::symbol` draws the schematic symbol of a part from its pin list: grouped by
+function, or laid out like the symbol in the datasheet. `fptool symbol` adds symbols to KiCad
+and Altium libraries:
+
+```sh
+fptool symbol examples/symbols/ti-tps1689.toml --kicad Parts.kicad_sym --altium Parts.SchLib
+```
+
 `extract` reads a table with a MIN/NOM/MAX header, or a drawing in Texas Instruments' style that
 prints its dimensions in place: a package outline, example board layout and example stencil to
 scale, for packages whose terminals show in the bottom view (QFN, SON and the like). It lists what

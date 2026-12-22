@@ -821,7 +821,6 @@ name = "fptool"
 version = "0.1.0"
 dependencies = [
  "altium-tools",
- "ecad-model",
  "footprint-tools",
  "kicad-tools",
  "serde_json",

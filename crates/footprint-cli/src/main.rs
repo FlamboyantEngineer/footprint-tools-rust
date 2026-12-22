@@ -5,11 +5,14 @@
 //! fptool generate <spec.toml|spec.json> [options]
 //! fptool generate --jedec MS-012-AA [options]
 //! fptool extract <datasheet.pdf|table.txt> [--out spec.toml] [--page N] [--dump]
+//! fptool symbol <symbol.toml|symbol.json>... [--kicad LIB.kicad_sym] [--altium LIB.SchLib]
+//!              [--replace]
 //!   --out DIR          output directory (default: .)
 //!   --pick P           min, nom, max or all (default: all)
 //!   --format LIST      step,wrl,glb,stl,svg,json (default: all of them)
 //!   --set KEY=VALUE    marking parameter, repeatable (date_code=2451)
 //!   --kicad DIR        also write a KiCad library: DIR/LIB.pretty and DIR/LIB.3dshapes
+//!   --embed            put the nominal model inside the KiCad footprint instead of linking it
 //!   --altium DIR       also write an Altium library: DIR/LIB.PcbLib with the nominal model
 //!                      embedded, min/nom/max STEP files in DIR/LIB.3dshapes
 //!   --lib NAME         library name (default: footprint-tools)
@@ -29,6 +32,9 @@
 //!
 //! Several spec files and `--jedec` ids can be given at once; the libraries then hold all of
 //! their footprints.
+//!
+//! `symbol` draws schematic symbols and adds them to the named libraries, which are created
+//! when they do not exist; `--replace` overwrites symbols of the same name.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -38,11 +44,12 @@ use std::process::ExitCode;
 use footprint_tools::export::{self, safe_name};
 use footprint_tools::ipc::Density;
 use footprint_tools::spec::{Corners, MarkingDirection, Naming, Vias};
+use footprint_tools::symbol::{self, SymbolSpec};
 use footprint_tools::{Pick, Settings, Spec, generate_with, jedec};
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage:\n  fptool list\n  fptool generate <spec.toml|spec.json> | --jedec ID [--out DIR] [--pick min|nom|max|all] [--format step,wrl,glb,stl,svg,json] [--set KEY=VALUE]... [--kicad DIR] [--altium DIR] [--lib NAME] [--density A|B|C|all] [--naming ipc|kicad] [--pads rounded|square] [--exposed-pads rounded|square] [--paste rounded|square] [--exposed-pin1-corner yes|no] [--silk-pin1-corner yes|no] [--markings along|across] [--vias package|always|never] [--via-drill MM] [--via-diameter MM]"
+        "usage:\n  fptool list\n  fptool generate <spec.toml|spec.json> | --jedec ID [--out DIR] [--pick min|nom|max|all] [--format step,wrl,glb,stl,svg,json] [--set KEY=VALUE]... [--kicad DIR] [--embed] [--altium DIR] [--lib NAME] [--density A|B|C|all] [--naming ipc|kicad] [--pads rounded|square] [--exposed-pads rounded|square] [--paste rounded|square] [--exposed-pin1-corner yes|no] [--silk-pin1-corner yes|no] [--markings along|across] [--vias package|always|never] [--via-drill MM] [--via-diameter MM]\n  fptool symbol <symbol.toml|symbol.json>... [--kicad LIB.kicad_sym] [--altium LIB.SchLib] [--replace]"
     );
     ExitCode::from(2)
 }
@@ -70,8 +77,89 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
+        Some("symbol") => match run_symbol(&args[1..]) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("fptool: {e}");
+                ExitCode::FAILURE
+            }
+        },
         _ => usage(),
     }
+}
+
+/// Draws symbols and adds them to a KiCad and an Altium library.
+fn run_symbol(args: &[String]) -> Result<(), String> {
+    let mut specs = Vec::new();
+    let (mut kicad, mut altium) = (None, None);
+    let mut replace = false;
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--kicad" => kicad = Some(PathBuf::from(it.next().ok_or("--kicad needs a file")?)),
+            "--altium" => altium = Some(PathBuf::from(it.next().ok_or("--altium needs a file")?)),
+            "--replace" => replace = true,
+            p if !p.starts_with("--") => specs.push(PathBuf::from(p)),
+            other => return Err(format!("unknown option {other}")),
+        }
+    }
+    if specs.is_empty() || kicad.is_none() && altium.is_none() {
+        return Err("give a symbol file and a library to add it to".into());
+    }
+    for path in specs {
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let spec = if path.extension().is_some_and(|e| e == "json") {
+            SymbolSpec::from_json(&text)
+        } else {
+            SymbolSpec::from_toml(&text)
+        };
+        let drawn = spec
+            .and_then(|s| symbol::build(&s))
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+        for w in &drawn.warnings {
+            eprintln!("fptool: {}: {w}", path.display());
+        }
+        let name = &drawn.symbol.lib_id;
+        if let Some(lib) = &kicad {
+            let old = existing(lib)?;
+            let old = old.map(String::from_utf8).transpose();
+            let old = old.map_err(|e| format!("{}: {e}", lib.display()))?;
+            let new = kicad_tools::library::put_symbol(old.as_deref(), &drawn.symbol, replace);
+            save(lib, new.map_err(|e| e.to_string())?.as_bytes())?;
+            println!("{name} added to {}", lib.display());
+        }
+        if let Some(lib) = &altium {
+            use altium_tools::write;
+            let written = match existing(lib)? {
+                Some(old) => write::add_symbol(&old, &drawn.symbol, replace)
+                    .map_err(|e| format!("{}: {e}", lib.display()))?,
+                None => write::schlib(
+                    std::slice::from_ref(&drawn.symbol),
+                    &write::SymbolLibraryOptions::default(),
+                ),
+            };
+            for d in &written.diagnostics {
+                eprintln!("fptool: Altium: {}", d.message);
+            }
+            save(lib, &written.bytes)?;
+            println!("{name} added to {}", lib.display());
+        }
+    }
+    Ok(())
+}
+
+/// The file's bytes, or `None` when there is no such file.
+fn existing(path: &Path) -> Result<Option<Vec<u8>>, String> {
+    match std::fs::read(path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("{}: {e}", path.display())),
+    }
+}
+
+fn save(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    std::fs::write(path, bytes).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// Finds the dimension table in a datasheet and writes a draft spec.
@@ -165,6 +253,7 @@ fn run_generate(args: &[String]) -> Result<(), String> {
     let mut kicad: Option<PathBuf> = None;
     let mut altium: Option<PathBuf> = None;
     let mut lib = "footprint-tools".to_owned();
+    let mut embed = false;
     let mut settings = Settings::default();
     let mut densities = vec![Density::B];
     let mut it = args.iter();
@@ -192,6 +281,7 @@ fn run_generate(args: &[String]) -> Result<(), String> {
             }
             "--kicad" => kicad = Some(PathBuf::from(next()?)),
             "--altium" => altium = Some(PathBuf::from(next()?)),
+            "--embed" => embed = true,
             "--lib" => lib = next()?,
             "--naming" => {
                 settings.naming = match next()?.as_str() {
@@ -270,7 +360,7 @@ fn run_generate(args: &[String]) -> Result<(), String> {
     for (spec, settings) in &jobs {
         write_outputs(spec, &values, settings, &out, &picks, &formats)?;
         if let Some(dir) = &kicad {
-            write_kicad(spec, &values, settings, dir, &lib)?;
+            write_kicad(spec, &values, settings, dir, &lib, embed)?;
         }
     }
     if let Some(dir) = &altium {
@@ -399,6 +489,7 @@ fn write_kicad(
     settings: &Settings,
     dir: &Path,
     lib: &str,
+    embed: bool,
 ) -> Result<(), String> {
     let pretty = dir.join(format!("{lib}.pretty"));
     let shapes = dir.join(format!("{lib}.3dshapes"));
@@ -424,18 +515,11 @@ fn write_kicad(
         let wrl = shapes.join(format!("{name}{suffix}.wrl"));
         std::fs::write(&wrl, export::wrl::write(&g.model)).map_err(|e| e.to_string())?;
         if pick == Pick::Nom {
-            let model = ecad_model::board::Model3d {
-                source: ecad_model::board::ModelSource::Embedded {
-                    name: format!("{name}.step"),
-                    data: std::sync::Arc::from(&[][..]),
-                },
-                format: ecad_model::board::ModelFormat::Step,
-                ..ecad_model::board::Model3d::from_path("x.step")
-            };
-            let board = footprint_tools::ecad::to_board(&g.footprint, vec![model]);
+            let board = footprint_tools::ecad::library_board(&g);
             let options = kicad_tools::write::FootprintOptions {
                 tags: Vec::new(),
                 model_paths: vec![format!("${{KIPRJMOD}}/{lib}.3dshapes/{name}.step")],
+                embed_models: embed,
             };
             let text =
                 kicad_tools::write::footprint(&board, &options).map_err(|e| e.to_string())?;
@@ -476,15 +560,7 @@ fn write_altium(
             let p = shapes.join(format!("{name}{suffix}.step"));
             std::fs::write(&p, &step).map_err(|e| format!("{}: {e}", p.display()))?;
             if pick == Pick::Nom {
-                let model = ecad_model::board::Model3d {
-                    source: ecad_model::board::ModelSource::Embedded {
-                        name: format!("{name}.step"),
-                        data: std::sync::Arc::from(step.into_bytes()),
-                    },
-                    format: ecad_model::board::ModelFormat::Step,
-                    ..ecad_model::board::Model3d::from_path("x.step")
-                };
-                boards.push(footprint_tools::ecad::to_board(&g.footprint, vec![model]));
+                boards.push(footprint_tools::ecad::library_board(&g));
             }
         }
     }

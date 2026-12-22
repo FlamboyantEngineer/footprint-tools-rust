@@ -33,6 +33,7 @@ pub mod plan;
 mod resistance;
 pub mod solid;
 pub mod spec;
+pub mod symbol;
 pub mod table;
 
 use std::collections::BTreeMap;
