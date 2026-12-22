@@ -22,7 +22,16 @@ Main tests: the tests of [`src/model.rs`](../crates/footprint-tools/src/model.rs
 ## 2. Leads
 
 - **FP-BODY-2.1** A gull-wing lead leaves the body at the parting line, runs level, slopes down through
-  two bends, and has a foot of the picked length that ends at half the picked span.
+  two bends, and has a foot of the picked length that ends at half the picked span. No part of the
+  lead goes beyond the span. The foot is measured from the corner where the undersides of slope and
+  foot meet, drawn sharp. The slope gets as steep as the room asks for. The foot differs from the
+  picked `L` in two cases:
+  - More than stands out of the body, `(E - E1) / 2` at the pick, is cut to that.
+  - A foot too short to bend the lead in the room there is grows, to 1.12 thicknesses at most. When
+    not even that much stands out, the lead is a wall as thick as it stands out.
+
+  A span that is not wider than the body has no lead: `model::check` returns `Error::Invalid` with the
+  dimensions.
 - **FP-BODY-2.2** Bends are arcs of a 16-sided circle with a centre-line radius of up to 1.25 times the
   thickness. Where there is no room the corner is plain.
 - **FP-BODY-2.3** A no-lead terminal is a box from the body edge inward, `A3` thick, at most 90 % of the

@@ -6,6 +6,7 @@ use ecad_draw::Anchor;
 use ecad_draw::font::{self, Metrics, StrokeStyle};
 use ecad_model::geometry::{HAlign, VAlign};
 
+use crate::Error;
 use crate::package::{Body, BodyKind, Lead, Package, Side};
 use crate::solid::{Material, Rgba, Solid};
 use crate::spec::{Marking, Pin1Mark};
@@ -118,7 +119,7 @@ pub fn fill(template: &str, values: &BTreeMap<String, String>) -> (String, Vec<S
     (out, params)
 }
 
-/// Builds the model.
+/// Builds the model. A lead that cannot be drawn is left out: [`check`] says which.
 pub fn build(
     pkg: &Package,
     pin1: &Pin1Mark,
@@ -126,7 +127,8 @@ pub fn build(
     values: &BTreeMap<String, String>,
     palette: Palette,
 ) -> Model {
-    let mut solids = body_solids(&pkg.body, palette.body);
+    let b = &pkg.body;
+    let mut solids = body_solids(b, palette.body);
     for (number, lead) in pkg.leads() {
         let name = format!("pin_{number}");
         let color = if matches!(lead, Lead::Ball { .. }) {
@@ -138,7 +140,6 @@ pub fn build(
             solids.push(s);
         }
     }
-    let b = &pkg.body;
     let top = b.z1;
     if let Pin1Mark::Dot { diameter, at } = pin1 {
         let d = diameter.unwrap_or_else(|| (0.12 * b.x.min(b.y)).clamp(0.25, 1.0));
@@ -465,7 +466,7 @@ fn lead_line(start: f64, a: [f64; 2], b: [f64; 2], tip: f64, t: f64) -> Vec<Line
     let (run, drop) = (b[0] - a[0], a[1] - b[1]);
     let slope = drop.atan2(run);
     let mut line = vec![([start, a[1]], None)];
-    if slope.abs() < 1e-3 {
+    if run.hypot(drop) < 1e-9 {
         line.push(([tip, b[1]], None));
         return line;
     }
@@ -475,8 +476,9 @@ fn lead_line(start: f64, a: [f64; 2], b: [f64; 2], tip: f64, t: f64) -> Vec<Line
         .min(0.6 * (tip - b[0]));
     let half = (slope.abs() / 2.0).tan();
     let radius = (1.25 * t).min(room / half);
-    // A tighter bend than this would fold the inner face over: keep the plain corner.
-    let bends = if radius > 0.55 * t {
+    // A tighter bend than this would fold the inner face over, and one of less than a degree
+    // has facets too short to matter: keep the plain corner.
+    let bends = if radius > 0.55 * t && slope.abs() > 0.02 {
         ((slope.abs() / (std::f64::consts::TAU / 16.0)).ceil() as usize).max(2)
     } else {
         0
@@ -505,6 +507,85 @@ fn lead_line(start: f64, a: [f64; 2], b: [f64; 2], tip: f64, t: f64) -> Vec<Line
     line
 }
 
+/// Least that a gull-wing lead stands out of the body, 1 um.
+const LEAST_LEAD: f64 = 0.001;
+
+/// Checks that every lead of a package can be drawn, before [`build`] leaves out those that
+/// cannot.
+///
+/// # Errors
+/// [`Error::Invalid`] when a gull-wing lead does not reach beyond the body, or a size of a lead
+/// or of the body is not a finite number.
+pub fn check(pkg: &Package) -> Result<(), Error> {
+    for (number, lead) in pkg.leads() {
+        if let Lead::GullWing {
+            side, tip, edge, ..
+        } = lead
+            && *tip - *edge < LEAST_LEAD
+        {
+            let [span, body] = if matches!(side, Side::Left | Side::Right) {
+                ["E", "E1"]
+            } else {
+                ["D", "D1"]
+            };
+            return Err(Error::Invalid(format!(
+                "lead {number} does not reach out of the body: {span} is {:.3} mm and {body} is {:.3} mm",
+                2.0 * tip,
+                2.0 * edge
+            )));
+        }
+        if let Some(s) = lead_solid("", colors::TIN, lead)
+            && s.vertices.iter().flatten().any(|v| !v.is_finite())
+        {
+            return Err(Error::Invalid(format!(
+                "lead {number} has a size that is not a finite number"
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// The outline of a gull-wing lead in its own plane, distances from the package's centre and
+/// heights: level out of the body's side at `edge` with its centre at `exit_z`, down, and along
+/// the board to `tip`. It never leaves that span.
+///
+/// The foot, from the corner where the undersides of slope and foot meet to the tip, is `foot`
+/// long. It is shorter only where that is more than stands out of the body, and longer, up to
+/// 1.12 thicknesses, only where that is too short to bend the lead in the room there is. A lead
+/// that stands out by less than that is a wall down the body's side, as thick as it stands out.
+fn lead_profile(edge: f64, tip: f64, foot: f64, t: f64, exit_z: f64) -> Vec<[f64; 2]> {
+    // The part of the foot that the bend takes from its top at most, so that the tip has an end.
+    const BEND: f64 = 0.9;
+    let start = edge - (0.25f64).min(edge * 0.2);
+    let (out, drop) = (tip - edge, exit_z - t / 2.0);
+    // The top corner of the bend lies this much further out than the lower one.
+    let bend = |run: f64| t * (drop.atan2(run) / 2.0).tan();
+    let fits = |run: f64, foot: f64| bend(run) <= BEND * foot + 1e-9;
+    let line = |run: f64, foot: f64| {
+        let heel = tip - foot + bend(run) / 2.0;
+        let line = lead_line(start, [heel - run, exit_z], [heel, t / 2.0], tip, t);
+        thicken(&line, t / 2.0)
+    };
+    for foot in [foot.min(out), (t / BEND).min(out)] {
+        // The slope takes most of the room and at least a thickness, and leaves a little level.
+        let room = out - foot;
+        let most = room - (0.1 * room).min(0.01);
+        for run in [(0.7 * room).max(t).min(most), most] {
+            if fits(run, foot) {
+                return line(run, foot);
+            }
+        }
+    }
+    vec![
+        [start, drop + t],
+        [tip, drop + t],
+        [tip, 0.0],
+        [edge, 0.0],
+        [edge, drop],
+        [start, drop],
+    ]
+}
+
 fn lead_solid(name: &str, color: Rgba, lead: &Lead) -> Option<Solid> {
     let m = Material::Metal;
     Some(match lead {
@@ -518,13 +599,10 @@ fn lead_solid(name: &str, color: Rgba, lead: &Lead) -> Option<Solid> {
             exit_z,
             edge,
         } => {
-            let t = *thickness;
-            let start = edge - (0.25f64).min(edge * 0.2);
-            let heel = (tip - foot).max(*edge + 2.0 * t);
-            let mut shoulder = edge + (heel - edge) * 0.3;
-            shoulder = shoulder.min(heel - t).max(*edge + 0.01);
-            let line = lead_line(start, [shoulder, *exit_z], [heel, t / 2.0], *tip, t);
-            let profile = thicken(&line, t / 2.0);
+            if tip - edge < LEAST_LEAD {
+                return None;
+            }
+            let profile = lead_profile(*edge, *tip, *foot, *thickness, *exit_z);
             let o = side.out();
             let a = side.along();
             let origin = [
@@ -684,6 +762,85 @@ mod tests {
         assert_eq!(arcs.iter().filter(|a| a.concave).count(), 2);
         // No room for a bend: plain corners.
         assert_eq!(lead_line(1.7, [1.71, 0.3], [2.4, 0.1], 3.0, 0.2).len(), 4);
+    }
+
+    /// The length of the foot of a lead's outline: from where its underside, drawn on, meets the
+    /// underside of its steepest part.
+    fn foot_of(profile: &[[f64; 2]], tip: f64) -> f64 {
+        // The undersides: the points from the last back to the tip on the board.
+        let end = (profile.iter())
+            .position(|p| (p[0] - tip).abs() < 1e-9 && p[1].abs() < 1e-9)
+            .expect("a corner at the tip on the board");
+        let steepest = profile[end..]
+            .windows(2)
+            .filter(|w| (w[1][1] - w[0][1]).abs() > 1e-9)
+            .max_by(|a, b| {
+                let s = |w: &[[f64; 2]]| (w[1][1] - w[0][1]).atan2(w[0][0] - w[1][0]);
+                s(a).total_cmp(&s(b))
+            })
+            .expect("a slope");
+        let [a, b] = [steepest[0], steepest[1]];
+        tip - (a[0] - a[1] * (b[0] - a[0]) / (b[1] - a[1]))
+    }
+
+    fn crosses(p: &[[f64; 2]]) -> bool {
+        let n = p.len();
+        let turn = |a: [f64; 2], b: [f64; 2], c: [f64; 2]| {
+            (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+        };
+        (0..n).any(|i| {
+            (i + 2..n).any(|j| {
+                let (a, b, c, d) = (p[i], p[(i + 1) % n], p[j], p[(j + 1) % n]);
+                (j + 1) % n != i
+                    && turn(a, b, c) * turn(a, b, d) < -1e-18
+                    && turn(c, d, a) * turn(c, d, b) < -1e-18
+            })
+        })
+    }
+
+    #[test]
+    fn gull_wing_leads_stay_in_their_span_with_the_foot_asked_for() {
+        let mut seen = [0; 3];
+        for edge in [0.3, 1.95, 14.0] {
+            for out in [
+                0.001, 0.05, 0.1, 0.12, 0.2, 0.21, 0.3, 0.42, 0.6, 1.05, 3.0, 30.0,
+            ] {
+                for t in [0.001, 0.08, 0.1, 0.12, 0.15, 0.2, 0.25, 0.5] {
+                    for foot in [0.001, 0.05, 0.1, 0.2, 0.3, 0.45, 0.835, 1.27, 4.0] {
+                        for drop in [0.01, 0.03, 0.1, 0.4, 1.5, 10.0] {
+                            let tip = edge + out;
+                            let p = lead_profile(edge, tip, foot, t, drop + t / 2.0);
+                            let what = format!("edge {edge} out {out} c {t} L {foot} z {drop}");
+                            for q in &p {
+                                assert!(q[0].is_finite() && q[1].is_finite(), "{what}: {p:?}");
+                                assert!(q[0] <= tip + 1e-9 && q[0] > 0.0, "{what}: {p:?}");
+                                assert!(q[1] > -1e-9 && q[1] < drop + t + 1e-9, "{what}: {p:?}");
+                            }
+                            // It starts inside the body and stands on the board only outside.
+                            let start = p.iter().map(|q| q[0]).fold(f64::MAX, f64::min);
+                            assert!(start < edge, "{what}");
+                            assert!(!crosses(&p), "{what}: {p:?}");
+                            assert!(crate::solid::signed_area(&p).abs() > 1e-9, "{what}");
+                            let made = foot_of(&p, tip);
+                            assert!(made <= out + 1e-6, "{what}: foot {made}");
+                            let asked = foot.min(out);
+                            if (made - asked).abs() < 1e-6 {
+                                seen[0] += 1;
+                            } else if (made - out).abs() < 1e-6 {
+                                // No room to bend it.
+                                assert!(asked < made && made < 1.12 * t, "{what}: foot {made}");
+                                seen[1] += 1;
+                            } else {
+                                assert!((made - t / 0.9).abs() < 1e-6, "{what}: foot {made}");
+                                assert!(asked < made, "{what}: foot {made}");
+                                seen[2] += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(seen.iter().all(|n| *n > 100), "{seen:?}");
     }
 
     #[test]
