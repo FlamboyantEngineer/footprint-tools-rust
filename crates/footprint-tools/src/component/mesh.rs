@@ -1,0 +1,207 @@
+//! The meshes of a component from either source.
+
+use ecad_model::geometry::to_mm as mm;
+
+use super::{Component, Error, Primitive, Role, Rule, Shape, Subject, to_mm};
+use crate::model::colors;
+use crate::solid::{Material, Mesh, P3, Rgba, Solid};
+
+/// How balls are faceted: around, and from pole to pole.
+const BALL: (usize, usize) = (32, 16);
+
+/// Colour of a solid and the caller's number for its material.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Finish {
+    /// Material slot, passed through.
+    pub slot: usize,
+    /// sRGB colour.
+    pub color: Rgba,
+}
+
+/// How a component looks. It has no part in geometry or measurements.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Appearance {
+    /// The body or housing.
+    pub body: Finish,
+    /// Leads, terminations and posts.
+    pub terminal: Finish,
+    /// The exposed pad.
+    pub exposed: Finish,
+    /// Solder balls.
+    pub ball: Finish,
+    /// Parts of a supplied model whose role is not known.
+    pub unknown: Finish,
+    /// Everything of the first contact, instead of the finish of its role.
+    pub first_contact: Option<Finish>,
+    /// Whether parts of a supplied model keep the colours they have in it. Slots, and the
+    /// finish of the first contact, are the ones given here all the same.
+    pub source_colors: bool,
+}
+
+impl Default for Appearance {
+    /// Mold compound in slot 0, metal in slot 1 and unknown parts in slot 2, with the colours of
+    /// supplied models kept.
+    fn default() -> Self {
+        let finish = |slot, color| Finish { slot, color };
+        Self {
+            body: finish(0, colors::MOLD),
+            terminal: finish(1, colors::TIN),
+            exposed: finish(1, colors::TIN),
+            ball: finish(1, colors::SOLDER),
+            unknown: finish(2, [0.55, 0.55, 0.57, 1.0]),
+            first_contact: None,
+            source_colors: true,
+        }
+    }
+}
+
+impl Appearance {
+    fn of(&self, role: Option<Role>) -> Finish {
+        match role {
+            Some(Role::Body) => self.body,
+            Some(Role::Terminal) => self.terminal,
+            Some(Role::ExposedPad) => self.exposed,
+            Some(Role::Ball) => self.ball,
+            None => self.unknown,
+        }
+    }
+}
+
+/// Which solids to show.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Visibility {
+    /// The body or housing.
+    pub body: bool,
+    /// Everything that belongs to a contact.
+    pub terminals: bool,
+    /// Parts of a supplied model that may be either.
+    pub unknown: bool,
+}
+
+impl Default for Visibility {
+    fn default() -> Self {
+        Self {
+            body: true,
+            terminals: true,
+            unknown: true,
+        }
+    }
+}
+
+/// One solid, ready to draw: millimetres, Z up, facing outwards.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NamedMesh {
+    /// Name of the solid. A supplied part is `model-` with its model, counted from 1, and its id.
+    pub name: String,
+    /// What it is, when known.
+    pub role: Option<Role>,
+    /// The contact it belongs to, when known.
+    pub contact: Option<String>,
+    /// Its colour and material slot.
+    pub finish: Finish,
+    /// Its triangles.
+    pub mesh: Mesh,
+    /// Lowest and highest corner of its bounding box.
+    pub bounds: [P3; 2],
+}
+
+/// The visible meshes of a component.
+#[derive(Debug, Clone, PartialEq)]
+pub struct View {
+    /// One mesh for every visible solid, in order.
+    pub meshes: Vec<NamedMesh>,
+    /// Lowest and highest corner of the bounding box of the visible ones.
+    pub bounds: [P3; 2],
+}
+
+/// Draws a component.
+///
+/// # Errors
+/// When nothing is visible.
+pub fn meshes(
+    component: &Component,
+    appearance: &Appearance,
+    visibility: Visibility,
+) -> Result<View, Error> {
+    let shown = |role: Option<Role>, contact: Option<&String>| match (role, contact) {
+        (Some(Role::Body), _) => visibility.body,
+        (Some(_), _) | (None, Some(_)) => visibility.terminals,
+        (None, None) => visibility.unknown,
+    };
+    let first = component.first_contact().map(|c| &c.id);
+    let marked = |contact: Option<&String>| {
+        (appearance.first_contact).filter(|_| contact.is_some() && contact == first)
+    };
+    let meshes: Vec<NamedMesh> = match component {
+        Component::Drawn(g) => (g.solids.iter())
+            .filter(|s| shown(Some(s.role), s.contact.as_ref()))
+            .map(|s| {
+                let finish = marked(s.contact.as_ref()).unwrap_or(appearance.of(Some(s.role)));
+                NamedMesh {
+                    name: s.name.clone(),
+                    role: Some(s.role),
+                    contact: s.contact.clone(),
+                    finish,
+                    mesh: solid(s, finish.color).mesh(),
+                    bounds: s.shape.bounds().map(to_mm),
+                }
+            })
+            .collect(),
+        Component::Supplied(m) => (m.parts.iter())
+            .filter(|p| shown(p.role, p.contact.as_ref()))
+            .map(|p| {
+                let mut finish = appearance.of(p.role);
+                if let Some(color) = p.color.filter(|_| appearance.source_colors) {
+                    finish.color = color;
+                }
+                finish = marked(p.contact.as_ref()).unwrap_or(finish);
+                finish.color[3] *= p.opacity as f32;
+                NamedMesh {
+                    name: format!("model-{}-{}", p.model + 1, p.id),
+                    role: p.role,
+                    contact: p.contact.clone(),
+                    finish,
+                    mesh: p.mesh.clone(),
+                    bounds: p.bounds,
+                }
+            })
+            .collect(),
+    };
+    let mut boxes = meshes.iter().map(|m| m.bounds);
+    let Some(first) = boxes.next() else {
+        return Err(Error::new(
+            Rule::Empty,
+            Subject::View,
+            "nothing of the component is visible",
+        ));
+    };
+    let bounds = boxes.fold(first, |[lo, hi], [a, b]| {
+        [
+            std::array::from_fn(|k| lo[k].min(a[k])),
+            std::array::from_fn(|k| hi[k].max(b[k])),
+        ]
+    });
+    Ok(View { meshes, bounds })
+}
+
+/// The solid that stands for an exact one.
+fn solid(s: &Primitive, color: Rgba) -> Solid {
+    let material = match s.role {
+        Role::Body => Material::Body,
+        _ => Material::Metal,
+    };
+    match s.shape {
+        Shape::Block { min, max } => {
+            Solid::cuboid(&s.name, color, material, to_mm(min), to_mm(max))
+        }
+        Shape::Sphere { center, radius } => Solid::sphere(
+            &s.name,
+            color,
+            material,
+            to_mm(center),
+            mm(radius),
+            BALL.0,
+            BALL.1,
+        ),
+    }
+}
