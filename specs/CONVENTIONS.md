@@ -38,6 +38,10 @@ conventions.
   only `fptool` and the previewer open files.
 - **FP-CONV-3.5** An error is an `Error` value, never a panic, whatever numbers the spec holds. See
   [VALIDATION.md](VALIDATION.md).
+- **FP-CONV-3.6** `Generated::notes` tells the author of a spec what it did not get: lead lands
+  [shortened](LANDS.md#4-clearances) for the exposed pad, and [rows](DIMENSIONS.md#3-the-table) or
+  [drawn lands](LANDS.md#5-drawn-lands) that the family does not use. It is empty when there is
+  nothing to say. `fptool` and the previewer show the notes.
 
 ## 4. Features and platforms
 

@@ -3,8 +3,11 @@
 use std::collections::BTreeMap;
 
 use ecad_model::board::PadShape;
-use footprint_tools::package::LandShape;
-use footprint_tools::{Error, Generated, Pick, Spec, ecad, export, generate};
+use footprint_tools::package::{Land, LandShape, Side};
+use footprint_tools::spec::{Corners, Naming};
+use footprint_tools::{
+    Error, Generated, Pick, Settings, Spec, ecad, export, generate, generate_with, jedec,
+};
 
 fn make(text: &str) -> Result<Generated, Error> {
     generate(&Spec::from_toml(text)?, Pick::Nom, &BTreeMap::new())
@@ -132,4 +135,264 @@ fn exports_of_holes_and_of_nothing() {
     }
     assert!(doc["nodes"][0].get("children").is_none(), "{doc}");
     assert_eq!(glb.len(), 20 + length);
+}
+
+/// Clearance between the bounds of two lands.
+fn clearance(a: &Land, b: &Land) -> f64 {
+    let (p, q) = (a.bounds(), b.bounds());
+    let gap = |k: usize| (p[0][k] - q[1][k]).max(q[0][k] - p[1][k]);
+    gap(0).max(gap(1))
+}
+
+/// FP-LAND-4.1
+#[test]
+fn an_exposed_pad_keeps_clear_of_gull_wing_leads() {
+    let lqfp = |more: &str| {
+        make(&format!("jedec = \"LQFP-48-7x7-0.5\"\n{more}"))
+            .expect("generates")
+            .footprint
+            .lands
+    };
+    let soic = |more: &str| {
+        make(&format!("jedec = \"MS-012-AA\"\n{more}"))
+            .expect("generates")
+            .footprint
+            .lands
+    };
+    // A pad that only one axis is wide on, and one that is moved to the side.
+    for (lands, plain, short) in [
+        (
+            lqfp("dims = { D2 = 7.0, E2 = 7.0 }"),
+            lqfp(""),
+            [true, true],
+        ),
+        (
+            lqfp("dims = { D2 = 3.0, E2 = 7.0 }"),
+            lqfp(""),
+            [true, false],
+        ),
+        (
+            soic("dims = { D2 = 3.0, E2 = 3.4 }"),
+            soic(""),
+            [true, true],
+        ),
+        (
+            soic("dims = { D2 = 3.0, E2 = 2.4 }\npins.exposed.at = [0.5, 0.0]"),
+            soic(""),
+            [true, true],
+        ),
+        (
+            soic("dims = { D2 = 3.0, E2 = 2.0 }"),
+            soic(""),
+            [false, false],
+        ),
+    ] {
+        let (pad, leads) = lands.split_last().expect("lands");
+        for (l, p) in leads.iter().zip(&plain) {
+            assert!(clearance(l, pad) > 0.2 - 1e-9, "{l:?} {pad:?}");
+            let k = usize::from(matches!(l.side, Some(Side::Top | Side::Bottom)));
+            assert_eq!(l.size[k] < p.size[k] - 1e-9, short[k], "{l:?} was {p:?}");
+            // Only the inner end moves.
+            let far = |l: &Land| l.bounds().iter().map(|c| c[k].abs()).fold(0.0, f64::max);
+            assert!((far(l) - far(p)).abs() < 1e-9);
+            assert!((l.size[1 - k] - p.size[1 - k]).abs() < 1e-9);
+        }
+    }
+    // Lands as drawn stay, and a pad that leaves nothing of the leads is refused.
+    let drawn = "footprint.drawn = { outer = 7.0, inner = 3.0, width = 0.6 }\n";
+    let lands = soic(&format!("{drawn}dims = {{ D2 = 3.0, E2 = 3.4 }}"));
+    assert!((lands[0].size[0] - 2.0).abs() < 1e-9);
+    assert!(refused("jedec = \"MS-012-AA\"\ndims = { D2 = 3.0, E2 = 8.0 }").contains("no size"));
+}
+
+/// FP-PIN-5.1
+#[test]
+fn vias_need_a_pitch_or_positions() {
+    let qfn = |vias: &str| {
+        format!(
+            "jedec = \"QFN-32-5x5-0.5\"\npins.exposed.vias = {{ drill = 0.3, diameter = 0.6{vias} }}"
+        )
+    };
+    for vias in ["", ", pitch = 0.0", ", pitch = -1.0"] {
+        assert!(refused(&qfn(vias)).contains("pitch"), "{vias}");
+    }
+    let count = |vias: &str| {
+        let g = make(&qfn(vias)).expect("generates");
+        g.footprint.lands.len() - 33
+    };
+    assert_eq!(count(", positions = [[0.0, 0.0]]"), 1);
+    assert_eq!(count(", pitch = 1.1"), 9);
+}
+
+/// FP-ART-1.10
+#[test]
+fn the_silkscreen_stays_inside_the_courtyard() {
+    use footprint_tools::footprint::{Draw, Layer};
+    let inside = |text: &str, what: &str| {
+        let f = make(text)
+            .unwrap_or_else(|e| panic!("{what}: {e}"))
+            .footprint;
+        let [lo, hi] = f.courtyard;
+        let mut lines = 0;
+        for d in &f.draws {
+            let (points, reach) = match d {
+                Draw::Line {
+                    layer: Layer::Silk,
+                    a,
+                    b,
+                    width,
+                } => (vec![*a, *b], width / 2.0),
+                Draw::Circle {
+                    layer: Layer::Silk,
+                    center,
+                    radius,
+                    ..
+                } => (vec![*center], *radius),
+                _ => continue,
+            };
+            lines += 1;
+            for p in points {
+                assert!(
+                    (0..2).all(|k| p[k] - reach > lo[k] - 1e-9 && p[k] + reach < hi[k] + 1e-9),
+                    "{what}: {d:?} outside {:?}",
+                    f.courtyard
+                );
+            }
+        }
+        lines
+    };
+    for o in jedec::all() {
+        for density in ["A", "B", "C"] {
+            let text = format!(
+                "jedec = \"{}\"\nfootprint.ipc.density = \"{density}\"",
+                o.id
+            );
+            inside(&text, &format!("{} {density}", o.id));
+        }
+    }
+    // The outline of an SOIC is still there at level C, and a wide pen stays inside too.
+    let soic = "jedec = \"MS-012-AA\"\nfootprint.ipc.density = \"C\"";
+    assert!(inside(soic, "SOIC") >= 3);
+    inside(&format!("{soic}\nfootprint.silk_width = 0.3"), "wide pen");
+    inside(&format!("{soic}\nfootprint.ipc.courtyard = 0.0"), "none");
+}
+
+/// FP-ART-2.5
+#[test]
+fn kicad_names_count_the_pins_of_the_package() {
+    let name = |text: &str| {
+        let settings = Settings {
+            naming: Naming::Kicad,
+            ..Settings::default()
+        };
+        let spec = Spec::from_toml(text).expect("a spec");
+        let g = generate_with(&spec, Pick::Nom, &BTreeMap::new(), &settings);
+        g.expect("generates").footprint.name
+    };
+    let soic = "jedec = \"MS-012-AA\"\n[pins]\n";
+    for (pins, start) in [
+        (
+            "merge = [{ pins = [\"5\", \"6\", \"7\", \"8\"], leads = \"fused\" }]",
+            "SOIC-8_",
+        ),
+        (
+            "merge = [{ pins = [\"5\", \"6\"], pad = \"separate\" }]",
+            "SOIC-8_",
+        ),
+        // A pin that is not there is not counted, in a group or outside one.
+        ("missing = [\"3\"]", "SOIC-7_"),
+        (
+            "missing = [\"6\"]\nmerge = [{ pins = [\"5\", \"6\"] }]",
+            "SOIC-7_",
+        ),
+        (
+            "numbers = [\"1\", \"-\", \"2\", \"3\", \"4\", \"5\", \"6\", \"7\"]",
+            "SOIC-7_",
+        ),
+    ] {
+        let made = name(&format!("{soic}{pins}"));
+        assert!(made.starts_with(start), "{pins}: {made}");
+    }
+    let qfn = include_str!("../../../examples/specs/qfn-odd.toml");
+    let made = name(qfn);
+    assert!(made.starts_with("QFN-30-1EP_"), "{made}");
+    // The IPC name counts the pads.
+    let g = make(include_str!("../../../examples/specs/power-so8-fused.toml"));
+    let made = g.expect("generates").footprint.name;
+    assert!(made.ends_with("-5N"), "{made}");
+}
+
+/// FP-FILE-2.3
+#[test]
+fn the_drawing_rounds_the_other_corners_of_an_angled_land() {
+    let drawing = |settings: Settings| {
+        let spec = Spec::from_toml("jedec = \"QFN-32-5x5-0.5\"").expect("a spec");
+        let g = generate_with(&spec, Pick::Nom, &BTreeMap::new(), &settings).expect("generates");
+        let svg = export::svg::write(&g.footprint);
+        let start = svg.find("<g fill=\"#c83434\">").expect("the copper");
+        let copper = &svg[start..start + svg[start..].find("</g>").expect("its end")];
+        let points = copper.split("<polygon points=\"").nth(1).expect("the land");
+        let points: Vec<[f64; 2]> = (points.split('"').next().expect("points").split(' '))
+            .map(|p| {
+                let (x, y) = p.split_once(',').expect("a point");
+                [x, y].map(|v| v.parse().expect("a number"))
+            })
+            .collect();
+        (points, g.footprint.lands[32].bounds())
+    };
+    let angled = Settings {
+        exposed_pin1_corner: true,
+        ..Settings::default()
+    };
+    let (points, [lo, hi]) = drawing(angled);
+    // Two points at the angled corner, an arc at the others.
+    assert_eq!(points.len(), 2 + 3 * 5, "{points:?}");
+    let at = |x: f64, y: f64| {
+        (points.iter()).any(|p| (p[0] - x).abs() < 1e-3 && (p[1] - y).abs() < 1e-3)
+    };
+    // Y is down in the drawing: the top left corner is at the lowest X and Y.
+    assert!(at(lo[0], lo[1] + 0.5) && at(lo[0] + 0.5, lo[1]));
+    assert!(!at(hi[0], hi[1]) && !at(hi[0], lo[1]) && !at(lo[0], hi[1]));
+    assert!(at(hi[0], hi[1] - 0.25) && at(hi[0] - 0.25, hi[1]));
+    let (points, _) = drawing(Settings {
+        exposed_pads: Corners::Square,
+        ..angled
+    });
+    assert_eq!(points.len(), 5, "{points:?}");
+}
+
+#[test]
+fn notes_tell_what_the_spec_did_not_get() {
+    let notes = |text: &str| make(text).unwrap_or_else(|e| panic!("{text}: {e}")).notes;
+    for o in jedec::all() {
+        let own = notes(&format!("jedec = \"{}\"", o.id));
+        // Only a pad that is wide for its package takes something off the lands.
+        assert!(
+            own.iter().all(|n| n.contains("shortened")),
+            "{}: {own:?}",
+            o.id
+        );
+    }
+    // FP-LAND-4.1
+    let lqfp = notes("jedec = \"LQFP-48-7x7-0.5\"\ndims = { D2 = 7.0, E2 = 7.0 }");
+    assert!(lqfp.len() == 1 && lqfp[0].contains("0.2 mm"), "{lqfp:?}");
+    let small = notes("jedec = \"LQFP-48-7x7-0.5\"\ndims = { D2 = 4.0, E2 = 4.0 }");
+    assert_eq!(small, [""; 0]);
+    // FP-DIM-3.3: `A2` is the body of a molded package, and nothing to a BGA.
+    let bga = "family = { type = \"bga\", rows = 4, cols = 4 }\n\
+        dims = { A = 1.2, A1 = 0.3, A2 = 0.9, b = 0.4, D = 5.0, E = 5.0, e = 0.8 }\n";
+    assert_eq!(notes(bga), ["rows not used by this family: A2"]);
+    assert_eq!(notes("jedec = \"MS-012-AA\"\ndims = { A2 = 1.4 }"), [""; 0]);
+    // Rows go by the datasheet's symbols.
+    let renamed = "jedec = \"MS-012-AA\"\naliases = { L = \"L1\" }\ndims = { L = 1.0, L1 = 0.8 }";
+    assert_eq!(notes(renamed), ["rows not used by this family: L"]);
+    // FP-LAND-5.3
+    let drawn = format!("{bga}footprint.drawn = {{ outer = 4.0, inner = 3.0, width = 0.3 }}");
+    assert!(notes(&drawn)[1].contains("footprint.drawn"));
+    // The thickness of the terminals of extra pads.
+    let terminal = "[[pins.extra]]\nnumber = \"9\"\nat = [0.0, 0.0]\nsize = [1.0, 1.0]\n\
+        terminals = [{ edge = \"left\", at = 0.0, width = 0.3, length = 0.5 }]\n";
+    let soic = "jedec = \"MS-012-AA\"\ndims = { A3 = 0.2 }\n";
+    assert_eq!(notes(&format!("{soic}{terminal}")), [""; 0]);
+    assert_eq!(notes(soic), ["rows not used by this family: A3"]);
 }

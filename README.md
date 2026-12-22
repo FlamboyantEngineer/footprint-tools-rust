@@ -29,8 +29,10 @@ a command line tool (`fptool`) and a previewer (`fpview`, also for the web).
 | Packages | Chips; SOIC, SOP, TSSOP, MSOP, SOT; QFP; QFN, SON, DFN; BGA; molded two-pin parts; anything else as custom pads | J-leads, MELF, castellations and generated connectors as families |
 | Built-in outlines | [56 JEDEC and EIA outlines](specs/OUTLINES.md) | |
 | Pins | Missing, joined, renamed and resized pins, free-form and mask-defined pads, exposed pads with paste windows and vias | Pin names and schematic symbols |
-| Lands | IPC-7352 levels A, B and C, or the datasheet's own | Clearance checks between lands |
+| Lands | IPC-7352 levels A, B and C, kept clear of the exposed pad, or the datasheet's own | Clearance checks between other lands |
 | 3D | Leads, balls, body, pin 1 mark, text markings, resistance codes; or a supplied STEP, VRML or STL model | Logos; glTF or OBJ as input |
+| Component models | [Exact solids from a dimensioned drawing, or ECAD models placed over their contacts](specs/COMPONENT.md), in one frame | Rounded bends; templates for J-leads |
+| Library footprints | [Changes to the name, description, pads and 3D model](specs/EDIT.md), for KiCad and Altium | Changes to artwork, mask and paste |
 | Datasheets | Dimension tables in PDF or text, and scale drawings in Texas Instruments' style, as a draft to check | Scanned pages |
 | Output | KiCad and Altium libraries, STEP, VRML, glTF, STL, SVG, JSON | |
 
@@ -158,40 +160,81 @@ exactly that board or names the rule it breaks. See
 ## Editing a footprint of a library
 
 `edit::apply` changes a footprint that a library reader gave: its name, description, pads and 3D
-model. The writers in kicad-tools-rust and altium-tools-rust then put only the difference into the
-library.
+model. An edit is plain data, which also reads from JSON or TOML:
+
+```rust
+use ecad_model::board::Board;
+use footprint_tools::edit::{self, FootprintEdit, PadEdit};
+
+/// Longer lands, 0.1 mm further out, and what changed in words.
+fn longer(footprint: &Board) -> Result<(Board, Vec<String>), footprint_tools::Error> {
+    let edit = FootprintEdit {
+        name: Some("SOIC-8_long".into()),
+        pads: vec![PadEdit {
+            numbers: vec!["*".into()],
+            size: Some([1.96, 0.6]),
+            outward: Some(0.1),
+            ..PadEdit::default()
+        }],
+        ..FootprintEdit::default()
+    };
+    let changed = edit::apply(footprint, &edit, None)?; // the bytes of a new 3D model, if any
+    let lines = edit::changes(footprint, &changed);
+    Ok((changed, lines))
+}
+```
+
+`update_footprint` of `kicad_tools::library` and of `altium_tools::write` put only the difference
+into the library. See [specs/EDIT.md](specs/EDIT.md).
 
 ## Component models from drawings or ECAD libraries
 
 `footprint_tools::component` makes the 3D side of the same thing: exact solids from a drawing
 whose every contact and dimension is given, or an existing ECAD model placed over those contacts.
 Both come out in the package frame (body centre on the seating plane, Z up) with each part named
-and tied to its contact, and draw through the same call.
+and tied to its contact where that is known, and draw through the same call.
 
-```rust,ignore
-let package = component::build(&drawing, &Selection::Pick(Pick::Nom))?; // blocks and balls, in nm
-component::validate(&drawing, &selection, &package)?; // geometry from anywhere, against the drawing
-let areas = component::measure(&package.solids)?; // volume, shared and exposed area of every face
+```rust
+use footprint_tools::Pick;
+use footprint_tools::component::{
+    self, Appearance, Drawing, EcadModel, Error, Finish, Geometry, Glyph, Pinout, Placement,
+    Selection, View, Visibility,
+};
 
-let placed = component::from_ecad(&models, &pinout, &placement)?; // and how well it fits
-placed.check(true)?; // pin 1 matters: refuses a part that fits more than one way around
+fn drawn(drawing: &Drawing) -> Result<View, Error> {
+    let selection = Selection::Pick(Pick::Nom);
+    let package = component::build(drawing, &selection)?; // blocks and balls, in nm
+    component::validate(drawing, &selection, &package)?; // geometry from anywhere, against the drawing
+    let areas = component::measure(&package.solids)?; // volume, shared and exposed area of every face
+    component::meshes(&package.into(), &Appearance::default(), Visibility::default())
+}
 
-let step = component::step(&package)?; // AP214, one named solid each, balls as true spheres
-let marking = component::mark(&package, &glyphs, ink)?; // 5 × 7 characters and a pin 1 dot
-let view = component::meshes(&package.into(), &Appearance::default(), Visibility::default())?;
-let glb = component::glb(&view.with(&marking), "name");
+/// STEP with one named solid each, and GLB of the package marked with 5 × 7 characters and a pin 1 dot.
+fn files(package: Geometry, text: &[Glyph], ink: Finish) -> Result<(String, Vec<u8>), Error> {
+    let step = component::step(&package)?;
+    let marking = component::mark(&package, text, ink)?;
+    let view = component::meshes(&package.into(), &Appearance::default(), Visibility::default())?;
+    Ok((step, component::glb(&view.with(&marking), "name")))
+}
+
+fn supplied(models: &[EcadModel], pinout: &Pinout, how: &Placement) -> Result<View, Error> {
+    let placed = component::from_ecad(models, pinout, how)?; // and how well it fits
+    placed.check(true)?; // pin 1 matters: refuses a part that fits more than one way around
+    component::meshes(&placed.into(), &Appearance::default(), Visibility::default())
+}
 ```
 
 It needs no feature and runs on `wasm32-unknown-unknown`; reading model files takes `models` (VRML,
-STL) or `step`. See [`examples/component_drawing.rs`](crates/footprint-tools/examples/component_drawing.rs)
+STL) or `step`. See [specs/COMPONENT.md](specs/COMPONENT.md),
+[`examples/component_drawing.rs`](crates/footprint-tools/examples/component_drawing.rs)
 and [`examples/component_ecad.rs`](crates/footprint-tools/examples/component_ecad.rs).
 
 `footprint_tools::carrier::build_reel` seats such a component, from either source, in the first
 pockets of its tape and draws the tape running off the reel. The caller gives the dimensions of
 the reel and the tape, how the part lies in it and how large it can be; a part that does not fit
 or whose orientation is not known is refused. See
-[`examples/component_reel.rs`](crates/footprint-tools/examples/component_reel.rs),
-[specs/COMPONENTS.md](specs/COMPONENTS.md) and [specs/CARRIER.md](specs/CARRIER.md).
+[`examples/component_reel.rs`](crates/footprint-tools/examples/component_reel.rs)
+and [specs/CARRIER.md](specs/CARRIER.md).
 
 ## Supplied 3D models
 

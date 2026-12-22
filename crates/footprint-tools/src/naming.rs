@@ -24,11 +24,11 @@ fn num(v: f64) -> String {
     format!("{}", (v * 1000.0).round() / 1000.0)
 }
 
-/// The name of a package: `QFN-32-1EP_5x5mm_P0.5mm_EP3.45x3.45mm`, `C_0603_1608Metric`.
-pub fn kicad(spec: &Spec, family: &Family, d: &Dims, pkg: &Package) -> String {
+/// The name of a package of `pins` pins, joined ones counted singly:
+/// `QFN-32-1EP_5x5mm_P0.5mm_EP3.45x3.45mm`, `C_0603_1608Metric`.
+pub fn kicad(spec: &Spec, family: &Family, d: &Dims, pkg: &Package, pins: usize) -> String {
     let nom = |s: &str| d.get(s).map_or(0.0, |v| v.nominal());
     let height = d.get("A").map_or(pkg.body.z1, |a| a.maximum());
-    let pins = pkg.pins.iter().filter(|p| p.id != "EP").count();
     let exposed = pkg.pins.iter().find(|p| p.id == "EP").map(|p| {
         let s = p.lands[0].size;
         format!("_EP{}x{}mm", num(s[0]), num(s[1]))

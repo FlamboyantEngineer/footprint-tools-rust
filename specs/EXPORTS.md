@@ -36,6 +36,8 @@ All writers return bytes or text and cannot fail. Heights are measured from the 
 - **FP-FILE-2.1** The SVG shows copper, the mask opening (dashed), paste, holes, silkscreen,
   fabrication and courtyard, pad numbers and the footprint's name, at 60 pixels per millimetre.
 - **FP-FILE-2.2** A pad without a mask margin of its own is drawn with 0.05 mm.
+- **FP-FILE-2.3** An exposed pad with an angled corner is drawn with its other corners rounded, as the
+  libraries have it.
 
 ## 3. Boards and libraries
 
@@ -52,6 +54,5 @@ All writers return bytes or text and cannot fail. Heights are measured from the 
 ## Known gaps
 
 - Mask margins that a package does not state are left to the board's design rules.
-- The SVG draws an exposed pad's angled corner without rounding the other corners.
 - An Altium library does not get the `${REFERENCE}` text of the fabrication layer.
 - Schematic symbols and pin names are not generated.

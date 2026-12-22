@@ -78,8 +78,10 @@ What the symbols of each family are:
 
 ## 4. Clearances
 
-- **FP-LAND-4.1** The calculated lead lands of a no-lead package end at least 0.2 mm from the exposed
-  pad's land. Their inner ends are pulled back for it.
+- **FP-LAND-4.1** The calculated lead lands of a no-lead or gull-wing package end at least 0.2 mm from
+  the exposed pad's land. Their inner ends are pulled back for it, on the left and right alike and at
+  the top and bottom alike, and a [note](CONVENTIONS.md#3-generation) says so. A pad that leaves no
+  land is an error.
 - **FP-LAND-4.2** Nothing else is moved for clearance. Overlapping lands are not an error.
 
 ## 5. Drawn lands
@@ -90,7 +92,7 @@ What the symbols of each family are:
 - **FP-LAND-5.2** Drawn lands and the pads of a custom family are the same at every density level. The
   density setting then does not apply, and the level is B unless the spec states one, which only
   sets the courtyard excess and the name.
-- **FP-LAND-5.3** `footprint.drawn` changes no land of a `bga` or `custom` family.
+- **FP-LAND-5.3** `footprint.drawn` changes no land of a `bga` or `custom` family. A note says so.
 
 ## 6. Through holes
 
@@ -102,8 +104,7 @@ What the symbols of each family are:
 
 ## Known gaps
 
-- Of IPC-7352's terminal types, J-leads have goals in the API (`LeadFamily::JLead`) and no family.
+- Of IPC-7352's terminal types, J-leads have goals in the API (`LeadFamily::JLead`, for callers of
+  `ipc::Ipc`) and no family. A spec cannot ask for them.
   MELF, castellated, butt, lug, underbody and electrolytic terminals have neither.
-- The clearance of 4.1 is not kept for the exposed pad of a gull-wing package. A large pad can reach
-  the lead lands.
 - The minimum clearance between neighbouring lands is not checked.

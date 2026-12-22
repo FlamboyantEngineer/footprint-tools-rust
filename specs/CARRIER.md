@@ -3,7 +3,7 @@
 Main tests: [`tests/carrier/main.rs`](../crates/footprint-tools/tests/carrier/main.rs). Example:
 [`component_reel.rs`](../crates/footprint-tools/examples/component_reel.rs).
 
-`carrier::build_reel` draws a [component](COMPONENTS.md), from either source, in the first pockets of
+`carrier::build_reel` draws a [component](COMPONENT.md), from either source, in the first pockets of
 its tape, with the tape running off a reel. It is for looking at: it has no part in the component's
 STEP file or measurements and claims no compliance with a standard. It needs no feature.
 
