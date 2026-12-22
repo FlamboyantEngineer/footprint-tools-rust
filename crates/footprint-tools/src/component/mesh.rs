@@ -2,7 +2,7 @@
 
 use ecad_model::geometry::to_mm as mm;
 
-use super::{Component, Error, Primitive, Role, Rule, Shape, Subject, to_mm};
+use super::{Component, Error, Marking, Primitive, Role, Rule, Shape, Subject, to_mm};
 use crate::model::colors;
 use crate::solid::{Material, Mesh, P3, Rgba, Solid};
 
@@ -56,7 +56,7 @@ impl Default for Appearance {
 }
 
 impl Appearance {
-    fn of(&self, role: Option<Role>) -> Finish {
+    pub(super) fn of(&self, role: Option<Role>) -> Finish {
         match role {
             Some(Role::Body) => self.body,
             Some(Role::Terminal) => self.terminal,
@@ -112,6 +112,23 @@ pub struct View {
     pub meshes: Vec<NamedMesh>,
     /// Lowest and highest corner of the bounding box of the visible ones.
     pub bounds: [P3; 2],
+}
+
+impl View {
+    /// Adds a marking, if the body it is on is visible.
+    #[must_use]
+    pub fn with(mut self, marking: &Marking) -> Self {
+        let host = |m: &NamedMesh| m.role == Some(Role::Body) && m.name == marking.surface;
+        if self.meshes.iter().any(host) {
+            let [lo, hi] = &mut self.bounds;
+            for k in 0..3 {
+                lo[k] = lo[k].min(marking.mesh.bounds[0][k]);
+                hi[k] = hi[k].max(marking.mesh.bounds[1][k]);
+            }
+            self.meshes.push(marking.mesh.clone());
+        }
+        self
+    }
 }
 
 /// Draws a component.
@@ -185,7 +202,7 @@ pub fn meshes(
 }
 
 /// The solid that stands for an exact one.
-fn solid(s: &Primitive, color: Rgba) -> Solid {
+pub(super) fn solid(s: &Primitive, color: Rgba) -> Solid {
     let material = match s.role {
         Role::Body => Material::Body,
         _ => Material::Metal,

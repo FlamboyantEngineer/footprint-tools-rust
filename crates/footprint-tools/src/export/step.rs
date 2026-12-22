@@ -321,6 +321,7 @@ fn band_face(w: &mut Writer, surface: usize, lower: usize, upper: usize) -> usiz
 
 fn write_exact(w: &mut Writer, name: &str, e: Exact) -> usize {
     let (bottom_c, r0, top_c, r1, surface) = match e {
+        Exact::Sphere { center, radius } => return write_sphere(w, name, center, radius),
         Exact::TruncatedSphere {
             center,
             radius,
@@ -360,6 +361,58 @@ fn write_exact(w: &mut Writer, name: &str, e: Exact) -> usize {
     let f1 = disc_face(w, top_c, upper, true);
     let side = band_face(w, surface, lower, upper);
     let shell = w.add(&format!("CLOSED_SHELL('',(#{f0},#{f1},#{side}))"));
+    w.add(&format!("MANIFOLD_SOLID_BREP({},#{shell})", text(name)))
+}
+
+/// A full sphere as eight equal faces between vertices on the axes, so that both poles are
+/// vertices and no face holds a seam or a pole of its surface.
+fn write_sphere(w: &mut Writer, name: &str, center: [f64; 3], radius: f64) -> usize {
+    const SIGNS: [f64; 2] = [1.0, -1.0];
+    let unit = |axis: usize, sign: usize| {
+        let mut u = [0.0; 3];
+        u[axis] = SIGNS[sign];
+        u
+    };
+    let vertices = [0, 1, 2].map(|axis| {
+        [0, 1].map(|sign| {
+            let p = point(w, add(center, scale(unit(axis, sign), radius)));
+            w.add(&format!("VERTEX_POINT('',#{p})"))
+        })
+    });
+    // Quarter circles from each axis to the next, by the axis and the signs at both ends.
+    let edges = [0, 1, 2].map(|axis| {
+        let next = (axis + 1) % 3;
+        [0, 1].map(|s| {
+            [0, 1].map(|t| {
+                let (from, to) = (unit(axis, s), unit(next, t));
+                let ax = frame(w, center, cross(from, to), from);
+                let circle = w.add(&format!("CIRCLE('',#{ax},{})", real(radius)));
+                let (a, b) = (vertices[axis][s], vertices[next][t]);
+                w.add(&format!("EDGE_CURVE('',#{a},#{b},#{circle},.T.)"))
+            })
+        })
+    });
+    let mut faces = Vec::with_capacity(8);
+    for corner in 0..8 {
+        let sign = [0, 1, 2].map(|axis| corner >> axis & 1);
+        // Seen from outside, X to Y to Z turns to the left in every other octant.
+        let left = sign.iter().sum::<usize>() % 2 == 0;
+        let mut side = [0, 1, 2].map(|axis| {
+            let edge = edges[axis][sign[axis]][sign[(axis + 1) % 3]];
+            let sense = if left { ".T." } else { ".F." };
+            w.add(&format!("ORIENTED_EDGE('',*,*,#{edge},{sense})"))
+        });
+        if !left {
+            side.reverse();
+        }
+        let lp = w.add(&format!("EDGE_LOOP('',({}))", list(&side)));
+        let bound = w.add(&format!("FACE_OUTER_BOUND('',#{lp},.T.)"));
+        let back = normalize(sign.map(|s| -SIGNS[s]));
+        let ax = frame(w, center, normalize(cross(back, [1.0, 0.0, 0.0])), back);
+        let surface = w.add(&format!("SPHERICAL_SURFACE('',#{ax},{})", real(radius)));
+        faces.push(w.add(&format!("ADVANCED_FACE('',(#{bound}),#{surface},.T.)")));
+    }
+    let shell = w.add(&format!("CLOSED_SHELL('',({}))", list(&faces)));
     w.add(&format!("MANIFOLD_SOLID_BREP({},#{shell})", text(name)))
 }
 

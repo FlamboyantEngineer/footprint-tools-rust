@@ -148,7 +148,10 @@ let areas = component::measure(&package.solids)?; // volume, shared and exposed 
 let placed = component::from_ecad(&models, &pinout, &placement)?; // and how well it fits
 placed.check(true)?; // pin 1 matters: refuses a part that fits more than one way around
 
+let step = component::step(&package)?; // AP214, one named solid each, balls as true spheres
+let marking = component::mark(&package, &glyphs, ink)?; // 5 × 7 characters and a pin 1 dot
 let view = component::meshes(&package.into(), &Appearance::default(), Visibility::default())?;
+let glb = component::glb(&view.with(&marking), "name");
 ```
 
 It needs no feature and runs on `wasm32-unknown-unknown`; reading model files takes `models` (VRML,

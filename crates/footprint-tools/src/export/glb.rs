@@ -1,12 +1,13 @@
 //! Binary glTF 2.0 export: one node and mesh per solid, a PBR material per colour. glTF is Y
 //! up, so the model is turned from the board's Z up by the root node.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 use serde_json::{Value, json};
 
 use crate::model::Model;
-use crate::solid::Material;
+use crate::solid::{Material, Mesh, Rgba};
 
 fn srgb_to_linear(v: f32) -> f32 {
     if v <= 0.04045 {
@@ -16,15 +17,43 @@ fn srgb_to_linear(v: f32) -> f32 {
     }
 }
 
+/// One mesh to write.
+pub(crate) struct Part<'a> {
+    pub(crate) name: &'a str,
+    pub(crate) mesh: Cow<'a, Mesh>,
+    pub(crate) color: Rgba,
+    pub(crate) metal: bool,
+    /// The caller's number for the material; one material per slot, or per colour without any.
+    pub(crate) slot: Option<usize>,
+}
+
 /// Writes the model as GLB, in metres as glTF asks.
 pub fn write(model: &Model, name: &str) -> Vec<u8> {
+    let parts = model.solids.iter().map(|s| Part {
+        name: &s.name,
+        mesh: Cow::Owned(s.mesh()),
+        color: s.color,
+        metal: s.material == Material::Metal,
+        slot: None,
+    });
+    encode(parts, name, false)
+}
+
+/// Writes meshes in millimetres as GLB. The vertices are in metres, or stay in millimetres under
+/// a root node that scales them.
+pub(crate) fn encode<'a>(
+    parts: impl Iterator<Item = Part<'a>>,
+    name: &str,
+    millimetres: bool,
+) -> Vec<u8> {
+    let unit = if millimetres { 1.0 } else { 1000.0 };
     let mut bin: Vec<u8> = Vec::new();
     let mut views = Vec::new();
     let mut accessors = Vec::new();
     let mut meshes = Vec::new();
     let mut nodes = Vec::new();
     let mut materials: Vec<Value> = Vec::new();
-    let mut by_color: HashMap<([u32; 4], bool), usize> = HashMap::new();
+    let mut by_color: HashMap<([u32; 4], bool, Option<usize>), usize> = HashMap::new();
     let mut push_view = |bin: &mut Vec<u8>, bytes: &[u8], target: u32| {
         while !bin.len().is_multiple_of(4) {
             bin.push(0);
@@ -36,17 +65,20 @@ pub fn write(model: &Model, name: &str) -> Vec<u8> {
         );
         views.len() - 1
     };
-    for s in &model.solids {
-        let m = s.mesh();
+    for s in parts {
+        let m = &s.mesh;
         if m.indices.is_empty() {
             continue;
         }
-        let metal = s.material == Material::Metal;
-        let key = (s.color.map(f32::to_bits), metal);
+        let metal = s.metal;
+        let key = (s.color.map(f32::to_bits), metal, s.slot);
         let mat = *by_color.entry(key).or_insert_with(|| {
             let [r, g, b, a] = s.color;
             materials.push(json!({
-                "name": format!("{}{}", if metal { "metal_" } else { "" }, materials.len()),
+                "name": match s.slot {
+                    Some(slot) => format!("slot_{slot}"),
+                    None => format!("{}{}", if metal { "metal_" } else { "" }, materials.len()),
+                },
                 "pbrMetallicRoughness": {
                     "baseColorFactor": [srgb_to_linear(r), srgb_to_linear(g), srgb_to_linear(b), a],
                     "metallicFactor": if metal { 0.9 } else { 0.0 },
@@ -60,7 +92,7 @@ pub fn write(model: &Model, name: &str) -> Vec<u8> {
         let mut hi = [f32::NEG_INFINITY; 3];
         let mut pos = Vec::with_capacity(m.positions.len() * 12);
         for p in &m.positions {
-            let q = [p[0] / 1000.0, p[1] / 1000.0, p[2] / 1000.0];
+            let q = p.map(|v| v / unit);
             for k in 0..3 {
                 lo[k] = lo[k].min(q[k]);
                 hi[k] = hi[k].max(q[k]);
@@ -92,6 +124,9 @@ pub fn write(model: &Model, name: &str) -> Vec<u8> {
         // Z up (board) to Y up (glTF): a quarter turn about X.
         "rotation": [-std::f64::consts::FRAC_1_SQRT_2, 0.0, 0.0, std::f64::consts::FRAC_1_SQRT_2],
     });
+    if millimetres {
+        root["scale"] = json!([0.001, 0.001, 0.001]);
+    }
     let mut doc = json!({
         "asset": {"version": "2.0", "generator": "footprint-tools"},
         "scene": 0,
