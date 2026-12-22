@@ -106,7 +106,7 @@ fn resolve(colors: &BTreeMap<String, Color>, ids: &[&str]) -> Result<Vec<Option<
 }
 
 /// Boxes of the parts, and the pads they belong to.
-fn describe(
+pub(crate) fn describe(
     parts: Vec<(String, String, Option<Rgba>, Vec<Triangle>)>,
     footprint: &Footprint,
 ) -> Vec<Part> {
@@ -159,7 +159,7 @@ fn describe(
 }
 
 /// Whether a part reaches below the board through a land's hole.
-fn in_hole(part: &[Triangle], land: &Land) -> bool {
+pub(crate) fn in_hole(part: &[Triangle], land: &Land) -> bool {
     let radius = land.drill.unwrap_or_default() / 2.0;
     (part.iter().flatten()).any(|p| {
         p[2] < -CONTACT && (p[0] - land.center[0]).hypot(p[1] - land.center[1]) <= radius + 1e-6
@@ -173,7 +173,7 @@ fn above(part: &[Triangle], land: &Land) -> bool {
 }
 
 /// Whether a part comes down onto a land.
-fn touches(part: &[Triangle], land: &Land) -> bool {
+pub(crate) fn touches(part: &[Triangle], land: &Land) -> bool {
     let [lo, hi] = land.bounds();
     part.iter().any(|t| {
         let span = |k: usize| {

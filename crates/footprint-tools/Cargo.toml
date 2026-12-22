@@ -37,3 +37,7 @@ workspace = true
 [[test]]
 name = "explicit"
 path = "tests/explicit/main.rs"
+
+[[test]]
+name = "component"
+path = "tests/component/main.rs"

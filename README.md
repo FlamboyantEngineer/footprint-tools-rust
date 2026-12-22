@@ -133,6 +133,28 @@ None is on by default: specs, footprints, generated models and their exports nee
 
 `fptool` and the previewer have them all.
 
+## Component models from drawings or ECAD libraries
+
+`footprint_tools::component` makes the 3D side of the same thing: exact solids from a drawing
+whose every contact and dimension is given, or an existing ECAD model placed over those contacts.
+Both come out in the package frame (body centre on the seating plane, Z up) with each part named
+and tied to its contact, and draw through the same call.
+
+```rust
+let package = component::build(&drawing, &Selection::Pick(Pick::Nom))?; // blocks and balls, in nm
+component::validate(&drawing, &selection, &package)?; // geometry from anywhere, against the drawing
+let areas = component::measure(&package.solids)?; // volume, shared and exposed area of every face
+
+let placed = component::from_ecad(&models, &pinout, &placement)?; // and how well it fits
+placed.check(true)?; // pin 1 matters: refuses a part that fits more than one way around
+
+let view = component::meshes(&package.into(), &Appearance::default(), Visibility::default())?;
+```
+
+It needs no feature and runs on `wasm32-unknown-unknown`; reading model files takes `models` (VRML,
+STL) or `step`. See [`examples/component_drawing.rs`](crates/footprint-tools/examples/component_drawing.rs)
+and [`examples/component_ecad.rs`](crates/footprint-tools/examples/component_ecad.rs).
+
 The ecosystem crates are used from sibling checkouts: `pcb-viewer-rust` (`ecad-model`,
 `ecad-draw`, `ecad-egui`, `pcb-scene3d`), `kicad-tools-rust` and `altium-tools-rust` (the
 `.kicad_mod` and `.PcbLib` writers) and `rusty-components`.

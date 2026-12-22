@@ -194,6 +194,63 @@ impl Solid {
         s
     }
 
+    /// A full sphere, faceted with `segments` around and `rings` from pole to pole, that shades
+    /// smoothly.
+    pub fn sphere(
+        name: &str,
+        color: Rgba,
+        material: Material,
+        center: P3,
+        radius: f64,
+        segments: usize,
+        rings: usize,
+    ) -> Self {
+        let mut s = Solid::new(name, color, material);
+        if segments < 3 || rings < 2 {
+            return s;
+        }
+        s.vertices.push([center[0], center[1], center[2] - radius]);
+        for r in 1..rings {
+            let up = std::f64::consts::PI * r as f64 / rings as f64 - std::f64::consts::FRAC_PI_2;
+            let (z, reach) = (radius * up.sin(), radius * up.cos());
+            for i in 0..segments {
+                let a = std::f64::consts::TAU * i as f64 / segments as f64;
+                s.vertices.push([
+                    center[0] + reach * a.cos(),
+                    center[1] + reach * a.sin(),
+                    center[2] + z,
+                ]);
+            }
+        }
+        s.vertices.push([center[0], center[1], center[2] + radius]);
+        let top = (s.vertices.len() - 1) as u32;
+        let ring = |r: usize, i: usize| (1 + (r - 1) * segments + i % segments) as u32;
+        for i in 0..segments {
+            s.faces.push(vec![0, ring(1, i + 1), ring(1, i)]);
+        }
+        for r in 1..rings - 1 {
+            for i in 0..segments {
+                s.faces.push(vec![
+                    ring(r, i),
+                    ring(r, i + 1),
+                    ring(r + 1, i + 1),
+                    ring(r + 1, i),
+                ]);
+            }
+        }
+        for i in 0..segments {
+            s.faces
+                .push(vec![ring(rings - 1, i), ring(rings - 1, i + 1), top]);
+        }
+        s.curves.push(Curve {
+            shape: CurveShape::Sphere,
+            center,
+            radius,
+            concave: false,
+        });
+        s
+    }
+
     /// A vertical cylinder, faceted with `segments`; the exact shape is kept for STEP.
     pub fn cylinder(
         name: &str,

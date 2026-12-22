@@ -1,0 +1,1092 @@
+//! Existing ECAD models, placed over physical contacts.
+
+use std::collections::{BTreeSet, HashMap};
+
+use ecad_model::board::{Model3d, ModelSource};
+use ecad_model::geometry::to_mm;
+
+use super::{Error, MAX_NAME, Role, Rule, Subject};
+use crate::explicit::limits::{MAX_HOLES, MAX_POSITION};
+use crate::explicit::{Contact, Envelope, Mounting};
+use crate::footprint::Footprint;
+use crate::package::{Land, LandShape};
+use crate::parts;
+use crate::solid::{Mesh, P3, Rgba, add, cross, dot, normalize, sub};
+use crate::spec::MountingHole;
+use crate::supplied::{COPLANARITY, JOIN, Triangle, Turn, fit, quarter_turns, standing};
+
+/// Most models of one component.
+pub const MAX_MODELS: usize = 32;
+/// Most parts of one component, over all its models.
+pub const MAX_PARTS: usize = 4096;
+/// Most triangles of one component, over all its models.
+pub const MAX_TRIANGLES: usize = 4_000_000;
+/// Largest model file, 256 MiB, before and after inflating it.
+pub const MAX_BYTES: usize = 256 << 20;
+
+/// Farthest coordinate before the fit, millimetres: a model may be drawn far from its origin.
+const MAX_RAW: f64 = 10_000.0;
+
+/// A model of an ECAD library, with its data.
+#[derive(Debug, Clone, Copy)]
+pub struct EcadModel<'a> {
+    /// Its entry on the component. The scale, then the turns about X, Y and Z, then the offset
+    /// put it into the package frame. A path is never opened.
+    pub entry: &'a Model3d,
+    /// Its contents.
+    pub data: ModelData<'a>,
+}
+
+/// The contents of a model.
+#[derive(Debug, Clone, Copy)]
+pub enum ModelData<'a> {
+    /// The file embedded in the entry.
+    Embedded,
+    /// The file that the caller found for the entry, in the entry's format: VRML or STL with
+    /// the `models` feature, also STEP with `step`, plain or gzip-compressed.
+    Bytes(&'a [u8]),
+    /// Meshes the caller has already read.
+    Meshes(&'a [SourceMesh]),
+}
+
+/// A mesh of a model in the model's own frame, millimetres.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct SourceMesh {
+    /// Its id, unique in the model.
+    pub id: String,
+    /// Its name in the source; may be empty.
+    pub name: String,
+    /// sRGB colour; `None` when the source gives none.
+    pub color: Option<Rgba>,
+    /// Vertex positions.
+    pub positions: Vec<P3>,
+    /// Vertex normals, or none at all for flat faces.
+    pub normals: Vec<P3>,
+    /// Triangles, counter-clockwise seen from outside.
+    pub indices: Vec<u32>,
+}
+
+/// The physical contacts that models must meet.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pinout {
+    /// The contacts, in the package frame.
+    pub contacts: Vec<Contact>,
+    /// Id of the first contact.
+    pub first_contact: String,
+    /// Whether the contacts stand on the board or go through it.
+    pub mounting: Mounting,
+    /// Unplated holes for pegs, which would otherwise be taken to stand on the board.
+    pub holes: Vec<MountingHole>,
+    /// What the caller knows about parts of the models.
+    pub bindings: Vec<Binding>,
+}
+
+/// What a part of a model is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Binding {
+    /// Which model, counted from 0.
+    pub model: usize,
+    /// Id of the part: that of a [`SourceMesh`], of [`crate::parts::of_model`]'s kind (`1`,
+    /// `1.2`) in a STEP file, or the number of the mesh from 1 in a VRML or STL file.
+    pub part: String,
+    /// Its role.
+    pub role: Role,
+    /// Its contact; `None` for the body.
+    pub contact: Option<String>,
+}
+
+/// Where models go.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Placement {
+    /// Where their entries put them. The fit is only reported.
+    Given,
+    /// Where their contacts meet the pinout's: all of them are turned by a quarter turn and
+    /// moved together, after their entries.
+    Inferred {
+        /// Degrees about X, Y and Z, instead of trying every quarter turn.
+        turn: Option<[f64; 3]>,
+        /// Whether pin 1 matters. If so, a model that fits more than one way around is refused
+        /// until `turn` or a [`Binding`] of a contact tells which. Of a model that fits both
+        /// upright and tipped over, the Z axis is taken to point up.
+        polarized: bool,
+    },
+}
+
+/// A turn about X, then Y, then Z, in degrees, then a move in millimetres.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Pose {
+    /// Degrees about X, Y and Z.
+    pub rotation: [f64; 3],
+    /// Offset after the turn.
+    pub offset: P3,
+}
+
+/// Placed ECAD models.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Supplied {
+    /// The physical contacts, as the pinout gives them.
+    pub contacts: Vec<Contact>,
+    /// Id of the first contact.
+    pub first_contact: String,
+    /// The parts of every visible model, in order.
+    pub parts: Vec<Part>,
+    /// Lowest and highest corner of the bounding box, millimetres.
+    pub bounds: [P3; 2],
+    /// How well they fit.
+    pub diagnostics: Diagnostics,
+}
+
+/// A part of a placed model. Its shape is a surface somebody else made: it says nothing about
+/// volume, material or tolerances.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Part {
+    /// Which model, counted from 0.
+    pub model: usize,
+    /// The path or name in the model's entry.
+    pub source: String,
+    /// Its id in the model.
+    pub id: String,
+    /// Its name in the model; may be empty.
+    pub name: String,
+    /// sRGB colour in the model; `None` when it has none.
+    pub color: Option<Rgba>,
+    /// Opacity of the model's entry.
+    pub opacity: f64,
+    /// What it is; `None` unless a [`Binding`] says so.
+    pub role: Option<Role>,
+    /// The contact it belongs to, as far as known.
+    pub contact: Option<String>,
+    /// How its role or contact is known; `None` when neither is.
+    pub bound: Option<Bound>,
+    /// Which way its surface faces.
+    pub facing: Facing,
+    /// Its surface in the package frame, millimetres.
+    pub mesh: Mesh,
+    /// Lowest and highest corner of its bounding box.
+    pub bounds: [P3; 2],
+}
+
+/// How the role or contact of a part is known.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Bound {
+    /// A [`Binding`] says so.
+    Caller,
+    /// It is over that contact and no other, perhaps with more parts. Its role stays unknown.
+    Position,
+}
+
+/// Which way the surface of a part faces.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Facing {
+    /// Closed and facing outwards.
+    Outward,
+    /// Closed, but it faced inwards in the model and was turned around.
+    Turned,
+    /// Not closed, so it faces as it does in the model.
+    Open,
+}
+
+/// How placed models fit their contacts.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Diagnostics {
+    /// Where the way around comes from.
+    pub orientation: Orientation,
+    /// What was added after the entries' own transforms: nothing for [`Placement::Given`].
+    pub pose: Pose,
+    /// Other ways to turn and move the placed models that fit as well.
+    pub alternatives: Vec<Pose>,
+    /// The contacts that something stands on, in contact order.
+    pub matches: Vec<Match>,
+    /// Ids of the contacts that nothing stands on.
+    pub unmatched: Vec<String>,
+    /// Ids of the contacts that no part is known to belong to.
+    pub unbound: Vec<String>,
+    /// What contradicts the placement.
+    pub conflicts: Vec<Conflict>,
+}
+
+/// Where the way around of placed models comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Orientation {
+    /// The caller gave it: the entries' placement, or the turn.
+    Given,
+    /// Only this one fits.
+    Only,
+    /// A binding of the caller chose between several.
+    Binding,
+    /// Several fit and nothing chooses: pin 1 may be on another contact.
+    Ambiguous,
+}
+
+/// A contact with something on it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Match {
+    /// Id of the contact.
+    pub contact: String,
+    /// From its centre to the centre of what stands there, millimetres.
+    pub residual: f64,
+}
+
+/// A contradiction between a placement and the contacts.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Conflict {
+    /// The seating plane of the model is this far above the board, or below it when negative.
+    Seating {
+        /// Millimetres.
+        height: f64,
+    },
+    /// A part is bound to a contact it does not stand on.
+    Binding {
+        /// Which of the parts.
+        part: usize,
+        /// Id of the contact.
+        contact: String,
+    },
+}
+
+impl Supplied {
+    /// Refuses a placement that leaves a contact empty, contradicts something or, for a part
+    /// whose pin 1 matters, may be the wrong way around.
+    ///
+    /// # Errors
+    /// The first such problem.
+    pub fn check(&self, polarized: bool) -> Result<(), Error> {
+        let d = &self.diagnostics;
+        if let Some(id) = d.unmatched.first() {
+            return Err(Error::new(
+                Rule::Missing,
+                Subject::Contact(id.clone()),
+                "nothing of the model stands on it",
+            ));
+        }
+        match d.conflicts.first() {
+            Some(Conflict::Seating { height }) => {
+                return Err(Error::new(
+                    Rule::Seating,
+                    Subject::Pinout,
+                    format!("the model is seated at {height:.3} mm"),
+                ));
+            }
+            Some(Conflict::Binding { part, contact }) => {
+                let p = &self.parts[*part];
+                return Err(Error::new(
+                    Rule::Fit,
+                    Subject::Contact(contact.clone()),
+                    "the part bound to it stands elsewhere",
+                )
+                .with(part_of(p.model, &p.id)));
+            }
+            None => {}
+        }
+        if polarized && d.orientation == Orientation::Ambiguous {
+            return Err(ambiguous(d.alternatives.len()));
+        }
+        Ok(())
+    }
+}
+
+fn part_of(model: usize, id: &str) -> Subject {
+    Subject::Part {
+        model,
+        part: id.to_owned(),
+    }
+}
+
+fn ambiguous(others: usize) -> Error {
+    Error::new(
+        Rule::Ambiguous,
+        Subject::Pinout,
+        format!(
+            "the model also fits turned otherwise (ways: {others}); give its turn or bind the part \
+             of a contact"
+        ),
+    )
+}
+
+/// Places the visible ones of `models` over the contacts of a pinout.
+///
+/// The models are read, never changed, and the same input always gives the same result. With
+/// [`Placement::Given`] a bad fit is not an error but reported in [`Supplied::diagnostics`]; ask
+/// [`Supplied::check`].
+///
+/// # Errors
+/// When the pinout is not valid, there is no visible model, one does not read, has no finite
+/// transform, breaks a limit or reaches farther than 500 mm; and with [`Placement::Inferred`]
+/// when the models do not fit or fit more than one way around.
+pub fn from_ecad(
+    models: &[EcadModel],
+    pinout: &Pinout,
+    placement: &Placement,
+) -> Result<Supplied, Error> {
+    super::drawing::contacts(
+        &pinout.contacts,
+        &pinout.first_contact,
+        MAX_POSITION,
+        &Subject::Pinout,
+    )?;
+    holes(&pinout.holes)?;
+    if !(1..=MAX_MODELS).contains(&models.len()) {
+        let rule = if models.is_empty() {
+            Rule::Missing
+        } else {
+            Rule::Count
+        };
+        return Err(Error::new(rule, Subject::Pinout, "expected 1 to 32 models"));
+    }
+    let mut raw = Vec::new();
+    let mut budget = Budget::default();
+    for (i, m) in models.iter().enumerate().filter(|(_, m)| m.entry.visible) {
+        load(i, m, &mut budget, &mut raw)?;
+    }
+    if raw.is_empty() {
+        return Err(Error::new(
+            Rule::Missing,
+            Subject::Pinout,
+            "no model is visible",
+        ));
+    }
+    bind(&mut raw, models, pinout)?;
+    let footprint = footprint(pinout);
+    let triangles: Vec<Triangle> = raw.iter().flat_map(Raw::triangles).collect();
+    let (pose, orientation, alternatives) = match *placement {
+        Placement::Given => (
+            Pose::default(),
+            Orientation::Given,
+            other_turns(&triangles, &footprint),
+        ),
+        Placement::Inferred { turn, polarized } => {
+            if turn.is_some_and(|t| t.iter().any(|v| !v.is_finite())) {
+                return Err(Error::new(
+                    Rule::Transform,
+                    Subject::Pinout,
+                    "the turn is not finite",
+                ));
+            }
+            infer(&raw, &triangles, &footprint, turn, polarized)?
+        }
+    };
+    let triangles = if pose == Pose::default() {
+        triangles
+    } else {
+        drop(triangles);
+        for r in &mut raw {
+            r.pose(&pose);
+        }
+        raw.iter().flat_map(Raw::triangles).collect()
+    };
+    let reach = to_mm(MAX_POSITION);
+    if let Some(r) = raw
+        .iter()
+        .find(|r| r.bounds().iter().flatten().any(|v| v.abs() > reach))
+    {
+        return Err(Error::new(
+            Rule::Range,
+            part_of(r.model, &r.id),
+            "the placed part reaches farther than 500 mm from the origin",
+        ));
+    }
+    Ok(finish(
+        raw,
+        &triangles,
+        pinout,
+        &footprint,
+        (pose, orientation, alternatives),
+    ))
+}
+
+fn holes(holes: &[MountingHole]) -> Result<(), Error> {
+    let fail = |rule, detail| Err(Error::new(rule, Subject::Pinout, detail));
+    if holes.len() > MAX_HOLES {
+        return fail(Rule::Count, "at most 32 free holes");
+    }
+    let reach = to_mm(MAX_POSITION);
+    // Also refuses NaN.
+    let good = |h: &MountingHole| {
+        h.at.iter().all(|v| v.abs() <= reach) && h.diameter > 0.0 && h.diameter <= reach
+    };
+    if !holes.iter().all(good) {
+        return fail(
+            Rule::Range,
+            "a free hole must have a diameter and lie within 500 mm",
+        );
+    }
+    Ok(())
+}
+
+/// The contacts as the lands or holes that [`fit`] looks for.
+fn footprint(pinout: &Pinout) -> Footprint {
+    let lands = pinout.contacts.iter().map(|c| {
+        let size = [c.size.width, c.size.height].map(|v| to_mm(v + 2 * c.tolerance));
+        Land {
+            number: c.id.clone(),
+            center: [c.center.x, c.center.y].map(to_mm),
+            size,
+            rotation: 0.0,
+            shape: match c.envelope {
+                Envelope::Rect => LandShape::Rect,
+                Envelope::Circle => LandShape::Circle,
+            },
+            // Wide enough for the corners of a square post.
+            drill: (pinout.mounting == Mounting::Through).then_some(match c.envelope {
+                Envelope::Rect => size[0].hypot(size[1]),
+                Envelope::Circle => size[0],
+            }),
+            paste: None,
+            paste_margin: 0.0,
+            mask: None,
+            mask_margin: None,
+            side: None,
+        }
+    });
+    Footprint {
+        name: String::new(),
+        description: String::new(),
+        tags: Vec::new(),
+        lands: lands.collect(),
+        holes: pinout.holes.clone(),
+        draws: Vec::new(),
+        fields: Vec::new(),
+        courtyard: [[0.0; 2]; 2],
+        height: 0.0,
+    }
+}
+
+/// A part that is read, on its way into the package frame.
+struct Raw {
+    model: usize,
+    source: String,
+    opacity: f64,
+    id: String,
+    name: String,
+    color: Option<Rgba>,
+    positions: Vec<P3>,
+    normals: Vec<P3>,
+    indices: Vec<u32>,
+    binding: Option<(Role, Option<String>)>,
+}
+
+impl Raw {
+    fn triangles(&self) -> impl Iterator<Item = Triangle> {
+        let at = |i: u32| self.positions[i as usize];
+        self.indices
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(move |t| t.map(at))
+    }
+
+    fn pose(&mut self, pose: &Pose) {
+        let turn = Turn::new(pose.rotation);
+        for p in &mut self.positions {
+            *p = add(turn.apply(*p), pose.offset);
+        }
+        for n in &mut self.normals {
+            *n = turn.apply(*n);
+        }
+    }
+
+    /// The box around its triangles.
+    fn bounds(&self) -> [P3; 2] {
+        around(self.triangles().flatten())
+    }
+}
+
+fn around(points: impl Iterator<Item = P3>) -> [P3; 2] {
+    points.fold(
+        [[f64::INFINITY; 3], [f64::NEG_INFINITY; 3]],
+        |[lo, hi], p| {
+            [
+                std::array::from_fn(|k| lo[k].min(p[k])),
+                std::array::from_fn(|k| hi[k].max(p[k])),
+            ]
+        },
+    )
+}
+
+/// What was read so far.
+#[derive(Default)]
+struct Budget {
+    parts: usize,
+    triangles: usize,
+    vertices: usize,
+}
+
+impl Budget {
+    fn take(&mut self, model: usize, meshes: &[SourceMesh]) -> Result<(), Error> {
+        let fail = |detail| Err(Error::new(Rule::Count, Subject::Model(model), detail));
+        self.parts += meshes.len();
+        if self.parts > MAX_PARTS {
+            return fail("at most 4096 parts in a component");
+        }
+        for m in meshes {
+            self.triangles += m.indices.len() / 3;
+            self.vertices += m.positions.len();
+        }
+        if self.triangles > MAX_TRIANGLES || self.vertices > 3 * MAX_TRIANGLES {
+            return fail("at most 4 million triangles in a component");
+        }
+        Ok(())
+    }
+}
+
+/// Reads a model and puts its parts where its entry does.
+fn load(
+    index: usize,
+    model: &EcadModel,
+    budget: &mut Budget,
+    out: &mut Vec<Raw>,
+) -> Result<(), Error> {
+    let e = model.entry;
+    let offset = [e.offset.x, e.offset.y, e.offset.z];
+    let fail = |rule, detail| Err(Error::new(rule, Subject::Model(index), detail));
+    if e.scale.iter().any(|v| !v.is_normal()) || e.rotation.iter().any(|v| !v.is_finite()) {
+        return fail(
+            Rule::Transform,
+            "the scale must be finite and not 0, and the turn finite",
+        );
+    }
+    if (offset.iter()).any(|v| !(-MAX_POSITION..=MAX_POSITION).contains(v)) {
+        return fail(Rule::Transform, "the offset must be within 500 mm");
+    }
+    if !(0.0..=1.0).contains(&e.opacity) {
+        return fail(Rule::Range, "the opacity must be 0 to 1");
+    }
+    let source = match &e.source {
+        ModelSource::Path { path } => path.clone(),
+        ModelSource::Embedded { name, .. } => name.clone(),
+        ModelSource::Extruded { .. } => String::new(),
+    };
+    let read;
+    let meshes = match (model.data, &e.source) {
+        (ModelData::Meshes(meshes), _) => meshes,
+        (ModelData::Bytes(bytes), _) => {
+            read = file(index, &source, e, bytes)?;
+            &read
+        }
+        (ModelData::Embedded, ModelSource::Embedded { data, .. }) => {
+            read = file(index, &source, e, data)?;
+            &read
+        }
+        (ModelData::Embedded, _) => {
+            return fail(
+                Rule::Missing,
+                "the entry holds no file; give its bytes or meshes",
+            );
+        }
+    };
+    if meshes.is_empty() {
+        return fail(Rule::Missing, "the model has no parts");
+    }
+    budget.take(index, meshes)?;
+    let mut ids = BTreeSet::new();
+    let pose = Pose {
+        rotation: e.rotation,
+        offset: offset.map(to_mm),
+    };
+    for m in meshes {
+        if m.id.trim().is_empty() || m.id.len() > MAX_NAME {
+            return fail(Rule::Name, "a part needs an id of up to 128 bytes");
+        }
+        if !ids.insert(m.id.as_str()) {
+            return Err(Error::new(
+                Rule::Duplicate,
+                part_of(index, &m.id),
+                "the id is used twice",
+            ));
+        }
+        sound(m).map_err(|detail| Error::new(Rule::Corrupt, part_of(index, &m.id), detail))?;
+        let mut raw = Raw {
+            model: index,
+            source: source.clone(),
+            opacity: e.opacity,
+            id: m.id.clone(),
+            name: m.name.clone(),
+            color: m.color,
+            positions: (m.positions.iter())
+                .map(|p| std::array::from_fn(|k| p[k] * e.scale[k]))
+                .collect(),
+            // Normals of a stretched surface lean the other way.
+            normals: (m.normals.iter())
+                .map(|n| normalize(std::array::from_fn(|k| n[k] / e.scale[k])))
+                .collect(),
+            indices: m.indices.clone(),
+            binding: None,
+        };
+        // A mirrored surface is seen from the other side.
+        if e.scale.iter().filter(|v| **v < 0.0).count() % 2 == 1 {
+            flip(&mut raw.indices);
+        }
+        raw.pose(&pose);
+        // Also refuses NaN. The fit rounds coordinates to a grid.
+        if !raw.positions.iter().flatten().all(|v| v.abs() <= MAX_RAW) {
+            return Err(Error::new(
+                Rule::Range,
+                part_of(index, &m.id),
+                "a coordinate is farther than 10 m from the origin",
+            ));
+        }
+        out.push(raw);
+    }
+    Ok(())
+}
+
+fn flip(indices: &mut [u32]) {
+    for t in indices.as_chunks_mut::<3>().0 {
+        t.swap(1, 2);
+    }
+}
+
+/// Whether a mesh is one, or what is wrong with it.
+fn sound(m: &SourceMesh) -> Result<(), &'static str> {
+    let finite = |v: &[P3]| v.iter().flatten().all(|v| v.is_finite());
+    if !finite(&m.positions) || !finite(&m.normals) {
+        return Err("a coordinate is not finite");
+    }
+    if (m.color.iter().flatten()).any(|v| !(0.0..=1.0).contains(v)) {
+        return Err("a colour is not within 0 to 1");
+    }
+    if !m.normals.is_empty() && m.normals.len() != m.positions.len() {
+        return Err("there must be a normal for every vertex or none");
+    }
+    let (triangles, rest) = m.indices.as_chunks::<3>();
+    if triangles.is_empty() || !rest.is_empty() {
+        return Err("the indices do not make triangles");
+    }
+    if m.indices.iter().any(|i| *i as usize >= m.positions.len()) {
+        return Err("an index has no vertex");
+    }
+    let surface = |t: &[u32; 3]| {
+        let [a, b, c] = t.map(|i| m.positions[i as usize]);
+        cross(sub(b, a), sub(c, a)).iter().any(|v| *v != 0.0)
+    };
+    if !triangles.iter().any(surface) {
+        return Err("the mesh has no surface");
+    }
+    Ok(())
+}
+
+#[cfg(not(feature = "models"))]
+fn file(index: usize, _: &str, _: &Model3d, _: &[u8]) -> Result<Vec<SourceMesh>, Error> {
+    Err(Error::new(
+        Rule::Format,
+        Subject::Model(index),
+        "this build reads no model files (features `models` and `step`)",
+    ))
+}
+
+/// The parts of a model file, in millimetres.
+#[cfg(feature = "models")]
+fn file(index: usize, name: &str, entry: &Model3d, bytes: &[u8]) -> Result<Vec<SourceMesh>, Error> {
+    use ecad_model::board::ModelFormat;
+    use pcb_scene3d::gzip::{gunzip, is_gzip};
+    use pcb_scene3d::loaders::{load_bytes, model_format};
+
+    let fail = |rule, detail: &str| Err(Error::new(rule, Subject::Model(index), detail));
+    if bytes.len() > MAX_BYTES {
+        return fail(Rule::Count, "a model file has at most 256 MiB");
+    }
+    let format = match entry.format {
+        ModelFormat::Unknown => model_format(name),
+        f => f,
+    };
+    let inflated;
+    let bytes = if is_gzip(bytes) {
+        match gunzip(bytes, MAX_BYTES) {
+            Some(b) => inflated = b,
+            None => return fail(Rule::Corrupt, "the compressed file is damaged or too large"),
+        }
+        &inflated
+    } else {
+        bytes
+    };
+    let mesh = |id: String, name: String, color, m: pcb_scene3d::mesh::Mesh| SourceMesh {
+        id,
+        name,
+        color,
+        positions: m.positions.iter().map(|p| p.map(f64::from)).collect(),
+        normals: m.normals.iter().map(|p| p.map(f64::from)).collect(),
+        indices: m.indices,
+    };
+    match format {
+        #[cfg(feature = "step")]
+        ModelFormat::Step => {
+            let parts = pcb_scene3d::step::parts(&String::from_utf8_lossy(bytes));
+            let Some(parts) = parts else {
+                return fail(Rule::Corrupt, "the file does not read as a STEP model");
+            };
+            Ok((parts.into_iter())
+                .map(|p| mesh(p.id, p.name, p.color, p.mesh))
+                .collect())
+        }
+        #[cfg(not(feature = "step"))]
+        ModelFormat::Step => fail(
+            Rule::Format,
+            "this build reads no STEP models (feature `step`)",
+        ),
+        ModelFormat::Wrl | ModelFormat::Stl => {
+            let Some(model) = load_bytes(bytes, format) else {
+                return fail(
+                    Rule::Corrupt,
+                    "the file does not read as a VRML or STL model",
+                );
+            };
+            // An STL file has no colours.
+            let color = |i: usize| {
+                let m = model.materials.get(i)?;
+                let [r, g, b, a] = m.color;
+                (format == ModelFormat::Wrl).then_some([srgb(r), srgb(g), srgb(b), a])
+            };
+            let meshes = model.meshes.iter().filter(|m| !m.is_empty()).cloned();
+            Ok(meshes
+                .enumerate()
+                .map(|(i, m)| {
+                    let color = color(m.material);
+                    mesh((i + 1).to_string(), m.name.clone(), color, m)
+                })
+                .collect())
+        }
+        _ => fail(Rule::Format, "only STEP, VRML and STL models are supported"),
+    }
+}
+
+/// The display value of a linear one.
+#[cfg(feature = "models")]
+fn srgb(v: f32) -> f32 {
+    if v <= 0.003_130_8 {
+        v * 12.92
+    } else {
+        (1.055 * v.powf(1.0 / 2.4) - 0.055).min(1.0)
+    }
+}
+
+/// Attaches the caller's bindings to the parts.
+fn bind(raw: &mut [Raw], models: &[EcadModel], pinout: &Pinout) -> Result<(), Error> {
+    if pinout.bindings.len() > MAX_PARTS {
+        return Err(Error::new(
+            Rule::Count,
+            Subject::Pinout,
+            "at most 4096 bindings",
+        ));
+    }
+    let mut index: HashMap<(usize, String), usize> = (raw.iter().enumerate())
+        .map(|(i, r)| ((r.model, r.id.clone()), i))
+        .collect();
+    let mut seen = BTreeSet::new();
+    for b in &pinout.bindings {
+        let fail = |rule, detail| Err(Error::new(rule, part_of(b.model, &b.part), detail));
+        if !seen.insert((b.model, &b.part)) {
+            return fail(Rule::Duplicate, "the part is bound twice");
+        }
+        if (b.role == Role::Body) != b.contact.is_none() {
+            return fail(Rule::Shape, "every part but the body belongs to a contact");
+        }
+        if (b.contact.iter()).any(|id| !pinout.contacts.iter().any(|c| c.id == *id)) {
+            return fail(Rule::Unknown, "the pinout has no such contact");
+        }
+        match index.remove(&(b.model, b.part.clone())) {
+            Some(i) => raw[i].binding = Some((b.role, b.contact.clone())),
+            None if models.get(b.model).is_some_and(|m| !m.entry.visible) => {}
+            None => return fail(Rule::Unknown, "the model has no such part"),
+        }
+    }
+    Ok(())
+}
+
+/// Whether a part stands on a land or in its hole.
+fn stands(part: &[Triangle], land: &Land) -> bool {
+    if land.drill.is_some() {
+        parts::in_hole(part, land)
+    } else {
+        parts::touches(part, land)
+    }
+}
+
+/// The ways to turn the models that bring every contact to a land, the best ones that fit
+/// equally well, upright ones first.
+fn turns(triangles: &[Triangle], footprint: &Footprint, turn: Option<[f64; 3]>) -> Vec<Pose> {
+    let fits: Vec<_> = (turn.map_or_else(quarter_turns, |t| vec![t]).into_iter())
+        .filter_map(|t| fit(triangles, footprint, Some(t)).ok())
+        .collect();
+    let most = fits.iter().map(|f| f.matched).max().unwrap_or_default();
+    let least = (fits.iter().filter(|f| f.matched == most))
+        .map(|f| f.error)
+        .fold(f64::INFINITY, f64::min);
+    (fits.iter())
+        .filter(|f| f.matched == most && f.error - least < JOIN)
+        .map(|f| Pose {
+            rotation: f.rotation,
+            offset: f.offset,
+        })
+        .collect()
+}
+
+fn upright(p: &Pose) -> bool {
+    p.rotation[0] == 0.0 && p.rotation[1] == 0.0
+}
+
+/// How models already in place may be turned on the board and still fit.
+fn other_turns(triangles: &[Triangle], footprint: &Footprint) -> Vec<Pose> {
+    [90.0, 180.0, 270.0]
+        .into_iter()
+        .filter_map(|z| {
+            let f = fit(triangles, footprint, Some([0.0, 0.0, z])).ok()?;
+            Some(Pose {
+                rotation: f.rotation,
+                offset: f.offset,
+            })
+        })
+        .collect()
+}
+
+fn infer(
+    raw: &[Raw],
+    triangles: &[Triangle],
+    footprint: &Footprint,
+    turn: Option<[f64; 3]>,
+    polarized: bool,
+) -> Result<(Pose, Orientation, Vec<Pose>), Error> {
+    let all = turns(triangles, footprint, turn);
+    if all.is_empty() {
+        return Err(Error::new(
+            Rule::Fit,
+            Subject::Pinout,
+            "the model does not meet the contacts; give its placement",
+        ));
+    }
+    // Where the parts that the caller knows stand on their contacts.
+    let bound: Vec<(Vec<Triangle>, &Land)> = (raw.iter())
+        .filter_map(|r| {
+            let id = r.binding.as_ref()?.1.as_ref()?;
+            let land = footprint.lands.iter().find(|l| l.number == *id)?;
+            Some((r.triangles().collect(), land))
+        })
+        .collect();
+    let agree = |pose: &Pose| {
+        let turn = Turn::new(pose.rotation);
+        bound.iter().all(|(part, land)| {
+            let placed: Vec<Triangle> = (part.iter())
+                .map(|t| t.map(|p| add(turn.apply(p), pose.offset)))
+                .collect();
+            stands(&placed, land)
+        })
+    };
+    let good: Vec<Pose> = all.iter().filter(|p| agree(p)).copied().collect();
+    let Some(&best) = good.first() else {
+        return Err(Error::new(
+            Rule::Fit,
+            Subject::Pinout,
+            "the model meets the contacts only where a bound part is on another one",
+        ));
+    };
+    let rivals = |poses: &[Pose]| {
+        (poses.iter())
+            .filter(|p| **p != best && (!upright(&best) || upright(p)))
+            .count()
+    };
+    let orientation = if turn.is_some() {
+        Orientation::Given
+    } else if rivals(&good) > 0 {
+        if polarized {
+            return Err(ambiguous(rivals(&good)));
+        }
+        Orientation::Ambiguous
+    } else if rivals(&all) > 0 {
+        Orientation::Binding
+    } else {
+        Orientation::Only
+    };
+    let others = all.into_iter().filter(|p| *p != best).collect();
+    Ok((best, orientation, others))
+}
+
+/// Describes placed parts and how they fit.
+fn finish(
+    raw: Vec<Raw>,
+    triangles: &[Triangle],
+    pinout: &Pinout,
+    footprint: &Footprint,
+    (pose, orientation, alternatives): (Pose, Orientation, Vec<Pose>),
+) -> Supplied {
+    let through = pinout.mounting == Mounting::Through;
+    let bounds = around(triangles.iter().flatten().copied());
+    let lowest = if pinout.holes.is_empty() {
+        bounds[0][2]
+    } else {
+        // Pegs reach below the board: only what is over a contact counts.
+        (triangles.iter())
+            .filter(|t| {
+                footprint.lands.iter().any(|l| {
+                    let [lo, hi] = l.bounds();
+                    t.iter()
+                        .any(|p| (0..2).all(|k| (lo[k]..=hi[k]).contains(&p[k])))
+                })
+            })
+            .flatten()
+            .map(|p| p[2])
+            .fold(f64::INFINITY, f64::min)
+    };
+    let mut conflicts = Vec::new();
+    let height = if through {
+        // The seat of a through-hole part is where its housing begins.
+        (fit(triangles, footprint, Some([0.0; 3])).ok()).map(|f| -f.offset[2])
+    } else {
+        lowest.is_finite().then_some(lowest)
+    };
+    if let Some(height) = height.filter(|h| h.abs() > COPLANARITY) {
+        conflicts.push(Conflict::Seating { height });
+    }
+    let mut matches = Vec::new();
+    let mut unmatched = Vec::new();
+    for (land, found) in (footprint.lands.iter()).zip(standing(triangles, footprint, lowest)) {
+        let contact = land.number.clone();
+        match found {
+            Some(residual) => matches.push(Match { contact, residual }),
+            None => unmatched.push(contact),
+        }
+    }
+    let shapes = (raw.iter())
+        .map(|r| (String::new(), String::new(), None, r.triangles().collect()))
+        .collect();
+    let described = parts::describe(shapes, footprint);
+    let mut parts = Vec::with_capacity(raw.len());
+    for (i, (r, d)) in raw.into_iter().zip(described).enumerate() {
+        let (role, contact, bound) = if let Some((role, contact)) = r.binding.clone() {
+            if let Some(id) = &contact {
+                let land = footprint.lands.iter().find(|l| l.number == *id);
+                let part: Vec<Triangle> = r.triangles().collect();
+                if !land.is_some_and(|l| stands(&part, l)) {
+                    conflicts.push(Conflict::Binding {
+                        part: i,
+                        contact: id.clone(),
+                    });
+                }
+            }
+            (Some(role), contact, Some(Bound::Caller))
+        } else {
+            let own = alone(&d, footprint);
+            let bound = own.is_some().then_some(Bound::Position);
+            (None, own, bound)
+        };
+        parts.push(part(r, role, contact, bound));
+    }
+    let unbound = (pinout.contacts.iter())
+        .filter(|c| !parts.iter().any(|p| p.contact.as_ref() == Some(&c.id)))
+        .map(|c| c.id.clone())
+        .collect();
+    Supplied {
+        contacts: pinout.contacts.clone(),
+        first_contact: pinout.first_contact.clone(),
+        parts,
+        bounds,
+        diagnostics: Diagnostics {
+            orientation,
+            pose,
+            alternatives,
+            matches,
+            unmatched,
+            unbound,
+            conflicts,
+        },
+    }
+}
+
+/// The contact of a part that stands on that one only. A part over the middle of another
+/// contact or of the package may be a body that hides a missing contact.
+fn alone(part: &parts::Part, footprint: &Footprint) -> Option<String> {
+    let [id] = part.pads.as_slice() else {
+        return None;
+    };
+    let over = |p: [f64; 2]| (0..2).all(|k| (part.min[k]..=part.max[k]).contains(&p[k]));
+    let own = footprint.lands.iter().find(|l| l.number == *id)?;
+    let [lo, hi] = own.bounds();
+    let central = (0..2).all(|k| lo[k] <= 0.0 && 0.0 <= hi[k]);
+    let others = footprint.lands.iter().filter(|l| l.number != *id);
+    let clear = others.into_iter().all(|l| !over(l.center)) && (central || !over([0.0; 2]));
+    clear.then(|| id.clone())
+}
+
+fn part(mut r: Raw, role: Option<Role>, contact: Option<String>, bound: Option<Bound>) -> Part {
+    let facing = match enclosed(&r) {
+        Some(v) if v < 0.0 => {
+            flip(&mut r.indices);
+            Facing::Turned
+        }
+        Some(_) => Facing::Outward,
+        None => Facing::Open,
+    };
+    Part {
+        model: r.model,
+        bounds: r.bounds(),
+        mesh: mesh(&r),
+        source: r.source,
+        id: r.id,
+        name: r.name,
+        color: r.color,
+        opacity: r.opacity,
+        role,
+        contact,
+        bound,
+        facing,
+    }
+}
+
+/// Six times the volume a mesh encloses, negative when it faces inwards; `None` when it is not
+/// closed. Vertices are the same when their positions are.
+fn enclosed(r: &Raw) -> Option<f64> {
+    let mut ids: HashMap<[u64; 3], u32> = HashMap::new();
+    let mut edges: HashMap<(u32, u32), i32> = HashMap::new();
+    let origin = r.positions[r.indices[0] as usize];
+    let mut volume = 0.0;
+    for t in r.triangles() {
+        let v = t.map(|p| {
+            let next = ids.len() as u32;
+            // Adding 0 makes one zero of the two.
+            *ids.entry(p.map(|v| (v + 0.0).to_bits())).or_insert(next)
+        });
+        if v[0] == v[1] || v[1] == v[2] || v[2] == v[0] {
+            continue;
+        }
+        for (a, b) in [(v[0], v[1]), (v[1], v[2]), (v[2], v[0])] {
+            *edges.entry((a.min(b), a.max(b))).or_default() += if a < b { 1 } else { -1 };
+        }
+        let [a, b, c] = t.map(|p| sub(p, origin));
+        volume += dot(a, cross(b, c));
+    }
+    (edges.values().all(|n| *n == 0) && volume != 0.0).then_some(volume)
+}
+
+/// The mesh of a part, with its own normals on the side the triangles face, or flat ones.
+fn mesh(r: &Raw) -> Mesh {
+    let short = |p: P3| p.map(|v| v as f32);
+    let face = |t: &Triangle| cross(sub(t[1], t[0]), sub(t[2], t[0]));
+    if !r.normals.is_empty() && r.normals.iter().all(|n| dot(*n, *n) > 0.0) {
+        let normal = |i: u32| r.normals[i as usize];
+        let along: f64 = (r.triangles().zip(r.indices.as_chunks::<3>().0))
+            .map(|(t, i)| {
+                let [a, b, c] = i.map(normal);
+                dot(face(&t), add(a, add(b, c)))
+            })
+            .sum();
+        let sign = if along < 0.0 { -1.0 } else { 1.0 };
+        return Mesh {
+            positions: r.positions.iter().map(|p| short(*p)).collect(),
+            normals: r
+                .normals
+                .iter()
+                .map(|n| short(n.map(|v| v * sign)))
+                .collect(),
+            indices: r.indices.clone(),
+        };
+    }
+    let mut m = Mesh::default();
+    for t in r.triangles() {
+        let n = normalize(face(&t));
+        if dot(n, n) > 0.0 {
+            let base = m.positions.len() as u32;
+            m.positions.extend(t.map(short));
+            m.normals.extend([short(n); 3]);
+            m.indices.extend([base, base + 1, base + 2]);
+        }
+    }
+    m
+}
