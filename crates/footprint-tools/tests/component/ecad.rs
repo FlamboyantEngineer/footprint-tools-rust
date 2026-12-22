@@ -321,6 +321,26 @@ fn an_asymmetric_header_goes_in_one_way() {
     assert_eq!(e.rule, Rule::Fit);
 }
 
+/// FP-COMP-4.3: pegs below the board of a part whose contacts stand on it.
+#[test]
+fn a_surface_part_goes_in_by_its_pegs() {
+    let mut p = two_contacts();
+    p.holes = vec![MountingHole {
+        at: [0.4, 1.2],
+        diameter: 0.6,
+    }];
+    let mut parts = model_of(&Component::from(made(&chip("Passive"))), |p| p);
+    parts.push(cuboid("frame", [0.2, 0.3, 0.2], [0.6, 1.4, 0.5]));
+    parts.push(cuboid("peg", [0.2, 1.0, -0.8], [0.6, 1.4, 0.2]));
+    for q in parts.iter_mut().flat_map(|part| &mut part.positions) {
+        *q = [q[1], -q[0], q[2] + 3.0];
+    }
+    // Alone, the chip would fit both ways around.
+    let s = place(&parts, &entry(), &p, POLARIZED).expect("fits");
+    assert_eq!(s.diagnostics.orientation, Orientation::Only);
+    assert!((s.bounds[0][2] + 0.8).abs() < 1e-9 && s.check(true).is_ok());
+}
+
 #[test]
 fn a_bad_given_pose_is_reported() {
     let model = model_of(&Component::from(made(&chip("Passive"))), |p| p);

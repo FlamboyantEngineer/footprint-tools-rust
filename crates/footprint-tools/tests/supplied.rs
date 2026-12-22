@@ -123,6 +123,64 @@ fn a_header_goes_into_its_holes_from_any_frame() {
     assert!(unturned(&f), "{f:?}");
 }
 
+/// FP-SUP-2.9: a connector with two contacts on the board and two pegs, one thicker, through it.
+#[test]
+fn a_surface_part_with_pegs_goes_into_its_holes() {
+    let spec = "family = { type = \"custom\" }\ndims = { A = 3.0, D = 4.0, E = 6.0 }\n\
+        footprint.holes = [{ at = [-2.0, 1.0], diameter = 1.0 }, { at = [2.0, 1.0], diameter = 0.7 }]\n\
+        [[pins.extra]]\nnumber = \"1\"\nat = [-1.0, -1.5]\nsize = [0.6, 1.4]\n\
+        [[pins.extra]]\nnumber = \"2\"\nat = [1.0, -1.5]\nsize = [0.6, 1.4]\n";
+    let fp = generate(spec).footprint;
+    let part = |pegs: &[(f64, f64, f64)]| {
+        let mut t = Vec::new();
+        for x in [-1.0, 1.0] {
+            t.extend(block([x - 0.2, -2.0, 0.0], [x + 0.2, -1.2, 0.3], 0.0));
+        }
+        for &(x, r, low) in pegs {
+            t.extend(block([x - r, 1.0 - r, low], [x + r, 1.0 + r, 0.2], 0.0));
+        }
+        t.extend(block([-3.0, -1.6, 0.2], [3.0, 2.0, 3.0], 0.0));
+        t
+    };
+    let pegs = [(-2.0, 0.4, -1.0), (2.0, 0.25, -0.8)];
+    let frames: [fn([f64; 3]) -> [f64; 3]; 3] = [
+        |p| p,
+        |[x, y, z]| [x + 3.0, y - 1.0, z + 0.7],
+        |[x, y, z]| [z, x, y],
+    ];
+    for (i, frame) in frames.iter().enumerate() {
+        let model = moved(&part(&pegs), frame);
+        let f = fit(&model, &fp, None).unwrap_or_else(|e| panic!("frame {i}: {e}"));
+        assert_eq!((f.matched, f.alternatives), (4, 0), "frame {i}: {f:?}");
+        for p in [[-2.0, 1.0, -1.0], [1.0, -1.5, 0.0], [3.0, 2.0, 3.0]] {
+            let q = put(&f, frame(p));
+            assert!(
+                (0..3).all(|k| (p[k] - q[k]).abs() < 1e-6),
+                "frame {i}: {p:?} went to {q:?} by {f:?}"
+            );
+        }
+    }
+    // One peg may be missing, and all of them: then the lands alone give the place.
+    let f = fit(&part(&pegs[..1]), &fp, None).expect("one peg fits");
+    assert_eq!(f.matched, 3);
+    let f = fit(&part(&[]), &fp, None).expect("fits without pegs");
+    assert_eq!(f.matched, 2);
+    assert!(f.offset[2].abs() < 1e-9, "{f:?}");
+    // A peg beside its hole, or contacts beside their lands, do not fit.
+    assert!(
+        fit(
+            &part(&[(-2.0, 0.4, -1.0), (2.6, 0.25, -0.8)]),
+            &fp,
+            Some([0.0; 3])
+        )
+        .is_err()
+    );
+    let far = moved(&part(&pegs), |[x, y, z]| {
+        [x, if y < -1.1 && z < 0.31 { y - 1.0 } else { y }, z]
+    });
+    assert!(fit(&far, &fp, Some([0.0; 3])).is_err());
+}
+
 #[test]
 fn a_model_that_does_not_fit_is_refused() {
     let fp = generate(&header_spec()).footprint;
