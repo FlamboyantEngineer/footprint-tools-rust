@@ -246,10 +246,10 @@ pub fn generate_with(
         pitch: raw.pitch,
     };
     // The footprint outlines the largest body.
-    let body_max = if pick == Pick::Max {
-        raw.body.clone()
+    let largest = if pick == Pick::Max {
+        raw
     } else {
-        family::generate(&family, &dims, Pick::Max, &opts)?.body
+        family::generate(&family, &dims, Pick::Max, &opts)?
     };
     // The IPC name ends in the density level; other names tell when it is not the nominal one.
     let level = if density == ipc::Density::B {
@@ -294,7 +294,21 @@ pub fn generate_with(
             h.diameter
         )));
     }
-    let fp = footprint::build(&name, &description, &tags, &package, holes, &body_max, draw);
+    let mut fp = footprint::build(
+        &name,
+        &description,
+        &tags,
+        &package,
+        holes,
+        &largest.body,
+        draw,
+    );
+    // The end caps of a chip stand higher than its body.
+    for slot in &largest.slots {
+        if let Some(package::Lead::EndCap { max, .. }) = &slot.lead {
+            fp.height = fp.height.max(max[2]);
+        }
+    }
     let mut all_values = spec.values.clone();
     all_values
         .entry("part".into())
