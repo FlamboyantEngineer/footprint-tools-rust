@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use footprint_tools::spec::Naming;
-use footprint_tools::{Error, Pick, Settings, Spec, generate_with};
+use footprint_tools::{Error, Pick, Settings, Spec, generate_with, jedec, lookup};
 
 fn name(text: &str, naming: Naming) -> String {
     let settings = Settings {
@@ -34,12 +34,39 @@ fn library_names_of_the_built_in_outlines() {
     ] {
         assert_eq!(name(&format!("jedec = '{id}'"), Naming::Kicad), expected);
     }
+    // Near the code or near the size that it stands for.
+    for (size, expected) in [
+        ("L = 2.0, W = 1.2", "R_0805_2012Metric"),
+        ("L = 2.0, W = 1.3", "R_0805_2012Metric"),
+        ("L = 6.3, W = 3.2", "R_2512_6332Metric"),
+        ("L = 2.0, W = 1.35", "R_2014Metric"),
+    ] {
+        let text = format!("jedec = '0805'\ndims = {{ {size} }}");
+        assert_eq!(name(&text, Naming::Kicad), expected);
+    }
     // Between the sizes a chip has its own code only.
     let own = "jedec = '0805'\ndims = { L = 2.2, W = 1.4 }";
     assert_eq!(name(own, Naming::Kicad), "R_2214Metric");
     let spec = Spec::from_toml("jedec = 'sot-23'").unwrap();
     let made = footprint_tools::generate(&spec, Pick::Nom, &BTreeMap::new()).unwrap();
     assert_eq!(made.footprint.tags, ["SOT-23"]);
+}
+
+/// The names of both styles are read back as the outline they were made from.
+#[test]
+fn names_of_the_built_in_outlines_are_read_back() {
+    for o in jedec::all() {
+        for naming in [Naming::Ipc, Naming::Kicad] {
+            let name = name(&format!("jedec = '{}'", o.id), naming);
+            let found = lookup::find(&name).unwrap_or_else(|e| panic!("{}: {name}: {e}", o.id));
+            assert!(
+                found.iter().any(|c| c.name == o.id),
+                "{}: {name}: {:?}",
+                o.id,
+                found.iter().map(|c| &c.name).collect::<Vec<_>>()
+            );
+        }
+    }
 }
 
 #[test]

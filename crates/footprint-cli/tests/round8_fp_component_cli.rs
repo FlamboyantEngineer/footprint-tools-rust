@@ -213,8 +213,54 @@ fn supplied_models_of_one_name_do_not_mix() {
     let run = [
         "generate", "a.toml", "b.toml", "--format", "svg", "--out", "out",
     ];
-    refused(&dir, &[&run[..], &["--kicad", "k"]].concat(), "part.step");
+    let library = [&run[..], &["--kicad", "k"]].concat();
+    refused(&dir, &library, "a/part.step and b/part.step");
+    // Also when one of them is the library's own file, and when they go inside the footprints.
+    let shapes = dir.join("k/footprint-tools.3dshapes");
+    std::fs::create_dir_all(&shapes).expect("a folder");
+    std::fs::copy(dir.join("a/part.step"), shapes.join("part.step")).expect("copies");
+    let text = std::fs::read_to_string(dir.join("a.toml")).expect("reads");
+    let own = text.replace("a/part.step", "k/footprint-tools.3dshapes/part.step");
+    std::fs::write(dir.join("c.toml"), own.replace("\"a\"", "\"c\"")).expect("writes");
+    let with = |specs: [&'static str; 2]| {
+        let rest = ["--format", "svg", "--out", "out", "--kicad", "k"];
+        [&["generate"], &specs[..], &rest].concat()
+    };
+    refused(&dir, &with(["c.toml", "b.toml"]), "part.step");
+    refused(
+        &dir,
+        &[&library[..], &["--embed"]].concat(),
+        "a/part.step and b/part.step",
+    );
+    // The same bytes share the file, which then stays as it is.
+    let out = fptool(&dir, &with(["a.toml", "c.toml"]));
+    assert!(out.status.success(), "{out:?}");
+    assert!(
+        std::fs::read(shapes.join("part.step")).expect("reads")
+            == std::fs::read(dir.join("a/part.step")).expect("reads")
+    );
     assert!(fptool(&dir, &run).status.success());
+}
+
+/// FP-CLI-2.9, FP-CLI-6.2: the spec that `find` writes is an input like any other, and a name that
+/// means nothing writes none.
+#[test]
+fn a_found_spec_is_not_replaced_by_its_report() {
+    let dir = folder("found");
+    let args = ["find", "SOIC127P600X175-8N", "--out", "a.toml"];
+    assert!(fptool(&dir, &args).status.success());
+    std::fs::rename(dir.join("a.toml"), dir.join("SOIC127P600X175-8N.svg")).expect("moves");
+    refused(
+        &dir,
+        &["generate", "SOIC127P600X175-8N.svg"],
+        "SOIC127P600X175-8N.svg",
+    );
+    refused(
+        &dir,
+        &["find", "FOO-8", "--out", "SOIC127P600X175-8N.svg"],
+        "FOO",
+    );
+    refused(&dir, &["find", "SOIC-8", "SOIC-8"], "one name");
 }
 
 /// FP-CLI-2.8, FP-CLI-3.4
@@ -298,7 +344,7 @@ fn the_usage_names_every_command() {
     let out = fptool(&folder("usage"), &[]);
     assert_eq!(out.status.code(), Some(2));
     let said = said(&out);
-    for command in ["list", "parts", "generate", "extract"] {
+    for command in ["list", "find", "parts", "generate", "extract"] {
         assert!(
             said.contains(&format!("fptool {command}")),
             "{command}: {said}"
@@ -341,6 +387,7 @@ fn a_closed_output_stops_nothing() {
     };
     for args in [
         &["list"][..],
+        &["find", "SOIC-8", "--out", "found.toml"],
         &["parts", "a.toml"],
         &["extract", "t.txt"],
         &["generate", "a.toml", "--out", "out", "--kicad", "k"],
@@ -350,6 +397,7 @@ fn a_closed_output_stops_nothing() {
         assert!(!said(&out).contains("panicked"), "{args:?}: {out:?}");
     }
     assert_eq!(tree(&dir.join("out")).len(), 14);
+    assert!(dir.join("found.toml").is_file());
     // Nowhere to say anything at all.
     assert_eq!(run(&[], true).status.code(), Some(2));
     assert_eq!(run(&["generate"], true).status.code(), Some(1));
