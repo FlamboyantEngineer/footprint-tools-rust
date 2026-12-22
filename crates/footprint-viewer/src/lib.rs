@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use ecad_draw::LayerKind;
 use ecad_draw::board::{BoardOptions, board_drawing};
-use ecad_egui::{DrawingView, Highlight, MemoryModels, Scene3dData, Scene3dView, ViewPreset};
+use ecad_egui::{DrawingView, Highlight, MemoryModels, Projection, Scene3dData, Scene3dView};
 use ecad_model::board::{Model3d, ModelFormat, ModelSource};
 use ecad_model::geometry::to_mm;
 use eframe::egui;
@@ -224,7 +224,7 @@ impl ViewerApp {
             v.set_data(data);
         } else {
             let mut v = Scene3dView::new(data);
-            v.camera.preset(ViewPreset::Iso);
+            isometric(&mut v);
             self.view3d = Some(v);
         }
         if std::mem::take(&mut self.refit) {
@@ -232,7 +232,7 @@ impl ViewerApp {
                 v.fit();
             }
             if let Some(v) = &mut self.view3d {
-                v.camera.preset(ViewPreset::Iso);
+                isometric(v);
                 v.fit();
             }
         }
@@ -567,6 +567,13 @@ impl ViewerApp {
     }
 }
 
+/// Turns the camera to the isometric direction, where the three axes look equally long in a
+/// parallel view.
+fn isometric(v: &mut Scene3dView) {
+    v.camera.yaw = -45.0;
+    v.camera.pitch = 35.264;
+}
+
 impl eframe::App for ViewerApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
@@ -627,8 +634,17 @@ impl eframe::App for ViewerApp {
                 let corner = egui::Rect::from_min_max(right.min + egui::vec2(10.0, 8.0), right.max);
                 ui.scope_builder(egui::UiBuilder::new().max_rect(corner), |ui| {
                     ui.horizontal(|ui| {
-                        ui.checkbox(&mut v.show_board, "PCB");
+                        ui.checkbox(&mut v.show_board, "PCB")
+                            .on_hover_text("Laminate, solder mask, paste and silkscreen");
+                        ui.checkbox(&mut v.show_copper, "Footprint")
+                            .on_hover_text("Pads and plated holes");
                         ui.checkbox(&mut v.show_components, "Package");
+                    });
+                    ui.horizontal(|ui| {
+                        let mode = &mut v.camera.projection;
+                        ui.selectable_value(mode, Projection::Perspective, "Perspective");
+                        ui.selectable_value(mode, Projection::Parallel, "Isometric")
+                            .on_hover_text("Parallel edges stay parallel, sizes stay to scale");
                     });
                 });
             }
