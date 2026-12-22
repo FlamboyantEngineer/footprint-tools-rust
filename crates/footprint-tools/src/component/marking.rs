@@ -1,4 +1,4 @@
-//! Markings on top of the body: dot matrix characters and a dot at the first contact.
+//! Markings on top of the body: dot matrix characters, and a dot at the first contact.
 
 use ecad_model::geometry::{Coord, to_mm as mm};
 
@@ -21,7 +21,7 @@ const DOT_SEGMENTS: usize = 24;
 /// Height of the ink above the body, millimetres.
 const LIFT: f64 = 0.001;
 
-/// Characters and a pin 1 dot, laid out on the top of one body.
+/// Characters and perhaps a pin 1 dot, laid out on the top of one body.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Marking {
     /// Name of the solid it is on.
@@ -30,8 +30,8 @@ pub struct Marking {
     pub anchor: Nm3,
     /// Distance between pixels.
     pub pitch: Coord,
-    /// Centre of the pin 1 dot.
-    pub dot: [Coord; 2],
+    /// Centre of the pin 1 dot; `None` for a marking of [`mark_text`].
+    pub dot: Option<[Coord; 2]>,
     /// The ink, which counts as part of the body.
     pub mesh: NamedMesh,
 }
@@ -45,14 +45,38 @@ pub struct Marking {
 /// When there is no block named `body` or no first contact, a character has more than five
 /// columns, or the text does not fit.
 pub fn mark(geometry: &Geometry, glyphs: &[Glyph], finish: Finish) -> Result<Marking, Error> {
+    lay_out(geometry, glyphs, finish, true)
+}
+
+/// As [`mark`] but without the dot, for a part that may go either way around.
+///
+/// # Errors
+/// As [`mark`], but no first contact is needed, and there has to be a character with ink.
+pub fn mark_text(geometry: &Geometry, glyphs: &[Glyph], finish: Finish) -> Result<Marking, Error> {
+    if glyphs.iter().flatten().all(|row| *row == 0) {
+        let detail = "there is nothing to print";
+        return Err(Error::new(Rule::Empty, Subject::Marking, detail));
+    }
+    lay_out(geometry, glyphs, finish, false)
+}
+
+fn lay_out(
+    geometry: &Geometry,
+    glyphs: &[Glyph],
+    finish: Finish,
+    dotted: bool,
+) -> Result<Marking, Error> {
     let missing = |what: &str| Error::new(Rule::Missing, Subject::Marking, what);
     let body = (geometry.solids.iter())
         .find(|s| s.role == Role::Body && s.name == "body")
         .ok_or_else(|| missing("there is no solid named body to mark"))?;
     let first = (geometry.solids.iter())
         .find(|s| s.contact.as_ref() == Some(&geometry.first_contact))
-        .ok_or_else(|| missing("nothing belongs to the first contact"))?;
-    let bounds = [body, first].map(|s| s.shape.bounds());
+        .filter(|_| dotted);
+    if dotted && first.is_none() {
+        return Err(missing("nothing belongs to the first contact"));
+    }
+    let bounds = [body, first.unwrap_or(body)].map(|s| s.shape.bounds());
     // Not `abs`, which overflows on the smallest integer.
     let far = |v: &Coord| !(-super::MAX_COORDINATE..=super::MAX_COORDINATE).contains(v);
     if bounds.iter().flatten().flatten().any(far) {
@@ -82,12 +106,14 @@ pub fn mark(geometry: &Geometry, glyphs: &[Glyph], finish: Finish) -> Result<Mar
         _ => Coord::midpoint(low[k], high[k]),
     });
     // One pitch in from the corner of the first contact; the lower side for one on the middle.
-    let dot = [0, 1].map(|k| {
-        if contact[0][k] + contact[1][k] > 0 {
-            high[k] - pitch
-        } else {
-            low[k] + pitch
-        }
+    let dot = first.map(|_| {
+        [0, 1].map(|k| {
+            if contact[0][k] + contact[1][k] > 0 {
+                high[k] - pitch
+            } else {
+                low[k] + pitch
+            }
+        })
     });
     let step = mm(pitch);
     let at = to_mm(anchor);
@@ -108,12 +134,14 @@ pub fn mark(geometry: &Geometry, glyphs: &[Glyph], finish: Finish) -> Result<Mar
             }
         }
     }
-    let round = (0..DOT_SEGMENTS).map(|i| {
-        let (s, c) = (std::f64::consts::TAU * i as f64 / DOT_SEGMENTS as f64).sin_cos();
-        let r = step * DOT;
-        [r.mul_add(c, mm(dot[0])), r.mul_add(s, mm(dot[1]))]
-    });
-    ink.push(vec![round.collect()]);
+    if let Some(dot) = dot {
+        let round = (0..DOT_SEGMENTS).map(|i| {
+            let (s, c) = (std::f64::consts::TAU * i as f64 / DOT_SEGMENTS as f64).sin_cos();
+            let r = step * DOT;
+            [r.mul_add(c, mm(dot[0])), r.mul_add(s, mm(dot[1]))]
+        });
+        ink.push(vec![round.collect()]);
+    }
     let z = at[2] + LIFT;
     let sheet = Solid::region_face("marking", finish.color, Material::Marking, &ink, z);
     let mut bounds = [

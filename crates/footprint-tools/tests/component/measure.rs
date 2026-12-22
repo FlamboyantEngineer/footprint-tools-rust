@@ -3,7 +3,7 @@
 use std::f64::consts::PI;
 
 use footprint_tools::component::{
-    Face, MAX_COORDINATE, Primitive, Role, Rule, Shape, SolidReport, Subject, measure,
+    Face, MAX_COORDINATE, Piece, Primitive, Role, Rule, Shape, SolidReport, Subject, measure,
 };
 
 use crate::fixture::{all, header, made};
@@ -221,4 +221,50 @@ fn drawings_measure_as_drawn() {
     let r = measure(&made(&header()).solids).expect("measures");
     let housing = sum(&r[..11], |s| s.volume);
     close(housing, (5.08 * 7.62 - 6.0 * 0.25) * 2.5);
+}
+
+#[test]
+fn every_solid_says_which_piece_it_is() {
+    use Piece::{Ball, Body, Cap, Contact, Exposed, Flank, Foot, Post, Riser, Shoulder};
+    let lead = &[Foot, Riser, Shoulder][..];
+    let chip = &[Contact, Cap][..];
+    let pieces = [lead, chip, chip, lead, lead, &[Flank], &[Ball], &[Post]];
+    for (d, expected) in all().iter().zip(pieces) {
+        let g = made(d);
+        let reports = measure(&g.solids).expect("measured");
+        for (s, r) in g.solids.iter().zip(&reports) {
+            let piece = s.piece().unwrap_or_else(|| panic!("{} {}", d.name, s.name));
+            assert_eq!(r.piece(), Some(piece));
+            match s.role {
+                Role::Body => assert_eq!(piece, Body),
+                Role::ExposedPad => assert_eq!(piece, Exposed),
+                _ => assert!(expected.contains(&piece), "{} {}", d.name, s.name),
+            }
+            // What is seated has its lowest point on the board.
+            assert_eq!(
+                piece.is_seated(),
+                s.contact.is_some() && s.shape.bounds()[0][2] == 0
+            );
+        }
+        // Each contact has them all, in order.
+        for c in &g.contacts {
+            let own = g
+                .solids
+                .iter()
+                .filter(|s| s.contact.as_ref() == Some(&c.id));
+            let own: Vec<Piece> = own.filter_map(Primitive::piece).collect();
+            assert!(own == expected || own == [Exposed], "{} {}", d.name, c.id);
+        }
+    }
+    // A name, role or contact of another kind says nothing.
+    let mut foot = made(&all()[0]).solids[1].clone();
+    assert_eq!(foot.piece(), Some(Foot));
+    foot.role = Role::Ball;
+    assert_eq!(foot.piece(), None);
+    foot.role = Role::Terminal;
+    foot.contact = Some("11".into());
+    assert_eq!(foot.piece(), None);
+    foot.contact = Some("1".into());
+    foot.name = "pin-1-tab".into();
+    assert_eq!(foot.piece(), None);
 }
