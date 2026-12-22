@@ -364,3 +364,30 @@ fn unknown_names_say_why() {
         }
     }
 }
+
+/// FP-NAME-1.6: rows are fit to be shown in a form as they are.
+#[test]
+fn rows_have_no_float_noise() {
+    let mut names: Vec<String> = footprint_tools::jedec::all()
+        .into_iter()
+        .map(|o| o.id)
+        .collect();
+    names.extend(
+        [
+            "C0603",
+            "SOIC127P600X175-8N",
+            "RESMELF4520N",
+            "LQFP48 7x7 0.5",
+        ]
+        .map(str::to_owned),
+    );
+    outlines::each(&names, |name| {
+        for c in find(name).unwrap() {
+            for (symbol, d) in &c.spec.dims.0 {
+                for v in Pick::ALL.map(|p| d.pick(p)) {
+                    assert!(v.to_string().len() < 11, "{name} {symbol}: {v}");
+                }
+            }
+        }
+    });
+}

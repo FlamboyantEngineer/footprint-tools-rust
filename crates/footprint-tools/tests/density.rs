@@ -235,10 +235,23 @@ fn only_symmetric_leads_need_a_dot() {
             .iter()
             .any(|s| s.name == "pin1_mark")
     };
-    for id in ["SOT-223", "SOT-23", "SC-70"] {
+    // FP-BODY-3.2: cans, stripes, bands and square pads do without, too.
+    let shaped = [
+        "CAPAE-8x10",
+        "CAP-RADIAL-8x11.5",
+        "TO-99-8",
+        "TO-92",
+        "DO-41",
+        "TO-220-3-LYING",
+    ];
+    for id in ["SOT-223", "SOT-23", "SC-70"].iter().chain(&shaped) {
         assert!(!dot(&format!("jedec = \"{id}\"")), "{id}");
     }
-    for id in ["SOT-23-5", "SOT-23-6", "MS-012-AA", "QFN-16-3x3-0.5"] {
+    let square = ["DIP-8", "OSC-DIP-8", "SIP-8", "XTAL-3225-4", "MS-018-AA"];
+    for id in ["SOT-23-5", "SOT-23-6", "MS-012-AA", "QFN-16-3x3-0.5"]
+        .iter()
+        .chain(&square)
+    {
         assert!(dot(&format!("jedec = \"{id}\"")), "{id}");
     }
     let g = at(&spec("jedec = \"SOT-223\""), Density::B);

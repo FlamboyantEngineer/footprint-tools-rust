@@ -512,7 +512,8 @@ pub struct Body {
     /// Bounds in plan of what sticks out of the body over the board, such as the mating ends of
     /// a right-angle header.
     pub reach: Option<[[f64; 2]; 2]>,
-    /// Centre of the pin 1 mark on the top, where it is not in the corner.
+    /// Centre of the pin 1 mark on the top, where it is not in the corner. A body of parts without
+    /// it has no mark by default.
     pub mark: Option<[f64; 2]>,
 }
 
@@ -532,6 +533,11 @@ impl Body {
             reach: None,
             mark: None,
         }
+    }
+
+    /// Whether its top has a pin 1 mark by default. One made of parts has it only where `mark` says.
+    pub fn has_mark(&self) -> bool {
+        self.kind != BodyKind::Parts || self.mark.is_some()
     }
 
     /// The bounds in plan of the body and what sticks out of it.

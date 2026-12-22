@@ -26,7 +26,7 @@ table or section behind each value. Earlier versions took their goals from KiCad
   the default. `heels = "equation"` measures from `Smax`, as equation 3-6 is printed, for shorter
   lands. `Z` and `X` are the same for both.
 - **FP-LAND-1.4** `Z` and `X` are rounded up and `G` down to the round-off grid. `G` is at least 0.
-- **FP-LAND-1.5** The grid is 0.01 mm. It is 0.05 mm for flat leads, 0.001 mm for gull wings under
+- **FP-LAND-1.5** The grid is 0.01 mm. It is 0.05 mm for flat leads, cans and corner terminals, 0.001 mm for gull wings under
   0.40 mm pitch, or `footprint.ipc.round_off`.
 - **FP-LAND-1.6** Each land is `(Z - G) / 2` long and centred `(Z + G) / 4` from the package centre.
 - **FP-LAND-1.7** A four-sided package has its own `Z` and `G` across X and across Y.
@@ -34,13 +34,24 @@ table or section behind each value. Earlier versions took their goals from KiCad
   0 by default. When given, `Z` and `X` grow and `G` shrinks by `sqrt(C² + F² + P²) - C`, where `C` is
   the tolerance of that dimension.
 
+- **FP-LAND-1.9** The tip of a J-lead is under the body, so its toe goal is the inner fillet: `Z` is
+  the greatest overall span plus two heel goals, and `G` the least contact span less two toe goals.
+- **FP-LAND-1.10** A terminal wholly under its body (`dfn`, `LGA`) and the metal of a `tab` have a land
+  of the greatest size plus the goal on every side, about the same centre.
+- **FP-LAND-1.11** `corner_concave` lands follow 1.1 both along X and along Y.
+
 What the symbols of each family are:
 
 | Family | `L` | `T` | `W` |
 | --- | --- | --- | --- |
 | chip | `L` | `t` | `W` |
 | molded flat | `L` | `Lp` | `b` |
-| gull wing | `E`, and `D` across Y | `L` | `b` |
+| gull wing, inward and flat leads, `tab` leads | `E`, and `D` across Y | `L` | `b` |
+| J-leads | `E` with the contact span `E2`, and `D` with `D2` | see 1.9 | `b` |
+| butt leads | `E` | `c` | `b` |
+| MELF | `L` | `t` | `D` |
+| can | `L` | `Lp` | `b` |
+| arrays, `LCC` | `E`, and `D` across Y | `L` | `b`, or `b1` in the corners |
 | no-lead | `E`, and `D` across Y | `L` | `b` |
 
 ## 2. Fillet goals
@@ -57,10 +68,20 @@ What the symbols of each family are:
   | End cap, `W` ≥ 0.50 | chips from 0402 | 0.55 / `0.25 H`, 0.15 to 0.50 / 0.15 | 0 | 0.05 / 0 / 0 | 0.50 / 0.25 / 0.10 |
   | End cap, `W` < 0.50 | chips below 0402 | `H` / `0.5 H` / `0.25 H`, to 0.005 | 0 | 0 | 0.20 / 0.15 / 0.10 |
   | No-lead | QFN, SON, DFN | `1.2 V` / `1.1 V` / `V` | 0 | 0 | 0.50 / 0.25 / 0.10 |
-  | Flat lead | molded flat, prefix `SO…` | 0.30 / 0.20 / 0.10 | 0 | 0.05 / 0 / 0 | 0.20 / 0.15 / 0.10 |
-  | Inward L | molded flat, other prefixes | `max(0.25 H, 0.80)` / `max(0.25 H, 0.50)` / 0.20 | 0.25 / 0.15 / 0.07 | 0.01 / 0 / 0 | 0.50 / 0.25 / 0.10 |
+  | Flat lead | molded flat, prefix `SO…`; `SOTFL` | 0.30 / 0.20 / 0.10 | 0 | 0.05 / 0 / 0 | 0.20 / 0.15 / 0.10 |
+  | J-lead | `SOJ`, `OSCJ`, `PLCC`, `PLCCS` | 0.55 / 0.35 / 0.15 | 0.10 / 0 / 0 | 0.05 / 0.03 / 0.01 | 0.50 / 0.25 / 0.10 |
+  | MELF | `melf`, `H` its diameter | `min(H, 1.00)` / 0.40 / 0.20 | 0.20 / 0.10 / 0.02 | 0.55 / 0.35 / 0.15 | 0.50 / 0.25 / 0.10 |
+  | Castellated | `LCC`, concave `chip_array` | `max(0.5 H, 0.65)` / `max(0.25 H, 0.45)` / 0.45 | 0.25 / 0.15 / 0.05 | 0.05 / 0 / 0 | 0.50 / 0.25 / 0.10 |
+  | Butt | `DIPB` | 1.00 / 0.80 / 0.60 | as the toe | as the toe | 1.50 / 0.80 / 0.20 |
+  | Lug | the metal of a `tab` | 0.05 / 0.03 / 0.01 | as the toe | as the toe | that of its leads |
+  | Underbody | `dfn`, `LGA` | 0.05 / 0 / 0 | as the toe | as the toe | 0.50 / 0.25 / 0.10 |
+  | Corner | `corner_concave` | 0.45 / 0.35 / 0.35 | 0.10 / 0 / 0 | as the toe | 0.50 / 0.25 / 0.10 |
+  | Can, `H` < 10 | `can` | 0.70 / 0.50 / 0.30 | 0 | 0.50 / 0.40 / 0.30 | 1.00 / 0.50 / 0.25 |
+  | Can, taller | `can` | 1.00 / 0.70 / 0.40 | 0 | 0.60 / 0.50 / 0.40 | 1.00 / 0.50 / 0.25 |
+  | Inward L | molded flat, other prefixes; `SOL`, `OSCL` | `max(0.25 H, 0.80)` / `max(0.25 H, 0.50)` / 0.20 | 0.25 / 0.15 / 0.07 | 0.01 / 0 / 0 | 0.50 / 0.25 / 0.10 |
 
-  The toe is always the outer fillet here, also for the inward L, whose table calls it the heel.
+  The toe is the outer fillet here, also for the inward L and the castellated terminal, whose tables
+  call it the heel. For a J-lead alone it is the inner one (1.9).
 - **FP-LAND-2.3** The reduced heel applies to a gull-wing package when `Smin` is not above the largest
   body width between the leads.
 - **FP-LAND-2.4** The nominal toe of a chip under 0.60 mm high is raised to the least level's 0.15 mm.
@@ -75,6 +96,8 @@ What the symbols of each family are:
 - **FP-LAND-3.2** With `footprint.ipc.non_collapsible_balls` the factors are 1.15 / 1.10 / 1.05.
   `ball_land_ratio` replaces the factor.
 - **FP-LAND-3.3** The courtyard excess of a BGA is 2.0 / 1.0 / 0.5 mm.
+- **FP-LAND-3.4** Columns and pillars (`CGA`, `PCGA`) keep their shape and have the factors of 3.2.
+  Square ones have square lands.
 
 ## 4. Clearances
 
@@ -82,7 +105,13 @@ What the symbols of each family are:
   the exposed pad's land. Their inner ends are pulled back for it, on the left and right alike and at
   the top and bottom alike, and a [note](CONVENTIONS.md#3-generation) says so. A pad that leaves no
   land is an error.
-- **FP-LAND-4.2** Nothing else is moved for clearance. Overlapping lands are not an error.
+- **FP-LAND-4.3** The lands of neighbouring leads are at least 0.125 mm apart: a row whose side fillets
+  leave less gets narrower lands. The lands beside the corners of a four-sided no-lead package or `LCC`
+  are shortened under it, and the facing ends of a chip's or `dfn`'s lands moved apart, for the same
+  0.125 mm. The facing lands of a `molded_flat` stay 0.2 mm apart, and the leads of a `tab` 0.2 mm from
+  its land. A note says so.
+- **FP-LAND-4.4** Drawn lands and `pins` are not moved. Nothing else is moved for clearance.
+  Overlapping lands are not an error.
 
 ## 5. Drawn lands
 
@@ -96,15 +125,24 @@ What the symbols of each family are:
 
 ## 6. Through holes
 
-- **FP-LAND-6.1** `ipc::hole_for_lead` gives the hole for a lead: 0.40 mm over the largest measure
-  across a round or square lead, 0.35 mm over a flat one's (table 4-2).
-- **FP-LAND-6.2** `ipc::pad_for_hole` adds 0.50 mm to a finished hole up to 1.00 mm, 0.75 up to 1.25,
-  1.00 up to 1.75, 1.25 up to 2.25, and 1.50 above (table 4-4).
-- **FP-LAND-6.3** These are helpers. The generator never calculates a hole.
+- **FP-LAND-6.1** The finished hole for a lead is 0.40 mm over the largest measure across a round or
+  square lead, 0.35 mm over a flat one's (table 4-2, `ipc::hole_for_lead`). With
+  `footprint.through.solder = "paste"`, a fixed amount of solder, it is 0.15 and 0.10 mm (table 4-1).
+  It is rounded up to 0.05 mm.
+- **FP-LAND-6.2** The pad adds 0.50 mm to a hole up to 1.00 mm, 0.75 up to 1.25, 1.00 up to 1.75, 1.25
+  up to 2.25, and 1.50 above (table 4-4, `ipc::pad_for_hole`).
+- **FP-LAND-6.3** `footprint.through.board`, the board's thickness, changes the hole for flowing solder:
+  -0.20 mm below 0.80, -0.10 below 1.00, 0 up to 2.35, 0.10 up to 4.00 and 0.20 above (table 4-3).
+- **FP-LAND-6.4** `footprint.through.hole` and `pad` replace the calculated diameters.
+- **FP-LAND-6.5** Pads of one row stay 0.2 mm apart and become oval for it, but keep 0.05 mm of copper
+  around the hole. Where the pitch leaves less than a ring of 0.15 mm around the usual hole, the hole
+  is that for a fixed amount of solder, with a note.
+- **FP-LAND-6.6** Holes and pads are the same at the levels A, B and C. Only the courtyard excess
+  changes: 0.50 / 0.25 / 0.10 mm.
+- **FP-LAND-6.7** The pad of pin 1 is square with rounded corners on a part with a polarity. The others
+  are round. `footprint.shape` changes all of them.
 
 ## Known gaps
 
-- Of IPC-7352's terminal types, J-leads have goals in the API (`LeadFamily::JLead`, for callers of
-  `ipc::Ipc`) and no family. A spec cannot ask for them.
-  MELF, castellated, butt, lug, underbody and electrolytic terminals have neither.
-- The minimum clearance between neighbouring lands is not checked.
+- Paste for pin-in-paste soldering is not calculated. A plated hole gets none.
+- Lands that `pins` or `drawn` put too near each other are not reported.

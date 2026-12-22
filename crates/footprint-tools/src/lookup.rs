@@ -95,7 +95,7 @@ pub fn find(name: &str) -> Result<Vec<Candidate>, Error> {
     }
     let named = common::outlines(&text);
     if !named.is_empty() {
-        return Ok(named);
+        return Ok(titled(named, name));
     }
     if let Some(found) = ipc::read(&text) {
         return found.map(|c| titled(c, name));
@@ -103,11 +103,17 @@ pub fn find(name: &str) -> Result<Vec<Candidate>, Error> {
     common::read(&text).map(|c| titled(c, name))
 }
 
-/// Gives candidates that are no built-in outline the name they were asked for by.
+/// Gives candidates that are no built-in outline the name they were asked for by, and all of them
+/// rows without the noise of the sums they come from.
 fn titled(mut found: Vec<Candidate>, name: &str) -> Vec<Candidate> {
     for c in &mut found {
         if c.name.is_empty() {
             name.clone_into(&mut c.name);
+        }
+        for d in c.spec.dims.0.values_mut() {
+            for v in [&mut d.min, &mut d.nom, &mut d.max].into_iter().flatten() {
+                *v = (*v * 1e6).round() / 1e6;
+            }
         }
     }
     found

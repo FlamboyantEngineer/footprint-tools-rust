@@ -411,12 +411,13 @@ pub(super) fn radial(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<
     } else if round.is_some() {
         look = Outline::Circle;
         let polar = prefix.starts_with("CAPP");
+        let led = (prefix.starts_with("LED") && o.body.color.is_none()).then_some(colors::LENS);
         let rim = top - (0.03 * (top - z0)).min(0.3);
         parts = body(bar([0.0, 0.0, z0], [0.0, 0.0, rim], lp));
-        parts[0].color = polar.then_some(colors::SLEEVE);
+        parts[0].color = if polar { Some(colors::SLEEVE) } else { led };
         parts.push(part(
             "top",
-            polar.then_some(colors::CAN),
+            if polar { Some(colors::CAN) } else { led },
             if polar {
                 Material::Metal
             } else {
@@ -487,6 +488,12 @@ pub(super) fn radial(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<
     })
 }
 
+/// The middle of a pin 1 mark in a corner of a box: left of its middle, and `up` or down of it.
+fn in_corner(at: [f64; 2], [x, y]: [f64; 2], up: f64) -> [f64; 2] {
+    let inset = (0.16 * x.min(y)).max(0.25).min(0.5 * x.min(y));
+    [at[0] - x / 2.0 + inset, at[1] + up * (y / 2.0 - inset)]
+}
+
 /// A plain box of a body, dark unless the spec says otherwise.
 fn boxed(x: f64, y: f64, z0: f64, z1: f64) -> Body {
     Body {
@@ -530,6 +537,7 @@ pub(super) fn dual_in_line(
             b.parts[0].color = Some(colors::CAN);
             b.parts[0].material = Material::Metal;
         }
+        b.mark = Some(in_corner([0.0; 2], [x, y], 1.0));
         b
     } else {
         let mut b = super::molded_body(d, pick, o, x, y, z0);
@@ -676,6 +684,8 @@ pub(super) fn single_in_line(
             z1: top,
         });
         package.outline = Outline::Ring(ring);
+    } else {
+        package.mark = Some(in_corner(package.at, [x, y], -1.0));
     }
     let at = package.at;
     for p in &mut package.parts {
@@ -752,7 +762,7 @@ pub(super) fn flange(
     let lead = d.or("L1", Dim::basic(if lying { 3.8 } else { 2.5 }));
     let stagger = d.get("e1").map_or(0.0, |v| v.nominal());
     let (x, t, long) = (w.pick(pick), a.pick(pick), h.pick(pick));
-    // The metal of the flange behind the plastic, which is flush with it at the back.
+    // The metal of the flange, which the plastic stands on.
     let metal = (0.28 * t).min(1.4);
     let down = -below(d, pick);
     let section = pin.section(pick);
@@ -775,7 +785,7 @@ pub(super) fn flange(
             [-x / 2.0, near, x / 2.0, near + plastic],
             hole.filter(|_| !has_metal)
                 .map(|p| ([0.0, near + long - from_end], p.pick(pick))),
-            [if has_metal { 0.02 } else { 0.0 }, t],
+            [if has_metal { metal } else { 0.0 }, t],
             false,
         ));
         if has_metal {
@@ -784,7 +794,7 @@ pub(super) fn flange(
                 Some(colors::CAN),
                 Material::Metal,
                 plate(
-                    [-x / 2.0, near + 0.05 * plastic, x / 2.0, near + long],
+                    [-x / 2.0, near, x / 2.0, near + long],
                     hole.map(|p| ([0.0, near + long - from_end], p.pick(pick))),
                     [0.0, metal],
                     false,
@@ -826,7 +836,7 @@ pub(super) fn flange(
         let mut parts = body(plate(
             [-x / 2.0, z0, x / 2.0, z0 + plastic],
             through.filter(|_| !has_metal),
-            [rear - t, rear - if has_metal { 0.02 } else { 0.0 }],
+            [rear - t, rear - if has_metal { metal } else { 0.0 }],
             true,
         ));
         if has_metal {
@@ -835,7 +845,7 @@ pub(super) fn flange(
                 Some(colors::CAN),
                 Material::Metal,
                 plate(
-                    [-x / 2.0, z0 + 0.05 * plastic, x / 2.0, z0 + long],
+                    [-x / 2.0, z0, x / 2.0, z0 + long],
                     through,
                     [rear - metal, rear],
                     true,

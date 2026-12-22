@@ -26,13 +26,14 @@ a command line tool (`fptool`) and a previewer (`fpview`, also for the web).
 
 | | Supported | Not supported |
 | --- | --- | --- |
-| Packages | Chips; SOIC, SOP, TSSOP, MSOP, SOT; QFP; QFN, SON, DFN; BGA; molded two-pin parts; anything else as custom pads | J-leads, MELF, castellations and generated connectors as families |
-| Built-in outlines | [56 JEDEC and EIA outlines](specs/OUTLINES.md) | |
+| Packages, surface mount | Chips, arrays, MELF, molded and tantalum parts, aluminium cans, crystals; SOIC, SOP, SOT, SOJ, QFP, PLCC, LCC, QFN, DFN; DPAK and other tabs; BGA, CGA, LGA | Connectors, other than as custom pads |
+| Packages, through-hole | Axial and radial parts, DIP, SIP, ZIP, TO-92, TO-220 and the like, metal cans, PGA, pin headers, test points | Connectors other than pin headers |
+| Built-in outlines | [482 JEDEC, EIA and other outlines](specs/OUTLINES.md) | |
 | Package names | [IPC names, common names and chip sizes](specs/NAMES.md), as a spec with every dimension to edit | |
 | Pins | Missing, joined, renamed and resized pins, free-form and mask-defined pads, exposed pads with paste windows and vias | Pin names and schematic symbols |
-| Lands | IPC-7352 levels A, B and C, kept clear of the exposed pad, or the datasheet's own | Clearance checks between other lands |
+| Lands | IPC-7352 levels A, B and C, kept clear of the exposed pad, or the datasheet's own | Clearance checks between lands you place yourself |
 | 3D | Leads, balls, body, pin 1 mark, text markings, resistance codes; or a supplied STEP, VRML or STL model | Logos; glTF or OBJ as input |
-| Component models | [Exact solids from a dimensioned drawing, or ECAD models placed over their contacts](specs/COMPONENT.md), in one frame | Rounded bends; templates for J-leads |
+| Component models | [Exact solids from a dimensioned drawing, or ECAD models placed over their contacts](specs/COMPONENT.md), in one frame | Rounded bends in drawings |
 | Library footprints | [Changes to the name, description, pads and 3D model](specs/EDIT.md), for KiCad and Altium | Changes to artwork, mask and paste |
 | Datasheets | Dimension tables in PDF or text, and scale drawings in Texas Instruments' style, as a draft to check | Scanned pages |
 | Output | KiCad and Altium libraries, STEP, VRML, glTF, STL, SVG, JSON | |

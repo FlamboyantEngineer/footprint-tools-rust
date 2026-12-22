@@ -500,7 +500,8 @@ pub fn generate_with(
         .is_none_or(|o| o.pin1_mark);
     let pin1 = match &spec.pin1 {
         Some(mark) => mark.clone(),
-        None if polarized && marked => spec::Pin1Mark::default(),
+        // Cans, bands, stripes and square pads tell the orientation of the others.
+        None if polarized && marked && package.body.has_mark() => spec::Pin1Mark::default(),
         None => spec::Pin1Mark::None,
     };
     let mut markings = spec.markings.clone();

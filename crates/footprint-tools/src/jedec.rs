@@ -1,11 +1,10 @@
 //! Built-in outlines: JEDEC packages and EIA chip sizes with their dimension tables.
 //!
-//! The tables carry the values of the JEDEC outline drawings (MS-012, MS-013, MO-153, MO-187,
-//! TO-236, MO-178, MO-203, TO-261, MS-026, MO-220, MO-229) and the EIA-198/IEC 60115 chip
-//! sizes, as commonly published by manufacturers following them. Exposed pad sizes (`D2`, `E2`)
-//! and BGA tables are not fixed by the standards; the values here are typical and a
-//! datasheet's own rows should replace them. A spec names an outline with `jedec = "<id>"` and
-//! its own `[dims]` rows win over the outline's.
+//! The tables carry the values of the JEDEC, JEITA, EIA and IEC outlines, as commonly published by
+//! manufacturers following them. [`Outline::standard`] names each one's. Exposed pad sizes (`D2`,
+//! `E2`), BGA tables and outlines called typical are not fixed by a standard: a datasheet's own rows
+//! should replace them. A spec names an outline with `jedec = "<id>"` and its own `[dims]` rows win
+//! over the outline's.
 
 mod leaded;
 mod leadless;

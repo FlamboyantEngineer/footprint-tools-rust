@@ -35,6 +35,8 @@ pub mod colors {
     pub const LACQUER: Rgba = [0.55, 0.68, 0.72, 1.0];
     /// Sleeve of an electrolytic capacitor.
     pub const SLEEVE: Rgba = [0.10, 0.12, 0.20, 1.0];
+    /// Diffused lens of a light-emitting diode.
+    pub const LENS: Rgba = [0.80, 0.16, 0.13, 1.0];
     /// Pin 1 dimple.
     pub const DIMPLE: Rgba = [0.30, 0.30, 0.32, 1.0];
 }

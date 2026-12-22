@@ -269,6 +269,31 @@ fn part_terminals(slots: &mut [Slot]) -> bool {
     changed
 }
 
+/// Makes a plain body the ceramic one of a crystal, with a metal lid on it.
+fn lidded(body: &mut Body, o: &Options) {
+    let (hx, hy) = (body.x / 2.0, body.y / 2.0);
+    let rim = 0.06 * body.x.min(body.y);
+    let edge = body.z1 - 0.3 * (body.z1 - body.z0);
+    let ceramic = o.body.color.is_none().then_some(colors::WHITE);
+    body.parts = vec![
+        part(
+            "body",
+            ceramic,
+            Material::Body,
+            block([-hx, -hy, body.z0], [hx, hy, edge]),
+        ),
+        part(
+            "lid",
+            Some(colors::CAN),
+            Material::Metal,
+            block([rim - hx, rim - hy, edge], [hx - rim, hy - rim, body.z1]),
+        ),
+    ];
+    body.kind = PARTS;
+    let inset = 3.0 * rim;
+    body.mark = Some([inset - hx, hy - inset]);
+}
+
 pub(super) fn dfn(
     d: &Dims,
     pick: Pick,
@@ -336,6 +361,9 @@ pub(super) fn dfn(
         parting: body.z0,
         draft: 0.0,
     };
+    if prefix.starts_with("XTAL") || prefix.starts_with("OSC") {
+        lidded(&mut body, o);
+    }
     let height = d.get("A").map_or(body.z1, |a| a.maximum());
     let (x, y) = (hundredths(bx.nominal()), hundredths(by.nominal()));
     let h = hundredths(height);
@@ -401,8 +429,14 @@ pub(super) fn chip_array(
             Ipc::chip(w, &a, o.ipc)
         }
     };
-    let body = ceramic_body(d, pick, o, bx.pick(pick), by.pick(pick));
+    let mut body = ceramic_body(d, pick, o, bx.pick(pick), by.pick(pick));
     let edge = body.x / 2.0;
+    if !concave {
+        // Between the caps, which reach over the top.
+        let small = body.x.min(body.y);
+        let x = (l.pick(pick) + 0.12 * small - edge).min(0.0);
+        body.mark = Some([x, body.y / 2.0 - 0.14 * small]);
+    }
     let mut slots = Vec::new();
     let last = pins / 2 - 1;
     for (i, (side, along)) in dual(pins, pitch).into_iter().enumerate() {

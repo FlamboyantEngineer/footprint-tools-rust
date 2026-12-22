@@ -83,7 +83,8 @@ A manufacturer's model for a generated footprint is [another thing](SUPPLIED-MOD
   keeps its faces.
 - **FP-COMP-4.7** `Diagnostics` holds the pose that was added, where the way around comes from, other
   poses that fit, the distance of every match, the contacts that nothing stands on or belongs to, and
-  conflicts: a seat more than 0.1 mm off the board, or a bound part that is not on its contact.
+  conflicts: a seat more than 0.1 mm off the board, or a contact on which none
+  of the parts bound to it stands. The seat does not count for a generated package.
 - **FP-COMP-4.8** `Supplied::check` refuses the first unmatched contact, conflict or, when pin 1 matters,
   ambiguous way around.
 - **FP-COMP-4.9** At most 4096 parts, 4 million triangles and 256 MiB a file. Placed parts lie within
@@ -132,5 +133,6 @@ A manufacturer's model for a generated footprint is [another thing](SUPPLIED-MOD
 - Bends, fillets and mold draft are not modelled. The [families](FAMILIES.md) have them.
 - A supplied model has no volume, dimensions or limits: it is a surface somebody else made. It takes no
   marking, as its top may not be flat, and is not written as STEP again.
-- J-leads, staggered pins and headers of other than two columns have no template.
+- J-leads, staggered pins and headers of other than two columns have no template. The
+  [families](FAMILIES.md) make them, for 7.1.
 - `fptool` and the previewer do not use this module.

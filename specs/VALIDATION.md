@@ -1,6 +1,7 @@
 # Limits and errors
 
-Main tests: [`tests/invalid_specs.rs`](../crates/footprint-tools/tests/invalid_specs.rs).
+Main tests: [`tests/invalid_specs.rs`](../crates/footprint-tools/tests/invalid_specs.rs) and
+[`tests/families.rs`](../crates/footprint-tools/tests/families.rs).
 
 A spec may come from a person who is still typing, or from a program. Every spec is checked before
 anything is made from it, and what is made before it is drawn. For `explicit`, see
@@ -22,7 +23,7 @@ anything is made from it, and what is made before it is drawn. For `explicit`, s
 
 - **FP-VAL-2.1** Every number of a spec is finite and at most 1000 in size, millimetres or degrees.
 - **FP-VAL-2.2** The rows a family can read ascend from minimum over nominal to maximum and are at least
-  0.001 mm. `A1` may be 0, except on a BGA.
+  0.001 mm. `A1` may be 0, except on a BGA, and so may the offsets `Q`, `F` and `e1`.
 - **FP-VAL-2.3** Drills, lead heights and widths, marking heights, the pin 1 dot, paste windows and
   bottom terminals are at least 0.001 mm.
 - **FP-VAL-2.4** Radii, chamfers, `mask_defined`, `silk_width`, `silk_clearance` and `draft` are not
@@ -31,8 +32,8 @@ anything is made from it, and what is made before it is drawn. For `explicit`, s
 
 ## 3. Counts
 
-- **FP-VAL-3.1** A leaded or no-lead package has at most 4096 positions, a BGA at most 128 rows and 128
-  columns.
+- **FP-VAL-3.1** A package has at most 4096 positions, or a grid of at most 128 rows and 128 columns. A
+  `dfn` has 2 to 4 terminals, a `round_can` 2 to 16 positions and a `header` 1 to 8 rows.
 - **FP-VAL-3.2** An exposed pad has 1 to 1024 paste windows in its grid, and its grid of vias at most
   1024.
 - **FP-VAL-3.3** A package has at least one pad.

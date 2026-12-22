@@ -9,6 +9,7 @@ type Names = &'static [&'static str];
 
 pub(super) fn all() -> Vec<Outline> {
     let mut out = tssop();
+    out.extend(tssop_fine());
     out.extend(ssop());
     out.extend(tsop());
     out.extend(soic());
@@ -157,6 +158,40 @@ fn tssop() -> Vec<Outline> {
         }
     }
     out
+}
+
+/// The variations of MO-194: more leads on the bodies of MO-153, at a pitch of 0.4 mm.
+fn tssop_fine() -> Vec<Outline> {
+    [
+        ("AA", 14, 4.4, 3.6),
+        ("AB", 16, 4.4, 3.6),
+        ("AC", 20, 4.4, 5.0),
+        ("AF", 56, 4.4, 11.3),
+        ("BB", 100, 6.1, 20.8),
+    ]
+    .into_iter()
+    .map(|(v, pins, width, long)| {
+        outline(
+            format!("MO-194-{v}"),
+            "JEDEC MO-194",
+            format!("TSSOP-{pins}, {width} mm body, 0.4 mm pitch"),
+            Family::GullWingDual { pins },
+            vec![
+                ("A", max(1.20)),
+                ("A1", r(0.05, 0.15)),
+                ("A2", n(0.80, 1.00, 1.05)),
+                ("b", r(0.13, 0.23)),
+                ("c", r(0.09, 0.20)),
+                ("D", tol(long, 0.10)),
+                ("E", tol(width + 2.0, 0.20)),
+                ("E1", tol(width, 0.10)),
+                ("e", bsc(0.4)),
+                ("L", n(0.45, 0.60, 0.75)),
+            ],
+        )
+        .classes(&["TSSOP", "TVSOP"])
+    })
+    .collect()
 }
 
 /// MO-150, MO-137, MO-118 and the eight-pin body of MO-187 with leads under it.
