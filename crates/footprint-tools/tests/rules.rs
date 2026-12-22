@@ -224,6 +224,59 @@ fn vias_need_a_pitch_or_positions() {
     assert_eq!(count(", pitch = 1.1"), 9);
 }
 
+/// FP-ART-1.10
+#[test]
+fn the_silkscreen_stays_inside_the_courtyard() {
+    use footprint_tools::footprint::{Draw, Layer};
+    let inside = |text: &str, what: &str| {
+        let f = make(text)
+            .unwrap_or_else(|e| panic!("{what}: {e}"))
+            .footprint;
+        let [lo, hi] = f.courtyard;
+        let mut lines = 0;
+        for d in &f.draws {
+            let (points, reach) = match d {
+                Draw::Line {
+                    layer: Layer::Silk,
+                    a,
+                    b,
+                    width,
+                } => (vec![*a, *b], width / 2.0),
+                Draw::Circle {
+                    layer: Layer::Silk,
+                    center,
+                    radius,
+                    ..
+                } => (vec![*center], *radius),
+                _ => continue,
+            };
+            lines += 1;
+            for p in points {
+                assert!(
+                    (0..2).all(|k| p[k] - reach > lo[k] - 1e-9 && p[k] + reach < hi[k] + 1e-9),
+                    "{what}: {d:?} outside {:?}",
+                    f.courtyard
+                );
+            }
+        }
+        lines
+    };
+    for o in jedec::all() {
+        for density in ["A", "B", "C"] {
+            let text = format!(
+                "jedec = \"{}\"\nfootprint.ipc.density = \"{density}\"",
+                o.id
+            );
+            inside(&text, &format!("{} {density}", o.id));
+        }
+    }
+    // The outline of an SOIC is still there at level C, and a wide pen stays inside too.
+    let soic = "jedec = \"MS-012-AA\"\nfootprint.ipc.density = \"C\"";
+    assert!(inside(soic, "SOIC") >= 3);
+    inside(&format!("{soic}\nfootprint.silk_width = 0.3"), "wide pen");
+    inside(&format!("{soic}\nfootprint.ipc.courtyard = 0.0"), "none");
+}
+
 #[test]
 fn notes_tell_what_the_spec_did_not_get() {
     let notes = |text: &str| make(text).unwrap_or_else(|e| panic!("{text}: {e}")).notes;

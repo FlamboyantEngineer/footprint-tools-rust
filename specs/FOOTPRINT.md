@@ -26,6 +26,9 @@ Main tests: [`tests/settings.rs`](../crates/footprint-tools/tests/settings.rs),
 - **FP-ART-1.8** `footprint.holes` adds unplated round holes for pegs and screws, open to the mask.
 - **FP-ART-1.9** The footprint's height is the top of the body, or of a chip's end caps, at the
   maximum.
+- **FP-ART-1.10** The silkscreen does not cross the courtyard line. Where the courtyard excess leaves
+  less room beside the body than the pen is wide, as at density level C, the outline of 1.2 is moved
+  in to end at the courtyard. The courtyard itself follows IPC-7352 and does not grow for it.
 
 ## 2. Names
 
