@@ -163,6 +163,12 @@ impl Dim {
         }
     }
 
+    /// Whether the values given ascend from minimum over nominal to maximum.
+    pub fn is_ascending(&self) -> bool {
+        let given = [self.min, self.nom, self.max];
+        given.into_iter().flatten().is_sorted()
+    }
+
     /// The tolerance band, `max - min`.
     pub fn tolerance(&self) -> f64 {
         self.maximum() - self.minimum()
@@ -181,10 +187,11 @@ impl Dim {
 
     /// Parses the text of a table row's value cells: `0.80 0.90 1.00`, `0.80 - 1.00`,
     /// `0.50 BSC`, `0.20 REF`, `1.75 MAX`, `0.10 MIN`, `0.90 ±0.10`, `-- 0.90 1.00` (a dash
-    /// or `-` stands for an empty cell when there are three cells).
+    /// or `-` stands for an empty cell when there are three cells). `None` for values out of
+    /// order, such as those of two units in one cell.
     pub fn parse(text: &str) -> Option<Dim> {
         let upper = text.trim().to_ascii_uppercase();
-        let mut qualifier = Qualifier::Toleranced;
+        let mut qualifier = None;
         let mut only: Option<&str> = None;
         let mut cells: Vec<Option<f64>> = Vec::new();
         let mut plus_minus = None;
@@ -198,10 +205,10 @@ impl Dim {
             match t {
                 "BSC" | "BASIC" | "TYP" | "TYP." => {
                     if t.starts_with('B') {
-                        qualifier = Qualifier::Basic;
+                        qualifier = Some(Qualifier::Basic);
                     }
                 }
-                "REF" | "REF." => qualifier = Qualifier::Reference,
+                "REF" | "REF." => qualifier = Some(Qualifier::Reference),
                 "MAX" | "MAX." => only = Some("max"),
                 "MIN" | "MIN." => only = Some("min"),
                 "NOM" | "NOM." => {}
@@ -213,63 +220,34 @@ impl Dim {
                 }
             }
         }
-        // `a - b` is a range: the dash separates two values, it is not an empty cell.
-        if cells.len() == 3 && cells[1].is_none() && cells[0].is_some() && cells[2].is_some() {
-            let upper_has_range = spaced.contains(" - ");
-            if upper_has_range && !spaced.trim_start().starts_with('-') {
-                return Some(Dim {
-                    min: cells[0],
-                    nom: None,
-                    max: cells[2],
-                    qualifier,
-                });
-            }
-        }
-        let values: Vec<f64> = cells.iter().flatten().copied().collect();
-        if values.is_empty() {
-            return None;
-        }
-        if let Some(tol) = plus_minus {
-            let n = values[0];
-            return Some(Dim {
-                min: Some(n - tol),
-                nom: Some(n),
-                max: Some(n + tol),
-                qualifier,
-            });
-        }
-        let dim = match (cells.len(), only) {
-            (1, Some("max")) => Dim {
-                max: cells[0],
+        let first = cells.iter().flatten().next().copied()?;
+        let dim = match (cells.as_slice(), only, plus_minus) {
+            (_, _, Some(tol)) => Dim::new(first - tol, first, first + tol),
+            ([_], Some("max"), _) => Dim::max_only(first),
+            ([_], Some(_), _) => Dim {
+                min: Some(first),
                 ..Dim::default()
             },
-            (1, Some("min")) => Dim {
-                min: cells[0],
+            ([_], None, _) => Dim::basic(first),
+            ([a, b], ..) => Dim {
+                min: *a,
+                max: *b,
                 ..Dim::default()
             },
-            (1, _) => Dim {
-                nom: cells[0],
-                qualifier: if qualifier == Qualifier::Toleranced {
-                    Qualifier::Basic
-                } else {
-                    qualifier
-                },
+            // The dash of a range `a - b` reads as an empty nominal.
+            ([a, n, b, ..], ..) => Dim {
+                min: *a,
+                nom: *n,
+                max: *b,
                 ..Dim::default()
             },
-            (2, _) => Dim {
-                min: cells[0],
-                max: cells[1],
-                ..Dim::default()
-            },
-            _ => Dim {
-                min: cells[0],
-                nom: cells[1],
-                max: cells[2],
-                ..Dim::default()
-            },
+            ([], ..) => return None,
         };
-        let dim = Dim { qualifier, ..dim };
-        (!dim.is_empty()).then_some(dim)
+        let dim = Dim {
+            qualifier: qualifier.unwrap_or(dim.qualifier),
+            ..dim
+        };
+        (!dim.is_empty() && dim.is_ascending()).then_some(dim)
     }
 }
 
@@ -299,6 +277,14 @@ impl fmt::Display for Dim {
     }
 }
 
+fn finite<E: de::Error>(v: f64) -> Result<f64, E> {
+    if v.is_finite() {
+        Ok(v)
+    } else {
+        Err(E::custom(format!("a dimension is finite, not {v}")))
+    }
+}
+
 /// A dimension written in a spec file: a number (basic), `[min, nom, max]` (any of them
 /// `nan` or omitted with a shorter array of two: `[min, max]`), a string the table parser
 /// reads (`"0.50 BSC"`, `"0.80 0.90 1.00"`), or a table `{ min, nom, max }`.
@@ -311,7 +297,7 @@ impl<'de> Deserialize<'de> for Dim {
                 f.write_str("a number, [min, nom, max], \"0.50 BSC\" or { min, nom, max }")
             }
             fn visit_f64<E: de::Error>(self, v: f64) -> Result<Dim, E> {
-                Ok(Dim::basic(v))
+                Ok(Dim::basic(finite(v)?))
             }
             fn visit_i64<E: de::Error>(self, v: i64) -> Result<Dim, E> {
                 Ok(Dim::basic(v as f64))
@@ -351,9 +337,9 @@ impl<'de> Deserialize<'de> for Dim {
                 let mut dim = Dim::default();
                 while let Some(key) = map.next_key::<String>()? {
                     match key.as_str() {
-                        "min" => dim.min = Some(map.next_value()?),
-                        "nom" => dim.nom = Some(map.next_value()?),
-                        "max" => dim.max = Some(map.next_value()?),
+                        "min" => dim.min = Some(finite(map.next_value()?)?),
+                        "nom" => dim.nom = Some(finite(map.next_value()?)?),
+                        "max" => dim.max = Some(finite(map.next_value()?)?),
                         "qualifier" => dim.qualifier = map.next_value()?,
                         other => {
                             return Err(de::Error::unknown_field(
@@ -469,6 +455,12 @@ mod tests {
         assert_eq!((gap.min, gap.nom, gap.max), (None, Some(0.9), Some(1.0)));
         assert_eq!(Dim::parse(".25").unwrap().nominal(), 0.25);
         assert!(Dim::parse("abc").is_none());
+        // One value alone is basic, as it is written without quotes.
+        assert_eq!(Dim::parse("0.5"), Some(Dim::basic(0.5)));
+        assert_eq!(Dim::parse("0.80 – 1.00"), Some(Dim::range(0.8, 1.0)));
+        // Two units in one cell are not a range.
+        assert_eq!(Dim::parse("1.75 MAX 0.069"), None);
+        assert_eq!(Dim::parse("0.5 0.4 0.6"), None);
     }
 
     #[test]
