@@ -68,8 +68,19 @@ pub const EXAMPLES: &[(&str, &str)] = &[
     ),
 ];
 
-/// Files read in the background: name and bytes.
-type Inbox = Arc<std::sync::Mutex<Vec<(String, Vec<u8>)>>>;
+/// A file with its name, and its bytes or why it could not be read.
+type Opened = (String, Result<Vec<u8>, String>);
+
+/// Files read in the background.
+type Inbox = Arc<std::sync::Mutex<Vec<Opened>>>;
+
+/// Whether a file is a 3D model that the generated one can be replaced with, by its name.
+fn is_model(name: &str) -> bool {
+    !matches!(
+        ModelFormat::from_path(name),
+        ModelFormat::Unknown | ModelFormat::Gltf | ModelFormat::Obj
+    )
+}
 
 /// How long typing has to pause before the footprint is made again, seconds.
 const PAUSE: f64 = 0.2;
@@ -342,32 +353,30 @@ impl ViewerApp {
 
     fn dropped(&mut self, ctx: &egui::Context) {
         let files = ctx.input(|i| i.raw.dropped_files.clone());
-        for f in files {
-            let name = f
-                .path()
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            #[cfg(not(target_arch = "wasm32"))]
-            match f.bytes() {
-                Ok(bytes) => self.open_bytes(&name, bytes),
-                Err(e) => self.status = Err(format!("{name}: {e}")),
-            }
-            #[cfg(target_arch = "wasm32")]
-            {
-                // Browsers read dropped files asynchronously.
-                let inbox = self.inbox.clone();
-                let ctx = ctx.clone();
-                wasm_bindgen_futures::spawn_local(async move {
-                    if let Ok(bytes) = f.bytes_async().await {
-                        inbox
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner)
-                            .push((name, bytes));
-                        ctx.request_repaint();
-                    }
-                });
-            }
+        let files = files.into_iter().map(|f| {
+            let name = f.path().file_name();
+            let name = name.map(|n| n.to_string_lossy().into_owned());
+            (name.unwrap_or_default(), f)
+        });
+        #[cfg(not(target_arch = "wasm32"))]
+        self.open_files(files.map(|(name, f)| (name, f.bytes())).collect());
+        #[cfg(target_arch = "wasm32")]
+        if files.len() > 0 {
+            // Browsers read dropped files asynchronously. Those of one drop arrive together.
+            let inbox = self.inbox.clone();
+            let ctx = ctx.clone();
+            wasm_bindgen_futures::spawn_local(async move {
+                let mut read: Vec<Opened> = Vec::new();
+                for (name, f) in files {
+                    let bytes = f.bytes_async().await;
+                    read.push((name, bytes));
+                }
+                inbox
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .extend(read);
+                ctx.request_repaint();
+            });
         }
         let arrived = std::mem::take(
             &mut *self
@@ -375,50 +384,67 @@ impl ViewerApp {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner),
         );
-        for (name, bytes) in arrived {
-            self.open_bytes(&name, bytes);
+        self.open_files(arrived);
+    }
+
+    /// Opens a spec, a datasheet, or a 3D model for the footprint shown. Any other file leaves
+    /// everything as it is and gives a message.
+    pub fn open_bytes(&mut self, name: &str, bytes: Vec<u8>) {
+        self.open_files(vec![(name.to_owned(), Ok(bytes))]);
+    }
+
+    /// Opens files that came together. A spec takes the model shown away, so models come last.
+    fn open_files(&mut self, mut files: Vec<Opened>) {
+        files.sort_by_key(|(name, _)| is_model(name));
+        let mut refused = Vec::new();
+        for (name, bytes) in files {
+            if let Err(e) = bytes.and_then(|b| self.open_file(&name, b)) {
+                refused.push(format!("{name}: {e}"));
+            }
+        }
+        if refused.is_empty() {
+            return;
+        }
+        if self.dirty {
+            // The footprint is about to be made and to set the status.
+            self.notes.append(&mut refused);
+        } else {
+            self.status = Err(refused.join("\n"));
         }
     }
 
-    /// Opens a spec, a datasheet, or a 3D model for the footprint shown.
-    pub fn open_bytes(&mut self, name: &str, bytes: Vec<u8>) {
-        if !matches!(
-            ModelFormat::from_path(name),
-            ModelFormat::Unknown | ModelFormat::Gltf | ModelFormat::Obj
-        ) {
+    fn open_file(&mut self, name: &str, bytes: Vec<u8>) -> Result<(), String> {
+        if is_model(name) {
             self.supplied = Some((name.to_owned(), ModelFile::new(name, &bytes)));
             self.refit = true;
             self.dirty = true;
-            return;
+            return Ok(());
         }
         if bytes.starts_with(b"%PDF") {
-            let found = footprint_tools::pdf::pages(bytes)
-                .map_err(|e| e.to_string())
-                .and_then(|p| footprint_tools::drawing::draft(&p, name))
-                .and_then(|(spec, notes)| Ok((spec.to_toml().map_err(|e| e.to_string())?, notes)));
-            match found {
-                Ok((text, notes)) => {
-                    self.load(name, text);
-                    self.notes = notes;
-                    self.show_editor = true;
-                }
-                Err(e) => self.status = Err(format!("{name}: {e}")),
-            }
-            return;
+            let pages = footprint_tools::pdf::pages(bytes).map_err(|e| e.to_string())?;
+            let (spec, notes) = footprint_tools::drawing::draft(&pages, name)?;
+            let text = spec.to_toml().map_err(|e| e.to_string())?;
+            self.load(name, text);
+            self.notes = notes;
+            self.show_editor = true;
+            return Ok(());
         }
-        let text = String::from_utf8_lossy(&bytes).into_owned();
-        let text = if name.to_ascii_lowercase().ends_with(".json") {
-            match Spec::from_json(&text).and_then(|s| s.to_toml()) {
-                Ok(s) => s,
-                Err(e) => {
-                    self.status = Err(e.to_string());
-                    return;
-                }
-            }
+        let end = std::path::Path::new(name).extension().unwrap_or_default();
+        let json = end.eq_ignore_ascii_case("json");
+        if !json && !end.eq_ignore_ascii_case("toml") {
+            return Err("not a TOML or JSON spec, a PDF or a STEP, VRML or STL model".to_owned());
+        }
+        let text = String::from_utf8(bytes).map_err(|_| "the text is not UTF-8")?;
+        // Windows programs put a byte order mark in front.
+        let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+        let text = if json {
+            let spec = Spec::from_json(text).and_then(|s| s.to_toml());
+            spec.map_err(|e| e.to_string())?
         } else {
-            text
+            text.to_owned()
         };
         self.load(name, text);
+        Ok(())
     }
 
     fn settings_panel(&mut self, ui: &mut egui::Ui) {
@@ -852,5 +878,66 @@ mod tests {
         name(&app);
         assert!(app.placed.starts_with("part.step"), "{}", app.placed);
         assert!(Arc::ptr_eq(&first, &kept(&app)));
+    }
+
+    /// FP-VIEW-4.5: the user's text has no other copy.
+    #[test]
+    fn an_unknown_file_leaves_the_spec_alone() {
+        let mut app = ViewerApp::open(Some("MS-012-AA"));
+        app.edited.insert("part".into(), "AB12".into());
+        app.regenerate();
+        let before = app.spec_text.clone();
+        let files: [(&str, &[u8]); 8] = [
+            ("part.glb", b"glTF\x02\0\0\0"),
+            ("part.obj", b"v 0 0 0\n"),
+            ("photo.png", b"\x89PNG\r\n"),
+            ("part.kicad_mod", b"(footprint \"X\")"),
+            ("notes.txt", b"jedec = \"0603\"\n"),
+            ("noname", b""),
+            ("latin.toml", b"# caf\xe9\njedec = \"0603\"\n"),
+            ("bad.json", b"{\"jedec\": "),
+        ];
+        for (name, bytes) in files {
+            app.open_bytes(name, bytes.to_vec());
+            let said = app.status.as_ref().err().cloned().unwrap_or_default();
+            assert!(said.starts_with(name), "{name}: {said}");
+            assert_eq!(app.spec_text, before, "{name}");
+            assert_eq!(app.edited["part"], "AB12", "{name}");
+            assert!(app.supplied.is_none() && !app.dirty, "{name}");
+        }
+        // While a footprint waits to be made, the message is a note, which that keeps.
+        app.dirty = true;
+        app.open_bytes("part.glb", b"glTF".to_vec());
+        app.regenerate();
+        name(&app);
+        assert!(app.notes[0].starts_with("part.glb"), "{:?}", app.notes);
+        // A byte order mark is no part of a spec.
+        app.open_bytes("a.json", b"\xef\xbb\xbf{\"jedec\": \"0603\"}".to_vec());
+        app.regenerate();
+        name(&app);
+        app.open_bytes("a.toml", b"\xef\xbb\xbfjedec = \"0603\"\n".to_vec());
+        assert_eq!(app.spec_text, "jedec = \"0603\"\n");
+    }
+
+    /// FP-VIEW-4.4: a spec and its model dropped together, in either order.
+    #[test]
+    fn a_model_is_kept_beside_its_spec() {
+        let spec = || {
+            let text = b"jedec = \"0603\"\n".to_vec();
+            ("part.toml".to_owned(), Ok(text))
+        };
+        let model = || ("part.step".to_owned(), Ok(b"ISO-10303-21;".to_vec()));
+        for files in [vec![spec(), model()], vec![model(), spec()]] {
+            let mut app = ViewerApp::open(None);
+            app.open_files(files);
+            assert_eq!(app.source, "part.toml");
+            assert_eq!(app.supplied.as_ref().expect("a model").0, "part.step");
+        }
+        // One that cannot be read is said, and the others open.
+        let mut app = ViewerApp::open(None);
+        let lost = ("part.step".to_owned(), Err("gone".to_owned()));
+        app.open_files(vec![lost, spec()]);
+        assert_eq!(app.source, "part.toml");
+        assert_eq!(app.notes, ["part.step: gone"]);
     }
 }
