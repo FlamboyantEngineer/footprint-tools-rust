@@ -1,0 +1,52 @@
+# Limits and errors
+
+Main tests: [`tests/invalid_specs.rs`](../crates/footprint-tools/tests/invalid_specs.rs).
+
+A spec may come from a person who is still typing, or from a program. Every spec is checked before
+anything is made from it, and what is made before it is drawn. For `explicit`, see
+[EXPLICIT.md](EXPLICIT.md).
+
+## 1. Errors
+
+| `Error` | When |
+| --- | --- |
+| `Parse` | The TOML or JSON does not read, a key is unknown, a value has the wrong form, or a file (PDF, 3D model) does not read |
+| `UnknownOutline` | `jedec` names no built-in outline |
+| `MissingDimension` | A row the family needs is missing; it carries the datasheet's symbol |
+| `Invalid` | Everything else, with a sentence that names the field |
+
+- **FP-VAL-1.1** Generating never panics, whatever numbers a spec holds.
+- **FP-VAL-1.2** The first problem found is returned, not a list.
+
+## 2. Numbers
+
+- **FP-VAL-2.1** Every number of a spec is finite and at most 1000 in size, millimetres or degrees.
+- **FP-VAL-2.2** The rows a family can read ascend from minimum over nominal to maximum and are at least
+  0.001 mm. `A1` may be 0, except on a BGA.
+- **FP-VAL-2.3** Drills, lead heights and widths, marking heights, the pin 1 dot, paste windows and
+  bottom terminals are at least 0.001 mm.
+- **FP-VAL-2.4** Radii, chamfers, `mask_defined`, `silk_width`, `silk_clearance` and `draft` are not
+  negative. `round_off` is at least 0.000001 mm.
+- **FP-VAL-2.5** Hole diameters are above 0.
+
+## 3. Counts
+
+- **FP-VAL-3.1** A leaded or no-lead package has at most 4096 positions, a BGA at most 128 rows and 128
+  columns.
+- **FP-VAL-3.2** An exposed pad has 1 to 1024 paste windows in its grid, and its grid of vias at most
+  1024.
+- **FP-VAL-3.3** A package has at least one pad.
+
+## 4. Results
+
+- **FP-VAL-4.1** The body has a height above 0, and a draft that leaves a top face.
+- **FP-VAL-4.2** `pin1_chamfer` is at most half the shorter side of the body.
+- **FP-VAL-4.3** Every land has a size above 0 after the pin map.
+- **FP-VAL-4.4** A pin map that names a position the package lacks is an error that names it.
+
+## Known gaps
+
+- Lands that overlap, and pads with the same number, are not reported.
+- A row that no family reads is checked for its size only, not for its order.
+- Whether dimensions suit each other (a pitch wider than the lead, a body inside the lead span) is not
+  checked.

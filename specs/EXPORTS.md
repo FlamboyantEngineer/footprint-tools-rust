@@ -1,0 +1,57 @@
+# Exports
+
+Main tests: the tests of [`src/export/step.rs`](../crates/footprint-tools/src/export/step.rs) and
+[`src/export/wrl.rs`](../crates/footprint-tools/src/export/wrl.rs), and
+[`tests/settings.rs`](../crates/footprint-tools/tests/settings.rs).
+
+All writers return bytes or text and cannot fail. Heights are measured from the board's surface.
+
+| Format | Function | Holds | Units, axes |
+| --- | --- | --- | --- |
+| STEP AP214 | `export::step::write` | named, coloured solids | mm, Z up |
+| VRML 2 | `export::wrl::write` | named, coloured shapes | 2.54 mm, Z up |
+| glTF 2 binary | `export::glb::write` | named nodes, materials | m, Y up |
+| STL binary | `export::stl::write` | geometry only | mm, Z up |
+| SVG | `export::svg::write` | the footprint | mm, Y down |
+| Board | `ecad::to_board`, `library_board` | the footprint with its model, for the KiCad and Altium writers | nm |
+
+## 1. 3D models
+
+- **FP-FILE-1.1** STEP: every closed shell is a `MANIFOLD_SOLID_BREP` with the name of its solid. Flat,
+  cylindrical and spherical faces are exact, not faceted.
+- **FP-FILE-1.2** STEP: marking ink is a surface, not a solid. Colours are on the items.
+- **FP-FILE-1.3** STEP: `StepInfo` gives the product name, the description and the time stamp. An empty
+  name becomes `package` and an empty time stamp 2000-01-01, so that output is reproducible.
+  Characters outside ASCII become `_`.
+- **FP-FILE-1.4** VRML: one unit is 0.1 inch, as KiCad reads it. Every solid is a named shape. Curved
+  ones carry normals.
+- **FP-FILE-1.5** glTF: one node and mesh per solid, one material per colour. Leads are metallic. The
+  root node turns the model to Y up.
+- **FP-FILE-1.6** STL: all solids in one mesh, without names and colours.
+- **FP-FILE-1.7** `export::safe_name` makes a name safe for files: letters, digits, `-`, `_`, `.` and `+`
+  stay, everything else becomes `_`.
+
+## 2. Footprint drawing
+
+- **FP-FILE-2.1** The SVG shows copper, the mask opening (dashed), paste, holes, silkscreen,
+  fabrication and courtyard, pad numbers and the footprint's name, at 60 pixels per millimetre.
+- **FP-FILE-2.2** A pad without a mask margin of its own is drawn with 0.05 mm.
+
+## 3. Boards and libraries
+
+- **FP-FILE-3.1** `ecad::to_board` gives an `ecad_model::Board` with one component, `REF**`, at the
+  origin. Mask or paste of another shape than the copper becomes a pad without copper.
+- **FP-FILE-3.2** Unplated holes become unplated pads. Name, height, description and keywords are on
+  the component.
+- **FP-FILE-3.3** `ecad::library_board` attaches the generated model as a STEP file inside the board.
+- **FP-FILE-3.4** `ecad::preview_board` adds an outline around the courtyard and 1.6 mm of laminate.
+- **FP-FILE-3.5** `kicad_tools::write::footprint` writes such a board as `.kicad_mod`, and
+  `altium_tools::write::pcblib` several of them as one `.PcbLib`. `fptool` does both, see
+  [CLI.md](CLI.md#3-libraries).
+
+## Known gaps
+
+- Mask margins that a package does not state are left to the board's design rules.
+- The SVG draws an exposed pad's angled corner without rounding the other corners.
+- An Altium library does not get the `${REFERENCE}` text of the fabrication layer.
+- Schematic symbols and pin names are not generated.
