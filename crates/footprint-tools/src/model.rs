@@ -188,7 +188,8 @@ fn place_markings(
     let default_rot = if pkg.reads_down { 270.0 } else { 0.0 };
     let filled: Vec<(String, Vec<String>)> =
         markings.iter().map(|m| fill(&m.text, values)).collect();
-    let n = markings.len().max(1) as f64;
+    // Lines with a place of their own take no part in the stack.
+    let n = markings.iter().filter(|m| m.at.is_none()).count().max(1) as f64;
     // The room along the text and across the lines, in the direction the markings read.
     let rotation = markings
         .iter()
@@ -202,7 +203,9 @@ fn place_markings(
     let usable_run = (run - 2.0 * draft_of(b)) * 0.8;
     let widest = filled
         .iter()
-        .map(|(t, _)| f64::from(font::line_width(t, &style(1.0, 0.0, false))))
+        .zip(markings)
+        .filter(|(_, m)| m.height.is_none())
+        .map(|((t, _), _)| f64::from(font::line_width(t, &style(1.0, 0.0, false))))
         .fold(0.0, f64::max)
         .max(0.5);
     // A chip's single line is printed large; molded bodies leave room around theirs.
@@ -214,20 +217,31 @@ fn place_markings(
     let auto_h = (across * fill / (n * 1.6))
         .min(usable_run / widest)
         .clamp(0.1, 1.2);
-    let pitch = auto_h * 1.6;
+    // The stack, down from the centre of its first line: 1.6 heights from line to line, the mean
+    // of two that differ.
+    let stacked: Vec<f64> = (markings.iter())
+        .filter(|m| m.at.is_none())
+        .map(|m| m.height.unwrap_or(auto_h))
+        .collect();
+    let mut down = vec![0.0];
+    for pair in stacked.windows(2) {
+        down.push(down[down.len() - 1] + 1.6 * f64::midpoint(pair[0], pair[1]));
+    }
+    // The middle of the stack, from the top of its first line to the bottom of its last.
+    let ends = stacked.last().unwrap_or(&0.0) - stacked.first().unwrap_or(&0.0);
+    let middle = down[down.len() - 1] / 2.0 + ends / 4.0;
+    let mut free = down.into_iter().map(|d| middle - d);
     markings
         .iter()
         .zip(filled)
         .enumerate()
         .map(|(i, (m, (text, parameters)))| {
             let rotation = m.rotation.unwrap_or(default_rot);
-            let local = m.at.unwrap_or([0.0, ((n - 1.0) / 2.0 - i as f64) * pitch]);
             let (s, c) = rotation.to_radians().sin_cos();
-            let at = if m.at.is_some() {
-                local
-            } else {
-                [local[0] * c - local[1] * s, local[0] * s + local[1] * c]
-            };
+            let at = m.at.unwrap_or_else(|| {
+                let y = free.next().unwrap_or(0.0);
+                [-y * s, y * c]
+            });
             PlacedMarking {
                 name: if m.name.is_empty() {
                     format!("line_{}", i + 1)

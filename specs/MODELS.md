@@ -64,8 +64,9 @@ Main tests: the tests of [`src/model.rs`](../crates/footprint-tools/src/model.rs
   the spec's. A key without a value stays as written: `{YYWW}`.
 - **FP-BODY-4.3** `part` is the footprint's name when it has no value.
 - **FP-BODY-4.4** Lines without `at` are stacked around the centre, the first on top, 1.6 heights
-  apart. Lines without a height share one that fits the longest line on 80 % of the body's length and
-  all of them on 55 % of its width (80 % on a chip), between 0.1 and 1.2 mm.
+  apart (1.6 times the mean of two heights that differ). Lines with `at` take no part in the stack.
+  Lines without a height share one that fits the longest line on 80 % of the body's length and
+  the stack on 55 % of its width (80 % on a chip), between 0.1 and 1.2 mm.
 - **FP-BODY-4.5** On two-row gull-wing packages, and two-row no-lead ones longer than wide, text reads
   along the rows of pins, turned by 270 degrees. `body.marking_direction = "across"`, or the setting
   `markings`, turns it to 0. Every other package reads along X.
