@@ -508,7 +508,7 @@ fn patches(s: &Solid, faces: &[usize]) -> (Vec<Patch>, HashMap<(u32, u32), usize
             outline.push(b);
             v = Some(b);
         }
-        if next.is_empty() && v == start {
+        if next.is_empty() && start.is_some() && v == start {
             out.push(Patch {
                 face,
                 curve: Some(s.curves[curve]),

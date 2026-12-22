@@ -101,6 +101,20 @@ fn builders_without_enough_points_give_nothing() {
     assert_eq!((s.vertices.len(), s.faces.len()), (8, 6));
     assert!(s.is_closed() && (s.volume() - 1.0).abs() < 1e-12);
     assert!(!step_of(s).contains("DIRECTION('',(0.,0.,0.))"));
+    // A bar rounded to a ball has no border to write: it keeps its facets.
+    let ball = Solid::rounded_bar(
+        "s",
+        C,
+        Material::Metal,
+        [0.0; 3],
+        [0.2; 3],
+        0.1,
+        [true, true],
+    );
+    let facets = ball.faces.len();
+    let text = step_of(ball);
+    assert!(!text.contains("EDGE_LOOP('',())"));
+    assert_eq!(text.matches("ADVANCED_FACE(").count(), facets);
     // A face without corners is skipped.
     let mut s = Solid::cuboid("s", C, Material::Metal, [0.0; 3], [1.0; 3]);
     s.faces.push(Vec::new());
