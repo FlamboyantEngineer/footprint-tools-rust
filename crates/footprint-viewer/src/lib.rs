@@ -349,10 +349,11 @@ impl ViewerApp {
         if bytes.starts_with(b"%PDF") {
             let found = footprint_tools::pdf::pages(bytes)
                 .map_err(|e| e.to_string())
-                .and_then(|p| footprint_tools::drawing::draft(&p, name));
+                .and_then(|p| footprint_tools::drawing::draft(&p, name))
+                .and_then(|(spec, notes)| Ok((spec.to_toml().map_err(|e| e.to_string())?, notes)));
             match found {
-                Ok((spec, notes)) => {
-                    self.load(name, spec.to_toml());
+                Ok((text, notes)) => {
+                    self.load(name, text);
                     self.notes = notes;
                     self.show_editor = true;
                 }
@@ -362,8 +363,8 @@ impl ViewerApp {
         }
         let text = String::from_utf8_lossy(&bytes).into_owned();
         let text = if name.to_ascii_lowercase().ends_with(".json") {
-            match Spec::from_json(&text) {
-                Ok(s) => s.to_toml(),
+            match Spec::from_json(&text).and_then(|s| s.to_toml()) {
+                Ok(s) => s,
                 Err(e) => {
                     self.status = Err(e.to_string());
                     return;

@@ -195,7 +195,7 @@ fn run_extract(args: &[String]) -> Result<(), String> {
     for n in &notes {
         let _ = writeln!(text, "# CHECK: {n}");
     }
-    text.push_str(&spec.to_toml());
+    text.push_str(&spec.to_toml().map_err(|e| e.to_string())?);
     match out {
         Some(p) => {
             std::fs::write(&p, text).map_err(|e| format!("{}: {e}", p.display()))?;

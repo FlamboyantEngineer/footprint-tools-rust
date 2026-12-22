@@ -92,8 +92,11 @@ impl Spec {
     }
 
     /// Writes the spec as TOML.
-    pub fn to_toml(&self) -> String {
-        toml::to_string(self).unwrap_or_default()
+    ///
+    /// # Errors
+    /// When TOML cannot hold a value of it.
+    pub fn to_toml(&self) -> Result<String, Error> {
+        toml::to_string(self).map_err(|e| Error::Invalid(format!("cannot write the spec: {e}")))
     }
 
     /// The family, table and pin map after the JEDEC outline has filled the gaps, in
