@@ -41,3 +41,7 @@ path = "tests/explicit/main.rs"
 [[test]]
 name = "component"
 path = "tests/component/main.rs"
+
+[[test]]
+name = "carrier"
+path = "tests/carrier/main.rs"

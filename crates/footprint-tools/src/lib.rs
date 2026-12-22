@@ -17,11 +17,14 @@
 //! [`component`] is the same for 3D models: exact solids from a dimensioned drawing, or existing
 //! ECAD models with their placement, both with their contacts named.
 //!
+//! [`carrier`] draws such a component on its reel, loaded in the first pockets of the tape.
+//!
 //! Exports: STEP AP214 with exact planar B-rep faces and named, coloured solids
 //! ([`export::step`]), VRML for KiCad ([`export::wrl`]), binary glTF ([`export::glb`]) and STL
 //! ([`export::stl`]); [`ecad`] converts a footprint into an `ecad-model` board for the viewers
 //! and the KiCad and Altium writers.
 
+pub mod carrier;
 pub mod component;
 pub mod dim;
 pub mod drawing;

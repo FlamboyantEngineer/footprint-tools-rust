@@ -294,7 +294,7 @@ pub struct Error {
 }
 
 impl Error {
-    fn new(rule: Rule, subject: Subject, detail: impl Into<String>) -> Self {
+    pub(crate) fn new(rule: Rule, subject: Subject, detail: impl Into<String>) -> Self {
         Self {
             rule,
             subject,
@@ -413,6 +413,12 @@ pub enum Subject {
     View,
     /// A marking, on its body.
     Marking,
+    /// A reel, of [`crate::carrier`].
+    Reel,
+    /// A carrier tape.
+    Tape,
+    /// The package on a carrier tape.
+    Package,
 }
 
 impl fmt::Display for Subject {
@@ -428,6 +434,9 @@ impl fmt::Display for Subject {
             Subject::Part { model, part } => write!(f, "part {part:?} of model {model}"),
             Subject::View => write!(f, "view"),
             Subject::Marking => write!(f, "marking"),
+            Subject::Reel => write!(f, "reel"),
+            Subject::Tape => write!(f, "tape"),
+            Subject::Package => write!(f, "package"),
         }
     }
 }

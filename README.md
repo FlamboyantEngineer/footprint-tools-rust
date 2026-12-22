@@ -158,6 +158,12 @@ It needs no feature and runs on `wasm32-unknown-unknown`; reading model files ta
 STL) or `step`. See [`examples/component_drawing.rs`](crates/footprint-tools/examples/component_drawing.rs)
 and [`examples/component_ecad.rs`](crates/footprint-tools/examples/component_ecad.rs).
 
+`footprint_tools::carrier::build_reel` seats such a component, from either source, in the first
+pockets of its tape and draws the tape running off the reel. The caller gives the dimensions of
+the reel and the tape, how the part lies in it and how large it can be; a part that does not fit
+or whose orientation is not known is refused. See
+[`examples/component_reel.rs`](crates/footprint-tools/examples/component_reel.rs).
+
 The ecosystem crates are used from sibling checkouts: `pcb-viewer-rust` (`ecad-model`,
 `ecad-draw`, `ecad-egui`, `pcb-scene3d`), `kicad-tools-rust` and `altium-tools-rust` (the
 `.kicad_mod` and `.PcbLib` writers) and `rusty-components`.
