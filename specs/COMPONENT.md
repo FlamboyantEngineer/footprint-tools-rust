@@ -98,7 +98,8 @@ A manufacturer's model for a generated footprint is [another thing](SUPPLIED-MOD
   balls, unknown parts and, if wanted, the first contact. Supplied parts keep their own colours unless
   `source_colors` is off.
 - **FP-COMP-5.3** `Visibility` shows the body, the terminals and the unknown parts, each or not. A view
-  without anything visible is an error.
+  without anything visible is an error, and so is a colour that is not within 0 to 1, here and in
+  `mark`.
 - **FP-COMP-5.4** `mark` lays characters of 5 × 7 pixels in the middle of the top of the solid `body`,
   6 pixels apart, and a dot of 0.72 pitch radius one pitch from the edges in the corner of the first
   contact. Pixels are 0.92 of their pitch wide. The ink is flat, 0.001 mm above the body.

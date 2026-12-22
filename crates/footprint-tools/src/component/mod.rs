@@ -131,10 +131,11 @@ pub enum Piece {
 }
 
 impl Piece {
-    /// From the name that [`build`] gives, `pin-<contact>-<piece>`.
+    /// From the name that [`build`] gives: `pin-<contact>-<piece>`, or `body` and `body-<block>`.
     fn of(name: &str, role: Role, contact: Option<&str>) -> Option<Self> {
         let Some(contact) = contact else {
-            return (role == Role::Body).then_some(Piece::Body);
+            let housing = name == "body" || name.starts_with("body-");
+            return (role == Role::Body && housing).then_some(Piece::Body);
         };
         let suffix = (name.strip_prefix("pin-")?.strip_prefix(contact)?).strip_prefix('-')?;
         let (piece, of) = match suffix {
