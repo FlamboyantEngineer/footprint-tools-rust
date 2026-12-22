@@ -909,7 +909,7 @@ dependencies = [
  "footprint-tools",
  "log",
  "pcb-scene3d",
- "rusty-components",
+ "rusty-theme",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",

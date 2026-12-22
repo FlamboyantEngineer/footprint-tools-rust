@@ -109,7 +109,7 @@ impl ViewerApp {
     /// A previewer showing the first example, or the spec named by `initial` (an example title
     /// or a JEDEC outline id).
     pub fn new(cc: &eframe::CreationContext<'_>, initial: Option<&str>) -> Self {
-        rusty_components::theme::install(&cc.egui_ctx, rusty_components::theme::Flavor::default());
+        rusty_theme::install(&cc.egui_ctx, rusty_theme::Flavor::default());
         cc.egui_ctx.set_theme(egui::Theme::Dark);
         let mut app = Self {
             source: String::new(),

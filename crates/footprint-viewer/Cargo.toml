@@ -20,7 +20,7 @@ ecad-model = { workspace = true }
 ecad-draw = { workspace = true }
 ecad-egui = { workspace = true, features = ["liberation-fonts"] }
 pcb-scene3d = { workspace = true }
-rusty-components = { workspace = true }
+rusty-theme = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 eframe = { workspace = true, features = ["x11", "wayland"] }
