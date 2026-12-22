@@ -79,6 +79,31 @@ pub struct Spec {
     pub values: BTreeMap<String, String>,
     /// Footprint options.
     pub footprint: FootprintOptions,
+    /// A 3D model file supplied with the part, to use instead of the generated model.
+    pub model: Option<SuppliedModel>,
+}
+
+/// A 3D model supplied with a part, such as a manufacturer's STEP file.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SuppliedModel {
+    /// File, relative to the spec.
+    pub file: String,
+    /// Degrees about X, then Y, then Z. When absent, the quarter turn that brings the model's
+    /// contacts to the footprint's holes or lands, see [`crate::supplied`].
+    pub rotation: Option<[f64; 3]>,
+    /// Offset after the turn, millimetres; found like the rotation when absent.
+    pub offset: Option<[f64; 3]>,
+}
+
+/// An unplated round hole, such as one for a locating peg.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MountingHole {
+    /// Centre.
+    pub at: [f64; 2],
+    /// Diameter.
+    pub diameter: f64,
 }
 
 /// Provenance of the dimensions.
@@ -517,6 +542,8 @@ pub struct FootprintOptions {
     pub tags: Vec<String>,
     /// Paste reduction of lead lands, a negative margin (none by default).
     pub paste_margin: Option<f64>,
+    /// Unplated holes, for pegs and screws.
+    pub holes: Vec<MountingHole>,
 }
 
 /// A datasheet's own land pattern for the leads of a family.
