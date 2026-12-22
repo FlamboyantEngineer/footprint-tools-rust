@@ -10,6 +10,10 @@
 //! Built-in JEDEC and EIA outlines ([`jedec`]) give the dimensions of common packages; a
 //! datasheet table read from a PDF ([`table`]) overrides them row by row.
 //!
+//! [`explicit`] is for a caller that already has a land pattern and wants exactly that one on a
+//! board: it calculates and styles nothing. Its `Spec`, `Land` and `Error` are its own and have
+//! nothing to do with the types of the same names here.
+//!
 //! Exports: STEP AP214 with exact planar B-rep faces and named, coloured solids
 //! ([`export::step`]), VRML for KiCad ([`export::wrl`]), binary glTF ([`export::glb`]) and STL
 //! ([`export::stl`]); [`ecad`] converts a footprint into an `ecad-model` board for the viewers

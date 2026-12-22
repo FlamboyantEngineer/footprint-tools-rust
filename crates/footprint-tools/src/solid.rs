@@ -233,7 +233,8 @@ impl Solid {
     /// A solid lofted through parallel horizontal sections of the same polygon count, bottom
     /// first. Each section is a polygon (counter-clockwise from above) at a height; the
     /// sections must be similar so each side face is planar (an inset or a scaled copy of
-    /// the same convex polygon, or the same polygon).
+    /// the same convex polygon, or the same polygon). Without sections, or with rings of
+    /// different counts, the solid is empty.
     pub fn loft(
         name: &str,
         color: Rgba,
@@ -241,9 +242,11 @@ impl Solid {
         sections: &[(&[[f64; 2]], f64)],
     ) -> Self {
         let mut s = Solid::new(name, color, material);
-        let n = sections[0].0.len();
+        let n = sections.first().map_or(0, |(ring, _)| ring.len());
+        if n < 3 || sections.iter().any(|(ring, _)| ring.len() != n) {
+            return s;
+        }
         for (ring, z) in sections {
-            debug_assert_eq!(ring.len(), n);
             for p in *ring {
                 s.vertices.push([p[0], p[1], *z]);
             }
@@ -398,54 +401,6 @@ impl Solid {
                 concave: a.concave,
             })
             .collect();
-        s
-    }
-
-    /// A faceted sphere (`segments` around, `rings` from pole to pole).
-    pub fn sphere(
-        name: &str,
-        color: Rgba,
-        material: Material,
-        center: P3,
-        radius: f64,
-        segments: usize,
-        rings: usize,
-    ) -> Self {
-        let mut s = Solid::new(name, color, material);
-        s.vertices.push([center[0], center[1], center[2] - radius]);
-        for r in 1..rings {
-            let phi =
-                std::f64::consts::PI * (r as f64 / rings as f64) - std::f64::consts::FRAC_PI_2;
-            let (z, rr) = (radius * phi.sin(), radius * phi.cos());
-            for i in 0..segments {
-                let a = std::f64::consts::TAU * i as f64 / segments as f64;
-                s.vertices.push([
-                    center[0] + rr * a.cos(),
-                    center[1] + rr * a.sin(),
-                    center[2] + z,
-                ]);
-            }
-        }
-        s.vertices.push([center[0], center[1], center[2] + radius]);
-        let top = (s.vertices.len() - 1) as u32;
-        let ring = |r: usize, i: usize| (1 + (r - 1) * segments + i % segments) as u32;
-        for i in 0..segments {
-            s.faces.push(vec![0, ring(1, i + 1), ring(1, i)]);
-        }
-        for r in 1..rings - 1 {
-            for i in 0..segments {
-                s.faces.push(vec![
-                    ring(r, i),
-                    ring(r, i + 1),
-                    ring(r + 1, i + 1),
-                    ring(r + 1, i),
-                ]);
-            }
-        }
-        for i in 0..segments {
-            s.faces
-                .push(vec![ring(rings - 1, i), ring(rings - 1, i + 1), top]);
-        }
         s
     }
 
@@ -890,13 +845,10 @@ mod tests {
         let b = Solid::cuboid("b", C, Material::Body, [0.0; 3], [1.0, 2.0, 3.0]);
         assert!(b.is_closed());
         assert!((b.volume() - 6.0).abs() < 1e-9);
-        let s = Solid::sphere("s", C, Material::Metal, [0.0; 3], 1.0, 12, 8);
-        assert!(s.is_closed());
         let t = Solid::truncated_sphere("t", C, Material::Metal, [0.0; 3], 1.0, (-0.8, 0.7), 16, 6);
         assert!(t.is_closed() && t.volume() > 0.0);
         let c = Solid::cylinder("c", C, Material::Marking, [0.0; 3], 1.0, 0.1, 24);
         assert!(c.is_closed() && (c.volume() - 0.1 * std::f64::consts::PI).abs() < 0.01);
-        assert!(s.volume() > 3.0 && s.volume() < 4.19);
         let l = Solid::sweep(
             "l",
             C,
@@ -948,7 +900,13 @@ mod tests {
         let s = Solid::loft("b", C, Material::Body, &[(&b, 0.0), (&a, 0.5), (&b, 1.0)]);
         assert!(s.is_closed());
         assert!(s.volume() > 0.0);
+        // Nothing to loft, or rings that do not go together: nothing comes out.
+        for sections in [&[][..], &[(&a[..], 0.0), (&b[..3], 1.0)]] {
+            let s = Solid::loft("b", C, Material::Body, sections);
+            assert!(s.vertices.is_empty() && s.faces.is_empty());
+        }
     }
+
     #[test]
     fn curves_shade_smoothly_and_flats_stay_flat() {
         let look = ([0.8; 4], Material::Metal);
