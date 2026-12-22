@@ -257,7 +257,7 @@ fn a_symmetric_part_does_not_tell_pin_one() {
     };
     let s = place(&model, &entry(), &p, turned).expect("fits");
     assert_eq!(s.diagnostics.orientation, Orientation::Given);
-    let mut bound = p.clone();
+    let mut bound = p;
     bound.bindings = vec![bind(0, "3", Role::Terminal, Some("1"))];
     let s = place(&model, &entry(), &bound, POLARIZED).expect("fits");
     assert_eq!(s.diagnostics.orientation, Orientation::Binding);

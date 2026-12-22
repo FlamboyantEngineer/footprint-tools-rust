@@ -17,7 +17,7 @@ use footprint_tools::component::{
 };
 use footprint_tools::explicit::Mounting;
 
-#[allow(dead_code)] // shared with the tests of `component`
+#[allow(dead_code, reason = "shared with the tests of `component`")]
 #[path = "../component/fixture.rs"]
 mod fixture;
 
@@ -382,7 +382,7 @@ fn tape_and_reel_are_closed_solids_facing_out() {
     };
     let plain = Molding {
         windows: 0,
-        ..measured.clone()
+        ..measured
     };
     for (diameter, details) in [
         (180, Details::Illustration),
@@ -540,7 +540,7 @@ fn an_ecad_model_loads_like_a_drawn_one() {
     };
     let pinout = Pinout {
         contacts: d.contacts.clone(),
-        first_contact: d.first_contact.clone(),
+        first_contact: d.first_contact,
         mounting: Mounting::Surface,
         holes: Vec::new(),
         bindings: Vec::new(),
@@ -748,7 +748,7 @@ fn unclear_or_impossible_loads_are_refused() {
         (
             Reel {
                 details: molding(|m| m.rib = 0),
-                ..r.clone()
+                ..r
             },
             Rule::Range,
         ),

@@ -288,7 +288,10 @@ impl Solid {
 
     /// A sphere of `radius` about `center` cut by the planes `z0 < z1`, faceted with
     /// `segments` around and `rings` bands; the exact shape is kept for STEP.
-    #[allow(clippy::too_many_arguments)] // the look, the sphere, its cut planes and facets
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the look, the sphere, its cut planes and facets"
+    )]
     pub fn truncated_sphere(
         name: &str,
         color: Rgba,
@@ -698,7 +701,10 @@ impl Solid {
     /// A solid of revolution about the line from `base` along the unit vector `axis`. Its outline
     /// starts at `from`, runs with the material on its right (away from the axis on the left as
     /// it goes along it) and has both ends on the axis or at a flat end. `sides` facets go around.
-    #[allow(clippy::too_many_arguments)] // the look, the frame and the outline
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the look, the frame and the outline"
+    )]
     pub fn turned(
         name: &str,
         color: Rgba,
@@ -767,7 +773,10 @@ impl Solid {
 
     /// A skin over part of a solid of revolution: between its outline moved out by `out` and in by
     /// `depth`, from one angle to another (radians, from the direction of `zero` about `axis`).
-    #[allow(clippy::too_many_arguments)] // the look, the frame, the outline and the piece of it
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the look, the frame, the outline and the piece of it"
+    )]
     pub fn turned_skin(
         name: &str,
         color: Rgba,
@@ -831,7 +840,10 @@ impl Solid {
     /// `wide[1]` at the depth `deep[0]` and straight from there to `deep[1]`. The openings are in the
     /// top, at places in plan, or with `front` in the face towards +X or, when negative, -X, at places
     /// in Y and Z.
-    #[allow(clippy::too_many_arguments)] // the look, the box and its openings
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the look, the box and its openings"
+    )]
     pub fn socket(
         name: &str,
         color: Rgba,
@@ -910,7 +922,10 @@ impl Solid {
     /// plane spanned by `u` and `v` (unit vectors, `u × v` pointing along the sweep), placed
     /// at `origin`; the sweep runs `length` along `u × v`. A profile without area gives an empty
     /// solid.
-    #[allow(clippy::too_many_arguments)] // the look, the profile frame and the sweep
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the look, the profile frame and the sweep"
+    )]
     pub fn sweep(
         name: &str,
         color: Rgba,

@@ -310,7 +310,7 @@ pub(super) fn axial(
         let parts = if is_round {
             round_body(Axis::standing([-half, 0.0], z0))
         } else {
-            super::forms::body(block(
+            body(block(
                 [-half - tp / 2.0, -wp / 2.0, z0],
                 [-half + tp / 2.0, wp / 2.0, top],
             ))
@@ -353,7 +353,7 @@ pub(super) fn axial(
         let parts = if is_round {
             round_body(Axis::lying(lp, z))
         } else {
-            super::forms::body(block(
+            body(block(
                 [-lp / 2.0, -wp / 2.0, z0],
                 [lp / 2.0, wp / 2.0, z0 + tp],
             ))

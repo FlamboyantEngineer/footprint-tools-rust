@@ -336,7 +336,10 @@ fn along_positions(n: usize, pitch: f64) -> impl Iterator<Item = f64> {
     (0..n).map(move |k| first + k as f64 * pitch)
 }
 
-#[allow(clippy::too_many_arguments)] // one land is placed from eight independent values
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one land is placed from eight independent values"
+)]
 fn row_land(
     number: String,
     side: Side,

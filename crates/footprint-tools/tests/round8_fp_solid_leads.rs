@@ -225,7 +225,7 @@ fn feet_are_as_long_as_the_table_says() {
 #[test]
 fn a_lead_inside_the_body_is_an_error() {
     let g = make("jedec = 'SOT-23'", Pick::Nom);
-    let mut package = g.package.clone();
+    let mut package = g.package;
     for pin in &mut package.pins {
         for lead in &mut pin.leads {
             if let Lead::GullWing { tip, edge, .. } = lead {

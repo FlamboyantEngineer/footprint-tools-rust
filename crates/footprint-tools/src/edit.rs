@@ -481,7 +481,11 @@ fn change_pads(board: &mut Board, edit: &FootprintEdit) -> Result<(), Error> {
 pub fn apply(
     before: &Board,
     edit: &FootprintEdit,
-    #[cfg_attr(not(feature = "models"), allow(unused_variables))] file: Option<&[u8]>,
+    #[cfg_attr(
+        not(feature = "models"),
+        allow(unused_variables, reason = "only models read it")
+    )]
+    file: Option<&[u8]>,
 ) -> Result<Board, Error> {
     crate::validate::edit(edit)?;
     let mut board = before.clone();

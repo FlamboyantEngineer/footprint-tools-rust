@@ -1,6 +1,6 @@
 //! Component models at their edges: supplied models, bindings, colours and names of pieces.
 
-#[allow(dead_code)]
+#[allow(dead_code, reason = "shared with the tests of `component`")]
 #[path = "component/fixture.rs"]
 mod fixture;
 
@@ -141,7 +141,7 @@ fn bound(d: &Drawing) -> (Vec<SourceMesh>, Pinout) {
     };
     let pinout = Pinout {
         contacts: g.contacts.clone(),
-        first_contact: g.first_contact.clone(),
+        first_contact: g.first_contact,
         mounting,
         holes: Vec::new(),
         bindings,

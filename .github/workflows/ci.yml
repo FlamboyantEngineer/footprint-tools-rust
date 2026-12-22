@@ -50,6 +50,9 @@ jobs:
       - name: Format
         working-directory: footprint-tools-rust
         run: cargo fmt --all --check
+      - name: Check the code quality rules
+        working-directory: footprint-tools-rust
+        run: python3 scripts/check-slop.py
       # Each feature alone, as a caller of the library may take it, then everything together.
       - name: Lint
         working-directory: footprint-tools-rust

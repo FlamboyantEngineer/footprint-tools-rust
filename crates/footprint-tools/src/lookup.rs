@@ -347,13 +347,11 @@ fn standard(o: &Outline, n: &Named) -> Candidate {
     }
     let mut spec = Spec {
         jedec: Some(o.id.clone()),
-        pins: PinMap {
-            // The outline gives the numbers only to a family of its own.
-            ..if family == o.family() {
-                PinMap::default()
-            } else {
-                o.pins()
-            }
+        // The outline gives the numbers only to a family of its own.
+        pins: if family == o.family() {
+            PinMap::default()
+        } else {
+            o.pins()
         },
         family: Some(family),
         dims: table,

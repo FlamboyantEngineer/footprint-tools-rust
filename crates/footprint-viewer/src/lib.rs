@@ -7,6 +7,11 @@
 //! `.json` spec, a datasheet PDF whose dimension table becomes a draft
 //! spec, or a supplied 3D model, which takes the place of the generated one.
 
+#![cfg_attr(
+    not(test),
+    warn(clippy::print_stderr, clippy::print_stdout, clippy::unwrap_used)
+)]
+
 mod lab;
 mod params;
 

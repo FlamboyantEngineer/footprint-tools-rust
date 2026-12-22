@@ -1,6 +1,6 @@
 //! Samples and windows of reels.
 
-#[allow(dead_code)]
+#[allow(dead_code, reason = "shared with the tests of `component`")]
 #[path = "component/fixture.rs"]
 mod fixture;
 

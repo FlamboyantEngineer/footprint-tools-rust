@@ -3,7 +3,7 @@
 use footprint_tools::jedec;
 
 /// Runs `check` on every outline, on all processors.
-#[allow(dead_code)] // each test file uses one of the two
+#[allow(dead_code, reason = "each test file uses one of the two")]
 pub fn each_outline(check: impl Fn(&jedec::Outline) + Sync) {
     each(&jedec::all(), check);
 }

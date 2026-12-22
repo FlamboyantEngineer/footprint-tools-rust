@@ -75,6 +75,11 @@
 //! - `models`: `supplied::place`, for supplied VRML and STL models.
 //! - `step`: `models`, and STEP files with the colours of their parts.
 
+#![cfg_attr(
+    not(test),
+    warn(clippy::print_stderr, clippy::print_stdout, clippy::unwrap_used)
+)]
+
 pub mod carrier;
 pub mod component;
 pub mod dim;

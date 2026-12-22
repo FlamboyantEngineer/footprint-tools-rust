@@ -992,7 +992,7 @@ mod tests {
         assert!((turn.iter().sum::<f64>() - 2.0 * slope).abs() < 1e-9);
         // Both faces of both bends are arcs, the inner ones hollow.
         let lead = thicken(&line, 0.1);
-        let mut ring = lead.clone();
+        let mut ring = lead;
         ring.reverse();
         let arcs = crate::plan::arcs(&ring);
         assert_eq!(arcs.len(), 4, "{arcs:?}");
