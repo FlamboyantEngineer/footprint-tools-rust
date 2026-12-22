@@ -40,8 +40,8 @@ conventions.
   [VALIDATION.md](VALIDATION.md).
 - **FP-CONV-3.6** `Generated::notes` tells the author of a spec what it did not get: lead lands
   [shortened](LANDS.md#4-clearances) for the exposed pad, and [rows](DIMENSIONS.md#3-the-table) or
-  [drawn lands](LANDS.md#5-drawn-lands) that the family does not use. It is empty when there is
-  nothing to say. `fptool` and the previewer show the notes.
+  [drawn lands](LANDS.md#5-drawn-lands) or an [exposed pad](PIN-MAP.md#4-the-exposed-pad) that the
+  family does not use. It is empty when there is nothing to say. `fptool` and the previewer show the notes.
 
 ## 4. Features and platforms
 

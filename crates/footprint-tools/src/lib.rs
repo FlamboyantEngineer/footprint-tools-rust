@@ -190,10 +190,14 @@ impl Spec {
             let o = jedec::find(id).ok_or_else(|| Error::UnknownOutline(id.clone()))?;
             // A datasheet table names its rows under its own symbols: map them back before
             // filling, so an aliased row is not filled twice.
-            let mut defaults = o.table();
+            let rows = o.table();
+            // The rows without an alias keep their names, and only then the others get theirs: the
+            // aliases of a turned drawing swap two symbols.
+            let mut defaults = rows.clone();
+            defaults.0.retain(|s, _| !self.aliases.contains_key(s));
             for (family_sym, sheet_sym) in &self.aliases {
-                if let Some(d) = defaults.0.remove(family_sym) {
-                    defaults.0.entry(sheet_sym.clone()).or_insert(d);
+                if let Some(d) = rows.get(family_sym) {
+                    defaults.0.entry(sheet_sym.clone()).or_insert(*d);
                 }
             }
             table.fill_from(&defaults);
@@ -203,7 +207,12 @@ impl Spec {
                     pins.numbers = base.numbers;
                 }
                 for (k, v) in base.overrides {
-                    pins.overrides.entry(k).or_insert(v);
+                    let own = pins.overrides.entry(k).or_default();
+                    own.size = own.size.or(v.size);
+                    own.offset = own.offset.or(v.offset);
+                    own.shape = own.shape.or(v.shape);
+                    own.land_width = own.land_width.or(v.land_width);
+                    own.lead_width = own.lead_width.or(v.lead_width);
                 }
             }
             if family.is_none() {
@@ -235,10 +244,19 @@ pub struct Generated {
 }
 
 impl Spec {
-    /// Whether the lands come from a drawing and so are the same at every density level.
+    /// Whether the lands come from a drawing and so are the same at every density level: those of
+    /// a custom package always do, those of a BGA never, and others with
+    /// [`footprint.drawn`](spec::FootprintOptions::drawn).
     pub fn lands_are_drawn(&self) -> bool {
-        self.footprint.drawn.is_some()
-            || (self.jedec.is_none() && matches!(self.family, Some(spec::Family::Custom { .. })))
+        let family = self.family.clone().or_else(|| {
+            let outline = jedec::find(self.jedec.as_ref()?)?;
+            Some(outline.family())
+        });
+        match family {
+            Some(spec::Family::Custom { .. }) => true,
+            Some(spec::Family::Bga { .. }) => false,
+            _ => self.footprint.drawn.is_some(),
+        }
     }
 }
 
@@ -256,8 +274,9 @@ fn notes(spec: &Spec, family: &spec::Family, shortened: bool) -> Vec<String> {
         .collect();
     // Bottom terminals, which extra pads of any family can have, are as thick as `A3`.
     let terminals = spec.pins.extra.iter().any(|p| !p.terminals.is_empty());
+    let a3 = spec.aliases.get("A3").map_or("A3", String::as_str);
     let unused: Vec<&str> = (spec.dims.0.keys().map(String::as_str))
-        .filter(|k| !(read.contains(k) || terminals && *k == "A3"))
+        .filter(|k| !(read.contains(k) || terminals && *k == a3))
         .collect();
     if !unused.is_empty() {
         out.push(format!(
@@ -271,6 +290,13 @@ fn notes(spec: &Spec, family: &spec::Family, shortened: bool) -> Vec<String> {
     );
     if own && spec.footprint.drawn.is_some() {
         out.push("footprint.drawn is not used by this family".into());
+    }
+    let asked = spec::ExposedPad {
+        omit: false,
+        ..spec.pins.exposed.clone()
+    };
+    if asked != spec::ExposedPad::default() && !family.symbols().contains(&"D2") {
+        out.push("pins.exposed is not used by this family".into());
     }
     out
 }
@@ -354,7 +380,8 @@ pub fn generate_with(
         settings,
     };
     let raw = family::generate(&family, &dims, pick, &opts)?;
-    let terminal = table.value_or("A3", pick, 0.2);
+    // Bottom terminals are inside the body, as those of a no-lead family are.
+    let terminal = (dims.get("A3").map_or(0.2, |a3| a3.pick(pick))).min(raw.body.z1 * 0.9);
     let pins = pinmap::apply(&raw, &pinmap, pick, terminal, settings)?;
     if pins.is_empty() {
         return Err(Error::Invalid("the package has no pads".into()));

@@ -51,5 +51,5 @@ Main tests: the tests of [`src/dim.rs`](../crates/footprint-tools/src/dim.rs).
 - **FP-DIM-3.4** `aliases` maps the symbol a family reads to the one this table uses, such as
   `{ L = "Lp" }`. The family then reads only the aliased row.
 - **FP-DIM-3.5** With `jedec`, rows that the table lacks come from the [outline](OUTLINES.md), under the
-  aliased symbol where there is an alias. A row of the spec replaces the outline's row as a whole:
+  aliased symbol where there is an alias. Aliases can swap symbols, `{ D = "E", E = "D" }`. A row of the spec replaces the outline's row as a whole:
   its missing limits are not filled from the outline.
