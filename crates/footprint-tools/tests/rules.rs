@@ -322,6 +322,45 @@ fn kicad_names_count_the_pins_of_the_package() {
     assert!(made.ends_with("-5N"), "{made}");
 }
 
+/// FP-FILE-2.3
+#[test]
+fn the_drawing_rounds_the_other_corners_of_an_angled_land() {
+    let drawing = |settings: Settings| {
+        let spec = Spec::from_toml("jedec = \"QFN-32-5x5-0.5\"").expect("a spec");
+        let g = generate_with(&spec, Pick::Nom, &BTreeMap::new(), &settings).expect("generates");
+        let svg = export::svg::write(&g.footprint);
+        let start = svg.find("<g fill=\"#c83434\">").expect("the copper");
+        let copper = &svg[start..start + svg[start..].find("</g>").expect("its end")];
+        let points = copper.split("<polygon points=\"").nth(1).expect("the land");
+        let points: Vec<[f64; 2]> = (points.split('"').next().expect("points").split(' '))
+            .map(|p| {
+                let (x, y) = p.split_once(',').expect("a point");
+                [x, y].map(|v| v.parse().expect("a number"))
+            })
+            .collect();
+        (points, g.footprint.lands[32].bounds())
+    };
+    let angled = Settings {
+        exposed_pin1_corner: true,
+        ..Settings::default()
+    };
+    let (points, [lo, hi]) = drawing(angled);
+    // Two points at the angled corner, an arc at the others.
+    assert_eq!(points.len(), 2 + 3 * 5, "{points:?}");
+    let at = |x: f64, y: f64| {
+        (points.iter()).any(|p| (p[0] - x).abs() < 1e-3 && (p[1] - y).abs() < 1e-3)
+    };
+    // Y is down in the drawing: the top left corner is at the lowest X and Y.
+    assert!(at(lo[0], lo[1] + 0.5) && at(lo[0] + 0.5, lo[1]));
+    assert!(!at(hi[0], hi[1]) && !at(hi[0], lo[1]) && !at(lo[0], hi[1]));
+    assert!(at(hi[0], hi[1] - 0.25) && at(hi[0] - 0.25, hi[1]));
+    let (points, _) = drawing(Settings {
+        exposed_pads: Corners::Square,
+        ..angled
+    });
+    assert_eq!(points.len(), 5, "{points:?}");
+}
+
 #[test]
 fn notes_tell_what_the_spec_did_not_get() {
     let notes = |text: &str| make(text).unwrap_or_else(|e| panic!("{text}: {e}")).notes;
