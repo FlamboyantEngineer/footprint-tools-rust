@@ -35,7 +35,7 @@ Main tests: the tests of
 - **FP-VIEW-3.1** The 2D view shows copper, holes and silkscreen. Solder mask, solder paste and
   fabrication can be turned on. The courtyard is not drawn.
 - **FP-VIEW-3.2** The 3D view has the package on a small board, 1 mm larger than the courtyard. Board,
-  footprint and package can be hidden. The projection is perspective or parallel.
+  footprint and package can be hidden. The projection is perspective or orthographic.
 - **FP-VIEW-3.3** Another package fits both views again. Another setting or pick keeps them.
 
 ## 4. Dropped files
