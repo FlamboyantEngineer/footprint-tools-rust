@@ -1,0 +1,89 @@
+# Footprint drawing, names and house style
+
+Main tests: [`tests/settings.rs`](../crates/footprint-tools/tests/settings.rs),
+[`tests/density.rs`](../crates/footprint-tools/tests/density.rs) and
+[`tests/rules.rs`](../crates/footprint-tools/tests/rules.rs).
+
+## 1. Drawing
+
+- **FP-ART-1.1** The fabrication layer has the body at its maximum, 0.1 mm wide, with an angled pin 1
+  corner of a quarter of the shorter side, at most 1 mm. A chip's outline includes its end caps.
+- **FP-ART-1.2** The silkscreen is the body outline moved out by half the pen, `footprint.silk_width`
+  wide (0.12 mm). It is cut wherever it would come within `footprint.silk_clearance` (0.2 mm) of the
+  bounds of a land or a hole. Pieces up to 0.4 mm, or twice the pen, are left out.
+- **FP-ART-1.3** The silkscreen's pin 1 corner is angled, as large as the fabrication outline's or as
+  the lands leave room for, down to 0.2 mm. The setting `silk_pin1_corner` turns it off.
+- **FP-ART-1.4** A filled silkscreen dot marks pin 1, with a radius of 1.2 pens, at least 0.1 mm. It
+  stands beyond the toe of pin 1's land, or beyond the corner of the lands where pin 1 is when that
+  land belongs to no side.
+- **FP-ART-1.5** A part without polarity has no dot and no angled corner on any layer.
+- **FP-ART-1.6** The courtyard is a rectangle around the lands, holes, the largest body and the dot,
+  larger by the [courtyard excess](LANDS.md#2-fillet-goals) on every side and rounded outward to
+  0.01 mm. Its line is 0.05 mm wide.
+- **FP-ART-1.7** Three texts are placed: `REF**` on the silkscreen 0.6 mm above the courtyard, the
+  footprint's name on the fabrication layer 0.6 mm below it, both 1 mm high, and `${REFERENCE}` at
+  the centre of the fabrication layer, a quarter of the body's shorter side high, 0.2 to 1 mm.
+- **FP-ART-1.8** `footprint.holes` adds unplated round holes for pegs and screws, open to the mask.
+- **FP-ART-1.9** The footprint's height is the top of the body, or of a chip's end caps, at the
+  maximum.
+
+## 2. Names
+
+- **FP-ART-2.1** A spec's `name` is used as it stands. At level A or C, `_DensityA` or `_DensityC`
+  follows it.
+- **FP-ART-2.2** Without a name, the IPC style builds one from nominal sizes in hundredths of a
+  millimetre and the largest height, then `-` and the pad count, the exposed pad's size after `T`, and
+  the suffix `M`, `N` or `L`:
+
+  | Family | Start | Example |
+  | --- | --- | --- |
+  | Chip | prefix, `L` and `W` in tenths, `X` height | `RESC1608X55-2N` |
+  | Molded flat | prefix, span, width, `X` height | `CAPMP730430X310-2N` |
+  | Gull wing, two rows | `SOIC`, `SOP` or `SOT`, pitch, `P`, span, `X` height | `SOIC127P600X175-8N` |
+  | Gull wing, four sides | `QFP`, pitch, `P`, both spans, height | `QFP50P900X900X160-48N` |
+  | No-lead | `QFN` or `SON`, pitch, `P`, `E`, `D`, height | `QFN50P500X500X100-33T345N` |
+  | BGA | `BGA`, count, `C`, pitch, `P`, columns `X` rows, `_`, `E`, `D`, height | `BGA64C50P8X8_500X500X100N` |
+  | Custom | prefix or `PKG`, `E`, `D`, height | `TO252655X610X239-3N` |
+
+- **FP-ART-2.3** A two-row gull-wing package is `SOT` when its body is under 2.0 mm wide, or when it has
+  at most 6 positions at more than 1.5 mm pitch. Otherwise it is `SOIC` from 1.27 mm pitch and `SOP`
+  below.
+- **FP-ART-2.4** The pad count is that of the pins after the pin map, and the exposed pad.
+- **FP-ART-2.5** The setting `naming = "kicad"` gives names in the style of the KiCad libraries, such as
+  `SOIC-8_3.9x4.9mm_P1.27mm`, `QFN-32-1EP_5x5mm_P0.5mm_EP3.45x3.45mm`, `R_0603_1608Metric` and `SOT-23`.
+  At level A or C, `_DensityA` or `_DensityC` follows.
+- **FP-ART-2.6** The description is the spec's, or the IPC name with the density level, or with
+  "lands as drawn". The keywords are `footprint.tags` and the outline's id.
+
+## 3. Precedence
+
+- **FP-ART-3.1** What a spec says about its package wins over the settings: `name`, a pad's `shape` and
+  `footprint.shape`, `body.marking_direction`, `footprint.ipc.density` and `footprint.ipc.heels`.
+
+## 4. House style
+
+`Settings`, the options of `fptool` and the previewer's panel are the same choices.
+
+| Setting | Values | Default |
+| --- | --- | --- |
+| `density` | `A`, `B`, `C` | `B` |
+| `heels` | `goals`, `equation` | `goals` |
+| `naming` | `ipc`, `kicad` | `ipc` |
+| `pads` | `rounded`, `square` | `rounded` |
+| `exposed_pads` | `rounded`, `square` | `rounded` |
+| `paste` | `rounded`, `square` | `rounded` |
+| `exposed_pin1_corner` | true, false | false |
+| `silk_pin1_corner` | true, false | true |
+| `markings` | `along`, `across` | `along` |
+| `vias` | `package`, `always`, `never` | `package` |
+| `via_drill`, `via_diameter` | millimetres | the spec's |
+
+- **FP-ART-4.1** Rounded pads have a radius of a quarter of their shorter side, at most 0.25 mm. A
+  radius that the spec states is not limited to that.
+
+## Known gaps
+
+- The IPC names add the pad count to chips and molded two-pin parts, which IPC-7352 does not.
+- A BGA's name has `C` for collapsing balls also with `non_collapsible_balls`.
+- Text sizes and the widths of the fabrication and courtyard lines cannot be set.
+- The silkscreen is cut by the bounds of a land, not by its outline.

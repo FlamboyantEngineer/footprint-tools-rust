@@ -1,0 +1,64 @@
+# Supplied 3D models
+
+Main tests: [`tests/supplied.rs`](../crates/footprint-tools/tests/supplied.rs) and the tests of
+[`src/parts.rs`](../crates/footprint-tools/src/parts.rs).
+
+A model that a manufacturer supplies can take the place of the generated one. `supplied::fit` works
+on triangles and needs no feature. Reading files needs `models`, and STEP files `step`.
+
+## 1. Files
+
+- **FP-SUP-1.1** STEP, VRML 2 and STL files are read, by their extension. gzip-compressed files
+  (`.stpz`, `.wrz`) are inflated and renamed `.step` and `.wrl`.
+- **FP-SUP-1.2** A STEP file without the feature `step` is an error that says so.
+- **FP-SUP-1.3** The file goes into the board and the libraries with its bytes unchanged, unless it
+  was compressed or the spec colours its parts.
+- **FP-SUP-1.4** `ModelFile` keeps the triangles it read and the last colouring, to place one file on
+  several footprints without reading it again.
+
+## 2. Placement
+
+- **FP-SUP-2.1** A model is turned about X, then Y, then Z, in degrees, and then moved by the offset in
+  millimetres. The board's surface is at height 0.
+- **FP-SUP-2.2** With both `rotation` and `offset` the model is placed as given and nothing is checked.
+- **FP-SUP-2.3** Without `rotation`, the 24 quarter turns are tried. With `rotation` only that turn is
+  tried. An `offset` given alone replaces the one found.
+- **FP-SUP-2.4** On a footprint with plated holes, the model is cut at each level from its lowest point
+  up. Every piece of a cut must stand in a hole of its own, plated or not. The highest cut with the
+  most pieces gives the position, and the first level where something fits no hole is the seating
+  plane.
+- **FP-SUP-2.5** That fit needs at least one piece for every plated hole and at most 0.25 mm from any
+  hole's centre.
+- **FP-SUP-2.6** On a footprint without plated holes, the contacts within 0.1 mm of the lowest point
+  are centred on the lands as a whole. Every contact must lie on a land and every land must have one.
+- **FP-SUP-2.7** The best fit has the most contacts, then the smallest error. `alternatives` counts the
+  other turns that fit as well, within 0.01 mm: check pin 1 when it is not 0.
+- **FP-SUP-2.8** When no turn fits, the result is an error that asks for a rotation and an offset.
+- **FP-SUP-2.9** Pegs of a through-hole part need `footprint.holes`, or nothing fits. On a footprint
+  without plated holes, unplated ones are not used: a surface part with pegs below the board needs
+  `rotation` and `offset`.
+
+## 3. Parts and colours
+
+- **FP-SUP-3.1** `parts::of_model` lists the solids of a generated model, `parts::of_supplied` those of
+  a placed STEP file. A part has an id, the name and colour in the file, its bounds on the footprint
+  and the numbers of its pads.
+- **FP-SUP-3.2** The id in a generated model is the solid's name. In a STEP file it is a number, `1`,
+  and `1.1`, `1.2` for what stands on the faces of solid 1, such as pins and pegs. The same file always
+  gives the same ids.
+- **FP-SUP-3.3** A part belongs to a drilled pad when it reaches more than 0.1 mm below the board inside
+  its hole, or lies within the land seen from above. The land of a surface pad belongs to the smallest
+  part that comes within 0.1 mm of it.
+- **FP-SUP-3.4** `model.colors` maps ids to colours. A key that ends in `*` is for every id that starts
+  with the rest. The exact id wins, then the longest key.
+- **FP-SUP-3.5** A key that names no part is an error that lists the ids. So is a colour that does not
+  read.
+- **FP-SUP-3.6** Without `model.file` the colours are for the generated model. With it, the file must
+  be STEP, and the colours are written into it.
+
+## Known gaps
+
+- glTF, OBJ, IGES and native CAD files are not read.
+- Only quarter turns are searched. Another angle needs `rotation`.
+- A supplied model is one size: it does not follow the pick.
+- A model is not scaled. A file in other units than it states does not fit.
