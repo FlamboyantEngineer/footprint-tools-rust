@@ -19,6 +19,7 @@ use crate::model::Model;
 use crate::package::Land;
 use crate::solid::Rgba;
 use crate::spec::Color;
+use crate::supplied::{Bore, Site};
 
 /// A part of a 3D model.
 #[derive(Debug, Clone, PartialEq)]
@@ -131,6 +132,13 @@ pub(crate) fn describe(
     parts: Vec<(String, String, Option<Rgba>, Vec<Triangle>)>,
     footprint: &Footprint,
 ) -> Vec<Part> {
+    describe_at(parts, &Site::of(footprint))
+}
+
+fn describe_at(
+    parts: Vec<(String, String, Option<Rgba>, Vec<Triangle>)>,
+    site: &Site,
+) -> Vec<Part> {
     let mut out = Vec::with_capacity(parts.len());
     let mut shapes = Vec::with_capacity(parts.len());
     for (id, name, color, triangles) in parts {
@@ -152,10 +160,11 @@ pub(crate) fn describe(
         });
         shapes.push(triangles);
     }
-    for land in footprint.lands.iter().filter(|l| !l.number.is_empty()) {
-        let owners: Vec<usize> = if land.drill.is_some() {
+    let lands = site.lands.iter().zip(&site.bores);
+    for (land, bore) in lands.filter(|(l, _)| !l.number.is_empty()) {
+        let owners: Vec<usize> = if let Some(bore) = bore {
             (0..shapes.len())
-                .filter(|&i| in_hole(&shapes[i], land) || above(&shapes[i], land))
+                .filter(|&i| in_bore(&shapes[i], bore) || above(&shapes[i], land))
                 .collect()
         } else {
             // The body may reach as low as the contacts: the smallest part there is the contact.
@@ -181,10 +190,14 @@ pub(crate) fn describe(
 
 /// Whether a part reaches below the board through a land's hole.
 pub(crate) fn in_hole(part: &[Triangle], land: &Land) -> bool {
-    let radius = land.drill.unwrap_or_default() / 2.0;
-    (part.iter().flatten()).any(|p| {
-        p[2] < -CONTACT && (p[0] - land.center[0]).hypot(p[1] - land.center[1]) <= radius + 1e-6
-    })
+    in_bore(
+        part,
+        &Bore::round(land.center, land.drill.unwrap_or_default()),
+    )
+}
+
+fn in_bore(part: &[Triangle], bore: &Bore) -> bool {
+    (part.iter().flatten()).any(|p| p[2] < -CONTACT && bore.holds([p[0], p[1]], 1e-6))
 }
 
 /// Whether a part lies within a land's outline, seen from above.
@@ -212,18 +225,18 @@ pub(crate) fn touches(part: &[Triangle], land: &Land) -> bool {
 #[cfg(feature = "step")]
 pub(crate) use file::color_file;
 #[cfg(feature = "step")]
-pub use file::of_supplied;
+pub use file::{of_supplied, of_supplied_on_board};
 
 #[cfg(feature = "step")]
 mod file {
     use std::borrow::Cow;
     use std::collections::BTreeMap;
 
-    use ecad_model::board::{Model3d, ModelFormat, ModelSource};
+    use ecad_model::board::{Board, Model3d, ModelFormat, ModelSource};
     use ecad_model::geometry::to_mm;
     use pcb_scene3d::step::{StepPart, parts, recolor};
 
-    use super::{Color, Error, Footprint, Part, describe, resolve};
+    use super::{Color, Error, Footprint, Part, Site, describe_at, resolve};
 
     /// The parts of a STEP file as [`place`](crate::supplied::place) put it on the footprint,
     /// in the colours it has now. The same file always gives the same ids.
@@ -234,6 +247,19 @@ mod file {
     /// # Errors
     /// When the model is not a STEP file, or does not read.
     pub fn of_supplied(model: &Model3d, footprint: &Footprint) -> Result<Vec<Part>, Error> {
+        of_supplied_at(model, &Site::of(footprint))
+    }
+
+    /// Like [`of_supplied`], on a footprint that a library reader gave, by the holes its pads
+    /// really have: slots, and holes beside the middle of their copper.
+    ///
+    /// # Errors
+    /// As [`of_supplied`].
+    pub fn of_supplied_on_board(model: &Model3d, board: &Board) -> Result<Vec<Part>, Error> {
+        of_supplied_at(model, &Site::of_board(board))
+    }
+
+    fn of_supplied_at(model: &Model3d, site: &Site) -> Result<Vec<Part>, Error> {
         let ModelSource::Embedded { name, data } = &model.source else {
             return Err(Error::Invalid("the 3D model is not embedded".into()));
         };
@@ -254,7 +280,7 @@ mod file {
             let triangles = triangles.iter().map(|t| t.map(at)).collect();
             (p.id, p.name, p.color, triangles)
         });
-        Ok(describe(shapes.collect(), footprint))
+        Ok(describe_at(shapes.collect(), site))
     }
 
     /// Writes the colours of a spec into a STEP file.

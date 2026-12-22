@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use ecad_model::board::{Board, Drill, Model3d, Pad, PadKind, PadShape};
-use ecad_model::geometry::{Coord, Point, Point3, mm, to_mm};
+use ecad_model::geometry::{BBox, Coord, Point, Point3, mm, to_mm};
 use serde::{Deserialize, Serialize};
 
 use crate::footprint::Footprint;
@@ -235,6 +235,22 @@ fn change(p: &mut Pad, e: &PadEdit) -> Result<(), Error> {
     Ok(())
 }
 
+/// The box of a pad's copper in its own frame, mm. The size of a custom pad is only that of its
+/// anchor.
+fn copper(p: &Pad) -> [[f64; 2]; 2] {
+    if let PadShape::Custom { polygons } = &p.shape {
+        let mut b = BBox::EMPTY;
+        for polygon in polygons {
+            b.union(&polygon.outline.bbox());
+        }
+        if !b.is_empty() {
+            return [b.min, b.max].map(|p| [to_mm(p.x), to_mm(p.y)]);
+        }
+    }
+    let half = [to_mm(p.size.width) / 2.0, to_mm(p.size.height) / 2.0];
+    [half.map(|v| -v), half]
+}
+
 fn change_pads(board: &mut Board, edit: &FootprintEdit) -> Result<(), Error> {
     let known: BTreeSet<String> = board
         .pads
@@ -372,14 +388,13 @@ fn change_model(board: &Board, e: &ModelEdit, file: Option<&[u8]>) -> Result<Vec
     if e.remove {
         return Ok(Vec::new());
     }
-    let shape = outline(board);
     if e.file.is_empty() {
         let Some(first) = old.first() else {
             return invalid("the footprint has no 3D model; name a file");
         };
         let mut model = first.clone();
         if !e.colors.is_empty() {
-            model = color(&model, e, &shape)?;
+            model = color(&model, e, board)?;
         }
         if let Some(r) = e.rotation {
             model.rotation = r;
@@ -403,16 +418,16 @@ fn change_model(board: &Board, e: &ModelEdit, file: Option<&[u8]>) -> Result<Vec
         offset: e.offset,
         colors: e.colors.clone(),
     };
-    supplied(&spec, bytes, &shape).map(|m| vec![m])
+    supplied(&spec, bytes, board).map(|m| vec![m])
 }
 
 #[cfg(feature = "models")]
-fn supplied(spec: &SuppliedModel, bytes: &[u8], shape: &Footprint) -> Result<Model3d, Error> {
-    crate::supplied::place(spec, bytes, shape).map(|(m, _)| m)
+fn supplied(spec: &SuppliedModel, bytes: &[u8], board: &Board) -> Result<Model3d, Error> {
+    crate::supplied::place_on_board(spec, bytes, board).map(|(m, _)| m)
 }
 
 #[cfg(feature = "models")]
-fn color(model: &Model3d, e: &ModelEdit, shape: &Footprint) -> Result<Model3d, Error> {
+fn color(model: &Model3d, e: &ModelEdit, board: &Board) -> Result<Model3d, Error> {
     use ecad_model::board::ModelSource;
     let ModelSource::Embedded { name, data } = &model.source else {
         return invalid(
@@ -426,7 +441,7 @@ fn color(model: &Model3d, e: &ModelEdit, shape: &Footprint) -> Result<Model3d, E
         offset: Some([to_mm(at.x), to_mm(at.y), to_mm(at.z)]),
         colors: e.colors.clone(),
     };
-    let colored = supplied(&spec, data, shape)?;
+    let colored = supplied(&spec, data, board)?;
     Ok(Model3d {
         source: colored.source,
         ..model.clone()
@@ -434,57 +449,85 @@ fn color(model: &Model3d, e: &ModelEdit, shape: &Footprint) -> Result<Model3d, E
 }
 
 #[cfg(not(feature = "models"))]
-fn supplied(_: &SuppliedModel, _: &[u8], _: &Footprint) -> Result<Model3d, Error> {
+fn supplied(_: &SuppliedModel, _: &[u8], _: &Board) -> Result<Model3d, Error> {
     invalid("3D model files need the feature `models`")
 }
 
 #[cfg(not(feature = "models"))]
-fn color(_: &Model3d, _: &ModelEdit, _: &Footprint) -> Result<Model3d, Error> {
+fn color(_: &Model3d, _: &ModelEdit, _: &Board) -> Result<Model3d, Error> {
     invalid("coloring a 3D model needs the feature `models`")
 }
 
+/// The pads that a part's pins can belong to.
+pub(crate) fn numbered(board: &Board) -> impl Iterator<Item = &Pad> {
+    (board.pads.iter()).filter(|p| p.kind != PadKind::NonPlated && !p.number.is_empty())
+}
+
+/// A pad as a land about its hole, or about the middle of its copper.
+fn land(p: &Pad) -> Land {
+    let [lo, hi] = copper(p);
+    let middle = [f64::midpoint(lo[0], hi[0]), f64::midpoint(lo[1], hi[1])];
+    let center = (p.drill.as_ref()).map_or(middle, |d| [to_mm(d.offset.x), to_mm(d.offset.y)]);
+    let (s, c) = p.rotation.to_radians().sin_cos();
+    let aside = (0..2).any(|k| (center[k] - middle[k]).abs() > 1e-6);
+    Land {
+        number: p.number.clone(),
+        center: [
+            to_mm(p.position.x) + center[0] * c - center[1] * s,
+            to_mm(p.position.y) + center[0] * s + center[1] * c,
+        ],
+        size: if aside {
+            // The largest box about the hole.
+            [0, 1].map(|k| (2.0 * (center[k] - lo[k]).min(hi[k] - center[k])).max(0.0))
+        } else {
+            [hi[0] - lo[0], hi[1] - lo[1]]
+        },
+        rotation: p.rotation,
+        shape: match p.shape {
+            _ if aside => LandShape::Polygon(
+                [
+                    [lo[0], lo[1]],
+                    [hi[0], lo[1]],
+                    [hi[0], hi[1]],
+                    [lo[0], hi[1]],
+                ]
+                .map(|q| [q[0] - center[0], q[1] - center[1]])
+                .to_vec(),
+            ),
+            PadShape::Circle => LandShape::Circle,
+            PadShape::Oval => LandShape::Oval,
+            _ => LandShape::Rect,
+        },
+        drill: p.drill.as_ref().map(|d| to_mm(d.diameter)),
+        paste: None,
+        paste_margin: 0.0,
+        mask: None,
+        mask_margin: None,
+        side: None,
+    }
+}
+
 /// The lands and holes of a footprint a library reader gave, by which 3D models are placed and
-/// their parts told apart.
+/// their parts told apart. The center of a drilled land is that of its hole. A free-form pad is
+/// the box around its copper. A slot is a round hole of its width here:
+/// [`supplied::fit_board`](crate::supplied::fit_board) knows its length.
 pub fn outline(board: &Board) -> Footprint {
     let name = board.components.first().map(|c| c.footprint.clone());
-    let xy = |p: Point| [to_mm(p.x), to_mm(p.y)];
-    let plated = |p: &&Pad| p.kind != PadKind::NonPlated;
-    let hole = |p: &Pad| p.drill.as_ref().map(|d| to_mm(d.diameter));
     Footprint {
         name: name.unwrap_or_default(),
         description: String::new(),
         tags: Vec::new(),
-        lands: board
-            .pads
-            .iter()
-            .filter(plated)
-            .filter(|p| !p.number.is_empty())
-            .map(|p| Land {
-                number: p.number.clone(),
-                center: xy(p.position),
-                size: [to_mm(p.size.width), to_mm(p.size.height)],
-                rotation: p.rotation,
-                shape: match p.shape {
-                    PadShape::Circle => LandShape::Circle,
-                    PadShape::Oval => LandShape::Oval,
-                    _ => LandShape::Rect,
-                },
-                drill: hole(p),
-                paste: None,
-                paste_margin: 0.0,
-                mask: None,
-                mask_margin: None,
-                side: None,
-            })
-            .collect(),
+        lands: numbered(board).map(land).collect(),
         holes: board
             .pads
             .iter()
             .filter(|p| p.kind == PadKind::NonPlated)
             .filter_map(|p| {
+                let drill = p.drill.as_ref()?;
+                let at = drill.center(p.position, p.rotation);
                 Some(MountingHole {
-                    at: xy(p.position),
-                    diameter: hole(p)?,
+                    at: [to_mm(at.x), to_mm(at.y)],
+                    diameter: to_mm(drill.diameter),
                 })
             })
             .collect(),

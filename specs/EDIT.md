@@ -59,7 +59,9 @@ Main tests: the tests of [`src/edit.rs`](../crates/footprint-tools/src/edit.rs).
 ## 4. Helpers
 
 - **FP-EDIT-4.1** `outline` gives the numbered lands and the unplated holes of a board as a `Footprint`,
-  to place models on it and to list their parts.
+  to place models on it and to list their parts. The center of a drilled land is that of its hole, and a
+  free-form pad is the box around its copper. A slot is a round hole of its width there:
+  [`supplied::fit_board`](SUPPLIED-MODELS.md#2-placement) takes the board itself.
 - **FP-EDIT-4.2** `changes` lists the differences of two versions for people, one line for pads that
   changed alike.
 
