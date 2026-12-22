@@ -15,7 +15,7 @@ name = "fpview"
 path = "src/main.rs"
 
 [dependencies]
-footprint-tools = { workspace = true }
+footprint-tools = { workspace = true, features = ["models"] }
 ecad-model = { workspace = true }
 ecad-draw = { workspace = true }
 ecad-egui = { workspace = true, features = ["liberation-fonts"] }

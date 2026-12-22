@@ -4,19 +4,23 @@
 //! The 2D view is `ecad-egui`'s board canvas (GPU layers) and the 3D view its OpenGL / WebGL 2
 //! scene, so footprints look exactly as they will in the PCB viewers. Specs come from the
 //! built-in examples, the JEDEC outline table, the spec editor, or a dropped file: a `.toml` or
-//! `.json` spec, or a datasheet PDF whose dimension table becomes a draft spec.
+//! `.json` spec, a datasheet PDF whose dimension table becomes a draft
+//! spec, or a supplied 3D model, which takes the place of the generated one.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
 use std::sync::Arc;
 
 use ecad_draw::LayerKind;
 use ecad_draw::board::{BoardOptions, board_drawing};
 use ecad_egui::{DrawingView, Highlight, MemoryModels, Scene3dData, Scene3dView, ViewPreset};
 use ecad_model::board::{Model3d, ModelFormat, ModelSource};
+use ecad_model::geometry::to_mm;
 use eframe::egui;
+use footprint_tools::footprint::Footprint;
 use footprint_tools::ipc::Density;
-use footprint_tools::spec::{Corners, MarkingDirection, Naming, Vias};
-use footprint_tools::{Pick, Settings, Spec, export, generate_with, jedec};
+use footprint_tools::spec::{Corners, MarkingDirection, Naming, SuppliedModel, Vias};
+use footprint_tools::{Pick, Settings, Spec, export, generate_with, jedec, supplied};
 
 /// Example specs shipped with the repository.
 pub const EXAMPLES: &[(&str, &str)] = &[
@@ -56,6 +60,10 @@ pub const EXAMPLES: &[(&str, &str)] = &[
         "DPAK, custom pads",
         include_str!("../../../examples/specs/dpak-custom.toml"),
     ),
+    (
+        "Molex 43045-0612, header",
+        include_str!("../../../examples/specs/molex-43045-0612.toml"),
+    ),
 ];
 
 /// Files read in the background: name and bytes.
@@ -81,6 +89,10 @@ pub struct ViewerApp {
     fixed_lands: Option<&'static str>,
     status: Result<Shown, String>,
     notes: Vec<String>,
+    /// A supplied 3D model shown instead of the generated one: its name and contents.
+    supplied: Option<(String, Vec<u8>)>,
+    /// How the supplied model was placed.
+    placed: String,
     view2d: Option<DrawingView>,
     view3d: Option<Scene3dView>,
     dirty: bool,
@@ -108,6 +120,8 @@ impl ViewerApp {
             fixed_lands: None,
             status: Err(String::new()),
             notes: Vec::new(),
+            supplied: None,
+            placed: String::new(),
             view2d: None,
             view3d: None,
             dirty: true,
@@ -136,6 +150,7 @@ impl ViewerApp {
         self.spec_text = text;
         self.values.clear();
         self.notes.clear();
+        self.supplied = None;
         self.refit = true;
         self.dirty = true;
     }
@@ -174,15 +189,22 @@ impl ViewerApp {
                 self.values.entry(key.into()).or_insert_with(|| v.clone());
             }
         }
-        let wrl = export::wrl::write(&g.model);
-        let model = Model3d {
+        self.placed.clear();
+        let supplied = match self.place_supplied(&spec, &g.footprint) {
+            Ok(m) => m,
+            Err(e) => {
+                self.status = Err(e);
+                return;
+            }
+        };
+        let model = supplied.unwrap_or_else(|| Model3d {
             source: ModelSource::Embedded {
                 name: "model.wrl".to_owned(),
-                data: Arc::from(wrl.into_bytes()),
+                data: Arc::from(export::wrl::write(&g.model).into_bytes()),
             },
             format: ModelFormat::Wrl,
             ..Model3d::from_path("model.wrl")
-        };
+        });
         let board = footprint_tools::ecad::preview_board(&g.footprint, vec![model], 1.0);
         let drawing = Arc::new(board_drawing(&board, &BoardOptions::default()));
         if let Some(v) = &mut self.view2d {
@@ -234,6 +256,41 @@ impl ViewerApp {
         });
     }
 
+    /// The supplied model on the footprint; `None` without one.
+    fn place_supplied(
+        &mut self,
+        spec: &Spec,
+        footprint: &Footprint,
+    ) -> Result<Option<Model3d>, String> {
+        let Some((name, bytes)) = &self.supplied else {
+            if let Some(m) = &spec.model {
+                self.placed = format!("Drop {} here to see it on the footprint.", m.file);
+            }
+            return Ok(None);
+        };
+        let at = SuppliedModel {
+            file: name.clone(),
+            ..spec.model.clone().unwrap_or_default()
+        };
+        let (model, fit) =
+            supplied::place(&at, bytes, footprint).map_err(|e| format!("{name}: {e}"))?;
+        let [rx, ry, rz] = model.rotation;
+        let [x, y, z] = [model.offset.x, model.offset.y, model.offset.z].map(to_mm);
+        self.placed =
+            format!("{name}\nTurned {rx}, {ry}, {rz} degrees\nMoved {x:.3}, {y:.3}, {z:.3} mm");
+        if let Some(f) = fit {
+            let _ = write!(
+                self.placed,
+                "\n{} contacts and pegs in place, at most {:.2} mm off",
+                f.matched, f.error
+            );
+            if f.alternatives > 0 {
+                self.placed += "\nCheck pin 1: it also fits turned another way";
+            }
+        }
+        Ok(Some(model))
+    }
+
     fn dropped(&mut self, ctx: &egui::Context) {
         let files = ctx.input(|i| i.raw.dropped_files.clone());
         for f in files {
@@ -274,8 +331,17 @@ impl ViewerApp {
         }
     }
 
-    /// Opens a spec or a datasheet.
+    /// Opens a spec, a datasheet, or a 3D model for the footprint shown.
     pub fn open_bytes(&mut self, name: &str, bytes: Vec<u8>) {
+        if !matches!(
+            ModelFormat::from_path(name),
+            ModelFormat::Unknown | ModelFormat::Gltf | ModelFormat::Obj
+        ) {
+            self.supplied = Some((name.to_owned(), bytes));
+            self.refit = true;
+            self.dirty = true;
+            return;
+        }
         if bytes.starts_with(b"%PDF") {
             let found = footprint_tools::pdf::pages(bytes)
                 .map_err(|e| e.to_string())
@@ -479,12 +545,24 @@ impl ViewerApp {
         for n in &self.notes {
             ui.colored_label(ui.visuals().warn_fg_color, format!("Check: {n}"));
         }
+        if !self.placed.is_empty() {
+            ui.add_space(6.0);
+            ui.label(egui::RichText::new("Supplied 3D model").strong());
+            ui.label(&self.placed);
+        }
+        if self.supplied.is_some() && ui.button("Use the generated model").clicked() {
+            self.supplied = None;
+            self.dirty = true;
+        }
         ui.add_space(6.0);
         ui.checkbox(&mut self.show_editor, "Edit spec");
         ui.label(
-            egui::RichText::new("Drop a spec (.toml, .json) or a datasheet PDF here.")
-                .small()
-                .weak(),
+            egui::RichText::new(
+                "Drop a spec (.toml, .json), a datasheet PDF, or a 3D model for this footprint \
+                 (.step, .wrl, .stl) here.",
+            )
+            .small()
+            .weak(),
         );
     }
 }

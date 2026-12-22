@@ -34,6 +34,7 @@ pub mod plan;
 mod resistance;
 pub mod solid;
 pub mod spec;
+pub mod supplied;
 pub mod table;
 
 use std::collections::BTreeMap;
@@ -268,7 +269,14 @@ pub fn generate_with(
         pin1_corner: settings.silk_pin1_corner,
         polarized,
     };
-    let fp = footprint::build(&name, &description, &tags, &package, &body_max, draw);
+    let holes = &spec.footprint.holes;
+    if let Some(h) = (holes.iter()).find(|h| !h.diameter.is_finite() || h.diameter <= 0.0) {
+        return Err(Error::Invalid(format!(
+            "a hole of {} mm cannot be drilled",
+            h.diameter
+        )));
+    }
+    let fp = footprint::build(&name, &description, &tags, &package, holes, &body_max, draw);
     let mut all_values = spec.values.clone();
     all_values
         .entry("part".into())
