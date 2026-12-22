@@ -17,6 +17,8 @@
 //! [`component`] is the same for 3D models: exact solids from a dimensioned drawing, or existing
 //! ECAD models with their placement, both with their contacts named.
 //!
+//! [`carrier`] draws such a component on its reel, loaded in the first pockets of the tape.
+//!
 //! ```
 //! use std::collections::BTreeMap;
 //! use footprint_tools::{Pick, Spec, export, generate};
@@ -52,6 +54,7 @@
 //! | Build the 3D model | [`model`] from [`solid`], or [`supplied`] for a manufacturer's |
 //! | Name and colour its parts | [`parts`] |
 //! | Model a part whose contacts are given | [`component`] |
+//! | Show it on its reel | [`carrier`] |
 //! | Change a footprint of a library | [`edit`] |
 //! | Write files | [`export`], and [`ecad`] for the KiCad and Altium writers and the viewers |
 //!
@@ -71,6 +74,7 @@
 //! - `models`: `supplied::place`, for supplied VRML and STL models.
 //! - `step`: `models`, and STEP files with the colours of their parts.
 
+pub mod carrier;
 pub mod component;
 pub mod dim;
 pub mod drawing;

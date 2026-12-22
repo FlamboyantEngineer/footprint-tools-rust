@@ -84,6 +84,13 @@ impl Curve {
 /// Exact geometry of a curved solid; its `faces` are the tessellation.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Exact {
+    /// A full sphere.
+    Sphere {
+        /// Centre.
+        center: P3,
+        /// Radius.
+        radius: f64,
+    },
     /// A sphere cut flat at two heights (a solder ball between the board and the substrate).
     TruncatedSphere {
         /// Sphere centre.
@@ -195,7 +202,7 @@ impl Solid {
     }
 
     /// A full sphere, faceted with `segments` around and `rings` from pole to pole, that shades
-    /// smoothly.
+    /// smoothly; the exact shape is kept for STEP.
     pub fn sphere(
         name: &str,
         color: Rgba,
@@ -242,6 +249,7 @@ impl Solid {
             s.faces
                 .push(vec![ring(rings - 1, i), ring(rings - 1, i + 1), top]);
         }
+        s.exact = Some(Exact::Sphere { center, radius });
         s.curves.push(Curve {
             shape: CurveShape::Sphere,
             center,

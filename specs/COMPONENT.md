@@ -96,10 +96,28 @@ A manufacturer's model for a generated footprint is [another thing](SUPPLIED-MOD
   `source_colors` is off.
 - **FP-COMP-5.3** `Visibility` shows the body, the terminals and the unknown parts, each or not. A view
   without anything visible is an error.
+- **FP-COMP-5.4** `mark` lays characters of 5 × 7 pixels in the middle of the top of the solid `body`,
+  6 pixels apart, and a dot of 0.72 pitch radius one pitch from the edges in the corner of the first
+  contact. Pixels are 0.92 of their pitch wide. The ink is flat, 0.001 mm above the body.
+- **FP-COMP-5.5** The pitch is the smallest of 1/16 of the width, 1/11 of the depth and 0.17 mm. Below
+  0.02 mm, or when the text is wider than the body, the marking is refused.
+- **FP-COMP-5.6** `View::with` adds a marking only where its body is visible.
+
+## 6. Files
+
+- **FP-COMP-6.1** `glb` keeps vertices in millimetres, Z up. The root node alone turns them Y up and
+  scales them to metres. There is one material per slot and colour, named `slot_<number>`.
+- **FP-COMP-6.2** `step` writes AP214 with one closed solid per block or ball, in order and by name.
+  A ball is a full sphere of eight faces with a vertex on each pole. Colours are those of the roles.
+  Markings are not in it. The same geometry gives the same bytes.
+- **FP-COMP-6.3** `step` takes 1 to 256 solids. Names are 1 to 128 ASCII letters, digits, `-`, `_` or
+  `.`, each once. Sides and radii are at least 0.002 mm, and everything is within 1 m of the origin
+  and spans at most 1 m.
 
 ## Known gaps
 
 - Bends, fillets and mold draft are not modelled. The [families](FAMILIES.md) have them.
-- A supplied model has no volume, dimensions or limits: it is a surface somebody else made.
+- A supplied model has no volume, dimensions or limits: it is a surface somebody else made. It takes no
+  marking, as its top may not be flat, and is not written as STEP again.
 - J-leads, staggered pins and headers of other than two columns have no template.
 - `fptool` and the previewer do not use this module.

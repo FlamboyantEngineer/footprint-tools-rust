@@ -1,0 +1,148 @@
+//! Characters and the pin 1 dot on the body.
+
+use footprint_tools::component::{
+    Appearance, Component, Finish, Geometry, Glyph, Marking, Rule, Shape, Subject, Visibility,
+    mark, meshes,
+};
+
+use crate::fixture::{all, bga, made, mini4, qfn};
+
+/// An L and a T: seven and four pixels down, then across.
+const L: Glyph = [16, 16, 16, 16, 16, 16, 31];
+const T: Glyph = [31, 4, 4, 4, 4, 4, 4];
+const INK: Finish = Finish {
+    slot: 5,
+    color: [0.9, 0.9, 0.8, 1.0],
+};
+
+fn marked(g: &Geometry) -> Marking {
+    mark(g, &[L, T], INK).unwrap_or_else(|e| panic!("{}: {e}", g.name))
+}
+
+/// Middle of every pixel: each is four vertices of its own, before the 24 of the dot.
+fn pixels(m: &Marking) -> Vec<[f64; 2]> {
+    let p = &m.mesh.mesh.positions;
+    let middle =
+        |q: &[[f32; 3]]| [0, 1].map(|k| q.iter().map(|p| f64::from(p[k])).sum::<f64>() / 4.0);
+    p[..p.len() - 24].chunks(4).map(middle).collect()
+}
+
+fn near(a: [f64; 2], b: [f64; 2]) -> bool {
+    (0..2).all(|k| (a[k] - b[k]).abs() < 1e-6)
+}
+
+#[test]
+fn text_is_centred_with_a_dot_at_the_first_contact() {
+    let m = marked(&made(&qfn()));
+    // 4 mm of body: the pitch is at its largest.
+    assert_eq!((m.pitch, m.anchor), (170_000, [0, 0, 900_000]));
+    // Contact 1 is on the left, above the middle.
+    assert_eq!(m.dot, [-1_830_000, 1_830_000]);
+    let p = pixels(&m);
+    assert_eq!(p.len(), 11 + 11);
+    let pitch = 0.17;
+    // The first column of the L, and the stem of the T six columns and two on.
+    assert!(near(p[0], [-5.0 * pitch, 3.0 * pitch]));
+    assert!(near(p[10], [-pitch, -3.0 * pitch]));
+    assert!(near(p[11], [pitch, 3.0 * pitch]));
+    assert!(near(p[21], [3.0 * pitch, -3.0 * pitch]));
+
+    // Pixels are 0.92 of the pitch wide, the ink is 0.001 mm above the body and faces up.
+    let mesh = &m.mesh.mesh;
+    let side = f64::from(mesh.positions[1][0] - mesh.positions[0][0]);
+    assert!((side.abs() - 0.92 * pitch).abs() < 1e-6, "{side}");
+    assert!(mesh.positions.iter().all(|p| (p[2] - 0.901).abs() < 1e-6));
+    assert!(mesh.normals.iter().all(|n| n[2] > 0.999));
+    for t in mesh.indices.chunks(3) {
+        let [a, b, c] = [0, 1, 2].map(|k| mesh.positions[t[k] as usize]);
+        assert!((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]) > 0.0);
+    }
+    // The dot, of 0.72 pitch, reaches furthest to the left and up.
+    let reach = 1.83 + 0.72 * pitch;
+    assert!(near(
+        [m.mesh.bounds[0][0], m.mesh.bounds[1][1]],
+        [-reach, reach]
+    ));
+}
+
+#[test]
+fn every_package_takes_two_characters_inside_its_body() {
+    for d in all() {
+        let g = made(&d);
+        let m = marked(&g);
+        let [lo, hi] = g.solids[0].shape.bounds();
+        let expected = ((hi[0] - lo[0]) / 16)
+            .min((hi[1] - lo[1]) / 11)
+            .min(170_000);
+        assert_eq!(m.pitch, expected, "{}", d.name);
+        for k in 0..2 {
+            assert!(m.mesh.bounds[0][k] > lo[k] as f64 / 1e6, "{}", d.name);
+            assert!(m.mesh.bounds[1][k] < hi[k] as f64 / 1e6, "{}", d.name);
+        }
+    }
+}
+
+#[test]
+fn marking_shows_and_hides_with_the_body() {
+    let g = made(&qfn());
+    let m = marked(&g);
+    let c = Component::from(g);
+    let count = |body, terminals| {
+        let v = Visibility {
+            body,
+            terminals,
+            unknown: true,
+        };
+        let view = meshes(&c, &Appearance::default(), v).expect("visible");
+        view.with(&m).meshes.len()
+    };
+    assert_eq!((count(true, true), count(true, false)), (19, 2));
+    assert_eq!(count(false, true), 17);
+    let view = meshes(&c, &Appearance::default(), Visibility::default()).expect("visible");
+    let view = view.with(&m);
+    assert_eq!(view.meshes[18].finish, INK);
+    assert!((view.bounds[1][2] - 0.901).abs() < 1e-12);
+}
+
+#[test]
+fn markings_that_do_not_fit_are_refused() {
+    let g = made(&qfn());
+    let rule = |g: &Geometry, glyphs: &[Glyph]| {
+        let e = mark(g, glyphs, INK).expect_err("refused");
+        assert_eq!(e.subject, Subject::Marking);
+        e.rule
+    };
+    // Four characters are 22.92 pitches of 0.17 mm, just inside 4 mm; five are not.
+    assert!(mark(&g, &[L; 4], INK).is_ok());
+    assert_eq!(rule(&g, &[L; 5]), Rule::Range);
+    // On a small body the pitch leaves room for two.
+    assert_eq!(rule(&made(&mini4()), &[L; 3]), Rule::Range);
+    assert_eq!(rule(&g, &[[32, 0, 0, 0, 0, 0, 0]]), Rule::Shape);
+    // Without characters there is still the dot.
+    assert_eq!(pixels(&mark(&g, &[], INK).expect("a dot")).len(), 0);
+
+    let with_body = |max| {
+        let mut g = made(&bga());
+        let min = [0, 0, 400_000];
+        g.solids[0].shape = Shape::Block { min, max };
+        g
+    };
+    // 0.32 mm across gives the smallest pitch, 0.02 mm.
+    assert!(mark(&with_body([320_000, 320_000, 500_000]), &[L], INK).is_ok());
+    assert_eq!(
+        rule(&with_body([319_999, 320_000, 500_000]), &[L]),
+        Rule::Range
+    );
+    assert_eq!(
+        rule(&with_body([320_000, 219_999, 500_000]), &[L]),
+        Rule::Range
+    );
+    assert_eq!(rule(&with_body([i64::MIN, 0, i64::MAX]), &[L]), Rule::Range);
+
+    let mut bare = g.clone();
+    bare.solids.remove(0);
+    assert_eq!(rule(&bare, &[L]), Rule::Missing);
+    let mut unknown = g;
+    unknown.first_contact = "99".into();
+    assert_eq!(rule(&unknown, &[L]), Rule::Missing);
+}

@@ -8,7 +8,9 @@
 //!   checks such geometry against its drawing. [`measure`] gives volumes and areas.
 //! - [`from_ecad`] places [`EcadModel`]s over a [`Pinout`] ([`Supplied`]) and says how well they
 //!   fit.
-//! - [`meshes`] draws either of them, as a [`Component`].
+//! - [`meshes`] draws either of them, as a [`Component`]. [`mark`] puts characters and a pin 1
+//!   dot on the body.
+//! - [`glb`] writes what is drawn, and [`step`] the exact solids.
 //!
 //! Nothing is read from disk or network, and one source never stands in for the other: what
 //! cannot be built or read is an [`Error`]. The drawing path and prepared meshes need no
@@ -52,6 +54,8 @@
 mod check;
 mod drawing;
 mod ecad;
+mod exchange;
+mod marking;
 mod measure;
 mod mesh;
 mod template;
@@ -69,6 +73,8 @@ pub use ecad::{
     MAX_TRIANGLES, Match, ModelData, Orientation, Part, Pinout, Placement, Pose, SourceMesh,
     Supplied, from_ecad,
 };
+pub use exchange::{MAX_STEP_SOLIDS, MIN_STEP_LENGTH, glb, step};
+pub use marking::{Glyph, Marking, mark};
 pub use measure::{Face, FaceReport, SolidReport, measure};
 pub use mesh::{Appearance, Finish, NamedMesh, View, Visibility, meshes};
 pub use template::Template;
@@ -288,7 +294,7 @@ pub struct Error {
 }
 
 impl Error {
-    fn new(rule: Rule, subject: Subject, detail: impl Into<String>) -> Self {
+    pub(crate) fn new(rule: Rule, subject: Subject, detail: impl Into<String>) -> Self {
         Self {
             rule,
             subject,
@@ -405,6 +411,14 @@ pub enum Subject {
     },
     /// The visible meshes.
     View,
+    /// A marking, on its body.
+    Marking,
+    /// A reel, of [`crate::carrier`].
+    Reel,
+    /// A carrier tape.
+    Tape,
+    /// The package on a carrier tape.
+    Package,
 }
 
 impl fmt::Display for Subject {
@@ -419,6 +433,10 @@ impl fmt::Display for Subject {
             Subject::Model(i) => write!(f, "model {i}"),
             Subject::Part { model, part } => write!(f, "part {part:?} of model {model}"),
             Subject::View => write!(f, "view"),
+            Subject::Marking => write!(f, "marking"),
+            Subject::Reel => write!(f, "reel"),
+            Subject::Tape => write!(f, "tape"),
+            Subject::Package => write!(f, "package"),
         }
     }
 }

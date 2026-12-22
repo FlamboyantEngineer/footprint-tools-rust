@@ -1,14 +1,17 @@
 //! An 8-lead gull-wing package from its dimensioned drawing: every contact and dimension is
 //! given, and the solids are exactly those.
 //!
-//! `cargo run -p footprint-tools --example component_drawing`
+//! `cargo run -p footprint-tools --example component_drawing -- [directory]` also writes the
+//! nominal package to that directory, as `soic-8.step` and, marked `A1`, as `soic-8.glb`.
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 
 use ecad_model::geometry::{Point, Size, to_mm};
 use footprint_tools::Pick;
 use footprint_tools::component::{
-    self, Appearance, Dimension, Drawing, Error, Selection, Template, Visibility,
+    self, Appearance, Dimension, Drawing, Error, Finish, Geometry, Glyph, Selection, Template,
+    Visibility,
 };
 use footprint_tools::explicit::Contact;
 
@@ -38,7 +41,21 @@ fn drawing() -> Result<Drawing, Error> {
     Ok(d)
 }
 
-fn main() -> Result<(), Error> {
+/// The STEP file, and the GLB file with its marking.
+fn files(package: Geometry) -> Result<(String, Vec<u8>), Error> {
+    let text: [Glyph; 2] = [[14, 17, 17, 31, 17, 17, 17], [4, 12, 4, 4, 4, 4, 14]];
+    let ink = Finish {
+        slot: 2,
+        color: [0.9, 0.9, 0.85, 1.0],
+    };
+    let marking = component::mark(&package, &text, ink)?;
+    let step = component::step(&package)?;
+    let look = Appearance::default();
+    let view = component::meshes(&package.into(), &look, Visibility::default())?.with(&marking);
+    Ok((step, component::glb(&view, "SOIC-8")))
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
     let drawing = drawing()?;
     let wide = BTreeMap::from([("body_width".to_owned(), 3_910_000)]);
     let selections = (Pick::ALL.into_iter().map(Selection::Pick)).chain([Selection::Custom(wide)]);
@@ -60,6 +77,12 @@ fn main() -> Result<(), Error> {
         println!(
             "{selection:?}: {size:?} mm, {solids} solids of {volume:.3} mm³, {triangles} triangles"
         );
+    }
+    if let Some(directory) = std::env::args_os().nth(1).map(PathBuf::from) {
+        let nominal = component::build(&drawing, &Selection::Pick(Pick::Nom))?;
+        let (step, glb) = files(nominal)?;
+        std::fs::write(directory.join("soic-8.step"), step)?;
+        std::fs::write(directory.join("soic-8.glb"), glb)?;
     }
     Ok(())
 }

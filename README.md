@@ -197,7 +197,8 @@ and tied to its contact where that is known, and draw through the same call.
 ```rust
 use footprint_tools::Pick;
 use footprint_tools::component::{
-    self, Appearance, Drawing, EcadModel, Error, Pinout, Placement, Selection, View, Visibility,
+    self, Appearance, Drawing, EcadModel, Error, Finish, Geometry, Glyph, Pinout, Placement,
+    Selection, View, Visibility,
 };
 
 fn drawn(drawing: &Drawing) -> Result<View, Error> {
@@ -206,6 +207,14 @@ fn drawn(drawing: &Drawing) -> Result<View, Error> {
     component::validate(drawing, &selection, &package)?; // geometry from anywhere, against the drawing
     let areas = component::measure(&package.solids)?; // volume, shared and exposed area of every face
     component::meshes(&package.into(), &Appearance::default(), Visibility::default())
+}
+
+/// STEP with one named solid each, and GLB of the package marked with 5 × 7 characters and a pin 1 dot.
+fn files(package: Geometry, text: &[Glyph], ink: Finish) -> Result<(String, Vec<u8>), Error> {
+    let step = component::step(&package)?;
+    let marking = component::mark(&package, text, ink)?;
+    let view = component::meshes(&package.into(), &Appearance::default(), Visibility::default())?;
+    Ok((step, component::glb(&view.with(&marking), "name")))
 }
 
 fn supplied(models: &[EcadModel], pinout: &Pinout, how: &Placement) -> Result<View, Error> {
@@ -219,6 +228,13 @@ It needs no feature and runs on `wasm32-unknown-unknown`; reading model files ta
 STL) or `step`. See [specs/COMPONENT.md](specs/COMPONENT.md),
 [`examples/component_drawing.rs`](crates/footprint-tools/examples/component_drawing.rs)
 and [`examples/component_ecad.rs`](crates/footprint-tools/examples/component_ecad.rs).
+
+`footprint_tools::carrier::build_reel` seats such a component, from either source, in the first
+pockets of its tape and draws the tape running off the reel. The caller gives the dimensions of
+the reel and the tape, how the part lies in it and how large it can be; a part that does not fit
+or whose orientation is not known is refused. See
+[`examples/component_reel.rs`](crates/footprint-tools/examples/component_reel.rs)
+and [specs/CARRIER.md](specs/CARRIER.md).
 
 ## Supplied 3D models
 
