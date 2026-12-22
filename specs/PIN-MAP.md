@@ -38,6 +38,7 @@ Main tests: [`tests/rules.rs`](../crates/footprint-tools/tests/rules.rs),
 - **FP-PIN-3.1** `pins.extra` adds pads to any family and holds all pads of a `custom` one. A pad has a
   `number`, a centre `at`, a `size` before its `rotation`, and a `shape`: `rect`, `roundrect`, `oval`
   or `circle`. Without a shape the setting for pad corners decides, and a drilled pad is a circle.
+  A circle whose sides differ, on this or any other land, is an oval.
 - **FP-PIN-3.2** The corner radius of a round rectangle is `radius`, at most half the shorter side.
   Without it, it is a quarter of the shorter side, at most 0.25 mm.
 - **FP-PIN-3.3** `drill` makes a plated through hole, with copper and mask openings on both faces and no

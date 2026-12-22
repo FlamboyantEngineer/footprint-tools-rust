@@ -219,7 +219,7 @@ pub fn apply(
         }
         // Only now have the lands their final sizes.
         for l in &mut p.lands {
-            l.shape = l.shape.clone().usual(l.size);
+            l.shape = l.shape.clone().usual(l.size).round_as(l.size);
         }
     }
     for c in &map.extra {
@@ -410,6 +410,7 @@ fn custom_pin(
     if c.radius.is_none() {
         land.shape = land.shape.usual(land.size);
     }
+    land.shape = land.shape.round_as(land.size);
     let mut leads: Vec<Lead> = c
         .lead_height
         .map(|h| {
