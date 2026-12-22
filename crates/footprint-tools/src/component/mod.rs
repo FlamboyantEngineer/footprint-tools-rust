@@ -55,6 +55,7 @@ mod check;
 mod drawing;
 mod ecad;
 mod exchange;
+mod generated;
 mod marking;
 mod measure;
 mod mesh;
@@ -74,6 +75,7 @@ pub use ecad::{
     Supplied, from_ecad,
 };
 pub use exchange::{MAX_STEP_SOLIDS, MIN_STEP_LENGTH, glb, step};
+pub use generated::from_generated;
 pub use marking::{Glyph, Marking, mark, mark_text};
 pub use measure::{Face, FaceReport, SolidReport, measure};
 pub use mesh::{Appearance, Finish, NamedMesh, View, Visibility, meshes};

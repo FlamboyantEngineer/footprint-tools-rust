@@ -77,3 +77,16 @@ The limits are constants of `explicit::limits`:
 - **FP-EXP-4.7** `pickup_to_board` and `model_to_board` map the pickup point and points of the 3D model
   through the placement.
 - **FP-EXP-4.8** The same input always gives the same board.
+
+## 5. From a generated footprint
+
+- **FP-EXP-5.1** `from_generated` gives the recommendation of a package that `generate` made: its
+  contacts, lands, mask, paste, unplated holes, body and height, in whole nanometres. `build` and
+  `verify` accept that of every [built-in outline](OUTLINES.md) at every density level.
+- **FP-EXP-5.2** A contact is the seated part of the lead at the picked dimensions, as far as the land
+  covers it, so a ball's is as large as its land. Its tolerance is 0, as the calculated lands already
+  allow for the package's. The first contact is `1` or `A1`, and is marked when the part has a polarity.
+- **FP-EXP-5.3** The mask opening is as large as the land where the spec gives no margin. Turned, free-form
+  and mask-defined pads are kept. Angled corners become a polygon.
+- **FP-EXP-5.4** Thermal vias and mask openings of another shape than their land are refused. So is
+  everything else that breaks a limit of this profile, by `build`.

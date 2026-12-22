@@ -119,6 +119,14 @@ A manufacturer's model for a generated footprint is [another thing](SUPPLIED-MOD
   `.`, each once. Sides and radii are at least 0.002 mm, and everything is within 1 m of the origin
   and spans at most 1 m.
 
+## 7. From a generated package
+
+- **FP-COMP-7.1** `from_generated` gives the model that `generate` made of any family as a supplied part:
+  every solid bound to its contact, rounded leads included, in the colours of the spec. Markings belong
+  to the body.
+- **FP-COMP-7.2** Its bounds are those of the picked dimensions. Its STEP file comes from
+  `export::step`, as it has no exact blocks.
+
 ## Known gaps
 
 - Bends, fillets and mold draft are not modelled. The [families](FAMILIES.md) have them.

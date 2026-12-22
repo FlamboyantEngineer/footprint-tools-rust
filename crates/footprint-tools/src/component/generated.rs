@@ -1,0 +1,98 @@
+//! A component from a generated package.
+
+use std::collections::BTreeSet;
+
+use ecad_model::board::Model3d;
+
+use super::{
+    Binding, Component, EcadModel, Error, ModelData, Pinout, Placement, Role, SourceMesh, from_ecad,
+};
+use crate::Generated;
+use crate::seat;
+use crate::solid::Material;
+
+/// The 3D model that [`crate::generate`] made of any family, as a component in the package
+/// frame: every solid bound to its contact, with the bounds of the picked dimensions.
+///
+/// It is a [`Component::Supplied`]: rounded leads have no exact blocks to report. Draw it with
+/// [`super::meshes`] and write it with [`super::glb`]; its STEP file comes from
+/// [`crate::export::step::write`] of [`Generated::model`]. Its markings are parts of the body.
+///
+/// ```
+/// use std::collections::BTreeMap;
+/// use footprint_tools::component::{self, Appearance, Visibility};
+/// use footprint_tools::{Pick, Spec, generate};
+///
+/// let made = generate(&Spec::from_toml("jedec = 'MS-012-AA'")?, Pick::Max, &BTreeMap::new())?;
+/// let part = component::from_generated(&made)?;
+/// assert_eq!(part.contacts().len(), 8);
+/// // The largest SOIC-8 is 1.75 mm high.
+/// assert!(part.bounds()[1][2] > 1.7);
+/// let view = component::meshes(&part, &Appearance::default(), Visibility::default())?;
+/// assert!(!component::glb(&view, "SOIC-8").is_empty());
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+///
+/// # Errors
+/// When two pads share a number, or there are more or fewer contacts than a component has.
+pub fn from_generated(made: &Generated) -> Result<Component, Error> {
+    let contacts: Vec<_> = seat::contacts(made)
+        .into_iter()
+        .map(|s| s.contact)
+        .collect();
+    let ep = made.package.pins.iter().find(|p| p.id == "EP");
+    let mut meshes = Vec::new();
+    let mut bindings = Vec::new();
+    let mut used = BTreeSet::new();
+    for s in &made.model.solids {
+        let mut id = s.name.clone();
+        let mut n = 1;
+        while !used.insert(id.clone()) {
+            n += 1;
+            id = format!("{}_{n}", s.name);
+        }
+        let contact = (s.name.strip_prefix("pin_"))
+            .filter(|c| contacts.iter().any(|k| k.id == *c))
+            .map(str::to_owned);
+        let exposed = ep
+            .and_then(|p| p.lands.first())
+            .is_some_and(|l| Some(&l.number) == contact.as_ref());
+        let role = match (&contact, s.material) {
+            (Some(_), Material::Metal) if exposed => Role::ExposedPad,
+            (Some(_), _) if made.is_ball(&s.name) => Role::Ball,
+            (Some(_), _) => Role::Terminal,
+            (None, _) => Role::Body,
+        };
+        bindings.push(Binding {
+            model: 0,
+            part: id.clone(),
+            role,
+            contact,
+        });
+        let mesh = s.mesh();
+        meshes.push(SourceMesh {
+            id,
+            name: s.name.clone(),
+            color: Some(s.color),
+            positions: mesh.positions.iter().map(|p| p.map(f64::from)).collect(),
+            normals: mesh.normals.iter().map(|p| p.map(f64::from)).collect(),
+            indices: mesh.indices,
+        });
+    }
+    let entry = Model3d::from_path(&made.footprint.name);
+    let model = EcadModel {
+        entry: &entry,
+        data: ModelData::Meshes(&meshes),
+    };
+    let first = (contacts.iter())
+        .find(|c| ["1", "A1"].contains(&c.id.as_str()))
+        .or(contacts.first());
+    let pinout = Pinout {
+        first_contact: first.map(|c| c.id.clone()).unwrap_or_default(),
+        mounting: seat::mounting(made),
+        holes: made.footprint.holes.clone(),
+        contacts,
+        bindings,
+    };
+    from_ecad(&[model], &pinout, &Placement::Given).map(Component::Supplied)
+}

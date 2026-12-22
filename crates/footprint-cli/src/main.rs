@@ -4,9 +4,13 @@
 //! fptool list
 //! fptool generate <spec.toml|spec.json> [options]
 //! fptool generate --jedec MS-012-AA [options]
+//! fptool find NAME [--out spec.toml]
 //! fptool parts <spec.toml|spec.json> | --jedec ID [--model FILE]
 //! fptool extract <datasheet.pdf|table.txt> [--out spec.toml] [--page N] [--dump]
 //! ```
+//!
+//! `find` lists the packages that a name such as `SOIC-8` or `QFN50P500X500X90-33N` can mean, with
+//! the origin of every dimension, and writes the first one as a spec.
 //!
 //! `parts` lists the parts of the 3D model with their colors, places and pads, for the `colors`
 //! of a spec's `[model]`.
@@ -25,13 +29,14 @@ use ecad_model::board::{Board, Model3d, ModelFormat, ModelSource};
 use footprint_tools::export::{self, safe_name};
 use footprint_tools::footprint::Footprint;
 use footprint_tools::ipc::{Density, Heels};
+use footprint_tools::lookup::{self, Origin};
 use footprint_tools::spec::{Corners, MarkingDirection, Naming, SuppliedModel, Vias};
 use footprint_tools::supplied::{Fit, ModelFile};
 use footprint_tools::{Generated, Pick, Settings, Spec, generate_with, jedec};
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage:\n  fptool list\n  fptool parts <spec.toml|spec.json> | --jedec ID [--model FILE]\n  fptool generate <spec.toml|spec.json> | --jedec ID [--out DIR] [--pick min|nom|max|all] [--format step,wrl,glb,stl,svg,json] [--set KEY=VALUE]... [--kicad DIR] [--embed] [--altium DIR] [--model FILE] [--lib NAME] [--density A|B|C|all] [--heels goals|equation] [--naming ipc|kicad] [--pads rounded|square] [--exposed-pads rounded|square] [--paste rounded|square] [--exposed-pin1-corner yes|no] [--silk-pin1-corner yes|no] [--markings along|across] [--vias package|always|never] [--via-drill MM] [--via-diameter MM]"
+        "usage:\n  fptool list\n  fptool find NAME [--out FILE]\n  fptool parts <spec.toml|spec.json> | --jedec ID [--model FILE]\n  fptool generate <spec.toml|spec.json> | --jedec ID [--out DIR] [--pick min|nom|max|all] [--format step,wrl,glb,stl,svg,json] [--set KEY=VALUE]... [--kicad DIR] [--embed] [--altium DIR] [--model FILE] [--lib NAME] [--density A|B|C|all] [--heels goals|equation] [--naming ipc|kicad] [--pads rounded|square] [--exposed-pads rounded|square] [--paste rounded|square] [--exposed-pin1-corner yes|no] [--silk-pin1-corner yes|no] [--markings along|across] [--vias package|always|never] [--via-drill MM] [--via-diameter MM]"
     );
     ExitCode::from(2)
 }
@@ -45,6 +50,13 @@ fn main() -> ExitCode {
             }
             ExitCode::SUCCESS
         }
+        Some("find") => match run_find(&args[1..]) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("fptool: {e}");
+                ExitCode::FAILURE
+            }
+        },
         Some("generate") => match run_generate(&args[1..]) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
@@ -68,6 +80,36 @@ fn main() -> ExitCode {
         },
         _ => usage(),
     }
+}
+
+/// Lists the packages a name can mean, and writes the first one as a spec.
+fn run_find(args: &[String]) -> Result<(), String> {
+    let (name, out) = match args {
+        [name] => (name, None),
+        [name, option, out] if option == "--out" => (name, Some(out)),
+        _ => return Err("give one name, and --out FILE for a spec".to_owned()),
+    };
+    let found = lookup::find(name).map_err(|e| e.to_string())?;
+    for c in &found {
+        let standard = c.standard.as_deref().unwrap_or("not built in");
+        println!("{} ({standard}): {}", c.name, c.description);
+        for (symbol, row) in &c.spec.dims.0 {
+            let origin = match c.origins.get(symbol) {
+                Some(Origin::Name) => "name",
+                Some(Origin::Standard) => "standard",
+                _ => "assumed",
+            };
+            println!("  {symbol:<3} {:<24} {origin}", row.to_string());
+        }
+        for note in &c.notes {
+            println!("  {note}");
+        }
+    }
+    if let Some(out) = out {
+        let text = found[0].spec.to_toml().map_err(|e| e.to_string())?;
+        std::fs::write(out, text).map_err(|e| format!("{out}: {e}"))?;
+    }
+    Ok(())
 }
 
 /// Lists the parts of a spec's 3D model, to colour them.
