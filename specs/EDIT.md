@@ -1,0 +1,70 @@
+# Editing a footprint of a library
+
+Main tests: the tests of [`src/edit.rs`](../crates/footprint-tools/src/edit.rs).
+
+`edit::apply(board, edit, file)` changes a footprint that a library reader gave as an
+`ecad_model::Board`. It returns a new board and leaves the given one alone. `update_footprint` of
+`kicad_tools::library` and of `altium_tools::write` put the difference into the library file.
+
+## 1. The edit
+
+- **FP-EDIT-1.1** A `FootprintEdit` is a value for `serde`, JSON or TOML. What it leaves out stays as it
+  is. Unknown keys do not parse.
+- **FP-EDIT-1.2** Lengths are millimetres, X right and Y up, and angles degrees counter-clockwise. Every
+  number is finite and at most 1000 in size.
+- **FP-EDIT-1.3** Everything that cannot be done is `Error::Invalid` with a sentence, and nothing is
+  changed then. An edit that changes nothing is an error too.
+
+| Key | Meaning |
+| --- | --- |
+| `name` | New name; characters that are not safe in a file name become `_` |
+| `description` | New description |
+| `pads` | Changes to pads, in this order |
+| `add_pads` | New pads: `number`, `center`, `like`, and optionally `size` and `rotation` |
+| `remove_pads` | Numbers of pads to take out |
+| `model` | `file`, `rotation`, `offset`, `colors`, `remove` |
+
+## 2. Pads
+
+- **FP-EDIT-2.1** `numbers` names the pads by the numbers they had before the edit, so that numbers can
+  be swapped. `*` is every pad with a number. A number that the footprint lacks is an error that lists
+  those it has.
+- **FP-EDIT-2.2** `at` chooses the pad within 0.005 mm of that place, among several of one number.
+- **FP-EDIT-2.3** `new_number`, `center`, `shift`, `outward`, `size`, `rotation`, `shape`, `corner` and
+  `drill` apply in this order. `center` is for one pad. `outward` moves away from the origin along the
+  axis on which the pad is farther out, or towards it when negative.
+- **FP-EDIT-2.4** `shape` is `rect`, `round_rect`, `circle` or `oval`. `corner` is the radius of a round
+  rectangle as a part of the shorter side, 0 to 0.5. A pad keeps that part when only its size changes,
+  and one that had none gets 0.25.
+- **FP-EDIT-2.5** A circle that is given two different sides becomes an oval. Asking for a circle with
+  two different sides is an error.
+- **FP-EDIT-2.6** A custom, chamfered or trapezoid pad takes a new size or corner only together with a
+  new shape.
+- **FP-EDIT-2.7** `drill` changes the hole of a pad that has one. The straight part of a slot keeps its
+  length.
+- **FP-EDIT-2.8** Pads of one number but of different kinds, such as an exposed pad and its vias, are not
+  given one size, shape or hole. `at` chooses among them.
+- **FP-EDIT-2.9** A new pad copies everything else from the largest pad with the number `like`, as it was
+  before the edit, without its net.
+
+## 3. The 3D model
+
+- **FP-EDIT-3.1** `file` replaces the models by one that is placed as [SUPPLIED-MODELS.md](SUPPLIED-MODELS.md#2-placement)
+  says. The caller reads the file and passes its bytes. This needs the feature `models`, and `step` for
+  STEP files.
+- **FP-EDIT-3.2** Without `file`, `rotation` and `offset` replace those of the first model, and `colors`
+  are written into it when it is an embedded STEP file. The other models stay.
+- **FP-EDIT-3.3** `remove` takes all models out.
+
+## 4. Helpers
+
+- **FP-EDIT-4.1** `outline` gives the numbered lands and the unplated holes of a board as a `Footprint`,
+  to place models on it and to list their parts.
+- **FP-EDIT-4.2** `changes` lists the differences of two versions for people, one line for pads that
+  changed alike.
+
+## Known gaps
+
+- Silkscreen, fabrication and courtyard do not follow the pads.
+- Mask and paste settings, layers, and pads without a number cannot be changed.
+- `fptool` and the previewer have no command for it.

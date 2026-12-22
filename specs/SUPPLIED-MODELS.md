@@ -29,14 +29,15 @@ on triangles and needs no feature. Reading files needs `models`, and STEP files 
   plane.
 - **FP-SUP-2.5** That fit needs at least one piece for every plated hole and at most 0.25 mm from any
   hole's centre.
-- **FP-SUP-2.6** On a footprint without plated holes, the contacts within 0.1 mm of the lowest point
+- **FP-SUP-2.6** On a footprint without plated holes, and for a model without pegs in 2.9, the contacts within 0.1 mm of the lowest point
   are centred on the lands as a whole. Every contact must lie on a land and every land must have one.
 - **FP-SUP-2.7** The best fit has the most contacts, then the smallest error. `alternatives` counts the
   other turns that fit as well, within 0.01 mm: check pin 1 when it is not 0.
 - **FP-SUP-2.8** When no turn fits, the result is an error that asks for a rotation and an offset.
-- **FP-SUP-2.9** Pegs of a through-hole part need `footprint.holes`, or nothing fits. On a footprint
-  without plated holes, unplated ones are not used: a surface part with pegs below the board needs
-  `rotation` and `offset`.
+- **FP-SUP-2.9** Pegs need `footprint.holes`, or nothing fits. On a footprint without plated holes, the
+  pegs of a surface part are followed up from their tips as in 2.4 and give the position, at most
+  0.25 mm from the centres of their holes. Where something that stands in no hole begins, every other
+  contact within 0.1 mm must lie on a land and every land must have one. A hole may stay empty.
 
 ## 3. Parts and colours
 
@@ -59,6 +60,8 @@ on triangles and needs no feature. Reading files needs `models`, and STEP files 
 ## Known gaps
 
 - glTF, OBJ, IGES and native CAD files are not read.
+- A surface part whose body starts at the height of its contacts needs `rotation` and `offset`: the
+  two are one piece in every cut.
 - Only quarter turns are searched. Another angle needs `rotation`.
 - A supplied model is one size: it does not follow the pick.
 - A model is not scaled. A file in other units than it states does not fit.

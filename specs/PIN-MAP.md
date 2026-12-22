@@ -79,7 +79,7 @@ Main tests: [`tests/rules.rs`](../crates/footprint-tools/tests/rules.rs),
 ## 5. Thermal vias
 
 - **FP-PIN-5.1** `pins.exposed.vias` gives `drill` and `diameter`, and either `pitch` for a grid that
-  fills the pad, or `positions` from the pad's centre. With neither there are no vias.
+  fills the pad, or `positions` from the pad's centre. With neither it is an error.
 - **FP-PIN-5.2** A via is a plated round pad with the exposed pad's number, open to the mask on both
   faces, without paste.
 - **FP-PIN-5.3** The setting `vias = "always"` adds a grid of 0.3 mm holes in 0.6 mm pads at 1.1 mm

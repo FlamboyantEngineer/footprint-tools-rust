@@ -118,6 +118,8 @@ pub struct ViewerApp {
     fixed_lands: Option<&'static str>,
     status: Result<Shown, String>,
     notes: Vec<String>,
+    /// What the generator says about the footprint shown.
+    made_notes: Vec<String>,
     /// A supplied 3D model shown instead of the generated one, and its name.
     supplied: Option<(String, ModelFile)>,
     /// How the supplied model was placed.
@@ -157,6 +159,7 @@ impl ViewerApp {
             fixed_lands: None,
             status: Err(String::new()),
             notes: Vec::new(),
+            made_notes: Vec::new(),
             supplied: None,
             placed: String::new(),
             model: LastModel::default(),
@@ -198,6 +201,7 @@ impl ViewerApp {
     fn regenerate(&mut self) {
         self.dirty = false;
         self.typed = None;
+        self.made_notes.clear();
         let mut spec = match Spec::from_toml(&self.spec_text) {
             Ok(s) => s,
             Err(e) => {
@@ -236,6 +240,7 @@ impl ViewerApp {
             }
         }
         self.values = values;
+        self.made_notes.clone_from(&g.notes);
         self.placed.clear();
         let supplied = match self.place_supplied(&spec, &g.footprint) {
             Ok(m) => m,
@@ -598,7 +603,7 @@ impl ViewerApp {
             }
             Err(_) => {}
         }
-        for n in &self.notes {
+        for n in self.notes.iter().chain(&self.made_notes) {
             ui.colored_label(ui.visuals().warn_fg_color, format!("Check: {n}"));
         }
         if !self.placed.is_empty() {
@@ -813,6 +818,19 @@ mod tests {
         }
         text(&mut app, "jedec = \"MS-012-AA\"\n[dims]\nA = 1.6\n");
         name(&app);
+    }
+
+    /// What the generator says goes with the footprint it is about.
+    #[test]
+    fn notes_follow_the_spec() {
+        let mut app = ViewerApp::open(Some("MS-012-AA"));
+        app.regenerate();
+        assert_eq!(app.made_notes, [""; 0]);
+        let wide = "jedec = \"MS-012-AA\"\ndims = { D2 = 3.0, E2 = 3.4 }\n";
+        text(&mut app, wide);
+        assert_eq!(app.made_notes.len(), 1);
+        text(&mut app, "jedec = \"MS-012-AA\"\n");
+        assert_eq!(app.made_notes, [""; 0]);
     }
 
     /// A supplied model is read once while only the footprint changes.

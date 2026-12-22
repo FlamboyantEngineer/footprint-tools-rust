@@ -4,6 +4,7 @@ use std::fmt::Write as _;
 
 use crate::footprint::{Draw, Footprint, Layer};
 use crate::package::{Land, LandShape};
+use crate::plan;
 
 fn color(l: Layer) -> &'static str {
     match l {
@@ -47,51 +48,49 @@ fn land_path(l: &Land, grow: f64) -> String {
             x - w / 2.0,
             y - h / 2.0
         ),
-        LandShape::Polygon(p) => {
-            let pts = crate::plan::grow(p, grow)
-                .iter()
-                .map(|q| format!("{:.4},{:.4}", x + q[0], y - q[1]))
-                .collect::<Vec<_>>()
-                .join(" ");
-            format!("<polygon points=\"{pts}\"/>")
-        }
+        LandShape::Polygon(p) => polygon(l, &plan::grow(p, grow), &rot),
         LandShape::Chamfered {
-            chamfer: c,
-            corners,
-            ..
+            chamfer,
+            corners: [top_left, top_right, bottom_left, bottom_right],
+            radius,
         } => {
-            let (x0, y0, x1, y1) = (x - w / 2.0, y - h / 2.0, x + w / 2.0, y + h / 2.0);
-            let c = c + grow * 0.4142;
-            let mut p = Vec::new();
-            // SVG Y is down: top-left of the footprint is (x0, y0).
-            if corners[0] {
-                p.extend([[x0, y0 + c], [x0 + c, y0]]);
-            } else {
-                p.push([x0, y0]);
+            let (hx, hy) = (l.size[0] / 2.0, l.size[1] / 2.0);
+            let mut ring = Vec::new();
+            let mut radii = Vec::new();
+            // Counter-clockwise; `into` is the way the outline comes to the corner.
+            for (corner, into, cut) in [
+                ([-hx, -hy], [0.0, -1.0], *bottom_left),
+                ([hx, -hy], [1.0, 0.0], *bottom_right),
+                ([hx, hy], [0.0, 1.0], *top_right),
+                ([-hx, hy], [-1.0, 0.0], *top_left),
+            ] {
+                if cut {
+                    let out = [-into[1], into[0]];
+                    ring.push([0, 1].map(|k| corner[k] - into[k] * chamfer));
+                    ring.push([0, 1].map(|k| corner[k] + out[k] * chamfer));
+                    radii.extend([0.0; 2]);
+                } else {
+                    ring.push(corner);
+                    radii.push(if *radius > 0.0 {
+                        (radius + grow).max(0.0)
+                    } else {
+                        0.0
+                    });
+                }
             }
-            if corners[1] {
-                p.extend([[x1 - c, y0], [x1, y0 + c]]);
-            } else {
-                p.push([x1, y0]);
-            }
-            if corners[3] {
-                p.extend([[x1, y1 - c], [x1 - c, y1]]);
-            } else {
-                p.push([x1, y1]);
-            }
-            if corners[2] {
-                p.extend([[x0 + c, y1], [x0, y1 - c]]);
-            } else {
-                p.push([x0, y1]);
-            }
-            let pts = p
-                .iter()
-                .map(|q| format!("{:.4},{:.4}", q[0], q[1]))
-                .collect::<Vec<_>>()
-                .join(" ");
-            format!("<polygon points=\"{pts}\"{rot}/>")
+            polygon(l, &plan::round(&plan::grow(&ring, grow), &radii), &rot)
         }
     }
+}
+
+/// An outline about the centre of a land.
+fn polygon(l: &Land, ring: &[[f64; 2]], rot: &str) -> String {
+    let pts = ring
+        .iter()
+        .map(|q| format!("{:.4},{:.4}", l.center[0] + q[0], -l.center[1] - q[1]))
+        .collect::<Vec<_>>()
+        .join(" ");
+    format!("<polygon points=\"{pts}\"{rot}/>")
 }
 
 /// Draws the footprint: copper, paste, mask outline, silkscreen, fabrication and courtyard,

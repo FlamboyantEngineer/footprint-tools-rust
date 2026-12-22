@@ -216,6 +216,25 @@ pub enum Family {
 }
 
 impl Family {
+    /// The dimension symbols that a package of this family reads, needed and optional ones.
+    pub fn symbols(&self) -> &'static [&'static str] {
+        match self {
+            Family::Chip { .. } => &["L", "W", "T", "t"],
+            Family::MoldedFlat { .. } => &["L", "Lp", "b", "D", "E", "A", "A1", "A2", "c"],
+            Family::GullWingDual { .. } => &[
+                "e", "b", "L", "E", "E1", "D", "A", "A1", "A2", "c", "D2", "E2",
+            ],
+            Family::GullWingQuad { .. } => &[
+                "e", "b", "L", "E", "E1", "D", "D1", "A", "A1", "A2", "c", "D2", "E2",
+            ],
+            Family::NoLeadDual { .. } | Family::NoLeadQuad { .. } => {
+                &["e", "b", "L", "E", "D", "A", "A1", "A2", "A3", "D2", "E2"]
+            }
+            Family::Bga { .. } => &["A", "A1", "b", "D", "E", "e", "eD", "eE"],
+            Family::Custom { .. } => &["E", "D", "A", "A1", "A2", "A3", "D2", "E2"],
+        }
+    }
+
     /// Whether the part has a polarity or a pin 1. Only two-terminal resistors (`RES…`),
     /// inductors (`IND…`), fuses (`FUS…`) and capacitors (`CAP…`) have none; the IPC prefix
     /// of a polarized capacitor ends in `P`, as in `CAPMP`.

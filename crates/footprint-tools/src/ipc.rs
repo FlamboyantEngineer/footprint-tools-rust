@@ -120,6 +120,9 @@ pub enum LeadFamily {
     },
     /// J-leads (table 3-2). The outer fillet, which the table calls the heel, is the toe here,
     /// as for every other type.
+    ///
+    /// No package family has J-leads: these goals are for callers of [`Ipc`], who draw the lands
+    /// as a custom package.
     JLead,
     /// Flat leads of a molded body, such as SOD-123F (table 3-15).
     Flat,
