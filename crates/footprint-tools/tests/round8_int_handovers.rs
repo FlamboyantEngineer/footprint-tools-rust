@@ -113,3 +113,21 @@ fn the_3d_mark_is_in_the_corner_of_pad_1() {
     assert!(at[0] < 0.0 && at[1] > 0.0, "{at:?}");
 }
 
+/// FP-SPEC-1.1
+#[test]
+fn a_byte_order_mark_is_no_part_of_a_spec() {
+    let json = Spec::from_json("\u{feff}{\"jedec\": \"0603\"}").expect("JSON");
+    assert_eq!(json, Spec::from_json("{\"jedec\": \"0603\"}").unwrap());
+    assert_eq!(
+        json,
+        Spec::from_toml("\u{feff}jedec = '0603'").expect("TOML")
+    );
+    // One mark, and only in front.
+    for text in [
+        "\u{feff}\u{feff}{\"jedec\": \"0603\"}",
+        "{\u{feff}\"jedec\": \"0603\"}",
+    ] {
+        assert!(matches!(Spec::from_json(text), Err(Error::Parse(_))));
+    }
+}
+

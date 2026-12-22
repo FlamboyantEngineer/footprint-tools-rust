@@ -161,11 +161,13 @@ impl Spec {
         toml::from_str(text).map_err(|e| Error::Parse(e.to_string()))
     }
 
-    /// Reads a JSON spec.
+    /// Reads a JSON spec, which may start with a byte order mark.
     ///
     /// # Errors
     /// When the text is not a valid spec.
     pub fn from_json(text: &str) -> Result<Spec, Error> {
+        // Windows programs put a byte order mark in front, which TOML takes and JSON does not.
+        let text = text.strip_prefix('\u{feff}').unwrap_or(text);
         serde_json::from_str(text).map_err(|e| Error::Parse(e.to_string()))
     }
 

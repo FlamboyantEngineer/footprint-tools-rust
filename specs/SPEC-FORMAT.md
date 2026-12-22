@@ -10,7 +10,7 @@ the reference. The Rust types are in the module `spec`.
 ## 1. The file
 
 - **FP-SPEC-1.1** A spec is TOML (`Spec::from_toml`) or JSON (`Spec::from_json`) with the same keys.
-  `Spec::to_toml` writes one.
+  `Spec::to_toml` writes one. The text may start with a byte order mark.
 - **FP-SPEC-1.2** An unknown key, or one that appears twice in one object, at any depth, is
   `Error::Parse`.
 - **FP-SPEC-1.3** Either `jedec` or `family` is required. Everything else is optional.
