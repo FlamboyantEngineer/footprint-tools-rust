@@ -63,7 +63,8 @@ are read from `table::Page` values. These come from a PDF with the feature `pdf`
 
 - **FP-PDF-4.1** `drawing::read` handles drawings in the style of Texas Instruments: a page captioned
   `LAND PATTERN EXAMPLE` and one captioned `PACKAGE OUTLINE` with the same drawing code, and optionally
-  `SOLDER PASTE EXAMPLE`. Each view needs a printed scale, `SCALE: 20X`.
+  `SOLDER PASTE EXAMPLE`. Each view needs a printed scale, `SCALE: 20X`,
+  a plain number from 0.1 to 1000.
 - **FP-PDF-4.2** Colours tell the lines apart: blue metal, green mask openings, red stencil. Dashed or
   thin blue lines are copper under the mask.
 - **FP-PDF-4.3** Pads are measured from the board layout, terminals from the bottom view of the
