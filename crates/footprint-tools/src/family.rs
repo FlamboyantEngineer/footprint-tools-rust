@@ -729,7 +729,11 @@ fn bga(d: &Dims, pick: Pick, o: &Options, rows: usize, cols: usize) -> Result<Ra
     };
     let stem = format!(
         "BGA{{n}}C{}P{}X{}_{}X{}X{}",
-        hundredths(px),
+        if (px - py).abs() < 0.005 {
+            hundredths(px)
+        } else {
+            format!("{}X{}", hundredths(px), hundredths(py))
+        },
         cols,
         rows,
         hundredths(bx.nominal()),

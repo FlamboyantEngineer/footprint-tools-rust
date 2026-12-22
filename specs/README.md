@@ -11,6 +11,7 @@ same commit. What is not supported is said so in the area it belongs to, under "
 | [DIMENSIONS.md](DIMENSIONS.md) | `FP-DIM` | Dimension rows and tables, aliases |
 | [FAMILIES.md](FAMILIES.md) | `FP-FAM` | Package families: the symbols they read, their pads and bodies |
 | [OUTLINES.md](OUTLINES.md) | `FP-OUT` | Built-in JEDEC and EIA outlines |
+| [NAMES.md](NAMES.md) | `FP-NAME` | From a package name to a spec, and the rows of a form |
 | [LANDS.md](LANDS.md) | `FP-LAND` | Land sizes, density levels, courtyard excess, drawn lands |
 | [PIN-MAP.md](PIN-MAP.md) | `FP-PIN` | Missing, merged and renamed pins, extra pads, exposed pad, paste, vias |
 | [FOOTPRINT.md](FOOTPRINT.md) | `FP-ART` | Silkscreen, fabrication, courtyard, names, house style |

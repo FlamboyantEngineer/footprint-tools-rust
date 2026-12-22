@@ -35,6 +35,31 @@ fn files(dir: &Path) -> Vec<String> {
     names
 }
 
+#[test]
+fn conflicting_model_files_do_not_overwrite_each_other() {
+    let dir = folder("model-collision");
+    for name in ["one", "two"] {
+        std::fs::create_dir(dir.join(name)).unwrap();
+        let spec = format!(
+            "jedec = '0603'\nname = '{name}'\n[model]\nfile = '{name}/body.step'\n\
+             rotation = [0,0,0]\noffset = [0,0,0]\n"
+        );
+        std::fs::write(dir.join(format!("{name}.toml")), spec).unwrap();
+        std::fs::write(dir.join(name).join("body.step"), name).unwrap();
+    }
+    let args = [
+        "generate", "one.toml", "two.toml", "--kicad", "lib", "--out", "out",
+    ];
+    let output = fptool(&dir, &args);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(text(&output.stderr).contains("body.step"));
+    assert!(!dir.join("lib").exists());
+    assert!(!dir.join("out").exists());
+    std::fs::write(dir.join("two/body.step"), "one").unwrap();
+    let output = fptool(&dir, &args);
+    assert!(output.status.success(), "{}", text(&output.stderr));
+}
+
 /// FP-CLI-2.7
 #[test]
 fn an_unknown_format_writes_nothing() {
@@ -102,4 +127,23 @@ fn a_draft_on_standard_output_is_a_spec() {
     assert_eq!(text(&out.stderr), "");
     let written = std::fs::read_to_string(dir.join("draft.toml")).expect("the draft");
     assert_eq!(written, draft);
+}
+
+/// FP-CLI-6.1, 6.2: a package name gives a spec that generates.
+#[test]
+fn a_name_becomes_a_spec() {
+    let dir = folder("find");
+    let found = fptool(&dir, &["find", "SOIC-8", "--out", "a.toml"]);
+    assert!(found.status.success(), "{}", text(&found.stderr));
+    let listed = text(&found.stdout);
+    assert!(
+        listed.contains("MS-012-AA") && listed.contains("standard"),
+        "{listed}"
+    );
+    let made = fptool(&dir, &["generate", "a.toml", "--format", "svg"]);
+    assert!(made.status.success(), "{}", text(&made.stderr));
+    assert!(files(&dir).contains(&"SOIC127P600X175-8N.svg".to_owned()));
+    let unknown = fptool(&dir, &["find", "FOO-8"]);
+    assert_eq!(unknown.status.code(), Some(1));
+    assert!(text(&unknown.stderr).contains("not a kind of package"));
 }

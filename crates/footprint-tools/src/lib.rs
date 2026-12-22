@@ -48,6 +48,7 @@
 //! | Step | Modules |
 //! | --- | --- |
 //! | Write or read a spec | [`spec`], [`dim`], [`jedec`] |
+//! | Get one from a package name | [`lookup`] |
 //! | Draft one from a datasheet | [`table`], [`drawing`], `pdf` |
 //! | Lay out the package | [`family`], [`ipc`], [`pinmap`], giving a [`Package`] |
 //! | Draw the footprint | [`footprint`] |
@@ -86,6 +87,7 @@ pub mod family;
 pub mod footprint;
 pub mod ipc;
 pub mod jedec;
+pub mod lookup;
 pub mod model;
 mod naming;
 pub mod package;
@@ -95,6 +97,8 @@ pub mod pdf;
 pub mod pinmap;
 pub mod plan;
 mod resistance;
+mod rows;
+mod seat;
 pub mod solid;
 pub mod spec;
 pub mod supplied;
@@ -126,6 +130,8 @@ pub enum Error {
     Parse(String),
     /// An unknown JEDEC outline.
     UnknownOutline(String),
+    /// A package name that does not say which package it is, and why.
+    UnknownName(String),
 }
 
 impl fmt::Display for Error {
@@ -134,6 +140,7 @@ impl fmt::Display for Error {
             Error::MissingDimension(s) => write!(f, "the dimension table has no row {s:?}"),
             Error::Invalid(s) => write!(f, "invalid spec: {s}"),
             Error::Parse(s) => write!(f, "cannot read the spec: {s}"),
+            Error::UnknownName(s) => write!(f, "no package from this name: {s}"),
             Error::UnknownOutline(s) => write!(f, "no built-in outline {s:?}"),
         }
     }
@@ -240,9 +247,21 @@ pub struct Generated {
     pub pick: Pick,
     /// Marking parameter values used.
     pub values: BTreeMap<String, String>,
+    /// The largest body, which the footprint outlines.
+    pub largest: package::Body,
+    /// Whether pin 1 or the polarity is marked.
+    pub polarized: bool,
     /// What the author of the spec should know: lands that are shorter than the density level
     /// asks for, and entries of the spec that this family does not use.
     pub notes: Vec<String>,
+}
+
+impl Generated {
+    /// Whether the solid `name` of the model is a solder ball.
+    pub(crate) fn is_ball(&self, name: &str) -> bool {
+        let number = name.strip_prefix("pin_").unwrap_or_default();
+        (self.package.leads()).any(|(n, l)| n == number && matches!(l, package::Lead::Ball { .. }))
+    }
 }
 
 impl Spec {
@@ -271,8 +290,8 @@ fn notes(spec: &Spec, family: &spec::Family, shortened: bool) -> Vec<String> {
             ipc::LandPair::EXPOSED_CLEARANCE
         ));
     }
-    let read: Vec<&str> = (family.symbols().iter())
-        .map(|s| spec.aliases.get(*s).map_or(*s, String::as_str))
+    let read: Vec<&str> = (family.symbols())
+        .map(|s| spec.aliases.get(s).map_or(s, String::as_str))
         .collect();
     // Bottom terminals, which extra pads of any family can have, are as thick as `A3`.
     let terminals = spec.pins.extra.iter().any(|p| !p.terminals.is_empty());
@@ -297,7 +316,7 @@ fn notes(spec: &Spec, family: &spec::Family, shortened: bool) -> Vec<String> {
         omit: false,
         ..spec.pins.exposed.clone()
     };
-    if asked != spec::ExposedPad::default() && !family.symbols().contains(&"D2") {
+    if asked != spec::ExposedPad::default() && !family.symbols().any(|s| s == "D2") {
         out.push("pins.exposed is not used by this family".into());
     }
     out
@@ -535,6 +554,8 @@ pub fn generate_with(
         model,
         pick,
         values: all_values,
+        largest: largest.body,
+        polarized,
         notes,
     })
 }

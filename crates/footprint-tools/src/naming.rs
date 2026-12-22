@@ -20,8 +20,8 @@ const CHIPS: &[(&str, &str, [f64; 2])] = &[
     ("6332", "2512", [6.3, 3.2]),
 ];
 
-/// How far the nominal size of a chip may be from that of its code: datasheets of one size round
-/// it differently (6.30 and 6.35 mm).
+/// How far a nominal size of a chip may be from its code or from the size that the code stands for:
+/// datasheets of one size round it differently (6.30 and 6.35 mm).
 const CHIP_TOLERANCE: f64 = 0.06;
 
 /// A length without trailing zeros.
@@ -66,12 +66,18 @@ pub fn kicad(spec: &Spec, family: &Family, d: &Dims, pkg: &Package, pins: usize)
             };
             let code = |v: f64| format!("{:02}", (v * 10.0).round() as i64);
             let size = [nom("L"), nom("W")];
-            let own = format!("{}{}", code(size[0]), code(size[1]));
-            let near =
-                |of: &[f64; 2]| (0..2).all(|k| (size[k] - of[k]).abs() <= CHIP_TOLERANCE + 1e-9);
-            match (CHIPS.iter()).find(|(metric, _, of)| *metric == own || near(of)) {
+            let near = |v: f64, of: f64| (v - of).abs() <= CHIP_TOLERANCE + 1e-9;
+            // The codes cut hundredths off: 2.00 x 1.25 mm is 2012, and 6.35 x 3.20 mm is 6332.
+            let sized = |metric: &str, of: &[f64; 2]| {
+                let codes = [&metric[..2], &metric[2..]];
+                (0..2).all(|k| {
+                    let code = codes[k].parse::<f64>().unwrap_or_default() / 10.0;
+                    near(size[k], code) || near(size[k], of[k])
+                })
+            };
+            match CHIPS.iter().find(|(metric, _, of)| sized(metric, of)) {
                 Some((metric, imperial, _)) => format!("{class}_{imperial}_{metric}Metric"),
-                None => format!("{class}_{own}Metric"),
+                None => format!("{class}_{}{}Metric", code(size[0]), code(size[1])),
             }
         }
         Family::MoldedFlat { prefix } => match &outline {

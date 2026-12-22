@@ -4,9 +4,13 @@
 //! fptool list
 //! fptool generate <spec.toml|spec.json> [options]
 //! fptool generate --jedec MS-012-AA [options]
+//! fptool find NAME [--out spec.toml]
 //! fptool parts <spec.toml|spec.json> | --jedec ID [--model FILE]
 //! fptool extract <datasheet.pdf|table.txt> [--out spec.toml] [--page N] [--dump]
 //! ```
+//!
+//! `find` lists the packages that a name such as `SOIC-8` or `QFN50P500X500X90-33N` can mean, with
+//! the origin of every dimension, and writes the first one as a spec.
 //!
 //! `parts` lists the parts of the 3D model with their colors, places and pads, for the `colors`
 //! of a spec's `[model]`.
@@ -26,12 +30,14 @@ use ecad_model::board::{Board, Model3d, ModelFormat, ModelSource};
 use footprint_tools::export::{self, safe_name};
 use footprint_tools::footprint::Footprint;
 use footprint_tools::ipc::{Density, Heels};
+use footprint_tools::lookup::{self, Origin};
 use footprint_tools::spec::{Corners, MarkingDirection, Naming, SuppliedModel, Vias};
 use footprint_tools::supplied::{Fit, ModelFile};
 use footprint_tools::{Generated, Pick, Settings, Spec, generate_with, jedec};
 
 const USAGE: &str = "usage:
   fptool list
+  fptool find NAME [--out FILE]
   fptool parts <spec.toml|spec.json> | --jedec ID [--model FILE]
   fptool generate <spec.toml|spec.json>... [--jedec ID]... [--out DIR] [--pick min|nom|max|all] [--format step,wrl,glb,stl,svg,json] [--set KEY=VALUE]... [--kicad DIR] [--embed] [--altium DIR] [--model FILE] [--lib NAME] [--density A|B|C|all] [--heels goals|equation] [--naming ipc|kicad] [--pads rounded|square] [--exposed-pads rounded|square] [--paste rounded|square] [--exposed-pin1-corner yes|no] [--silk-pin1-corner yes|no] [--markings along|across] [--vias package|always|never] [--via-drill MM] [--via-diameter MM]
   fptool extract <datasheet.pdf|table.txt> [--out spec.toml] [--page N] [--dump]";
@@ -63,6 +69,7 @@ fn run() -> Result<ExitCode, String> {
                 ))?;
             }
         }
+        Some("find") => run_find(rest)?,
         Some("generate") => run_generate(rest)?,
         Some("parts") => run_parts(rest)?,
         Some("extract") => run_extract(rest)?,
@@ -92,6 +99,38 @@ fn print(text: &str) -> Result<(), String> {
 /// Prints a line on standard error, where there is nowhere to report a failure of that.
 fn warn(line: &str) {
     let _ = writeln!(std::io::stderr(), "{line}");
+}
+
+/// Lists the packages a name can mean, and writes the first one as a spec.
+fn run_find(args: &[String]) -> Result<(), String> {
+    let (name, out) = match args {
+        [name] => (name, None),
+        [name, option, out] if option == "--out" => (name, Some(out)),
+        _ => return Err("give one name, and --out FILE for a spec".to_owned()),
+    };
+    let found = lookup::find(name).map_err(|e| e.to_string())?;
+    let mut plan = Plan::default();
+    for c in &found {
+        let standard = c.standard.as_deref().unwrap_or("not built in");
+        let line = format!("{} ({standard}): {}", c.name, c.description);
+        plan.lines.push(line);
+        for (symbol, row) in &c.spec.dims.0 {
+            let origin = match c.origins.get(symbol) {
+                Some(Origin::Name) => "name",
+                Some(Origin::Standard) => "standard",
+                _ => "assumed",
+            };
+            let line = format!("  {symbol:<3} {:<24} {origin}", row.to_string());
+            plan.lines.push(line);
+        }
+        plan.lines.extend(c.notes.iter().map(|n| format!("  {n}")));
+    }
+    if let (Some(out), Some(first)) = (out, found.first()) {
+        let text = first.spec.to_toml().map_err(|e| e.to_string())?;
+        plan.file(PathBuf::from(out), text.into_bytes());
+    }
+    plan.check(&[])?;
+    plan.write()
 }
 
 /// Lists the parts of a spec's 3D model, to colour them.
@@ -424,6 +463,23 @@ fn run_generate(args: &[String]) -> Result<(), String> {
                 ));
             }
             jobs.push(job);
+        }
+    }
+    // Different specs can share a supplied model, including across densities.
+    // Check the final bytes after decompression and colouring. `Plan::check` would find this too,
+    // but could not say which two models they are.
+    if kicad.is_some() {
+        let mut files = BTreeMap::new();
+        for model in jobs.iter().filter_map(|job| job.supplied.as_ref()) {
+            if let Some(previous) = files.insert(model.file.to_lowercase(), model)
+                && previous.data != model.data
+            {
+                return Err(format!(
+                    "{} and {} would write different models to {} in the KiCad library: \
+                     give them different file names",
+                    previous.given, model.given, model.file
+                ));
+            }
         }
     }
     let mut plan = Plan::default();

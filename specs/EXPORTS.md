@@ -56,6 +56,16 @@ All writers return bytes or text and cannot fail. Heights are measured from the 
 - **FP-FILE-3.6** The board shows the designator, `REF**`, where the footprint has `${REFERENCE}`, as the
   board that `kicad_tools` reads back does. The `.kicad_mod` has `${REFERENCE}`.
 
+## Tested with
+
+Windows 11, 22 December 2026. The editor and board rule checks remain open.
+
+| Tool | Version | Result |
+| --- | --- | --- |
+| KiCad CLI | 10.0.2 and 11.0.0-rc1 | Each plotted all 44 linked and 44 embedded footprints to SVG. On 11, linked and embedded STEP renders matched and differed from the board without a model. |
+| FreeCAD | 1.0.2 | Loaded minimum, nominal and maximum STEP files for five packages. The physical solids were closed and valid. Body dimensions agreed with the JSON reports to 0.001 mm. Marking text is a surface. |
+| Altium Designer | 26.3.0.6 installed | Checked the generated PcbLib with the Rust reader only. A pad and model edit preserved the other 43 footprints. An editor save is still needed. |
+
 ## Known gaps
 
 - Mask margins that a package does not state are left to the board's design rules.

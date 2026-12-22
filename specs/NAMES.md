@@ -1,0 +1,54 @@
+# Package names
+
+Main tests: [`tests/lookup.rs`](../crates/footprint-tools/tests/lookup.rs).
+
+`lookup::find` turns the name of a package into specs with every dimension filled in, to be changed
+where the datasheet differs and generated. It needs no feature.
+
+## 1. Results
+
+- **FP-NAME-1.1** Each `Candidate` has a complete `Spec` with its family and every row the family needs,
+  the outline's id and standard when it is [built in](OUTLINES.md), and the origin of every row: `name`,
+  `standard` or `assumed`. The rows in the spec win over the outline's, so they can be edited.
+- **FP-NAME-1.2** A name that fits several packages gives all of them, the likeliest first. There is
+  always at least one.
+- **FP-NAME-1.3** A name that no package can be made from is `Error::UnknownName` with the reason. No
+  text makes the function panic. Names are at most 128 ASCII characters. Case does not matter.
+- **FP-NAME-1.4** `origin` is `name` when the name gives the nominal value, or for a height the maximum.
+  The tolerance is then the standard's or a usual one, because names have none.
+- **FP-NAME-1.5** `assumed` is a usual value for the pitch and size. Rows that an outline has but its
+  standard does not fix, such as exposed pads, are assumed too. A note lists all of them.
+
+## 2. IPC names
+
+- **FP-NAME-2.1** The names this library writes, see [FOOTPRINT.md](FOOTPRINT.md#2-names), are read back:
+  the prefix, sizes in hundredths of a millimetre, pins and density level. The level becomes
+  `footprint.ipc.density`.
+- **FP-NAME-2.2** The built-in outlines of that family, those pins and those sizes are the candidates, to
+  0.05 mm (0.11 mm for chips and molded parts, whose names have one decimal). When one fits in height
+  too, only it is given. When none fits, one package is made with assumed values.
+- **FP-NAME-2.3** A manufacturer's abbreviation in front, a lead length and width (`L60X24`), a ball
+  diameter (`D43`), an exposed pad (`T345`, `T365X200`) and a count of positions behind the pins
+  (`-19_15`) are read. Names do not say which positions are empty, so a note asks for them.
+- **FP-NAME-2.4** On a four-sided package, one pin more than a multiple of four is the exposed pad. Its
+  size is assumed when the name has none. Without that pin the package has none.
+
+## 3. Other names
+
+- **FP-NAME-3.1** The id and the other names of a built-in outline (`SOT-323` is `SC-70`), without regard
+  to separators.
+- **FP-NAME-3.2** A kind, a pin count and optionally the body, the pitch and the exposed pad, as in
+  `LQFP48 7x7 0.5` and in the names of the KiCad libraries. With a body and a pitch the package need not
+  be built in.
+- **FP-NAME-3.3** Chip sizes: `0603`, `C0603`, `1608M` and `R_0603_1608Metric`. A size without a kind
+  gives a resistor, a capacitor and an inductor, and after them the same as a metric code. The height of
+  a chip other than a resistor is assumed.
+
+## 4. Rows of a family
+
+- **FP-NAME-4.1** `Family::rows` lists the rows a family reads, each with its symbol, a short label and
+  whether it is required, for a form. The two pitches of a grid stand in for `e`, so none is required.
+
+## Known gaps
+
+- Tolerances are never part of a name. Lands from assumed tolerances are a start, not a result.

@@ -1,0 +1,206 @@
+//! A recommendation from a generated footprint.
+
+use ecad_model::board::{Drill, Hole, PadShape};
+use ecad_model::geometry::{Contour, Coord, Point, Polygon, Size};
+
+use super::limits::MIN_COURTYARD;
+use super::{Artwork, Error, Land, Paste, Revision, Rule, Spec, Subject, Window};
+use crate::Generated;
+use crate::package::{Aperture, LandShape};
+use crate::seat::{self, even, nm};
+
+/// The recommendation of a footprint that [`crate::generate`] made: its contacts, lands, mask,
+/// paste and holes in whole nanometres, for [`super::build`] and [`super::verify`].
+///
+/// - The contacts are those of the nominal part, or of the pick `made` is of, without a
+///   tolerance: the lands already allow for that of the package. What a land does not cover of
+///   its contact is left out, so the contact of a ball is as large as its land.
+/// - The mask openings are as large as the lands where the spec gives no margin.
+/// - The body and height are the largest ones, and the first contact is marked when the part
+///   has a polarity. The courtyard margin is at least [`MIN_COURTYARD`].
+///
+/// ```
+/// use std::collections::BTreeMap;
+/// use footprint_tools::explicit::{self, Population};
+/// use footprint_tools::{Pick, Spec, generate};
+///
+/// let made = generate(&Spec::from_toml("jedec = 'MS-012-AA'")?, Pick::Nom, &BTreeMap::new())?;
+/// let spec = explicit::from_generated(&made)?;
+/// let board = explicit::build(&spec, Population::Populated)?;
+/// assert_eq!(board.pads.len(), 8);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+///
+/// # Errors
+/// When the footprint has something a recommendation cannot hold: thermal vias, or a mask
+/// opening of another shape than its land. Whether the rest keeps every rule is for
+/// [`super::build`] to say.
+pub fn from_generated(made: &Generated) -> Result<Spec, Error> {
+    let fp = &made.footprint;
+    let largest = &made.largest;
+    let mut spec = Spec::new(
+        fp.name.clone(),
+        seat::mounting(made),
+        Size::new(even(largest.x), even(largest.y)),
+        nm(fp.height),
+    );
+    spec.revision = Revision {
+        label: made.package.ipc_name.clone(),
+        ..Revision::default()
+    };
+    spec.artwork = Artwork {
+        first_contact_mark: made.polarized,
+        courtyard_margin: nm(made.package.courtyard_excess).max(MIN_COURTYARD),
+    };
+    for pin in &made.package.pins {
+        if pin.id == "EP" && pin.lands.len() > 1 {
+            return Err(Error::new(
+                Rule::Topology,
+                Subject::Land(pin.lands[0].number.clone()),
+                "a recommendation holds no thermal vias",
+            ));
+        }
+    }
+    for s in seat::contacts(made) {
+        let l = s.land;
+        let subject = || Subject::Land(l.number.clone());
+        if l.mask.is_some() {
+            return Err(Error::new(
+                Rule::Shape,
+                subject(),
+                "a recommendation holds no mask opening of another shape than its land",
+            ));
+        }
+        let turn = l.rotation.rem_euclid(360.0);
+        if (turn - turn.round()).abs() > 1e-9 {
+            return Err(Error::new(
+                Rule::Range,
+                subject(),
+                "a land is turned by whole degrees",
+            ));
+        }
+        let mut center = Point::new(nm(l.center[0]), nm(l.center[1]));
+        let mut size = Size::new(even(l.size[0]), even(l.size[1]));
+        let shape = match &l.shape {
+            LandShape::Polygon(ring) => {
+                let (shape, c, s) = polygon(ring, center);
+                (center, size) = (c, s);
+                shape
+            }
+            other => plain(other, size),
+        };
+        let paste = match &l.paste {
+            _ if l.drill.is_some() => Paste::None,
+            None => Paste::Inset(nm(-l.paste_margin).max(0)),
+            Some(windows) if windows.is_empty() => Paste::None,
+            Some(windows) => Paste::Windows(windows.iter().map(window).collect()),
+        };
+        spec.lands.push(Land {
+            contact: s.contact.id.clone(),
+            center,
+            rotation: turn.round() as u16 % 360,
+            size,
+            shape,
+            drill: l.drill.map(|d| Drill {
+                diameter: even(d),
+                plated: true,
+                ..Drill::default()
+            }),
+            mask: [true, l.drill.is_some()],
+            mask_margin: l.mask_margin.map_or(0, nm),
+            paste,
+        });
+        spec.contacts.push(s.contact);
+    }
+    spec.first_contact = (spec.contacts.iter())
+        .find(|c| ["1", "A1"].contains(&c.id.as_str()))
+        .or(spec.contacts.first())
+        .map(|c| c.id.clone())
+        .unwrap_or_default();
+    spec.holes = (fp.holes.iter())
+        .map(|h| Hole {
+            position: Point::new(nm(h.at[0]), nm(h.at[1])),
+            drill: Drill {
+                diameter: even(h.diameter),
+                ..Drill::default()
+            },
+            ..Hole::default()
+        })
+        .collect();
+    Ok(spec)
+}
+
+fn window(a: &Aperture) -> Window {
+    let size = Size::new(even(a.size[0]), even(a.size[1]));
+    Window {
+        offset: Point::new(nm(a.center[0]), nm(a.center[1])),
+        size,
+        shape: plain(&a.shape, size),
+    }
+}
+
+/// The shape of a land that is not free-form, at its size on the grid.
+fn plain(shape: &LandShape, size: Size) -> PadShape {
+    let short = size.width.min(size.height);
+    match shape {
+        LandShape::RoundRect(k) if *k > 0.0 => PadShape::RoundRect {
+            corner_radius: ((k * short as f64).round() as Coord).clamp(1, short / 2),
+        },
+        LandShape::Circle if size.width == size.height => PadShape::Circle,
+        LandShape::Oval | LandShape::Circle => PadShape::Oval,
+        LandShape::Chamfered {
+            chamfer,
+            corners,
+            radius,
+        } => chamfered(size, nm(*chamfer), *corners, *radius),
+        LandShape::Rect | LandShape::RoundRect(_) | LandShape::Polygon(_) => PadShape::Rect,
+    }
+}
+
+/// A chamfered rectangle as one polygon about its centre. Its other corners stay sharp.
+fn chamfered(size: Size, cut: Coord, corners: [bool; 4], _radius: f64) -> PadShape {
+    let (x, y) = (size.width / 2, size.height / 2);
+    let [top_left, top_right, bottom_left, bottom_right] = corners;
+    let mut points = Vec::new();
+    for (on, corner, before, after) in [
+        (bottom_left, [-x, -y], [0, cut], [cut, 0]),
+        (bottom_right, [x, -y], [-cut, 0], [0, cut]),
+        (top_right, [x, y], [0, -cut], [-cut, 0]),
+        (top_left, [-x, y], [cut, 0], [0, -cut]),
+    ] {
+        let at = |d: [Coord; 2]| Point::new(corner[0] + d[0], corner[1] + d[1]);
+        if on {
+            points.extend([at(before), at(after)]);
+        } else {
+            points.push(at([0, 0]));
+        }
+    }
+    PadShape::Custom {
+        polygons: vec![Polygon::simple(Contour::from_points(&points))],
+    }
+}
+
+/// A free-form land about the middle of its bounds, with that centre and its size.
+fn polygon(ring: &[[f64; 2]], center: Point) -> (PadShape, Point, Size) {
+    let points: Vec<Point> = ring
+        .iter()
+        .map(|p| Point::new(nm(p[0]), nm(p[1])))
+        .collect();
+    let mut lo = points.first().copied().unwrap_or_default();
+    let mut hi = lo;
+    for p in &points {
+        lo = Point::new(lo.x.min(p.x), lo.y.min(p.y));
+        hi = Point::new(hi.x.max(p.x), hi.y.max(p.y));
+    }
+    // An odd length would put the middle off the grid: its last nanometre goes.
+    let hi = Point::new(hi.x - (hi.x - lo.x) % 2, hi.y - (hi.y - lo.y) % 2);
+    let mid = Point::new(Coord::midpoint(lo.x, hi.x), Coord::midpoint(lo.y, hi.y));
+    let points: Vec<Point> = (points.iter())
+        .map(|p| Point::new(p.x.min(hi.x) - mid.x, p.y.min(hi.y) - mid.y))
+        .collect();
+    let shape = PadShape::Custom {
+        polygons: vec![Polygon::simple(Contour::from_points(&points))],
+    };
+    let size = Size::new(hi.x - lo.x, hi.y - lo.y);
+    (shape, Point::new(center.x + mid.x, center.y + mid.y), size)
+}
