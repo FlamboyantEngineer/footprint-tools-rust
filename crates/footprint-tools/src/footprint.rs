@@ -1,6 +1,7 @@
 //! The footprint: lands, silkscreen, fabrication drawing and courtyard.
 
-use crate::package::{Body, BodyKind, Land, Package, Side};
+use crate::package::{Body, BodyKind, Land, LandShape, Package, Side};
+use crate::spec::MountingHole;
 
 /// A layer of footprint artwork.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -88,6 +89,8 @@ pub struct Footprint {
     pub tags: Vec<String>,
     /// Lands.
     pub lands: Vec<Land>,
+    /// Unplated holes.
+    pub holes: Vec<MountingHole>,
     /// Artwork.
     pub draws: Vec<Draw>,
     /// Text.
@@ -135,12 +138,28 @@ pub fn build(
     description: &str,
     tags: &[String],
     pkg: &Package,
+    holes: &[MountingHole],
     body_max: &Body,
     opt: DrawOptions,
 ) -> Footprint {
-    let lands: Vec<Land> = pkg.lands().cloned().collect();
+    let pads: Vec<Land> = pkg.lands().cloned().collect();
+    // The drawing keeps clear of holes as it does of lands.
+    let lands: Vec<Land> = (pads.iter().cloned())
+        .chain(holes.iter().map(hole_area))
+        .collect();
     let (bx, by) = (body_max.x / 2.0, body_max.y / 2.0);
     let mut draws = Vec::new();
+    let first = pkg.pins.first().and_then(|p| p.lands.first());
+    // The body corner that marks pin 1: the top left one, unless a free arrangement of pins
+    // has it elsewhere. The corner is drawn at the top left and mirrored to its place.
+    let mirror = match first {
+        Some(l) if l.side.is_none() => [
+            if l.center[0] > 1e-6 { -1.0 } else { 1.0 },
+            if l.center[1] < -1e-6 { -1.0 } else { 1.0 },
+        ],
+        _ => [1.0; 2],
+    };
+    let place = |p: [f64; 2]| [p[0] * mirror[0], p[1] * mirror[1]];
 
     // Fabrication outline: the body with the pin 1 corner chamfered.
     let ch = (0.25 * body_max.x.min(body_max.y)).min(1.0);
@@ -157,7 +176,7 @@ pub fn build(
     }
     draws.push(Draw::Polygon {
         layer: Layer::Fab,
-        points: outline,
+        points: outline.into_iter().map(place).collect(),
         width: FAB_WIDTH,
     });
 
@@ -177,13 +196,13 @@ pub fn build(
     // The angled pin 1 corner: as large as the fabrication outline's, or as the lands leave
     // room for.
     let leg = if opt.pin1_corner && opt.polarized {
-        pin1_leg(sx, sy, ch, &lands, keep)
+        pin1_leg(place([-sx, sy]), ch, &lands, keep)
     } else {
         0.0
     };
     let (left, top) = ([-sx, sy - leg], [-sx + leg, sy]);
     if leg > 0.0 {
-        line(left, top);
+        line(place(left), place(top));
     }
     let sides = [
         (top, [sx, sy]),
@@ -192,9 +211,10 @@ pub fn build(
         ([-sx, -sy], left),
     ];
     for (a, b) in sides {
-        for (p, q) in clip_segment(a, b, &lands, keep) {
+        for (p, q) in clip_segment(place(a), place(b), &lands, keep) {
             // A stub that joins the angled corner is part of it, however short.
-            let joined = leg > 0.0 && (same(p, top) || same(q, left)) && dist(p, q) > 0.02;
+            let joined =
+                leg > 0.0 && (same(p, place(top)) || same(q, place(left))) && dist(p, q) > 0.02;
             if joined || dist(p, q) > 0.4f64.max(2.0 * w) {
                 line(p, q);
             }
@@ -202,7 +222,6 @@ pub fn build(
     }
     // Pin 1 mark: a dot beyond the toe of pin 1's land, or past the body corner when pin 1
     // has no row land.
-    let first = pkg.pins.first().and_then(|p| p.lands.first());
     let dot_r = (w * 1.2).max(0.1);
     let dot = match first {
         Some(l) if l.side.is_some() => {
@@ -232,7 +251,17 @@ pub fn build(
         _ => {
             let lb = bbox(&lands).unwrap_or([[-bx, -by], [bx, by]]);
             let s = opt.silk_clearance + dot_r;
-            [lb[0][0].min(-sx) - s, lb[1][1].max(sy) + s]
+            let x = if mirror[0] > 0.0 {
+                lb[0][0].min(-sx) - s
+            } else {
+                lb[1][0].max(sx) + s
+            };
+            let y = if mirror[1] > 0.0 {
+                lb[1][1].max(sy) + s
+            } else {
+                lb[0][1].min(-sy) - s
+            };
+            [x, y]
         }
     };
     if opt.polarized {
@@ -304,7 +333,8 @@ pub fn build(
         name: name.into(),
         description: description.into(),
         tags: tags.to_vec(),
-        lands,
+        lands: pads,
+        holes: holes.to_vec(),
         draws,
         fields,
         courtyard: cy,
@@ -312,12 +342,29 @@ pub fn build(
     }
 }
 
-/// The largest leg up to `most` of a 45 degree cut at the top left corner `(-x, y)` that
+/// The area of a hole, as a land the drawing can keep clear of.
+fn hole_area(h: &MountingHole) -> Land {
+    Land {
+        number: String::new(),
+        center: h.at,
+        size: [h.diameter; 2],
+        rotation: 0.0,
+        shape: LandShape::Circle,
+        drill: Some(h.diameter),
+        paste: Some(Vec::new()),
+        paste_margin: 0.0,
+        mask: None,
+        mask_margin: None,
+        side: None,
+    }
+}
+
+/// The largest leg up to `most` of a 45 degree cut at a corner of the outline that
 /// stays `keep` away from the lands; 0 when even a small one does not.
-fn pin1_leg(x: f64, y: f64, most: f64, lands: &[Land], keep: f64) -> f64 {
+fn pin1_leg([x, y]: [f64; 2], most: f64, lands: &[Land], keep: f64) -> f64 {
     let mut leg = most;
     while leg >= 0.2 {
-        let (a, b) = ([-x, y - leg], [-x + leg, y]);
+        let (a, b) = ([x, y - leg * y.signum()], [x - leg * x.signum(), y]);
         if let [(p, q)] = clip_segment(a, b, lands, keep).as_slice()
             && same(*p, a)
             && same(*q, b)

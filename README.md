@@ -11,7 +11,8 @@ you choose.
 - `crates/footprint-cli` (binary `fptool`): the command line.
 - `crates/footprint-viewer` (binary `fpview`, and a web build): the previewer, the footprint in
   2D and the 3D model side by side, using the PCB viewer's GPU canvas and 3D view. Pick a spec,
-  min/nom/max, edit markings or the spec itself, or drop a spec or datasheet PDF on it.
+  min/nom/max, edit markings or the spec itself, or drop a spec, a datasheet PDF or
+  a supplied 3D model on it.
   `scripts/build-web.sh` builds the web version into `dist/web`.
   On Windows, `scripts\demo-web.cmd` (double-click it, or run it from any folder) builds the
   web version, serves it on http://localhost:8000 and opens the browser; it needs Rust and
@@ -25,14 +26,7 @@ fptool generate examples/specs/qfn-odd.toml --out out --set date_code=2451
 fptool generate --jedec MS-012-AA --pick nom --format step,wrl
 fptool generate --jedec 0805 --set resistance=4.7k --set tolerance=1
 fptool generate --jedec MS-012-AA --kicad lib --naming kicad --pads square
-```
-
-`footprint_tools::symbol` draws the schematic symbol of a part from its pin list: grouped by
-function, or laid out like the symbol in the datasheet. `fptool symbol` adds symbols to KiCad
-and Altium libraries:
-
-```sh
-fptool symbol examples/symbols/ti-tps1689.toml --kicad Parts.kicad_sym --altium Parts.SchLib
+fptool generate header.toml --model header.step --kicad lib --altium lib
 ```
 
 `extract` reads a table with a MIN/NOM/MAX header, or a drawing in Texas Instruments' style that
@@ -65,6 +59,29 @@ Chip resistors of 0603 and larger carry their resistance code: four characters a
 tighter (EIA-96 on 0603), three above. Set `resistance` (default `10k`, empty for a blank part)
 and `tolerance` (default `1`). Two-terminal resistors, inductors, fuses and non-polarized
 capacitors get no polarity marks; `polarized = true` or `false` in a spec overrides that.
+
+## Supplied 3D models
+
+A manufacturer's own model (STEP, VRML or STL) can take the place of the generated one: give it as
+`--model`, name it in the spec, or drop it on the previewer. It is turned and moved so that its
+pins and pegs stand in the footprint's holes, or its contacts on the lands of a surface part, and
+its seating plane is on the board. The file itself goes into the libraries unchanged. A model that
+does not fit is refused, and one that fits more than one way around is reported, so that pin 1 can
+be checked.
+
+```toml
+[model]
+file = "header.step"        # relative to the spec
+rotation = [0.0, 0.0, 90.0] # both optional: found when left out
+offset = [0.0, 0.0, 1.5]
+
+[footprint]
+holes = [{ at = [6.0, 2.0], diameter = 1.02 }] # unplated, for pegs and screws
+```
+
+Pegs need their holes in the footprint, or the part is taken to stand on them. In the library,
+`supplied::fit` works on plain triangles; `supplied::place` reads the files and needs the `models`
+feature. [`molex-43045-0612.toml`](examples/specs/molex-43045-0612.toml) is a header to try it with.
 
 ## Boards from an explicit recommendation
 
