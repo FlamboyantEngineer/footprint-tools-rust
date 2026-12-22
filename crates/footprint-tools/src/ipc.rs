@@ -1,21 +1,27 @@
-//! IPC-7352 land pattern calculation (the successor of IPC-7351B, with the same equations).
+//! IPC-7352 land pattern calculation.
 //!
 //! A land pair is sized from the package's toleranced dimensions and three solder fillet goals,
-//! toe (`Jt`), heel (`Jh`) and side (`Js`), chosen by lead type and density level:
+//! toe (`JT`), heel (`JH`) and side (`JS`), chosen by terminal type and density level (§3.1.4,
+//! equations 3-5 to 3-7):
 //!
 //! ```text
-//! Zmax = Lmin + 2 Jt + sqrt(CL² + F² + P²)     outer edge to outer edge of the lands
-//! Gmin = Smax − 2 Jh − sqrt(CS² + F² + P²)     inner edge to inner edge
-//! Xmax = Wmin + 2 Js + sqrt(CW² + F² + P²)     land width
+//! Z = Lmax + 2 JT     outer edge to outer edge of the lands
+//! G = Smin − 2 JH     inner edge to inner edge
+//! X = Wmax + 2 JS     land width
 //! ```
 //!
-//! `L` is the lead span (tip to tip), `S` the span between heels (`L − 2T`, with its
-//! tolerance taken as the RMS `sqrt(CL² + 2 CT²)`), `W` the lead width; `C` are tolerances,
-//! `F` the board fabrication tolerance and `P` the placement accuracy. Lands are rounded:
-//! `Z` up, `G` down and `X` up to the round-off grid.
+//! `L` is the lead span (tip to tip), `W` the lead width and `S` the span between heels,
+//! `L − 2T`, with the statistical spread `sqrt(CL² + 2 CT²)` of its two tolerances around its
+//! middle. Equation 3-6 prints `Smax`, but then the lands of most parts end under the contact, or
+//! before it: the heel goal `JH` is only met from `Smin`, which is also where IPC-7351B's
+//! equation ends up without board tolerances. Lands are rounded away from the terminal: `Z` up, `G` down and `X` up.
 //!
-//! Each lead family has its table of fillet goals for the three density levels. Every value
-//! can be overridden per spec ([`IpcOverrides`]).
+//! IPC-7351B added the board fabrication tolerance `F` and the placement accuracy `P` to the
+//! tolerances; IPC-7352 does not. A spec that gives them ([`IpcOverrides`]) gets lands grown by
+//! what they add to the root sum of squares.
+//!
+//! Each terminal type has its table of goals for the three density levels. Every value can be
+//! overridden per spec.
 
 use serde::{Deserialize, Serialize};
 
@@ -74,37 +80,52 @@ impl Density {
     }
 }
 
-/// Lead family, which selects the fillet goals.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Terminal type, which selects the fillet goals (IPC-7352 tables 3-1 to 3-15).
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum LeadFamily {
-    /// Gull-wing leads, pitch above 0.625 mm.
+    /// Gull-wing leads (table 3-1).
     GullWing,
-    /// Gull-wing leads, pitch 0.625 mm or less.
-    GullWingFine,
-    /// Rectangular end-cap chips 1608 (0603) and larger.
-    Chip,
-    /// Rectangular end-cap chips below 1608 (0603).
-    ChipSmall,
-    /// Bottom-only terminations (QFN, SON, DFN).
-    NoLead,
-    /// J-leads.
+    /// Gull-wing leads whose heels may reach under the body: the smallest span between heels
+    /// is not above the largest body width (table 3-1, reduced heel).
+    GullWingTucked,
+    /// Rectangular end-cap chips, terminals 0.50 mm wide and up (table 3-3).
+    Chip {
+        /// Nominal height of the chip.
+        height: f64,
+    },
+    /// Rectangular end-cap chips with narrower terminals (table 3-4).
+    ChipNarrow {
+        /// Nominal height of the chip.
+        height: f64,
+    },
+    /// Flat terminals of a no-lead package that show on its side wall: QFN, SON, DFN
+    /// (table 3-10).
+    NoLead {
+        /// Nominal height of the terminal on the side wall.
+        wall: f64,
+    },
+    /// J-leads (table 3-2). The outer fillet, which the table calls the heel, is the toe here,
+    /// as for every other type.
     JLead,
-    /// Flat leads of a molded body, such as SOD-123F.
+    /// Flat leads of a molded body, such as SOD-123F (table 3-15).
     Flat,
     /// L-shaped leads folded inwards under a molded body: tantalum capacitors, molded
-    /// inductors, SMA and SMB diodes. The fillet that counts is on the outer face, which the
-    /// IPC table calls the heel; here it is the toe, as for every other family.
-    InwardL,
+    /// inductors, SMA and SMB diodes (table 3-8). The outer fillet, which the table calls the
+    /// heel, is the toe here.
+    InwardL {
+        /// Nominal height of the component.
+        height: f64,
+    },
 }
 
-/// Toe, heel and side fillet goals and the courtyard excess, per density A, B, C.
+/// Toe, heel and side fillet goals and the courtyard excess at one density level.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Goals {
-    /// Toe fillet `Jt`.
+    /// Toe fillet `JT`.
     pub toe: f64,
-    /// Heel fillet `Jh`.
+    /// Heel fillet `JH`.
     pub heel: f64,
-    /// Side fillet `Js`.
+    /// Side fillet `JS`.
     pub side: f64,
     /// Courtyard excess around the lands and body.
     pub courtyard: f64,
@@ -113,55 +134,67 @@ pub struct Goals {
 impl LeadFamily {
     /// The IPC-7352 fillet goals.
     pub fn goals(self, d: Density) -> Goals {
-        // [toe, heel, side, courtyard] for A, B, C.
-        let t: [[f64; 4]; 3] = match self {
+        const USUAL: [f64; 3] = [0.50, 0.25, 0.10];
+        const SMALL: [f64; 3] = [0.20, 0.15, 0.10];
+        const NONE: [f64; 3] = [0.0; 3];
+        // Toe, heel, side and courtyard, each for A, B, C.
+        let [toe, heel, side, courtyard] = match self {
             LeadFamily::GullWing => [
-                [0.55, 0.45, 0.05, 0.50],
-                [0.35, 0.35, 0.03, 0.25],
-                [0.15, 0.25, 0.01, 0.10],
+                [0.55, 0.35, 0.15],
+                [0.45, 0.35, 0.25],
+                [0.05, 0.03, 0.00],
+                USUAL,
             ],
-            LeadFamily::GullWingFine => [
-                [0.55, 0.45, 0.01, 0.50],
-                [0.35, 0.35, -0.02, 0.25],
-                [0.15, 0.25, -0.04, 0.10],
+            LeadFamily::GullWingTucked => [
+                [0.55, 0.35, 0.15],
+                [0.25, 0.15, 0.05],
+                [0.05, 0.03, 0.00],
+                USUAL,
             ],
-            LeadFamily::Chip => [
-                [0.55, 0.00, 0.05, 0.50],
-                [0.35, 0.00, 0.00, 0.25],
-                [0.15, 0.00, -0.05, 0.10],
-            ],
-            LeadFamily::ChipSmall => [
-                [0.30, 0.00, 0.05, 0.20],
-                [0.20, 0.00, 0.00, 0.15],
-                [0.10, 0.00, -0.05, 0.10],
-            ],
-            LeadFamily::NoLead => [
-                [0.40, 0.00, -0.04, 0.50],
-                [0.30, 0.00, -0.04, 0.25],
-                [0.20, 0.00, -0.04, 0.10],
-            ],
+            LeadFamily::Chip { height } => {
+                // A chip under 0.60 mm tall would get less at the nominal level than at the
+                // least one: the least level's toe is the floor.
+                let least = 0.15;
+                let nominal = (0.25 * height).clamp(least, 0.50);
+                [[0.55, nominal, least], NONE, [0.05, 0.00, 0.00], USUAL]
+            }
+            LeadFamily::ChipNarrow { height } => {
+                // The table rounds these toes to 0.005 mm.
+                let toe = [1.0, 0.5, 0.25].map(|k| (k * height / 0.005).round() * 0.005);
+                [toe, NONE, NONE, SMALL]
+            }
+            LeadFamily::NoLead { wall } => [[1.2, 1.1, 1.0].map(|k| k * wall), NONE, NONE, USUAL],
             LeadFamily::JLead => [
-                [0.55, 0.10, 0.05, 0.50],
-                [0.35, 0.00, 0.03, 0.25],
-                [0.15, -0.10, 0.01, 0.10],
+                [0.55, 0.35, 0.15],
+                [0.10, 0.00, 0.00],
+                [0.05, 0.03, 0.01],
+                USUAL,
             ],
-            LeadFamily::Flat => [
-                [0.30, 0.00, 0.05, 0.20],
-                [0.20, 0.00, 0.00, 0.15],
-                [0.10, 0.00, 0.00, 0.10],
-            ],
-            LeadFamily::InwardL => [
-                [0.55, 0.10, 0.05, 0.50],
-                [0.35, 0.00, 0.03, 0.25],
-                [0.15, 0.00, 0.01, 0.10],
-            ],
+            LeadFamily::Flat => [[0.30, 0.20, 0.10], NONE, [0.05, 0.00, 0.00], SMALL],
+            LeadFamily::InwardL { height } => {
+                let quarter = 0.25 * height;
+                [
+                    [quarter.max(0.80), quarter.max(0.50), 0.20],
+                    [0.25, 0.15, 0.07],
+                    [0.01, 0.00, 0.00],
+                    USUAL,
+                ]
+            }
         };
-        let r = t[d.idx()];
+        let i = d.idx();
         Goals {
-            toe: r[0],
-            heel: r[1],
-            side: r[2],
-            courtyard: r[3],
+            toe: toe[i],
+            heel: heel[i],
+            side: side[i],
+            courtyard: courtyard[i],
+        }
+    }
+
+    /// The land rounding step the table suggests.
+    fn step(self) -> f64 {
+        match self {
+            LeadFamily::Flat => 0.05,
+            _ => 0.01,
         }
     }
 }
@@ -180,11 +213,12 @@ pub struct IpcOverrides {
     pub side: Option<f64>,
     /// Courtyard excess override.
     pub courtyard: Option<f64>,
-    /// Board fabrication tolerance `F` (default 0.05 mm).
+    /// Board fabrication tolerance `F`, which IPC-7352 leaves out (none by default).
     pub fabrication: Option<f64>,
-    /// Placement accuracy `P` (default 0.025 mm).
+    /// Placement accuracy `P`, which IPC-7352 leaves out (none by default).
     pub placement: Option<f64>,
-    /// Land round-off grid (default 0.01 mm).
+    /// Land round-off grid (default 0.01 mm; 0.05 mm for flat leads and 0.001 mm for gull
+    /// wings under 0.40 mm pitch).
     pub round_off: Option<f64>,
     /// Balls that keep their shape in reflow (high-lead, copper core): their lands are larger
     /// than the ball instead of smaller.
@@ -228,15 +262,41 @@ impl Ipc {
         }
         Ipc {
             goals: g,
-            f: o.fabrication.unwrap_or(0.05),
-            p: o.placement.unwrap_or(0.025),
-            round: o.round_off.unwrap_or(0.01).max(1e-6),
+            f: o.fabrication.unwrap_or(0.0),
+            p: o.placement.unwrap_or(0.0),
+            round: o.round_off.unwrap_or(family.step()).max(1e-6),
             density,
         }
     }
 
-    fn rss(&self, c: f64) -> f64 {
-        (c * c + self.f * self.f + self.p * self.p).sqrt()
+    /// Parameters for gull-wing leads of a package whose body is `body` wide between them.
+    pub fn gull_wing(span: &Dim, foot: &Dim, body: &Dim, pitch: f64, o: &IpcOverrides) -> Self {
+        let (tightest, _) = heel_span(span, foot);
+        let mut ipc = if tightest <= body.maximum() {
+            Ipc::new(LeadFamily::GullWingTucked, o)
+        } else {
+            Ipc::new(LeadFamily::GullWing, o)
+        };
+        if pitch < 0.40 && o.round_off.is_none() {
+            ipc.round = 0.001;
+        }
+        ipc
+    }
+
+    /// Parameters for a rectangular chip: its terminals' width picks the table.
+    pub fn chip(width: &Dim, height: &Dim, o: &IpcOverrides) -> Self {
+        let height = height.nominal();
+        let family = if width.nominal() < 0.5 - 1e-9 {
+            LeadFamily::ChipNarrow { height }
+        } else {
+            LeadFamily::Chip { height }
+        };
+        Ipc::new(family, o)
+    }
+
+    /// What the fabrication and placement tolerances add to a tolerance `c`.
+    fn extra(&self, c: f64) -> f64 {
+        (c * c + self.f * self.f + self.p * self.p).sqrt() - c
     }
 
     fn up(&self, v: f64) -> f64 {
@@ -253,19 +313,11 @@ impl Ipc {
     /// terminal length measured from the tip inward (`L` of an SOIC, the end band of a chip)
     /// and `width` the lead width (`b`).
     pub fn pair(&self, span: &Dim, term: &Dim, width: &Dim) -> LandPair {
-        let (l_min, l_max) = (span.minimum(), span.maximum());
-        let (t_min, t_max) = (term.minimum(), term.maximum());
-        let cl = l_max - l_min;
-        let ct = t_max - t_min;
-        let s_min_raw = l_min - 2.0 * t_max;
-        let s_max_raw = l_max - 2.0 * t_min;
-        let cs = (cl * cl + 2.0 * ct * ct).sqrt();
-        let s_mid = f64::midpoint(s_min_raw, s_max_raw);
-        let s_max = s_mid + cs / 2.0;
+        let (s_min, s_max) = heel_span(span, term);
         let g = &self.goals;
-        let z = self.up(l_min + 2.0 * g.toe + self.rss(cl));
-        let gap = self.down((s_max - 2.0 * g.heel - self.rss(cs)).max(0.0));
-        let x = self.up(width.minimum() + 2.0 * g.side + self.rss(width.tolerance()));
+        let z = self.up(span.maximum() + 2.0 * g.toe + self.extra(span.tolerance()));
+        let gap = self.down((s_min - 2.0 * g.heel - self.extra(s_max - s_min)).max(0.0));
+        let x = self.up(width.maximum() + 2.0 * g.side + self.extra(width.tolerance()));
         LandPair {
             z,
             g: gap,
@@ -292,6 +344,34 @@ impl Ipc {
     fn round_near(&self, v: f64) -> f64 {
         (v / self.round).round() * self.round
     }
+}
+
+/// Least and greatest span between the heels of two terminals, from the tip-to-tip span and
+/// the terminal length: the worst cases drawn in to the statistical spread.
+fn heel_span(span: &Dim, term: &Dim) -> (f64, f64) {
+    let (cl, ct) = (span.tolerance(), term.tolerance());
+    let mid = f64::midpoint(
+        span.minimum() - 2.0 * term.maximum(),
+        span.maximum() - 2.0 * term.minimum(),
+    );
+    let half = (cl * cl + 2.0 * ct * ct).sqrt() / 2.0;
+    (mid - half, mid + half)
+}
+
+/// Diameter of the plated hole for a lead soldered by hand, by wave or in a pot: 0.40 mm over
+/// the largest measure across a round or square lead, 0.35 mm over a flat one's (IPC-7352 table
+/// 4-2, boards of 1.00 to 2.35 mm).
+pub fn hole_for_lead(across: f64, flat: bool) -> f64 {
+    across + if flat { 0.35 } else { 0.40 }
+}
+
+/// Diameter of the pad around a finished plated hole (IPC-7352 table 4-4).
+pub fn pad_for_hole(hole: f64) -> f64 {
+    let ring = [(1.00, 0.50), (1.25, 0.75), (1.75, 1.00), (2.25, 1.25)];
+    hole + ring
+        .into_iter()
+        .find(|(up_to, _)| hole <= up_to + 1e-9)
+        .map_or(1.50, |(_, more)| more)
 }
 
 /// Result of [`Ipc::pair`].
@@ -333,35 +413,153 @@ impl LandPair {
 mod tests {
     use super::*;
 
-    #[test]
-    fn soic8_nominal_lands() {
-        // MS-012-AA: E 5.80-6.20, L 0.40-1.27, b 0.31-0.51.
-        let ipc = Ipc::new(LeadFamily::GullWing, &IpcOverrides::default());
-        let p = ipc.pair(
-            &Dim::range(5.8, 6.2),
-            &Dim::range(0.4, 1.27),
-            &Dim::range(0.31, 0.51),
-        );
-        // KiCad's IPC-7351B generated SOIC-8_3.9x4.9mm_P1.27mm: 1.95 x 0.6 lands at x = ±2.475.
-        assert!((p.length() - 1.95).abs() < 0.03, "length {}", p.length());
-        assert!((p.x - 0.6).abs() < 0.03, "width {}", p.x);
-        assert!(
-            (p.pitch() / 2.0 - 2.475).abs() < 0.02,
-            "pitch {}",
-            p.pitch()
-        );
+    fn close(a: f64, b: f64) {
+        assert!((a - b).abs() < 1e-6, "{a} is not {b}");
     }
 
     #[test]
-    fn chip_0603_lands() {
-        // 0603 (1608): L 1.45-1.75, terminal 0.15-0.45, W 0.65-0.95.
-        let ipc = Ipc::new(LeadFamily::Chip, &IpcOverrides::default());
-        let p = ipc.pair(
-            &Dim::range(1.45, 1.75),
-            &Dim::range(0.15, 0.45),
-            &Dim::range(0.65, 0.95),
+    fn heel_span_of_the_so16_example() {
+        // IPC-7352 §3.1.1: 3.68 to 4.98.
+        let (lo, hi) = heel_span(&Dim::range(5.8, 6.2), &Dim::range(0.4, 1.27));
+        assert!((lo - 3.68).abs() < 0.005 && (hi - 4.98).abs() < 0.005);
+    }
+
+    #[test]
+    fn so16_lands() {
+        let (span, foot) = (Dim::range(5.8, 6.2), Dim::range(0.4, 1.27));
+        let width = Dim::range(0.31, 0.51);
+        let o = IpcOverrides::default();
+        let p = Ipc::new(LeadFamily::GullWing, &o).pair(&span, &foot, &width);
+        close(p.z, 6.90);
+        close(p.g, 2.98); // 3.683 - 0.70, rounded down
+        close(p.x, 0.57);
+        // Its heels can reach under the 4.00 mm body, which takes 0.15 mm off to each side.
+        let p = Ipc::gull_wing(&span, &foot, &Dim::range(3.8, 4.0), 1.27, &o);
+        close(p.pair(&span, &foot, &width).g, 3.38);
+    }
+
+    #[test]
+    fn lands_reach_past_every_nominal_contact() {
+        let o = IpcOverrides::default();
+        let width = Dim::range(0.2, 0.3);
+        for (family, span, term) in [
+            (
+                LeadFamily::GullWing,
+                Dim::range(5.8, 6.2),
+                Dim::range(0.4, 1.27),
+            ),
+            (
+                LeadFamily::Chip { height: 0.45 },
+                Dim::range(1.45, 1.75),
+                Dim::range(0.15, 0.45),
+            ),
+            (
+                LeadFamily::NoLead { wall: 0.2 },
+                Dim::basic(5.0),
+                Dim::range(0.3, 0.5),
+            ),
+        ] {
+            let p = Ipc::new(family, &o).pair(&span, &term, &width);
+            assert!(p.g < span.nominal() - 2.0 * term.nominal(), "{family:?}");
+            assert!(p.z >= span.maximum(), "{family:?}");
+        }
+    }
+
+    #[test]
+    fn a_wide_foot_span_keeps_the_heel() {
+        // MO-153: 4.91 mm between the heels at the least, over a 4.50 mm body.
+        let ipc = Ipc::gull_wing(
+            &Dim::range(6.2, 6.6),
+            &Dim::range(0.45, 0.75),
+            &Dim::range(4.3, 4.5),
+            0.65,
+            &IpcOverrides::default(),
         );
-        assert!(p.z > 2.2 && p.z < 2.6, "z {}", p.z);
-        assert!(p.g > 0.3 && p.g < 0.9, "g {}", p.g);
+        close(ipc.goals.heel, 0.35);
+        close(ipc.round, 0.01);
+    }
+
+    #[test]
+    fn fine_gull_wings_round_finer() {
+        let round = |pitch| {
+            let d = Dim::range(1.0, 1.1);
+            Ipc::gull_wing(&d, &d, &d, pitch, &IpcOverrides::default()).round
+        };
+        close(round(0.40), 0.01);
+        close(round(0.35), 0.001);
+    }
+
+    #[test]
+    fn chip_goals_follow_width_and_height() {
+        let toe = |w: f64, h: f64| {
+            let (w, h) = (Dim::basic(w), Dim::basic(h));
+            Density::ALL.map(|d| {
+                let o = IpcOverrides {
+                    density: Some(d),
+                    ..IpcOverrides::default()
+                };
+                Ipc::chip(&w, &h, &o).goals.toe
+            })
+        };
+        for (got, want) in [
+            (toe(1.25, 0.80), [0.55, 0.20, 0.15]),
+            (toe(2.50, 2.50), [0.55, 0.50, 0.15]),
+            // The nominal toe does not fall below the least one.
+            (toe(0.50, 0.35), [0.55, 0.15, 0.15]),
+            (toe(0.30, 0.23), [0.23, 0.115, 0.06]),
+        ] {
+            for (g, w) in got.into_iter().zip(want) {
+                close(g, w);
+            }
+        }
+    }
+
+    #[test]
+    fn heights_set_the_toes_of_the_other_types() {
+        let toe = |f: LeadFamily| Density::ALL.map(|d| f.goals(d).toe);
+        for (got, want) in [
+            (toe(LeadFamily::NoLead { wall: 0.2 }), [0.24, 0.22, 0.20]),
+            (
+                toe(LeadFamily::InwardL { height: 2.3 }),
+                [0.80, 0.575, 0.20],
+            ),
+            (toe(LeadFamily::InwardL { height: 4.0 }), [1.00, 1.00, 0.20]),
+        ] {
+            for (g, w) in got.into_iter().zip(want) {
+                close(g, w);
+            }
+        }
+    }
+
+    #[test]
+    fn board_tolerances_only_count_when_given() {
+        let (span, foot) = (Dim::range(5.8, 6.2), Dim::range(0.4, 1.27));
+        let lands = |o: &IpcOverrides| {
+            Ipc::new(LeadFamily::GullWing, o).pair(&span, &foot, &Dim::range(0.31, 0.51))
+        };
+        let with = lands(&IpcOverrides {
+            fabrication: Some(0.10),
+            placement: Some(0.20),
+            ..IpcOverrides::default()
+        });
+        // IPC-7351B's own example: 5.80 + 0.70 + sqrt(0.40² + 0.10² + 0.20²) = 6.958.
+        close(with.z, 6.96);
+        assert!(with.g < lands(&IpcOverrides::default()).g);
+    }
+
+    #[test]
+    fn plated_holes_and_their_pads() {
+        close(hole_for_lead(0.64 * 2f64.sqrt(), false), 1.305_096_7);
+        for (hole, pad) in [
+            (0.80, 1.30),
+            (1.00, 1.50),
+            (1.02, 1.77),
+            (1.25, 2.00),
+            (1.30, 2.30),
+            (2.00, 3.25),
+            (3.00, 4.50),
+        ] {
+            close(pad_for_hole(hole), pad);
+        }
     }
 }
