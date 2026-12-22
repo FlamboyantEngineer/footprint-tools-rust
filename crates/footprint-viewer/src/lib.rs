@@ -707,7 +707,7 @@ impl eframe::App for ViewerApp {
                     ui.horizontal(|ui| {
                         let mode = &mut v.camera.projection;
                         ui.selectable_value(mode, Projection::Perspective, "Perspective");
-                        ui.selectable_value(mode, Projection::Parallel, "Isometric")
+                        ui.selectable_value(mode, Projection::Parallel, "Orthographic")
                             .on_hover_text("Parallel edges stay parallel, sizes stay to scale");
                     });
                 });
