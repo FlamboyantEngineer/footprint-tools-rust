@@ -35,7 +35,7 @@ fn land_path(l: &Land, grow: f64) -> String {
             )
         }
         LandShape::RoundRect(k) => {
-            let r = (k * w.min(h)).min(0.25);
+            let r = (crate::ecad::corner_radius(l, *k) + grow).max(0.0);
             format!(
                 "<rect x=\"{:.4}\" y=\"{:.4}\" width=\"{w:.4}\" height=\"{h:.4}\" rx=\"{r:.4}\"{rot}/>",
                 x - w / 2.0,

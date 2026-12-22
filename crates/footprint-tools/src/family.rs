@@ -520,7 +520,7 @@ fn exposed_pad(
                 size: [ww, wh],
                 shape: match (o.settings.paste, opt.radius) {
                     (Corners::Rounded, Some(r)) => LandShape::RoundRect((r / ww.min(wh)).min(0.5)),
-                    (c, _) => corners(c),
+                    (c, _) => corners(c).usual([ww, wh]),
                 },
             });
         }

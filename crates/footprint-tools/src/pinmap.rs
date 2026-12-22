@@ -213,6 +213,10 @@ pub fn apply(
     }
     if let Some((land, lead)) = &raw.exposed {
         let mut lands = vec![land.clone()];
+        // Only now have the lands their final sizes.
+        for l in &mut p.lands {
+            l.shape = l.shape.clone().usual(l.size);
+        }
         if let Some(v) = vias(map.exposed.vias.as_ref(), settings)? {
             lands.extend(thermal_vias(land, &v)?);
         }
@@ -238,8 +242,8 @@ fn own_paste(l: &mut Land, paste: Corners) {
     if differs && l.paste.is_none() && l.drill.is_none() {
         l.paste = Some(vec![Aperture {
             center: [0.0, 0.0],
-            size: l.size.map(|v| v + 2.0 * l.paste_margin),
-            shape: corners(paste),
+            size,
+            shape: corners(paste).usual(size),
         }]);
     }
 }
@@ -397,6 +401,9 @@ fn custom_pin(
             z1: thickness,
         })
     }));
+    if c.radius.is_none() {
+        land.shape = land.shape.usual(land.size);
+    }
     Ok(Pin {
         id: c.number.clone(),
         lands: vec![land],
