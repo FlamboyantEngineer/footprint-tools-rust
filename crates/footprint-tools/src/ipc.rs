@@ -6,15 +6,15 @@
 //!
 //! ```text
 //! Z = Lmax + 2 JT     outer edge to outer edge of the lands
-//! G = Smin − 2 JH     inner edge to inner edge
+//! G = Smin − 2 JH     inner edge to inner edge, or Smax − 2 JH
 //! X = Wmax + 2 JS     land width
 //! ```
 //!
 //! `L` is the lead span (tip to tip), `W` the lead width and `S` the span between heels,
 //! `L − 2T`, with the statistical spread `sqrt(CL² + 2 CT²)` of its two tolerances around its
-//! middle. Equation 3-6 prints `Smax`, but then the lands of most parts end under the contact, or
-//! before it: the heel goal `JH` is only met from `Smin`, which is also where IPC-7351B's
-//! equation ends up without board tolerances. Lands are rounded away from the terminal: `Z` up, `G` down and `X` up.
+//! middle. Equation 3-6 has `Smax`, but then the lands of most parts end under the contact: the
+//! heel goal `JH` is only met from `Smin`, which is also where IPC-7351B's equation ends up
+//! without board tolerances. [`Heels`] chooses between them. Lands are rounded away from the terminal: `Z` up, `G` down and `X` up.
 //!
 //! IPC-7351B added the board fabrication tolerance `F` and the placement accuracy `P` to the
 //! tolerances; IPC-7352 does not. A spec that gives them ([`IpcOverrides`]) gets lands grown by
@@ -78,6 +78,19 @@ impl Density {
             Density::C => 2,
         }
     }
+}
+
+/// Where the inner edges of a pair of lands are measured from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Heels {
+    /// The least span between the heels, so that the lands reach past the heels of every part
+    /// by the table's goal.
+    #[default]
+    Goals,
+    /// The greatest span, as IPC-7352's equation 3-6 has it. The lands are shorter, and nominal
+    /// contacts of chips, SOICs and QFNs stick out past them.
+    Equation,
 }
 
 /// Terminal type, which selects the fillet goals (IPC-7352 tables 3-1 to 3-15).
@@ -205,6 +218,9 @@ impl LeadFamily {
 pub struct IpcOverrides {
     /// Density level; the house style's ([`crate::Settings::density`]) when absent.
     pub density: Option<Density>,
+    /// What the inner edges are measured from; the house style's
+    /// ([`crate::Settings::heels`]) when absent.
+    pub heels: Option<Heels>,
     /// Toe fillet override.
     pub toe: Option<f64>,
     /// Heel fillet override.
@@ -241,6 +257,8 @@ pub struct Ipc {
     pub round: f64,
     /// Density.
     pub density: Density,
+    /// What the inner edges are measured from.
+    pub heels: Heels,
 }
 
 impl Ipc {
@@ -266,6 +284,7 @@ impl Ipc {
             p: o.placement.unwrap_or(0.0),
             round: o.round_off.unwrap_or(family.step()).max(1e-6),
             density,
+            heels: o.heels.unwrap_or_default(),
         }
     }
 
@@ -316,7 +335,11 @@ impl Ipc {
         let (s_min, s_max) = heel_span(span, term);
         let g = &self.goals;
         let z = self.up(span.maximum() + 2.0 * g.toe + self.extra(span.tolerance()));
-        let gap = self.down((s_min - 2.0 * g.heel - self.extra(s_max - s_min)).max(0.0));
+        let inner = match self.heels {
+            Heels::Goals => s_min,
+            Heels::Equation => s_max,
+        };
+        let gap = self.down((inner - 2.0 * g.heel - self.extra(s_max - s_min)).max(0.0));
         let x = self.up(width.maximum() + 2.0 * g.side + self.extra(width.tolerance()));
         LandPair {
             z,
@@ -433,6 +456,13 @@ mod tests {
         close(p.z, 6.90);
         close(p.g, 2.98); // 3.683 - 0.70, rounded down
         close(p.x, 0.57);
+        let printed = IpcOverrides {
+            heels: Some(Heels::Equation),
+            ..o
+        };
+        let p = Ipc::new(LeadFamily::GullWing, &printed).pair(&span, &foot, &width);
+        close(p.z, 6.90);
+        close(p.g, 4.27); // 4.977 - 0.70, rounded down
         // Its heels can reach under the 4.00 mm body, which takes 0.15 mm off to each side.
         let p = Ipc::gull_wing(&span, &foot, &Dim::range(3.8, 4.0), 1.27, &o);
         close(p.pair(&span, &foot, &width).g, 3.38);
