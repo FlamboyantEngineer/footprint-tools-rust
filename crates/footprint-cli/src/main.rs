@@ -382,6 +382,22 @@ fn run_generate(args: &[String]) -> Result<(), String> {
             jobs.push(job);
         }
     }
+    // Different specs can share a supplied model, including across densities.
+    // Check the final bytes after decompression and colouring, before any writes.
+    if kicad.is_some() {
+        let mut files = BTreeMap::new();
+        for model in jobs.iter().filter_map(|job| job.supplied.as_ref()) {
+            if let Some(previous) = files.insert(model.file.to_lowercase(), model)
+                && previous.data != model.data
+            {
+                return Err(format!(
+                    "{} and {} would write different models to {} in the KiCad library: \
+                     give them different file names",
+                    previous.given, model.given, model.file
+                ));
+            }
+        }
+    }
     create_dir(&out)?;
     let mut boards = Vec::new();
     for job in &jobs {
