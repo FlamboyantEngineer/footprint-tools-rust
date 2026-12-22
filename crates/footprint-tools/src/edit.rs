@@ -664,7 +664,7 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "models")]
+    #[cfg(feature = "step")]
     #[test]
     fn the_model_changes_color_and_place() {
         let before = soic();
