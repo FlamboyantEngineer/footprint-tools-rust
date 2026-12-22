@@ -15,9 +15,10 @@
 //! their footprints.
 
 use std::cell::OnceCell;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write as _;
-use std::path::{Path, PathBuf};
+use std::io::Write as _;
+use std::path::{Component, Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 
@@ -29,55 +30,83 @@ use footprint_tools::spec::{Corners, MarkingDirection, Naming, SuppliedModel, Vi
 use footprint_tools::supplied::{Fit, ModelFile};
 use footprint_tools::{Generated, Pick, Settings, Spec, generate_with, jedec};
 
-fn usage() -> ExitCode {
-    eprintln!(
-        "usage:\n  fptool list\n  fptool parts <spec.toml|spec.json> | --jedec ID [--model FILE]\n  fptool generate <spec.toml|spec.json> | --jedec ID [--out DIR] [--pick min|nom|max|all] [--format step,wrl,glb,stl,svg,json] [--set KEY=VALUE]... [--kicad DIR] [--embed] [--altium DIR] [--model FILE] [--lib NAME] [--density A|B|C|all] [--heels goals|equation] [--naming ipc|kicad] [--pads rounded|square] [--exposed-pads rounded|square] [--paste rounded|square] [--exposed-pin1-corner yes|no] [--silk-pin1-corner yes|no] [--markings along|across] [--vias package|always|never] [--via-drill MM] [--via-diameter MM]"
-    );
-    ExitCode::from(2)
-}
+const USAGE: &str = "usage:
+  fptool list
+  fptool parts <spec.toml|spec.json> | --jedec ID [--model FILE]
+  fptool generate <spec.toml|spec.json>... [--jedec ID]... [--out DIR] [--pick min|nom|max|all] [--format step,wrl,glb,stl,svg,json] [--set KEY=VALUE]... [--kicad DIR] [--embed] [--altium DIR] [--model FILE] [--lib NAME] [--density A|B|C|all] [--heels goals|equation] [--naming ipc|kicad] [--pads rounded|square] [--exposed-pads rounded|square] [--paste rounded|square] [--exposed-pin1-corner yes|no] [--silk-pin1-corner yes|no] [--markings along|across] [--vias package|always|never] [--via-drill MM] [--via-diameter MM]
+  fptool extract <datasheet.pdf|table.txt> [--out spec.toml] [--page N] [--dump]";
 
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    match run() {
+        Ok(code) => code,
+        Err(e) => {
+            warn(&format!("fptool: {e}"));
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run() -> Result<ExitCode, String> {
+    let args: Vec<String> = (std::env::args_os().skip(1))
+        .map(|a| {
+            a.into_string()
+                .map_err(|a| format!("the argument {} is not UTF-8", a.display()))
+        })
+        .collect::<Result<_, _>>()?;
+    let rest = args.get(1..).unwrap_or_default();
     match args.first().map(String::as_str) {
         Some("list") => {
             for o in jedec::all() {
-                println!("{:<26} {:<34} {}", o.id, o.standard, o.description);
+                say(&format!(
+                    "{:<26} {:<34} {}",
+                    o.id, o.standard, o.description
+                ))?;
             }
-            ExitCode::SUCCESS
         }
-        Some("generate") => match run_generate(&args[1..]) {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(e) => {
-                eprintln!("fptool: {e}");
-                ExitCode::FAILURE
-            }
-        },
-        Some("parts") => match run_parts(&args[1..]) {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(e) => {
-                eprintln!("fptool: {e}");
-                ExitCode::FAILURE
-            }
-        },
-        Some("extract") => match run_extract(&args[1..]) {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(e) => {
-                eprintln!("fptool: {e}");
-                ExitCode::FAILURE
-            }
-        },
-        _ => usage(),
+        Some("generate") => run_generate(rest)?,
+        Some("parts") => run_parts(rest)?,
+        Some("extract") => run_extract(rest)?,
+        _ => {
+            warn(USAGE);
+            return Ok(ExitCode::from(2));
+        }
     }
+    Ok(ExitCode::SUCCESS)
+}
+
+/// Prints a line on standard output. A reader that has seen enough, as `head` has, is no error.
+fn say(line: &str) -> Result<(), String> {
+    print(&format!("{line}\n"))
+}
+
+fn print(text: &str) -> Result<(), String> {
+    let mut out = std::io::stdout().lock();
+    match out.write_all(text.as_bytes()).and_then(|()| out.flush()) {
+        Err(e) if e.kind() != std::io::ErrorKind::BrokenPipe => {
+            Err(format!("standard output: {e}"))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Prints a line on standard error, where there is nowhere to report a failure of that.
+fn warn(line: &str) {
+    let _ = writeln!(std::io::stderr(), "{line}");
 }
 
 /// Lists the parts of a spec's 3D model, to colour them.
 fn run_parts(args: &[String]) -> Result<(), String> {
     let mut spec = None;
     let mut model = None;
+    let one = |spec: &Option<_>| match spec {
+        None => Ok(()),
+        Some(_) => Err("give one spec file or --jedec ID"),
+    };
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "--jedec" => {
+                one(&spec)?;
                 let id = it.next().ok_or("--jedec needs an ID")?;
                 let own = Spec {
                     jedec: Some(id.clone()),
@@ -87,6 +116,7 @@ fn run_parts(args: &[String]) -> Result<(), String> {
             }
             "--model" => model = Some(it.next().ok_or("--model needs a file")?.clone()),
             path if !path.starts_with("--") => {
+                one(&spec)?;
                 spec = Some((read_spec(Path::new(path))?, PathBuf::from(path)));
             }
             other => return Err(format!("unknown option {other}")),
@@ -106,24 +136,24 @@ fn run_parts(args: &[String]) -> Result<(), String> {
         }
         None => footprint_tools::parts::of_model(&g.model, &g.footprint),
     };
-    println!(
+    say(&format!(
         "{:<20} {:<8} {:<10} {:<28} {:<28} name",
         "id", "color", "pads", "from (mm)", "to (mm)"
-    );
+    ))?;
     for p in parts {
         let color = p.color.map_or("none".to_owned(), |c| {
             let [r, g, b] = [c[0], c[1], c[2]].map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8);
             format!("#{r:02x}{g:02x}{b:02x}")
         });
         let point = |v: [f64; 3]| format!("{:.2}, {:.2}, {:.2}", v[0], v[1], v[2]);
-        println!(
+        say(&format!(
             "{:<20} {color:<8} {:<10} {:<28} {:<28} {}",
             p.id,
             p.pads.join(","),
             point(p.min),
             point(p.max),
             p.name
-        );
+        ))?;
     }
     Ok(())
 }
@@ -147,12 +177,23 @@ fn run_extract(args: &[String]) -> Result<(), String> {
                 );
             }
             "--dump" => dump = true,
-            p if !p.starts_with("--") => input = Some(PathBuf::from(p)),
+            p if !p.starts_with("--") => {
+                if input.is_some() {
+                    return Err("give one PDF or text file".to_owned());
+                }
+                input = Some(PathBuf::from(p));
+            }
             other => return Err(format!("unknown option {other}")),
         }
     }
     let input = input.ok_or("give a PDF or text file")?;
     let bytes = std::fs::read(&input).map_err(|e| format!("{}: {e}", input.display()))?;
+    if let Some(out) = out.as_ref().filter(|p| same_file(p, &input)) {
+        return Err(format!(
+            "the draft would replace {}, which it is made from: give another --out",
+            out.display()
+        ));
+    }
     let mut pages = if bytes.starts_with(b"%PDF") {
         footprint_tools::pdf::pages(bytes).map_err(|e| e.to_string())?
     } else {
@@ -164,16 +205,17 @@ fn run_extract(args: &[String]) -> Result<(), String> {
     if let Some(n) = page_only {
         pages.retain(|p| p.number == n);
     }
-    let say = |line: String| {
+    let tell = |line: String| {
         if out.is_some() {
-            println!("{line}");
+            say(&line)
         } else {
-            eprintln!("{line}");
+            warn(&line);
+            Ok(())
         }
     };
     if dump {
         for p in &pages {
-            say(format!("--- page {}\n{}", p.number, p.text()));
+            tell(format!("--- page {}\n{}", p.number, p.text()))?;
         }
     }
     let document = input
@@ -181,30 +223,30 @@ fn run_extract(args: &[String]) -> Result<(), String> {
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
     let (spec, notes) = footprint_tools::drawing::draft(&pages, &document)?;
-    say(spec.description.clone());
+    tell(spec.description.clone())?;
     // The rows a table gave, to compare with the datasheet; a drawing gives none.
     if spec.pins.extra.is_empty()
         && let Some(found) = footprint_tools::table::extract(&pages)
     {
-        say(format!(
+        tell(format!(
             "page {}: {} rows ({:?}), family {:?}, pins {:?}",
             found.page,
             found.rows.len(),
             found.unit,
             found.family_hint,
             found.pins_hint
-        ));
+        ))?;
         for r in &found.rows {
-            say(format!(
+            tell(format!(
                 "  {:<4} {:<28} <- {}",
                 r.symbol,
                 r.dim.to_string(),
                 r.text
-            ));
+            ))?;
         }
     }
     for n in &notes {
-        say(format!("note: {n}"));
+        tell(format!("note: {n}"))?;
     }
     let mut text = String::new();
     for n in &notes {
@@ -213,13 +255,15 @@ fn run_extract(args: &[String]) -> Result<(), String> {
     text.push_str(&spec.to_toml().map_err(|e| e.to_string())?);
     match &out {
         Some(p) => {
-            std::fs::write(p, text).map_err(|e| format!("{}: {e}", p.display()))?;
-            println!("draft spec: {}", p.display());
+            write(p, text.as_bytes())?;
+            say(&format!("draft spec: {}", p.display()))
         }
-        None => print!("{text}"),
+        None => print(&text),
     }
-    Ok(())
 }
+
+/// What the KiCad writer says when a footprint has a height.
+const HEIGHT: &str = "the component height";
 
 /// What `generate` writes for every pick, or once for the drawing and the report.
 const FORMATS: [&str; 6] = ["step", "wrl", "glb", "stl", "svg", "json"];
@@ -382,21 +426,133 @@ fn run_generate(args: &[String]) -> Result<(), String> {
             jobs.push(job);
         }
     }
-    create_dir(&out)?;
+    let mut plan = Plan::default();
     let mut boards = Vec::new();
     for job in &jobs {
-        write_outputs(job, &out, &picks, &formats)?;
+        outputs(&mut plan, job, &out, &picks, &formats)?;
         if let Some(dir) = &kicad {
-            write_kicad(job, dir, &lib, embed)?;
+            kicad_library(&mut plan, job, dir, &lib, embed)?;
         }
         if let Some(dir) = &altium {
-            boards.push(altium_board(job, dir, &lib)?);
+            boards.push(altium_board(&mut plan, job, dir, &lib)?);
         }
     }
     if let Some(dir) = &altium {
-        write_altium(&boards, dir, &lib)?;
+        altium_library(&mut plan, &boards, dir, &lib);
     }
-    Ok(())
+    let given = specs.iter().map(|(_, path)| path.clone());
+    let models = supplied.into_iter().flatten().map(|s| s.path);
+    let inputs: Vec<PathBuf> = (given.filter(|p| !p.as_os_str().is_empty()))
+        .chain(models)
+        .collect();
+    plan.check(&inputs)?;
+    create_dir(&out)?;
+    plan.write()
+}
+
+/// Everything a run writes and says, made before the first file is written.
+#[derive(Default)]
+struct Plan {
+    files: Vec<(PathBuf, Arc<[u8]>)>,
+    lines: Vec<String>,
+    /// Whether it was said that a KiCad library does not hold the heights.
+    height_left_out: bool,
+}
+
+impl Plan {
+    fn file(&mut self, path: PathBuf, contents: impl Into<Arc<[u8]>>) {
+        self.files.push((path, contents.into()));
+    }
+
+    /// Refuses a plan that gives one file two contents or that writes over what it was made
+    /// from. A file that is an input and stays as it is, such as a supplied model that is in the
+    /// library already, is taken out of the plan.
+    fn check(&mut self, inputs: &[PathBuf]) -> Result<(), String> {
+        let mut seen: HashMap<String, &[u8]> = HashMap::new();
+        for (path, contents) in &self.files {
+            let before = seen.insert(place_of(path), contents);
+            if before.is_some_and(|b| b != &contents[..]) {
+                return Err(format!(
+                    "two different files would be written to {}: give one of the specs another \
+                     `name`, or its model another file name",
+                    path.display()
+                ));
+            }
+        }
+        let inputs: HashMap<Identity, &PathBuf> = (inputs.iter())
+            .filter_map(|p| Some((identity(p)?, p)))
+            .collect();
+        let mut kept = Vec::with_capacity(self.files.len());
+        for (path, contents) in std::mem::take(&mut self.files) {
+            let Some(input) = identity(&path).and_then(|id| inputs.get(&id)) else {
+                kept.push((path, contents));
+                continue;
+            };
+            if std::fs::read(input).ok().as_deref() != Some(&contents[..]) {
+                return Err(format!(
+                    "{} would replace {}, which it is made from: give another folder or `name`",
+                    path.display(),
+                    input.display()
+                ));
+            }
+        }
+        self.files = kept;
+        Ok(())
+    }
+
+    fn write(self) -> Result<(), String> {
+        for (path, contents) in &self.files {
+            if let Some(dir) = path.parent() {
+                create_dir(dir)?;
+            }
+            write(path, contents)?;
+        }
+        self.lines.iter().try_for_each(|line| say(line))
+    }
+}
+
+/// What tells whether two paths are one file, also through links and in another case.
+#[cfg(unix)]
+type Identity = (u64, u64);
+#[cfg(not(unix))]
+type Identity = PathBuf;
+
+/// The identity of a file that exists.
+fn identity(path: &Path) -> Option<Identity> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        let m = std::fs::metadata(path).ok()?;
+        Some((m.dev(), m.ino()))
+    }
+    #[cfg(not(unix))]
+    std::fs::canonicalize(path).ok()
+}
+
+fn same_file(a: &Path, b: &Path) -> bool {
+    identity(a).is_some_and(|a| Some(a) == identity(b))
+}
+
+/// Where a file will be, whether or not its folders exist yet, in lower case for systems that do
+/// not tell the cases apart.
+fn place_of(path: &Path) -> String {
+    let full = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
+    let known =
+        (full.ancestors().skip(1)).find_map(|dir| Some((dir, std::fs::canonicalize(dir).ok()?)));
+    let mut place = PathBuf::new();
+    if let Some((_, real)) = &known {
+        place.clone_from(real);
+    }
+    let new = known.and_then(|(dir, _)| full.strip_prefix(dir).ok());
+    for part in new.unwrap_or(&full).components() {
+        match part {
+            Component::ParentDir => {
+                place.pop();
+            }
+            part => place.push(part),
+        }
+    }
+    place.to_string_lossy().to_lowercase()
 }
 
 /// One footprint to write: its picks, each made once for every file they go into.
@@ -460,15 +616,15 @@ impl Made {
         self.step.get_or_init(write).clone()
     }
 
-    /// Writes the STEP file into a library's model folder and gives the name of the file.
-    fn write_step(&self, shapes: &Path) -> Result<String, String> {
+    /// Puts the STEP file into a library's model folder and gives the name of the file.
+    fn library_step(&self, plan: &mut Plan, shapes: &Path) -> String {
         let file = format!(
             "{}{}.step",
             safe_name(&self.g.footprint.name),
             self.suffix()
         );
-        write(&shapes.join(&file), &self.step())?;
-        Ok(file)
+        plan.file(shapes.join(&file), self.step());
+        file
     }
 }
 
@@ -501,6 +657,8 @@ fn embedded(name: String, data: Arc<[u8]>) -> Model3d {
 
 /// A 3D model file given with a spec.
 struct Supplied {
+    /// Where it was read.
+    path: PathBuf,
     spec: SuppliedModel,
     file: ModelFile,
 }
@@ -512,6 +670,7 @@ impl Supplied {
         Ok(Self {
             spec: spec.clone(),
             file: ModelFile::new(&spec.file, &bytes),
+            path,
         })
     }
 
@@ -544,27 +703,27 @@ struct Placed {
 }
 
 /// Says where a supplied model goes.
-fn report_supplied(placed: &Placed) -> serde_json::Value {
+fn report_supplied(plan: &mut Plan, placed: &Placed) -> serde_json::Value {
     let Placed {
         given, model, fit, ..
     } = placed;
     let offset = [model.offset.x, model.offset.y, model.offset.z]
         .map(ecad_model::geometry::to_mm)
         .map(|v| (v * 1e4).round() / 1e4);
-    println!(
+    plan.lines.push(format!(
         "{given}: turned {:?} degrees, moved {offset:?} mm",
         model.rotation
-    );
+    ));
     if let Some(f) = fit {
-        println!(
+        plan.lines.push(format!(
             "{} contacts and pegs in place, at most {:.3} mm off centre",
             f.matched, f.error
-        );
+        ));
         if f.alternatives > 0 {
-            println!(
+            plan.lines.push(format!(
                 "check pin 1: the model also fits turned {} other way(s)",
                 f.alternatives
-            );
+            ));
         }
     }
     serde_json::json!({
@@ -596,15 +755,21 @@ fn yes_no(option: &str, v: &str) -> Result<bool, String> {
     }
 }
 
-/// Writes the model and footprint files of one spec into `out`.
-fn write_outputs(job: &Job, out: &Path, picks: &[Pick], formats: &[String]) -> Result<(), String> {
+/// The model and footprint files of one spec in `out`.
+fn outputs(
+    plan: &mut Plan,
+    job: &Job,
+    out: &Path,
+    picks: &[Pick],
+    formats: &[String],
+) -> Result<(), String> {
     let mut report = Vec::new();
     // The footprint and its name are the same for every pick.
     let Some(stem) = job.made.first().map(|m| safe_name(&m.g.footprint.name)) else {
         return Ok(());
     };
     for n in job.made.first().into_iter().flat_map(|m| &m.g.notes) {
-        eprintln!("fptool: {stem}: note: {n}");
+        warn(&format!("fptool: {stem}: note: {n}"));
     }
     let wanted = |m: &&Made| job.supplied.is_some() || picks.contains(&m.g.pick);
     for (i, Made { g, .. }) in job.made.iter().filter(wanted).enumerate() {
@@ -615,20 +780,20 @@ fn write_outputs(job: &Job, out: &Path, picks: &[Pick], formats: &[String]) -> R
                 "step" | "wrl" | "glb" | "stl" if job.supplied.is_some() => {}
                 "step" => {
                     let name = format!("{}_{pick}", g.footprint.name);
-                    write(&file("step"), step(g, name).as_bytes())?;
+                    plan.file(file("step"), step(g, name).into_bytes());
                 }
-                "wrl" => write(&file("wrl"), export::wrl::write(&g.model).as_bytes())?,
-                "glb" => write(&file("glb"), &export::glb::write(&g.model, &stem))?,
-                "stl" => write(&file("stl"), &export::stl::write(&g.model, &stem))?,
-                "svg" if i == 0 => write(
-                    &out.join(format!("{stem}.svg")),
-                    export::svg::write(&g.footprint).as_bytes(),
-                )?,
-                // The drawing is written, and the report comes last.
+                "wrl" => plan.file(file("wrl"), export::wrl::write(&g.model).into_bytes()),
+                "glb" => plan.file(file("glb"), export::glb::write(&g.model, &stem)),
+                "stl" => plan.file(file("stl"), export::stl::write(&g.model, &stem)),
+                "svg" if i == 0 => plan.file(
+                    out.join(format!("{stem}.svg")),
+                    export::svg::write(&g.footprint).into_bytes(),
+                ),
+                // The drawing is there, and the report comes last.
                 _ => {}
             }
         }
-        let model = job.supplied.as_ref().map(report_supplied);
+        let model = (job.supplied.as_ref()).map(|placed| report_supplied(plan, placed));
         report.push(serde_json::json!({
             "supplied_model": model,
             "pick": pick,
@@ -645,7 +810,7 @@ fn write_outputs(job: &Job, out: &Path, picks: &[Pick], formats: &[String]) -> R
             "values": g.values,
             "notes": g.notes,
         }));
-        println!(
+        plan.lines.push(format!(
             "{} ({pick}): {} pads, {} solids",
             g.footprint.name,
             g.footprint.lands.len(),
@@ -654,73 +819,91 @@ fn write_outputs(job: &Job, out: &Path, picks: &[Pick], formats: &[String]) -> R
             } else {
                 g.model.solids.len()
             }
-        );
+        ));
     }
     if formats.iter().any(|f| f == "json") {
         let text = serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?;
-        write(&out.join(format!("{stem}.json")), text.as_bytes())?;
+        plan.file(out.join(format!("{stem}.json")), text.into_bytes());
     }
     Ok(())
 }
 
 fn read_spec(path: &Path) -> Result<Spec, String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    // Windows programs put a byte order mark in front.
+    let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
     let spec = if path
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("json"))
     {
-        Spec::from_json(&text)
+        Spec::from_json(text)
     } else {
-        Spec::from_toml(&text)
+        Spec::from_toml(text)
     };
     spec.map_err(|e| format!("{}: {e}", path.display()))
 }
 
-/// Writes the footprint to `DIR/LIB.pretty` and the min, nominal and max STEP and VRML models
+/// Puts the footprint into `DIR/LIB.pretty` and the min, nominal and max STEP and VRML models
 /// to `DIR/LIB.3dshapes`; the footprint points at the nominal STEP.
-fn write_kicad(job: &Job, dir: &Path, lib: &str, embed: bool) -> Result<(), String> {
+fn kicad_library(
+    plan: &mut Plan,
+    job: &Job,
+    dir: &Path,
+    lib: &str,
+    embed: bool,
+) -> Result<(), String> {
     let pretty = dir.join(format!("{lib}.pretty"));
     let shapes = dir.join(format!("{lib}.3dshapes"));
-    create_dir(&pretty)?;
-    create_dir(&shapes)?;
-    let write_footprint =
-        |footprint: &Footprint, model: Model3d, file: &str| -> Result<(), String> {
-            let board = footprint_tools::ecad::to_board(footprint, vec![model]);
-            let options = kicad_tools::write::FootprintOptions {
-                tags: Vec::new(),
-                model_paths: vec![format!("${{KIPRJMOD}}/{lib}.3dshapes/{file}")],
-                embed_models: embed,
-            };
-            let text =
-                kicad_tools::write::footprint(&board, &options).map_err(|e| e.to_string())?;
-            let p = pretty.join(format!("{}.kicad_mod", safe_name(&footprint.name)));
-            write(&p, text.as_bytes())?;
-            println!("KiCad library: {}", p.display());
-            Ok(())
+    let add_footprint = |plan: &mut Plan,
+                         footprint: &Footprint,
+                         model: Model3d,
+                         file: &str|
+     -> Result<(), String> {
+        let board = footprint_tools::ecad::to_board(footprint, vec![model]);
+        let options = kicad_tools::write::FootprintOptions {
+            tags: Vec::new(),
+            model_paths: vec![format!("${{KIPRJMOD}}/{lib}.3dshapes/{file}")],
+            embed_models: embed,
         };
+        let written = kicad_tools::write::footprint_with_report(&board, &options)
+            .map_err(|e| format!("{}: {e}", footprint.name))?;
+        for left in &written.left_out {
+            // Nearly every footprint has a height, so it is said once for all of them.
+            if left == HEIGHT && std::mem::replace(&mut plan.height_left_out, true) {
+                continue;
+            }
+            warn(&format!(
+                "fptool: KiCad: {}: left out: {left}",
+                footprint.name
+            ));
+        }
+        let p = pretty.join(format!("{}.kicad_mod", safe_name(&footprint.name)));
+        plan.lines.push(format!("KiCad library: {}", p.display()));
+        plan.file(p, written.text.into_bytes());
+        Ok(())
+    };
     for made in &job.made {
         let g = &made.g;
         if let Some(own) = &job.supplied {
-            write(&shapes.join(&own.file), &own.data)?;
-            write_footprint(&g.footprint, own.model.clone(), &own.file)?;
+            plan.file(shapes.join(&own.file), own.data.clone());
+            add_footprint(plan, &g.footprint, own.model.clone(), &own.file)?;
             continue;
         }
-        let file = made.write_step(&shapes)?;
+        let file = made.library_step(plan, &shapes);
         let wrl = shapes.join(&file).with_extension("wrl");
-        write(&wrl, export::wrl::write(&g.model).as_bytes())?;
+        plan.file(wrl, export::wrl::write(&g.model).into_bytes());
         if g.pick == Pick::Nom {
             let data = if embed { made.step() } else { Arc::default() };
-            write_footprint(&g.footprint, embedded(file.clone(), data), &file)?;
+            add_footprint(plan, &g.footprint, embedded(file.clone(), data), &file)?;
         }
     }
     Ok(())
 }
 
-/// The footprint with its nominal STEP model for an Altium library, after writing the min,
-/// nominal and max STEP files to `DIR/LIB.3dshapes`.
-fn altium_board(job: &Job, dir: &Path, lib: &str) -> Result<Board, String> {
+/// The footprint with its nominal STEP model for an Altium library, after putting the min,
+/// nominal and max STEP files into `DIR/LIB.3dshapes`.
+fn altium_board(plan: &mut Plan, job: &Job, dir: &Path, lib: &str) -> Result<Board, String> {
     let shapes = dir.join(format!("{lib}.3dshapes"));
-    create_dir(&shapes)?;
     if let (Some(own), Some(made)) = (&job.supplied, job.made.first()) {
         if own.model.format != ModelFormat::Step {
             return Err(format!(
@@ -733,7 +916,7 @@ fn altium_board(job: &Job, dir: &Path, lib: &str) -> Result<Board, String> {
     }
     let mut board = None;
     for made in &job.made {
-        let file = made.write_step(&shapes)?;
+        let file = made.library_step(plan, &shapes);
         if made.g.pick == Pick::Nom {
             let model = embedded(file, made.step());
             board = Some(footprint_tools::ecad::to_board(
@@ -745,8 +928,8 @@ fn altium_board(job: &Job, dir: &Path, lib: &str) -> Result<Board, String> {
     board.ok_or_else(|| "no nominal model was made".to_owned())
 }
 
-/// Writes the footprints into `DIR/LIB.PcbLib`.
-fn write_altium(boards: &[Board], dir: &Path, lib: &str) -> Result<(), String> {
+/// The footprints in `DIR/LIB.PcbLib`.
+fn altium_library(plan: &mut Plan, boards: &[Board], dir: &Path, lib: &str) {
     let file = format!("{lib}.PcbLib");
     let p = dir.join(&file);
     let written = altium_tools::write::pcblib(
@@ -754,13 +937,12 @@ fn write_altium(boards: &[Board], dir: &Path, lib: &str) -> Result<(), String> {
         &altium_tools::write::LibraryOptions { file_name: file },
     );
     for d in &written.diagnostics {
-        eprintln!("fptool: Altium: {}", d.message);
+        warn(&format!("fptool: Altium: {}", d.message));
     }
-    write(&p, &written.bytes)?;
-    println!(
+    plan.lines.push(format!(
         "Altium library: {} ({} footprints)",
         p.display(),
         boards.len()
-    );
-    Ok(())
+    ));
+    plan.file(p, written.bytes);
 }
