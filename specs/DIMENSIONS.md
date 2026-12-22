@@ -42,8 +42,9 @@ Main tests: the tests of [`src/dim.rs`](../crates/footprint-tools/src/dim.rs).
 - **FP-DIM-3.1** Symbols are case-sensitive: `E` and `e` are two rows.
 - **FP-DIM-3.2** `units` scales the table only: `mm` (default), `in` or `inch`, and `mil`. Every other
   length of a spec is in millimetres.
-- **FP-DIM-3.3** A row that no family reads is kept and ignored, so a whole datasheet table can be
-  given.
+- **FP-DIM-3.3** A row of the spec that its family does not read is kept and changes nothing, so a
+  whole datasheet table can be given. A [note](CONVENTIONS.md#3-generation) lists such rows, `A2` of a
+  BGA among them. `Family::symbols` gives what a family reads.
 - **FP-DIM-3.4** `aliases` maps the symbol a family reads to the one this table uses, such as
   `{ L = "Lp" }`. The family then reads only the aliased row.
 - **FP-DIM-3.5** With `jedec`, rows that the table lacks come from the [outline](OUTLINES.md), under the

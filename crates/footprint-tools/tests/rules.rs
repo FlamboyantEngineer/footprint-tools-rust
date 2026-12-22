@@ -3,8 +3,11 @@
 use std::collections::BTreeMap;
 
 use ecad_model::board::PadShape;
-use footprint_tools::package::LandShape;
-use footprint_tools::{Error, Generated, Pick, Spec, ecad, export, generate};
+use footprint_tools::package::{Land, LandShape, Side};
+use footprint_tools::spec::{Corners, Naming};
+use footprint_tools::{
+    Error, Generated, Pick, Settings, Spec, ecad, export, generate, generate_with, jedec,
+};
 
 fn make(text: &str) -> Result<Generated, Error> {
     generate(&Spec::from_toml(text)?, Pick::Nom, &BTreeMap::new())
@@ -132,4 +135,108 @@ fn exports_of_holes_and_of_nothing() {
     }
     assert!(doc["nodes"][0].get("children").is_none(), "{doc}");
     assert_eq!(glb.len(), 20 + length);
+}
+
+/// Clearance between the bounds of two lands.
+fn clearance(a: &Land, b: &Land) -> f64 {
+    let (p, q) = (a.bounds(), b.bounds());
+    let gap = |k: usize| (p[0][k] - q[1][k]).max(q[0][k] - p[1][k]);
+    gap(0).max(gap(1))
+}
+
+/// FP-LAND-4.1
+#[test]
+fn an_exposed_pad_keeps_clear_of_gull_wing_leads() {
+    let lqfp = |more: &str| {
+        make(&format!("jedec = \"LQFP-48-7x7-0.5\"\n{more}"))
+            .expect("generates")
+            .footprint
+            .lands
+    };
+    let soic = |more: &str| {
+        make(&format!("jedec = \"MS-012-AA\"\n{more}"))
+            .expect("generates")
+            .footprint
+            .lands
+    };
+    // A pad that only one axis is wide on, and one that is moved to the side.
+    for (lands, plain, short) in [
+        (
+            lqfp("dims = { D2 = 7.0, E2 = 7.0 }"),
+            lqfp(""),
+            [true, true],
+        ),
+        (
+            lqfp("dims = { D2 = 3.0, E2 = 7.0 }"),
+            lqfp(""),
+            [true, false],
+        ),
+        (
+            soic("dims = { D2 = 3.0, E2 = 3.4 }"),
+            soic(""),
+            [true, true],
+        ),
+        (
+            soic("dims = { D2 = 3.0, E2 = 2.4 }\npins.exposed.at = [0.5, 0.0]"),
+            soic(""),
+            [true, true],
+        ),
+        (
+            soic("dims = { D2 = 3.0, E2 = 2.0 }"),
+            soic(""),
+            [false, false],
+        ),
+    ] {
+        let (pad, leads) = lands.split_last().expect("lands");
+        for (l, p) in leads.iter().zip(&plain) {
+            assert!(clearance(l, pad) > 0.2 - 1e-9, "{l:?} {pad:?}");
+            let k = usize::from(matches!(l.side, Some(Side::Top | Side::Bottom)));
+            assert_eq!(l.size[k] < p.size[k] - 1e-9, short[k], "{l:?} was {p:?}");
+            // Only the inner end moves.
+            let far = |l: &Land| l.bounds().iter().map(|c| c[k].abs()).fold(0.0, f64::max);
+            assert!((far(l) - far(p)).abs() < 1e-9);
+            assert!((l.size[1 - k] - p.size[1 - k]).abs() < 1e-9);
+        }
+    }
+    // Lands as drawn stay, and a pad that leaves nothing of the leads is refused.
+    let drawn = "footprint.drawn = { outer = 7.0, inner = 3.0, width = 0.6 }\n";
+    let lands = soic(&format!("{drawn}dims = {{ D2 = 3.0, E2 = 3.4 }}"));
+    assert!((lands[0].size[0] - 2.0).abs() < 1e-9);
+    assert!(refused("jedec = \"MS-012-AA\"\ndims = { D2 = 3.0, E2 = 8.0 }").contains("no size"));
+}
+
+#[test]
+fn notes_tell_what_the_spec_did_not_get() {
+    let notes = |text: &str| make(text).unwrap_or_else(|e| panic!("{text}: {e}")).notes;
+    for o in jedec::all() {
+        let own = notes(&format!("jedec = \"{}\"", o.id));
+        // Only a pad that is wide for its package takes something off the lands.
+        assert!(
+            own.iter().all(|n| n.contains("shortened")),
+            "{}: {own:?}",
+            o.id
+        );
+    }
+    // FP-LAND-4.1
+    let lqfp = notes("jedec = \"LQFP-48-7x7-0.5\"\ndims = { D2 = 7.0, E2 = 7.0 }");
+    assert!(lqfp.len() == 1 && lqfp[0].contains("0.2 mm"), "{lqfp:?}");
+    let small = notes("jedec = \"LQFP-48-7x7-0.5\"\ndims = { D2 = 4.0, E2 = 4.0 }");
+    assert_eq!(small, [""; 0]);
+    // FP-DIM-3.3: `A2` is the body of a molded package, and nothing to a BGA.
+    let bga = "family = { type = \"bga\", rows = 4, cols = 4 }\n\
+        dims = { A = 1.2, A1 = 0.3, A2 = 0.9, b = 0.4, D = 5.0, E = 5.0, e = 0.8 }\n";
+    assert_eq!(notes(bga), ["rows not used by this family: A2"]);
+    assert_eq!(notes("jedec = \"MS-012-AA\"\ndims = { A2 = 1.4 }"), [""; 0]);
+    // Rows go by the datasheet's symbols.
+    let renamed = "jedec = \"MS-012-AA\"\naliases = { L = \"L1\" }\ndims = { L = 1.0, L1 = 0.8 }";
+    assert_eq!(notes(renamed), ["rows not used by this family: L"]);
+    // FP-LAND-5.3
+    let drawn = format!("{bga}footprint.drawn = {{ outer = 4.0, inner = 3.0, width = 0.3 }}");
+    assert!(notes(&drawn)[1].contains("footprint.drawn"));
+    // The thickness of the terminals of extra pads.
+    let terminal = "[[pins.extra]]\nnumber = \"9\"\nat = [0.0, 0.0]\nsize = [1.0, 1.0]\n\
+        terminals = [{ edge = \"left\", at = 0.0, width = 0.3, length = 0.5 }]\n";
+    let soic = "jedec = \"MS-012-AA\"\ndims = { A3 = 0.2 }\n";
+    assert_eq!(notes(&format!("{soic}{terminal}")), [""; 0]);
+    assert_eq!(notes(soic), ["rows not used by this family: A3"]);
 }
