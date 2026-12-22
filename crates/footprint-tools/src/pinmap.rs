@@ -212,13 +212,12 @@ pub fn apply(
         pins.push(custom_pin(c, &raw.body, pick, thickness, settings)?);
     }
     if let Some((land, lead)) = &raw.exposed {
-        let mut lands = vec![land.clone()];
-        // Only now have the lands their final sizes.
-        for l in &mut p.lands {
-            l.shape = l.shape.clone().usual(l.size);
+        let mut land = land.clone();
+        if raw.slots.is_empty() && map.exposed.number.is_none() {
+            land.number = next_number(&map.extra);
         }
         if let Some(v) = vias(map.exposed.vias.as_ref(), settings)? {
-            lands.extend(thermal_vias(land, &v)?);
+            lands.extend(thermal_vias(&land, &v)?);
         }
         pins.push(Pin {
             id: "EP".into(),
@@ -243,6 +242,14 @@ fn own_paste(l: &mut Land, paste: Corners) {
         l.paste = Some(vec![Aperture {
             center: [0.0, 0.0],
             size,
+/// The number after those of a custom package's pads: one past the highest, or past their count
+/// when none is a number.
+fn next_number(pads: &[CustomPad]) -> String {
+    let highest = pads.iter().filter_map(|p| p.number.parse::<u32>().ok());
+    let last = highest.max().map_or(pads.len() as u64, u64::from);
+    (last + 1).to_string()
+}
+
             shape: corners(paste).usual(size),
         }]);
     }
