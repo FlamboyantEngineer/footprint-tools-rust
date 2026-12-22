@@ -194,6 +194,7 @@ pub fn generate_with(
     });
     let ipc = ipc::IpcOverrides {
         density: Some(density),
+        heels: spec.footprint.ipc.heels.or(Some(settings.heels)),
         ..spec.footprint.ipc
     };
     let opts = family::Options {
@@ -265,7 +266,11 @@ pub fn generate_with(
         description = if drawn {
             format!("{ipc_name}, lands as drawn")
         } else {
-            format!("{ipc_name}, IPC-7352 density level {density:?}")
+            let heels = match ipc.heels {
+                Some(ipc::Heels::Equation) => ", inner pad edges by equation 3-6",
+                _ => "",
+            };
+            format!("{ipc_name}, IPC-7352 density level {density:?}{heels}")
         };
     }
     let mut tags = spec.footprint.tags.clone();

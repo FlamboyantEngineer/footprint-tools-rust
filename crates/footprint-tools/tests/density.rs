@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use footprint_tools::ipc::Density;
+use footprint_tools::ipc::{Density, Heels};
 use footprint_tools::package::Land;
 use footprint_tools::{Generated, Pick, Settings, Spec, generate_with, jedec};
 
@@ -84,6 +84,44 @@ fn a_wide_tab_follows_the_level() {
     for (got, want) in [(a, 3.19), (b, 3.15), (c, 3.09)] {
         assert!((got - want).abs() < 1e-6, "{got} is not {want}");
     }
+}
+
+#[test]
+fn inner_edges_by_goals_or_by_the_equation() {
+    let make = |text: &str, heels| {
+        let settings = Settings {
+            heels,
+            ..Settings::default()
+        };
+        generate_with(&spec(text), Pick::Nom, &BTreeMap::new(), &settings).expect("generates")
+    };
+    // Lengths of the lands; the outer edges and the widths stay where they are.
+    for (id, goals, equation) in [
+        ("0603", 0.655, 0.40),
+        ("MS-012-AA", 1.76, 1.115),
+        ("QFN-32-5x5-0.5", 0.695, 0.55),
+    ] {
+        let text = format!("jedec = \"{id}\"");
+        let (a, b) = (make(&text, Heels::Goals), make(&text, Heels::Equation));
+        let (x, y) = (&a.footprint.lands[0], &b.footprint.lands[0]);
+        for (got, want) in [(x.size[0], goals), (y.size[0], equation)] {
+            assert!((got - want).abs() < 1e-6, "{id}: {got} is not {want}");
+        }
+        assert!((x.size[1] - y.size[1]).abs() < 1e-9);
+        assert!((x.bounds()[0][0] - y.bounds()[0][0]).abs() < 1e-9);
+        assert!(b.footprint.description.contains("equation 3-6"));
+    }
+    // A spec's own choice wins, and drawn lands stay as drawn.
+    let own = "jedec = \"0603\"\n[footprint.ipc]\nheels = \"goals\"\n";
+    assert_eq!(
+        make(own, Heels::Equation).footprint,
+        make(own, Heels::Goals).footprint
+    );
+    let drawn = include_str!("../../../examples/specs/ti-vma0023a.toml");
+    assert_eq!(
+        make(drawn, Heels::Equation).footprint,
+        make(drawn, Heels::Goals).footprint
+    );
 }
 
 #[test]

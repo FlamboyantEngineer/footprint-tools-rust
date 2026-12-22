@@ -31,7 +31,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::dim::{Dim, Table, Unit};
-use crate::ipc::{Density, IpcOverrides};
+use crate::ipc::{Density, Heels, IpcOverrides};
 use crate::package::Side;
 use crate::solid::Rgba;
 
@@ -630,6 +630,8 @@ pub struct Settings {
     /// IPC-7352 density level of calculated lands: larger or smaller fillets and courtyards.
     /// Lands a drawing gives stay as drawn.
     pub density: Density,
+    /// What the inner edges of calculated lands are measured from.
+    pub heels: Heels,
     /// Footprint names.
     pub naming: Naming,
     /// Corners of lead pads.
@@ -657,6 +659,7 @@ impl Default for Settings {
     fn default() -> Self {
         Settings {
             density: Density::B,
+            heels: Heels::Goals,
             naming: Naming::Ipc,
             pads: Corners::Rounded,
             exposed_pads: Corners::Rounded,
