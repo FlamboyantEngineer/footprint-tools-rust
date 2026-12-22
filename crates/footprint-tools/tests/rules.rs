@@ -277,6 +277,51 @@ fn the_silkscreen_stays_inside_the_courtyard() {
     inside(&format!("{soic}\nfootprint.ipc.courtyard = 0.0"), "none");
 }
 
+/// FP-ART-2.5
+#[test]
+fn kicad_names_count_the_pins_of_the_package() {
+    let name = |text: &str| {
+        let settings = Settings {
+            naming: Naming::Kicad,
+            ..Settings::default()
+        };
+        let spec = Spec::from_toml(text).expect("a spec");
+        let g = generate_with(&spec, Pick::Nom, &BTreeMap::new(), &settings);
+        g.expect("generates").footprint.name
+    };
+    let soic = "jedec = \"MS-012-AA\"\n[pins]\n";
+    for (pins, start) in [
+        (
+            "merge = [{ pins = [\"5\", \"6\", \"7\", \"8\"], leads = \"fused\" }]",
+            "SOIC-8_",
+        ),
+        (
+            "merge = [{ pins = [\"5\", \"6\"], pad = \"separate\" }]",
+            "SOIC-8_",
+        ),
+        // A pin that is not there is not counted, in a group or outside one.
+        ("missing = [\"3\"]", "SOIC-7_"),
+        (
+            "missing = [\"6\"]\nmerge = [{ pins = [\"5\", \"6\"] }]",
+            "SOIC-7_",
+        ),
+        (
+            "numbers = [\"1\", \"-\", \"2\", \"3\", \"4\", \"5\", \"6\", \"7\"]",
+            "SOIC-7_",
+        ),
+    ] {
+        let made = name(&format!("{soic}{pins}"));
+        assert!(made.starts_with(start), "{pins}: {made}");
+    }
+    let qfn = include_str!("../../../examples/specs/qfn-odd.toml");
+    let made = name(qfn);
+    assert!(made.starts_with("QFN-30-1EP_"), "{made}");
+    // The IPC name counts the pads.
+    let g = make(include_str!("../../../examples/specs/power-so8-fused.toml"));
+    let made = g.expect("generates").footprint.name;
+    assert!(made.ends_with("-5N"), "{made}");
+}
+
 #[test]
 fn notes_tell_what_the_spec_did_not_get() {
     let notes = |text: &str| make(text).unwrap_or_else(|e| panic!("{text}: {e}")).notes;

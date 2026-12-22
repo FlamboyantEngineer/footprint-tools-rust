@@ -48,6 +48,17 @@ fn bbox(lands: &[Land]) -> [[f64; 2]; 2] {
     [lo, hi]
 }
 
+/// The family's positions that the pin map keeps, with their places in the default order.
+pub(crate) fn present<'a>(
+    raw: &'a Raw,
+    map: &'a PinMap,
+) -> impl Iterator<Item = (usize, &'a Slot)> {
+    raw.slots.iter().enumerate().filter(|(i, s)| {
+        let number = map.numbers.get(*i).map(|n| n.trim());
+        !matches!(number, Some("" | "-")) && !listed(&map.missing, &s.id)
+    })
+}
+
 /// Builds the pins from the family's positions. `thickness` is that of bottom terminals.
 ///
 /// # Errors
@@ -101,17 +112,10 @@ pub fn apply(
         )));
     }
     let mut slots: Vec<Slot> = Vec::new();
-    for (i, s) in raw.slots.iter().enumerate() {
+    for (i, s) in present(raw, map) {
         let mut s = s.clone();
         if let Some(n) = map.numbers.get(i) {
-            let n = n.trim();
-            if n.is_empty() || n == "-" {
-                continue;
-            }
-            n.clone_into(&mut s.land.number);
-        }
-        if listed(&map.missing, &s.id) {
-            continue;
+            n.trim().clone_into(&mut s.land.number);
         }
         slots.push(s);
     }

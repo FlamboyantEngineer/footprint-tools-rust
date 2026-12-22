@@ -386,6 +386,8 @@ pub fn generate_with(
                 == spec::MarkingDirection::Along,
         pitch: raw.pitch,
     };
+    let notes = notes(spec, &family, raw.shortened);
+    let present = pinmap::present(&raw, &pinmap).count();
     // The footprint outlines the largest body.
     let largest = if pick == Pick::Max {
         raw
@@ -401,7 +403,8 @@ pub fn generate_with(
     let name = if !spec.name.is_empty() {
         spec.name.clone() + &level
     } else if settings.naming == spec::Naming::Kicad {
-        naming::kicad(spec, &family, &dims, &package) + &level
+        let extra = pinmap.extra.iter().filter(|p| p.number != "EP").count();
+        naming::kicad(spec, &family, &dims, &package, present + extra) + &level
     } else {
         ipc_name.clone()
     };
@@ -498,10 +501,10 @@ pub fn generate_with(
         model,
         pick,
         values: all_values,
+        notes,
     })
 }
 
-        notes,
 /// Whether a chip resistor is a small one (0603), or `None` for other parts and for
 /// resistors too small to print on.
 fn resistor_size(family: &spec::Family, dims: &family::Dims) -> Option<bool> {

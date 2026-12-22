@@ -51,9 +51,12 @@ Main tests: [`tests/settings.rs`](../crates/footprint-tools/tests/settings.rs),
 - **FP-ART-2.3** A two-row gull-wing package is `SOT` when its body is under 2.0 mm wide, or when it has
   at most 6 positions at more than 1.5 mm pitch. Otherwise it is `SOIC` from 1.27 mm pitch and `SOP`
   below.
-- **FP-ART-2.4** The pad count is that of the pins after the pin map, and the exposed pad.
+- **FP-ART-2.4** The pad count is that of the pins after the pin map, and the exposed pad, so
+  joined pins that share one land count once.
 - **FP-ART-2.5** The setting `naming = "kicad"` gives names in the style of the KiCad libraries, such as
   `SOIC-8_3.9x4.9mm_P1.27mm`, `QFN-32-1EP_5x5mm_P0.5mm_EP3.45x3.45mm`, `R_0603_1608Metric` and `SOT-23`.
+  The number is that of the package's pins: joined ones count singly and missing ones do not, so an
+  SO-8 with four fused pins stays `SOIC-8`.
   At level A or C, `_DensityA` or `_DensityC` follows.
 - **FP-ART-2.6** The description is the spec's, or the IPC name with the density level, or with
   "lands as drawn". The keywords are `footprint.tags` and the outline's id.
