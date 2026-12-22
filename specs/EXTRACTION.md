@@ -22,6 +22,8 @@ are read from `table::Page` values. These come from a PDF with the feature `pdf`
   repeated word starts another unit group.
 - **FP-PDF-2.2** Units come from words such as `MILLIMETERS`, `INCHES` or `mils` on the header line or up
   to three lines above it. The millimetre group is read when there is one, otherwise the first.
+  A bare `IN` means inches only in brackets or alone in its column, not in a phrase such as
+  `DIMENSIONS IN MILLIMETERS`. A pitch outside 0.2 to 6 mm in the named unit is noted.
 - **FP-PDF-2.3** An unnamed unit is guessed from the page's words and the pitch: under 0.15 is inches,
   above 3 is mils, otherwise millimetres. A guess is noted.
 - **FP-PDF-2.4** A row is a symbol (one to three letters, up to two digits) followed by its cells. A

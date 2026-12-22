@@ -236,10 +236,37 @@ fn unit_of(t: &str) -> Option<Unit> {
     let u = u.trim_matches(|c: char| !c.is_ascii_alphabetic());
     match u {
         "MM" | "MILLIMETERS" | "MILLIMETER" | "MILLIMETRES" | "MILLIMETRE" => Some(Unit::Mm),
-        "IN" | "INCH" | "INCHES" => Some(Unit::In),
+        "INCH" | "INCHES" => Some(Unit::In),
         "MIL" | "MILS" => Some(Unit::Mil),
         _ => None,
     }
+}
+
+/// Whether word `i` of a line is `IN` for inches: in brackets, or alone in its column. In running
+/// text, as in `DIMENSIONS IN MILLIMETERS`, it is the preposition.
+fn is_inches(line: &[&Word], i: usize) -> bool {
+    let t = line[i].text.to_ascii_uppercase();
+    if t.trim_matches(|c: char| !c.is_ascii_alphabetic()) != "IN" {
+        return false;
+    }
+    // Words of one phrase are about a character apart.
+    let close = |a: &Word, b: &Word| {
+        let of = |w: &Word| (w.x1 - w.x0) / w.text.chars().count().max(1) as f64;
+        b.x0 - a.x1 <= 1.6 * of(a).max(of(b))
+    };
+    let before = (i > 0 && close(line[i - 1], line[i])).then(|| line[i - 1].text.as_str());
+    let after = (line.get(i + 1))
+        .filter(|w| close(line[i], w))
+        .map(|w| w.text.as_str());
+    if after.is_some_and(|w| unit_of(w).is_some()) {
+        return false;
+    }
+    let bracketed = t.starts_with(['(', '[']) && t.ends_with([')', ']']);
+    bracketed
+        || before.is_none_or(|w| {
+            let label = w.ends_with([':', '=']) || w.to_ascii_uppercase().starts_with("UNIT");
+            label || col_of(w).is_some() || unit_of(w).is_some()
+        }) && after.is_none_or(|w| col_of(w).is_some())
 }
 
 /// Splits a header line's MIN/NOM/MAX words into groups: a group ends when a kind repeats.
@@ -448,12 +475,17 @@ fn page_table(page: &Page) -> Option<(Extracted, usize)> {
             if back > 0 && line.len() > 4 {
                 continue;
             }
-            for w in line {
-                if let Some(u) = unit_of(&w.text) {
-                    let g = nearest_group(&groups, w.center());
-                    if groups[g].unit.is_none() {
-                        groups[g].unit = Some(u);
-                    }
+            // `IN` is also a word of its own: it counts after the plain unit words.
+            let plain = line
+                .iter()
+                .filter_map(|w| Some((w.center(), unit_of(&w.text)?)));
+            let inches = (0..line.len())
+                .filter(|&k| is_inches(line, k))
+                .map(|k| (line[k].center(), Unit::In));
+            for (x, u) in plain.chain(inches) {
+                let g = nearest_group(&groups, x);
+                if groups[g].unit.is_none() {
+                    groups[g].unit = Some(u);
                 }
             }
         }
@@ -500,6 +532,9 @@ fn page_table(page: &Page) -> Option<(Extracted, usize)> {
     best
 }
 
+/// Pitches of real packages, in millimetres: another one hints at a misread unit.
+const USUAL_PITCH: std::ops::RangeInclusive<f64> = 0.2..=6.0;
+
 /// Picks the unit group and converts the rows.
 fn choose(page: &Page, groups: &[Group], raw: Vec<RawRow>) -> Extracted {
     let mut out = Extracted {
@@ -512,13 +547,22 @@ fn choose(page: &Page, groups: &[Group], raw: Vec<RawRow>) -> Extracted {
         .position(|g| g.unit == Some(Unit::Mm))
         .unwrap_or(0);
     let mut unit = groups.get(gi).and_then(|g| g.unit);
+    let pitch = raw
+        .iter()
+        .find(|r| r.symbol == "e")
+        .and_then(|r| r.groups.get(gi))
+        .filter(|d| !d.is_empty())
+        .map(Dim::nominal);
+    if let (Some(u), Some(p)) = (unit, pitch) {
+        let mm = p * u.to_mm();
+        if !USUAL_PITCH.contains(&mm) {
+            out.notes.push(format!(
+                "the pitch e is {mm:.3} mm in the unit the table names: check the unit"
+            ));
+        }
+    }
     if unit.is_none() {
         // Guess from the pitch: 0.3 to 2.54 in millimetres, under 0.11 in inches.
-        let pitch = raw
-            .iter()
-            .find(|r| r.symbol == "e")
-            .and_then(|r| r.groups.get(gi))
-            .map(Dim::nominal);
         let words = page.text().to_ascii_uppercase();
         unit = Some(if words.contains("MILLIMET") || words.contains("IN MM") {
             Unit::Mm
