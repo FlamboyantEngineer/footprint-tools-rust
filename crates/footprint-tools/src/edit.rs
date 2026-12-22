@@ -6,13 +6,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use ecad_model::board::{Board, Drill, Model3d, Pad, PadKind, PadShape};
-use ecad_model::geometry::{BBox, Coord, Point, Point3, mm, to_mm};
+use ecad_model::geometry::{BBox, Coord, Point, Point3, mm, normalize_degrees, to_mm};
 use serde::{Deserialize, Serialize};
 
 use crate::footprint::Footprint;
 use crate::package::{Land, LandShape};
 use crate::spec::{MountingHole, SuppliedModel};
-use crate::{Error, export};
+use crate::{Error, ecad, export};
 
 /// What changes in a footprint. What is absent stays as it is. Lengths are in millimetres, x to
 /// the right and y up.
@@ -45,7 +45,8 @@ pub struct FootprintEdit {
 pub struct PadEdit {
     /// The numbers the pads have now; `*` for every pad with a number.
     pub numbers: Vec<String>,
-    /// Only the pad at this place, when several have the number.
+    /// Only the pad at this place, when several have the number; the largest one when a via of
+    /// its number is there too.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at: Option<[f64; 2]>,
     /// The new number.
@@ -58,7 +59,7 @@ pub struct PadEdit {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shift: Option<[f64; 2]>,
     /// Moves the pads away from the origin by this much, along the axis they are further out on;
-    /// negative towards it.
+    /// negative towards it, not over it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outward: Option<f64>,
     /// Width and height before rotation.
@@ -73,7 +74,7 @@ pub struct PadEdit {
     /// Corner radius of a rounded rectangle, as a part of the shorter side, up to 0.5.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub corner: Option<f64>,
-    /// Hole diameter of a through-hole pad.
+    /// Hole diameter of a through-hole pad, less than its size.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub drill: Option<f64>,
 }
@@ -131,6 +132,11 @@ pub struct ModelEdit {
     pub remove: bool,
 }
 
+/// Smallest size and hole of a pad, 1 um, as in a spec.
+const MIN_LENGTH: f64 = 0.001;
+/// How far a mask or paste opening may reach over the pad it belongs to: a usual mask margin.
+const OPENING_MARGIN: Coord = 100_000;
+
 fn invalid<T>(why: impl Into<String>) -> Result<T, Error> {
     Err(Error::Invalid(why.into()))
 }
@@ -151,12 +157,26 @@ fn corner_ratio(p: &Pad) -> Option<f64> {
 }
 
 fn change(p: &mut Pad, e: &PadEdit) -> Result<(), Error> {
-    let bad = |what: &str| invalid(format!("pad {}: {what}", p.number));
-    if e.size.is_some_and(|s| s.iter().any(|v| *v <= 0.0)) {
-        return bad("the size has to be more than 0");
+    let number = p.number.clone();
+    let bad = |what: &str| invalid(format!("pad {number}: {what}"));
+    if e.size.is_some_and(|s| s.iter().any(|v| *v < MIN_LENGTH)) {
+        return bad("the size has to be more than 0, at least 0.001 mm");
     }
     if e.corner.is_some_and(|c| !(0.0..=0.5).contains(&c)) {
         return bad("the corner is a part of the shorter side, from 0 to 0.5");
+    }
+    if e.corner.is_some() && !matches!(e.shape, None | Some(Outline::RoundRect)) {
+        return bad("only a round_rect has a corner");
+    }
+    if e.drill.is_some_and(|d| d < MIN_LENGTH) {
+        return bad("the hole has to be more than 0, at least 0.001 mm");
+    }
+    if (e.new_number.as_ref()).is_some_and(|n| n.trim().is_empty()) {
+        return bad("the new number is empty");
+    }
+    let look = e.size.is_some() || e.shape.is_some() || e.corner.is_some();
+    if look && !p.layer_overrides.is_empty() {
+        return bad("it has a different shape on some layers, so it takes no new size or shape");
     }
     if e.drill.is_some() && p.drill.is_none() {
         return bad("it has no hole; copy a pad with one through add_pads");
@@ -179,20 +199,23 @@ fn change(p: &mut Pad, e: &PadEdit) -> Result<(), Error> {
         p.position = Point::new(p.position.x + mm(x), p.position.y + mm(y));
     }
     if let Some(d) = e.outward {
-        let away = |v: Coord| v + mm(d) * v.signum();
-        let at = p.position;
-        if at.x.abs() > at.y.abs() {
-            p.position.x = away(at.x);
+        let at = &mut p.position;
+        let v = if at.x.abs() > at.y.abs() {
+            &mut at.x
         } else {
-            p.position.y = away(at.y);
+            &mut at.y
+        };
+        if *v != 0 && v.abs() + mm(d) <= 0 {
+            return bad("`outward` would move it to the origin or over it");
         }
+        *v += mm(d) * v.signum();
     }
     if let Some([w, h]) = e.size {
         p.size.width = mm(w);
         p.size.height = mm(h);
     }
     if let Some(r) = e.rotation {
-        p.rotation = r.rem_euclid(360.0);
+        p.rotation = normalize_degrees(r);
     }
     let side = p.size.width.min(p.size.height);
     let rounded = |r: f64| PadShape::RoundRect {
@@ -212,17 +235,11 @@ fn change(p: &mut Pad, e: &PadEdit) -> Result<(), Error> {
     }
     if matches!(p.shape, PadShape::Circle) && p.size.width != p.size.height {
         if e.shape.is_some() || e.size.is_none() {
-            return invalid(format!(
-                "pad {}: a circle is as wide as it is high",
-                p.number
-            ));
+            return bad("a circle is as wide as it is high");
         }
         p.shape = PadShape::Oval;
     }
     if let (Some(d), Some(drill)) = (e.drill, &mut p.drill) {
-        if d <= 0.0 {
-            return invalid(format!("pad {}: the hole has to be more than 0", p.number));
-        }
         // A slot keeps its proportions.
         if let Some(length) = &mut drill.slot_length {
             *length += mm(d) - drill.diameter;
@@ -232,7 +249,25 @@ fn change(p: &mut Pad, e: &PadEdit) -> Result<(), Error> {
             ..*drill
         };
     }
+    if (e.size.is_some() || e.drill.is_some())
+        && p.has_plated_hole()
+        && let Some(drill) = &p.drill
+    {
+        let [lo, hi] = copper(p);
+        let hole = opening(drill);
+        if (0..2).any(|k| mm(hi[k] - lo[k]) <= mm(hole[k])) {
+            return bad("the hole leaves no copper around it: the pad has to be larger");
+        }
+    }
     Ok(())
+}
+
+/// Width and height of a hole in the frame of its pad, mm.
+fn opening(drill: &Drill) -> [f64; 2] {
+    let width = to_mm(drill.diameter);
+    let straight = drill.slot_length.map_or(0.0, |l| to_mm(l) - width).max(0.0);
+    let (s, c) = drill.slot_rotation.to_radians().sin_cos();
+    [c, s].map(|v| straight * v.abs() + width)
 }
 
 /// The box of a pad's copper in its own frame, mm. The size of a custom pad is only that of its
@@ -249,6 +284,60 @@ fn copper(p: &Pad) -> [[f64; 2]; 2] {
     }
     let half = [to_mm(p.size.width) / 2.0, to_mm(p.size.height) / 2.0];
     [half.map(|v| -v), half]
+}
+
+/// For every pad without a number and without copper, a mask or paste opening, the pad it is
+/// for: the smallest one with a number that contains it, one without a hole first.
+fn owners(pads: &[Pad]) -> Vec<Option<usize>> {
+    let boxes: Vec<BBox> = pads.iter().map(ecad::pad_bounds).collect();
+    let area = |b: &BBox| i128::from(b.width()) * i128::from(b.height());
+    let owner = |i: usize| {
+        let own = boxes[i];
+        (0..pads.len())
+            .filter(|&k| !pads[k].number.is_empty() && pads[k].copper.is_some())
+            .filter(|&k| {
+                let b = boxes[k];
+                own.min.x >= b.min.x - OPENING_MARGIN
+                    && own.min.y >= b.min.y - OPENING_MARGIN
+                    && own.max.x <= b.max.x + OPENING_MARGIN
+                    && own.max.y <= b.max.y + OPENING_MARGIN
+            })
+            .min_by_key(|&k| (pads[k].drill.is_some(), area(&boxes[k])))
+    };
+    (pads.iter().enumerate())
+        .map(|(i, p)| {
+            (p.number.is_empty() && p.copper.is_none() && !boxes[i].is_empty())
+                .then(|| owner(i))
+                .flatten()
+        })
+        .collect()
+}
+
+/// Moves and turns an opening as its pad was.
+fn follow(opening: &mut Pad, before: &Pad, after: &Pad) {
+    let turn = after.rotation - before.rotation;
+    let at = Point::new(
+        opening.position.x - before.position.x,
+        opening.position.y - before.position.y,
+    )
+    .rotated(Point::ZERO, turn);
+    opening.position = Point::new(after.position.x + at.x, after.position.y + at.y);
+    if turn != 0.0 {
+        opening.rotation = normalize_degrees(opening.rotation + turn);
+    }
+}
+
+/// Refuses another size or shape for a pad with openings of its own, which would not fit it any
+/// more.
+fn keeps_shape(before: &Pad, after: &Pad) -> Result<(), Error> {
+    if before.size == after.size && before.shape == after.shape {
+        return Ok(());
+    }
+    invalid(format!(
+        "pad {}: it has mask or paste openings of a shape of their own, which would not follow \
+         another size or shape",
+        before.number
+    ))
 }
 
 fn change_pads(board: &mut Board, edit: &FootprintEdit) -> Result<(), Error> {
@@ -269,15 +358,21 @@ fn change_pads(board: &mut Board, edit: &FootprintEdit) -> Result<(), Error> {
             ));
         }
     }
+    let owners = &owners(&board.pads);
+    let openings = |i: usize| (0..owners.len()).filter(move |&k| owners[k] == Some(i));
+    let area = |p: &Pad| i128::from(p.size.width) * i128::from(p.size.height);
     let mut added = Vec::new();
     for new in &edit.add_pads {
         if new.number.trim().is_empty() {
             return invalid("a new pad needs a number");
         }
         // Of several pads of one number the largest is the pad, the others its vias.
-        let like = board.pads.iter().filter(|p| p.number == new.like);
-        let like = like.max_by_key(|p| i128::from(p.size.width) * i128::from(p.size.height));
-        let mut pad = like.cloned().unwrap_or_default();
+        let like = (0..board.pads.len()).filter(|&i| board.pads[i].number == new.like);
+        let Some(like) = like.max_by_key(|&i| area(&board.pads[i])) else {
+            continue; // Checked above.
+        };
+        let old = &board.pads[like];
+        let mut pad = old.clone();
         pad.number.clone_from(&new.number);
         pad.net = None;
         let look = PadEdit {
@@ -287,7 +382,18 @@ fn change_pads(board: &mut Board, edit: &FootprintEdit) -> Result<(), Error> {
             ..PadEdit::default()
         };
         change(&mut pad, &look)?;
+        let own: Vec<Pad> = (openings(like))
+            .map(|k| {
+                let mut opening = board.pads[k].clone();
+                follow(&mut opening, old, &pad);
+                opening
+            })
+            .collect();
+        if !own.is_empty() {
+            keeps_shape(old, &pad)?;
+        }
         added.push(pad);
+        added.extend(own);
     }
     // Numbers can be swapped, so every edit looks a pad up by the number it had.
     let was: Vec<(String, Point)> = board
@@ -304,7 +410,7 @@ fn change_pads(board: &mut Board, edit: &FootprintEdit) -> Result<(), Error> {
             let at = pt(at);
             (p.x - at.x).abs() < 5_000 && (p.y - at.y).abs() < 5_000
         };
-        let found: Vec<usize> = (0..was.len())
+        let mut found: Vec<usize> = (0..was.len())
             .filter(|&i| {
                 let (n, at) = &was[i];
                 !n.is_empty()
@@ -315,30 +421,56 @@ fn change_pads(board: &mut Board, edit: &FootprintEdit) -> Result<(), Error> {
         if found.is_empty() {
             return invalid(format!("there is no pad {} there", e.numbers.join(", ")));
         }
+        // Pads of one number and several kinds are an exposed pad and its vias, which must not
+        // get its size.
+        let mut kinds: BTreeMap<&str, (PadKind, bool)> = BTreeMap::new();
+        for &i in &found {
+            let kind = board.pads[i].kind;
+            let (first, mixed) = kinds.entry(&was[i].0).or_insert((kind, false));
+            *mixed |= *first != kind;
+        }
+        let mixed = |n: &str| kinds.get(n).is_some_and(|(_, mixed)| *mixed);
+        if e.at.is_some() {
+            // There the largest is meant.
+            let largest = |n: &str| {
+                (found.iter().copied())
+                    .filter(|&i| was[i].0 == n)
+                    .max_by_key(|&i| area(&board.pads[i]))
+            };
+            let pads: Vec<usize> = (found.iter().copied())
+                .filter(|&i| !mixed(&was[i].0) || largest(&was[i].0) == Some(i))
+                .collect();
+            found = pads;
+        } else if (e.size.is_some() || e.shape.is_some() || e.corner.is_some() || e.drill.is_some())
+            && let Some((n, _)) = kinds.iter().find(|(_, (_, mixed))| *mixed)
+        {
+            return invalid(format!(
+                "there are pads {n} of different kinds, such as thermal vias in an exposed pad; \
+                 choose one with `at`"
+            ));
+        }
         if e.center.is_some() && found.len() > 1 {
             return invalid("a center is for one pad; use shift, or `at` to choose among several");
         }
-        // The vias of an exposed pad have its number and must not get its size.
-        let mixed = found.iter().any(|&i| {
-            let (a, b) = (&board.pads[found[0]], &board.pads[i]);
-            a.kind != b.kind && a.number == b.number
-        });
-        if mixed && (e.size.is_some() || e.shape.is_some() || e.drill.is_some()) {
-            return invalid(format!(
-                "pad {} has several pads of different kinds, such as thermal vias; choose one with `at`",
-                e.numbers.join(", ")
-            ));
-        }
         for i in found {
+            let before = board.pads[i].clone();
             change(&mut board.pads[i], e)?;
+            let after = board.pads[i].clone();
+            for k in openings(i) {
+                keeps_shape(&before, &after)?;
+                follow(&mut board.pads[k], &before, &after);
+            }
         }
     }
-    let mut old = was.iter();
-    (board.pads).retain(|_| {
-        old.next()
-            .is_none_or(|(n, _)| !edit.remove_pads.contains(n))
-    });
+    let removed: Vec<bool> = (0..was.len())
+        .map(|i| edit.remove_pads.contains(&was[owners[i].unwrap_or(i)].0))
+        .collect();
+    let mut gone = removed.iter();
+    (board.pads).retain(|_| !gone.next().is_some_and(|gone| *gone));
     board.pads.extend(added);
+    if !known.is_empty() && board.pads.iter().all(|p| p.number.is_empty()) {
+        return invalid("a footprint needs a pad with a number");
+    }
     Ok(())
 }
 
@@ -386,6 +518,13 @@ pub fn apply(
 fn change_model(board: &Board, e: &ModelEdit, file: Option<&[u8]>) -> Result<Vec<Model3d>, Error> {
     let old = &board.components[0].models;
     if e.remove {
+        let alone = ModelEdit {
+            remove: true,
+            ..ModelEdit::default()
+        };
+        if *e != alone {
+            return invalid("`remove` takes the 3D model out: leave out the other keys of `model`");
+        }
         return Ok(Vec::new());
     }
     if e.file.is_empty() {
@@ -617,8 +756,16 @@ pub fn changes(before: &Board, after: &Board) -> Vec<String> {
         line("added".to_owned(), &p.number);
     }
     out.extend(lines.into_iter().map(|(what, numbers)| {
-        let pads = if numbers.len() > 1 { "Pads" } else { "Pad" };
-        format!("{pads} {}: {what}", numbers.join(", "))
+        // Mask and paste openings and unplated holes have no number.
+        let named: Vec<&str> = numbers.iter().copied().filter(|n| !n.is_empty()).collect();
+        let nameless = numbers.len() - named.len();
+        let pads = if named.len() > 1 { "Pads" } else { "Pad" };
+        let named = format!("{pads} {}", named.join(", "));
+        match (numbers.len() - nameless, nameless) {
+            (_, 0) => format!("{named}: {what}"),
+            (0, n) => format!("{n} without a number: {what}"),
+            (_, n) => format!("{named} and {n} without a number: {what}"),
+        }
     }));
     if old.models != new.models {
         let what = match (old.models.is_empty(), new.models.is_empty()) {
