@@ -497,19 +497,23 @@ pub enum Color {
 }
 
 impl Color {
-    /// The colour as RGBA, or `None` when it does not read.
+    /// The colour as RGBA, or `None` when it does not read: a component outside 0 to 1, or a text
+    /// that is not six hexadecimal digits, with or without one `#` in front.
     pub fn rgba(&self) -> Option<Rgba> {
         match self {
+            Color::Components(c) if !c.iter().all(|v| (0.0..=1.0).contains(v)) => None,
             Color::Components(c) if c.len() == 3 => Some([c[0], c[1], c[2], 1.0]),
             Color::Components(c) if c.len() == 4 => Some([c[0], c[1], c[2], c[3]]),
             Color::Components(_) => None,
             Color::Hex(h) => {
-                let h = h.trim_start_matches('#');
+                let h = h.strip_prefix('#').unwrap_or(h);
+                // A number may have a sign, which a colour has not.
+                if h.len() != 6 || !h.bytes().all(|c| c.is_ascii_hexdigit()) {
+                    return None;
+                }
                 let v = u32::from_str_radix(h, 16).ok()?;
-                (h.len() == 6).then(|| {
-                    let c = |s: u32| ((v >> s) & 0xff) as f32 / 255.0;
-                    [c(16), c(8), c(0), 1.0]
-                })
+                let c = |s: u32| ((v >> s) & 0xff) as f32 / 255.0;
+                Some([c(16), c(8), c(0), 1.0])
             }
         }
     }

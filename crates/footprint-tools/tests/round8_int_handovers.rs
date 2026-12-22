@@ -131,3 +131,88 @@ fn a_byte_order_mark_is_no_part_of_a_spec() {
     }
 }
 
+/// FP-BODY-1.4
+#[test]
+fn a_colour_of_the_body_or_the_ink_that_does_not_read_is_refused() {
+    let bad = [
+        "[255, 0, 0]",
+        "[-0.1, 0, 0]",
+        "[0.1, 0.2, 0.3, 5.0]",
+        "[nan, 0, 0]",
+        "[0, 0]",
+        "'red'",
+        "''",
+        "'#+f0000'",
+        "'##ff0000'",
+        "'#fff'",
+    ];
+    for color in bad {
+        for field in ["body.color", "body.lead_color", "body.marking_color"] {
+            let m = refused(&format!("jedec = 'SOT-23'\n{field} = {color}"), Pick::Nom);
+            assert!(m.contains(field), "{field} = {color}: {m}");
+        }
+        let text = format!("jedec = 'SOT-23'\n[[markings]]\ntext = 'A'\ncolor = {color}");
+        let m = refused(&text, Pick::Nom);
+        assert!(m.contains("markings"), "{color}: {m}");
+    }
+    let g = make(
+        "jedec = 'SOT-23'\nbody = { color = '#ff0000', lead_color = '00FF00', marking_color = [0, 0, 1] }\n\
+         markings = [{ name = 'a', text = 'A' }, { name = 'b', text = 'B', color = [1, 1, 1, 0.5] }]",
+    );
+    let color = |name: &str| {
+        g.model
+            .solids
+            .iter()
+            .find(|s| s.name == name)
+            .unwrap()
+            .color
+    };
+    assert_eq!(color("body"), [1.0, 0.0, 0.0, 1.0]);
+    assert_eq!(color("pin_1"), [0.0, 1.0, 0.0, 1.0]);
+    assert_eq!(color("marking_a"), [0.0, 0.0, 1.0, 1.0]);
+    assert_eq!(color("marking_b"), [1.0, 1.0, 1.0, 0.5]);
+}
+
+/// The outline of a pad's copper on the board, mm.
+fn copper(p: &Pad) -> Vec<[f64; 2]> {
+    let c = PadCopper {
+        shape: p.shape.clone(),
+        size: p.size,
+        offset: Point::ZERO,
+    };
+    let placed = p.placed_polygons(&c, 0);
+    assert_eq!(placed.len(), 1);
+    (placed[0].outline.flatten(100.0).iter())
+        .map(|q| [to_mm(q.x), to_mm(q.y)])
+        .collect()
+}
+
+fn edges(p: &[[f64; 2]]) -> impl Iterator<Item = ([f64; 2], [f64; 2])> + '_ {
+    (0..p.len()).map(|i| (p[i], p[(i + 1) % p.len()]))
+}
+
+fn inside(q: [f64; 2], p: &[[f64; 2]]) -> bool {
+    let crossed = edges(p).filter(|(a, b)| {
+        (a[1] > q[1]) != (b[1] > q[1])
+            && q[0] < a[0] + (q[1] - a[1]) * (b[0] - a[0]) / (b[1] - a[1])
+    });
+    crossed.count() % 2 == 1
+}
+
+/// Distance between two outlines, 0 when they meet.
+fn gap(p: &[[f64; 2]], q: &[[f64; 2]]) -> f64 {
+    if p.iter().any(|v| inside(*v, q)) || q.iter().any(|v| inside(*v, p)) {
+        return 0.0;
+    }
+    let to_edge = |v: [f64; 2], (a, b): ([f64; 2], [f64; 2])| {
+        let d = [b[0] - a[0], b[1] - a[1]];
+        let long = (d[0] * d[0] + d[1] * d[1]).max(1e-18);
+        let t = (((v[0] - a[0]) * d[0] + (v[1] - a[1]) * d[1]) / long).clamp(0.0, 1.0);
+        (v[0] - a[0] - t * d[0]).hypot(v[1] - a[1] - t * d[1])
+    };
+    let one = |p: &[[f64; 2]], q: &[[f64; 2]]| {
+        (p.iter().flat_map(|v| edges(q).map(|e| to_edge(*v, e)))).fold(f64::MAX, f64::min)
+    };
+    one(p, q).min(one(q, p))
+}
+

@@ -140,6 +140,19 @@ pub(crate) fn spec(
     for m in &spec.markings {
         least("the height of a marking", m.height, MIN_LENGTH)?;
     }
+    let body = [
+        ("body.color", &spec.body.color),
+        ("body.lead_color", &spec.body.lead_color),
+        ("body.marking_color", &spec.body.marking_color),
+    ];
+    let ink = (spec.markings.iter()).map(|m| ("the color of a line of markings", &m.color));
+    for (name, color) in body.into_iter().chain(ink) {
+        if color.as_ref().is_some_and(|c| c.rgba().is_none()) {
+            return invalid(format!(
+                "{name} is not #rrggbb, or 3 or 4 components from 0 to 1"
+            ));
+        }
+    }
     Ok(())
 }
 

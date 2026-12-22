@@ -87,21 +87,13 @@ pub fn color_model(model: &mut Model, colors: &BTreeMap<String, Color>) -> Resul
     Ok(())
 }
 
-/// A colour as it is written: `#` once or not at all and six digits, or components from 0 to 1.
-fn readable(color: &Color) -> Option<Rgba> {
-    let good = match color {
-        Color::Hex(h) => (h.strip_prefix('#').unwrap_or(h).bytes()).all(|c| c.is_ascii_hexdigit()),
-        Color::Components(c) => c.iter().all(|v| (0.0..=1.0).contains(v)),
-    };
-    color.rgba().filter(|_| good)
-}
-
 /// The colour of each id: its own key's, or that of the longest key ending in `*` that it
 /// starts with.
 fn resolve(colors: &BTreeMap<String, Color>, ids: &[&str]) -> Result<Vec<Option<Rgba>>, Error> {
     let mut read = Vec::new();
     for (key, color) in colors {
-        let rgba = readable(color)
+        let rgba = color
+            .rgba()
             .ok_or_else(|| Error::Invalid(format!("the colour of model part {key:?}")))?;
         let start = key.strip_suffix('*');
         if !ids

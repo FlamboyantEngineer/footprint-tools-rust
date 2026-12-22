@@ -15,7 +15,8 @@ Main tests: the tests of [`src/model.rs`](../crates/footprint-tools/src/model.rs
 - **FP-BODY-1.4** Default colours: black mold compound; tan for chips with a `CAP` prefix; near black
   for other chips; matte tin for leads; solder for balls. `body.color`, `body.lead_color` and
   `body.marking_color` replace them, given as `#rrggbb`, `[r, g, b]` or `[r, g, b, a]`. A colour that
-  does not read leaves the default.
+  does not read, here or in `markings`, is an error: a component outside 0 to 1, or a text that is not
+  six hexadecimal digits after one `#` or none.
 - **FP-BODY-1.5** `model.colors` colours single solids of a generated model by name. See
   [SUPPLIED-MODELS.md](SUPPLIED-MODELS.md#3-parts-and-colours).
 
