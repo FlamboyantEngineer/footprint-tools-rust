@@ -21,13 +21,16 @@ Main tests: the tests of [`src/dim.rs`](../crates/footprint-tools/src/dim.rs).
   or `nan` (TOML) leaves that value out. A bare number or a named value must be finite.
 - **FP-DIM-1.4** Text is read without regard to case. `BSC` and `BASIC` make the row basic, `REF`
   reference. `MIN` and `MAX` after a single value make it that limit only. `NOM` and `TYP` are
-  skipped. `±` or `+/-` before a second value is a symmetric tolerance.
+  skipped. `±` or `+/-` before a second and last value is a symmetric tolerance.
 - **FP-DIM-1.5** In text, one value is a basic nominal, two are minimum and maximum, three are minimum,
   nominal and maximum. A dash stands for an empty value, and so does the dash of a range, so that
   `0.80 - 1.00` reads as a minimum and a maximum.
-- **FP-DIM-1.6** Text with an unknown word, or with values that do not ascend, is an error. This refuses
-  a cell that holds two units, such as `1.75 MAX 0.069`.
-- **FP-DIM-1.7** In text a comma separates values. A decimal comma is not supported.
+- **FP-DIM-1.6** Text with an unknown word, with more than three values, or with values that do not
+  ascend, is an error. So is a `BSC`, `REF`, `MIN` or `MAX` beside several values, except the pair
+  `0.80 MIN 1.00 MAX`. This refuses a cell that holds two units, such as `1.75 MAX 0.069` or
+  `0.069 MAX 1.75`.
+- **FP-DIM-1.7** In text a comma separates values. A decimal comma is not supported: a comma between
+  digits, after a number without a point, is an error. `0.8,0.9,1.0` reads as three values.
 
 ## 2. Missing values
 

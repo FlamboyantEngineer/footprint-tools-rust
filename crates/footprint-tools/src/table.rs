@@ -286,7 +286,27 @@ fn header_groups(line: &[&Word]) -> Vec<Group> {
     groups
 }
 
+/// A cell without the marks of its footnotes: `0.25⁴`, `0.25*`, `0.25(4)`.
+fn without_footnote(t: &str) -> &str {
+    let marks = [
+        '*', '†', '‡', '§', '⁰', '¹', '²', '³', '⁴', '⁵', '⁶', '⁷', '⁸', '⁹',
+    ];
+    let t = t.trim_end_matches(marks);
+    let note = t.strip_suffix(')').and_then(|r| r.rsplit_once('('));
+    match note {
+        Some((value, n))
+            if !value.is_empty()
+                && (1..=2).contains(&n.len())
+                && n.chars().all(|c| c.is_ascii_digit()) =>
+        {
+            value.trim_end_matches(marks)
+        }
+        _ => t,
+    }
+}
+
 fn number(t: &str) -> Option<f64> {
+    let t = without_footnote(t);
     let t = t.trim_end_matches(['.', ')', ',']).trim_start_matches('(');
     let t = if let Some(r) = t.strip_prefix('.') {
         format!("0.{r}")
@@ -297,7 +317,29 @@ fn number(t: &str) -> Option<f64> {
 }
 
 fn is_dash(t: &str) -> bool {
-    matches!(t, "-" | "--" | "---" | "–" | "—" | "−")
+    matches!(
+        t,
+        "-" | "--" | "---" | "–" | "—" | "−" | "N/A" | "n/a" | "N.A."
+    )
+}
+
+/// A value and a tolerance written as one word, `0.90±0.10`; the value is absent in `±0.10`.
+/// `None` for a word without a tolerance, and `Some((_, None))` when its number does not read or
+/// follows as the next word.
+fn tolerance(t: &str) -> Option<(Option<&str>, Option<f64>)> {
+    let (value, tol) = t.split_once('±').or_else(|| t.split_once("+/-"))?;
+    let tol = number(tol).filter(|v| *v >= 0.0);
+    Some(((!value.is_empty()).then_some(value), tol))
+}
+
+/// A word that is meant as a number, such as `0.3O` with a letter for the zero: digits, a decimal
+/// point or comma, and at most two other characters.
+fn like_number(t: &str) -> bool {
+    let digits = t.chars().filter(char::is_ascii_digit).count();
+    let points = t.chars().filter(|c| matches!(c, '.' | ',')).count();
+    t.starts_with(|c: char| c.is_ascii_digit())
+        && points == 1
+        && t.chars().count() - digits - points <= 2
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -324,12 +366,27 @@ struct RawRow {
     groups: Vec<Dim>,
     text: String,
     angle: bool,
+    /// Words among the cells that are no values.
+    unread: Vec<String>,
+}
+
+/// A value of a row.
+#[derive(Debug, Clone, Copy)]
+struct Cell {
+    value: f64,
+    x: f64,
+    qual: Option<Qual>,
+    /// Symmetric tolerance.
+    tolerance: Option<f64>,
 }
 
 fn parse_row(line: &[&Word], groups: &[Group]) -> Option<RawRow> {
-    let first_cell = line
-        .iter()
-        .position(|w| number(&w.text).is_some() || is_dash(&w.text))?;
+    let first_cell = line.iter().position(|w| {
+        let value = tolerance(&w.text)
+            .and_then(|t| t.0)
+            .unwrap_or(w.text.as_str());
+        number(value).is_some() || is_dash(value) || like_number(value)
+    })?;
     if first_cell == 0 {
         return None;
     }
@@ -345,63 +402,109 @@ fn parse_row(line: &[&Word], groups: &[Group]) -> Option<RawRow> {
         .map(|w| w.text.as_str())
         .collect::<Vec<_>>()
         .join(" ");
-    let mut cells: Vec<(f64, f64, Option<Qual>)> = Vec::new();
+    // Words right of the last column are remarks: the half of a column's width after it is still
+    // its own.
+    let end = groups.last().map_or(f64::NEG_INFINITY, |g| {
+        let mut x: Vec<f64> = g.cols.iter().map(|c| c.1).collect();
+        x.sort_by(f64::total_cmp);
+        match x.as_slice() {
+            [.., a, b] => b + (b - a) / 2.0,
+            _ => f64::NEG_INFINITY,
+        }
+    });
+    let mut cells: Vec<Cell> = Vec::new();
+    let mut unread: Vec<String> = Vec::new();
     let mut angle = false;
-    for w in &line[first_cell..] {
+    let mut words = line[first_cell..].iter().peekable();
+    while let Some(w) = words.next() {
         let t = w.text.trim_end_matches('°');
         if w.text.contains('°') {
             angle = true;
         }
-        if let Some(v) = number(t) {
-            cells.push((v, w.center(), None));
-        } else if is_dash(t) {
+        let mut cell = |t: &str, tolerance| {
+            let value = number(t)?;
+            cells.push(Cell {
+                value,
+                x: w.center(),
+                qual: None,
+                tolerance,
+            });
+            Some(())
+        };
+        if cell(t, None).is_some() || is_dash(t) || unit_of(t).is_some() {
+        } else if let Some((value, tol)) = tolerance(t) {
+            // `0.90 ± 0.10` is three words.
+            let tol = tol.or_else(|| {
+                let next = words.next_if(|_| t.ends_with(['±', '-']))?;
+                number(&next.text).filter(|v| *v >= 0.0)
+            });
+            let read = match (value, tol) {
+                (_, None) => None,
+                (Some(v), Some(_)) => cell(v, tol),
+                (None, Some(_)) => (cells.last_mut())
+                    .filter(|c| c.tolerance.is_none())
+                    .map(|c| c.tolerance = tol),
+            };
+            if read.is_none() {
+                unread.push(w.text.clone());
+            }
         } else if let Some(q) = qual_of(t) {
             if let Some(last) = cells.last_mut() {
-                last.2 = Some(q);
+                last.qual = Some(q);
             }
         } else if t.starts_with('(') || t.chars().all(|c| c.is_ascii_digit()) {
             // A note reference.
+        } else if like_number(t) || w.x0 < end {
+            unread.push(w.text.clone());
         } else {
             break;
         }
     }
-    if cells.is_empty() {
+    if cells.is_empty() && unread.is_empty() {
         return None;
     }
     let dims = if groups.is_empty() {
         // Without a header, cells are read in order: three per group, or the qualified ones.
-        vec![dim_from_sequence(&cells)]
+        let dim = dim_from_sequence(&cells);
+        if dim.is_empty() && unread.is_empty() {
+            unread.push(text.clone());
+        }
+        vec![dim]
     } else {
         groups
             .iter()
             .enumerate()
             .map(|(gi, g)| {
-                let mine: Vec<&(f64, f64, Option<Qual>)> = cells
+                let mine: Vec<&Cell> = cells
                     .iter()
-                    .filter(|c| nearest_group(groups, c.1) == gi)
+                    .filter(|c| nearest_group(groups, c.x) == gi)
                     .collect();
                 let mut d = Dim::default();
                 for c in &mine {
+                    if let Some(tol) = c.tolerance {
+                        d = Dim::new(c.value - tol, c.value, c.value + tol);
+                        continue;
+                    }
                     let col = g
                         .cols
                         .iter()
-                        .min_by(|a, b| (a.1 - c.1).abs().total_cmp(&(b.1 - c.1).abs()))
+                        .min_by(|a, b| (a.1 - c.x).abs().total_cmp(&(b.1 - c.x).abs()))
                         .map_or(Col::Nom, |x| x.0);
-                    match c.2 {
+                    match c.qual {
                         Some(Qual::Basic) => {
-                            d.nom = Some(c.0);
+                            d.nom = Some(c.value);
                             d.qualifier = Qualifier::Basic;
                         }
                         Some(Qual::Reference) => {
-                            d.nom = Some(c.0);
+                            d.nom = Some(c.value);
                             d.qualifier = Qualifier::Reference;
                         }
-                        Some(Qual::MaxOnly) => d.max = Some(c.0),
-                        Some(Qual::MinOnly) => d.min = Some(c.0),
+                        Some(Qual::MaxOnly) => d.max = Some(c.value),
+                        Some(Qual::MinOnly) => d.min = Some(c.value),
                         None => match col {
-                            Col::Min => d.min = Some(c.0),
-                            Col::Nom => d.nom = Some(c.0),
-                            Col::Max => d.max = Some(c.0),
+                            Col::Min => d.min = Some(c.value),
+                            Col::Nom => d.nom = Some(c.value),
+                            Col::Max => d.max = Some(c.value),
                         },
                     }
                 }
@@ -414,6 +517,7 @@ fn parse_row(line: &[&Word], groups: &[Group]) -> Option<RawRow> {
         groups: dims,
         text,
         angle,
+        unread,
     })
 }
 
@@ -434,28 +538,45 @@ fn nearest_group(groups: &[Group], x: f64) -> usize {
         .unwrap_or(0)
 }
 
-fn dim_from_sequence(cells: &[(f64, f64, Option<Qual>)]) -> Dim {
-    let text: Vec<String> = cells
-        .iter()
-        .take(3)
-        .map(|c| {
-            let q = match c.2 {
-                Some(Qual::Basic) => " BSC",
-                Some(Qual::Reference) => " REF",
-                Some(Qual::MaxOnly) => " MAX",
-                Some(Qual::MinOnly) => " MIN",
-                None => "",
-            };
-            format!("{}{q}", c.0)
-        })
-        .collect();
-    let first_qualified = cells.first().is_some_and(|c| c.2.is_some());
-    let joined = if first_qualified {
-        text[0].clone()
-    } else {
-        text.join(" ")
+fn dim_from_sequence(cells: &[Cell]) -> Dim {
+    let Some(first) = cells.first() else {
+        return Dim::default();
     };
-    Dim::parse(&joined).unwrap_or_default()
+    let v = |i: usize| cells.get(i).map(|c: &Cell| c.value);
+    let (min, nom, max) = match (first.tolerance, first.qual, cells.len()) {
+        (Some(tol), ..) => return Dim::new(first.value - tol, first.value, first.value + tol),
+        (_, Some(Qual::MaxOnly), _) => (None, None, v(0)),
+        (_, Some(Qual::MinOnly), _) => (v(0), None, None),
+        (_, Some(_), _) | (_, None, 1) => (None, v(0), None),
+        (_, None, 2) => (v(0), None, v(1)),
+        _ => (v(0), v(1), v(2)),
+    };
+    let of = |q: Option<Qual>| match q {
+        Some(Qual::Basic) => Some(Qualifier::Basic),
+        Some(Qual::Reference) => Some(Qualifier::Reference),
+        _ => None,
+    };
+    let given = if first.qual.is_some() {
+        of(first.qual)
+    } else {
+        cells.iter().take(3).rev().find_map(|c| of(c.qual))
+    };
+    let alone = nom.is_some() && min.is_none() && max.is_none();
+    let dim = Dim {
+        min,
+        nom,
+        max,
+        qualifier: given.unwrap_or(if alone {
+            Qualifier::Basic
+        } else {
+            Qualifier::Toleranced
+        }),
+    };
+    if dim.is_ascending() {
+        dim
+    } else {
+        Dim::default()
+    }
 }
 
 /// The table on one page, if it has one.
@@ -593,12 +714,16 @@ fn choose(page: &Page, groups: &[Group], raw: Vec<RawRow>) -> Extracted {
         ));
     }
     for r in raw {
-        let Some(dim) = r.groups.get(gi).copied().filter(|d| !d.is_empty()) else {
-            continue;
-        };
         if r.angle {
             continue;
         }
+        for word in &r.unread {
+            out.notes
+                .push(format!("row {}: could not read {word:?}", r.symbol));
+        }
+        let Some(dim) = r.groups.get(gi).copied().filter(|d| !d.is_empty()) else {
+            continue;
+        };
         if matches!(r.symbol.as_str(), "N" | "ND" | "NE") {
             if r.symbol == "N" {
                 out.pins_hint = count(dim.nominal(), MAX_PINS);

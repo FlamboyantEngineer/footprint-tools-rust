@@ -28,7 +28,10 @@ are read from `table::Page` values. These come from a PDF with the feature `pdf`
   above 3 is mils, otherwise millimetres. A guess is noted.
 - **FP-PDF-2.4** A row is a symbol (one to three letters, up to two digits) followed by its cells. A
   cell goes to the nearest column of the header, so that blank cells need not be printed. `BSC`, `REF`,
-  `MIN` and `MAX` after a value qualify it.
+  `MIN` and `MAX` after a value qualify it. The marks of footnotes after a value, such as `0.25*`,
+  `0.25⁴` and `0.25(4)`, are dropped, `N/A` is an empty cell, and `±0.10` after a value is its
+  symmetric tolerance. Any other word among the cells is skipped, with a note that names the row and
+  the word. Words right of the last column are remarks and end the row.
 - **FP-PDF-2.5** The table ends at another header or after four lines in a row that are no rows.
 - **FP-PDF-2.6** Rows of angles are left out. The first of two rows with one symbol is kept, with a note.
   `N` gives the pin count.

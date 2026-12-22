@@ -188,7 +188,8 @@ impl Dim {
     /// Parses the text of a table row's value cells: `0.80 0.90 1.00`, `0.80 - 1.00`,
     /// `0.50 BSC`, `0.20 REF`, `1.75 MAX`, `0.10 MIN`, `0.90 ±0.10`, `-- 0.90 1.00` (a dash
     /// or `-` stands for an empty cell when there are three cells). `None` for values out of
-    /// order, such as those of two units in one cell.
+    /// order, more than three of them, or a word such as `MAX` that does not say which value it
+    /// is for: these are cells of two units. `None` also for a decimal comma, `1,27`.
     ///
     /// ```
     /// use footprint_tools::{Dim, Pick};
@@ -198,11 +199,16 @@ impl Dim {
     /// let height = Dim::parse("1.75 MAX").unwrap();
     /// assert_eq!(height.pick(Pick::Max), 1.75);
     /// assert_eq!(Dim::parse("1.75 0.069"), None);
+    /// assert_eq!(Dim::parse("0.069 MAX 1.75"), None);
     /// ```
     pub fn parse(text: &str) -> Option<Dim> {
         let upper = text.trim().to_ascii_uppercase();
+        if has_decimal_comma(&upper) {
+            return None;
+        }
         let mut qualifier = None;
-        let mut only: Option<&str> = None;
+        // The limits named, in order.
+        let mut limits: Vec<Pick> = Vec::new();
         let mut cells: Vec<Option<f64>> = Vec::new();
         let mut plus_minus = None;
         let spaced = upper
@@ -210,48 +216,51 @@ impl Dim {
             .replace("+/-", " ± ")
             .replace(['–', '—', '~'], " - ")
             .replace(',', " ");
-        let mut tokens = spaced.split_whitespace().peekable();
+        let mut tokens = spaced.split_whitespace();
         while let Some(t) = tokens.next() {
             match t {
-                "BSC" | "BASIC" | "TYP" | "TYP." => {
-                    if t.starts_with('B') {
-                        qualifier = Some(Qualifier::Basic);
-                    }
-                }
+                "BSC" | "BASIC" => qualifier = Some(Qualifier::Basic),
                 "REF" | "REF." => qualifier = Some(Qualifier::Reference),
-                "MAX" | "MAX." => only = Some("max"),
-                "MIN" | "MIN." => only = Some("min"),
-                "NOM" | "NOM." => {}
-                "±" => plus_minus = tokens.next().and_then(parse_number),
+                "MAX" | "MAX." => limits.push(Pick::Max),
+                "MIN" | "MIN." => limits.push(Pick::Min),
+                "NOM" | "NOM." | "TYP" | "TYP." => {}
+                "±" if plus_minus.is_none() => plus_minus = Some(parse_number(tokens.next()?)?),
                 "-" | "--" | "---" | "—" => cells.push(None),
-                _ => {
-                    let v = parse_number(t)?;
-                    cells.push(Some(v));
-                }
+                // Nothing follows a tolerance.
+                _ if plus_minus.is_some() => return None,
+                _ => cells.push(Some(parse_number(t)?)),
             }
         }
         let first = cells.iter().flatten().next().copied()?;
-        let dim = match (cells.as_slice(), only, plus_minus) {
-            (_, _, Some(tol)) => Dim::new(first - tol, first, first + tol),
-            ([_], Some("max"), _) => Dim::max_only(first),
-            ([_], Some(_), _) => Dim {
+        let one = cells.iter().flatten().count() == 1;
+        // One word cannot be for several values, but the two limits can be named.
+        if !one
+            && (qualifier.is_some() || !matches!(limits.as_slice(), [] | [Pick::Min, Pick::Max]))
+        {
+            return None;
+        }
+        let dim = match (cells.as_slice(), limits.last(), plus_minus) {
+            ([_], None, Some(tol)) => Dim::new(first - tol, first, first + tol),
+            (_, _, Some(_)) => return None,
+            (_, Some(Pick::Max), _) if one => Dim::max_only(first),
+            (_, Some(_), _) if one => Dim {
                 min: Some(first),
                 ..Dim::default()
             },
-            ([_], None, _) => Dim::basic(first),
+            ([_], ..) => Dim::basic(first),
             ([a, b], ..) => Dim {
                 min: *a,
                 max: *b,
                 ..Dim::default()
             },
             // The dash of a range `a - b` reads as an empty nominal.
-            ([a, n, b, ..], ..) => Dim {
+            ([a, n, b], ..) => Dim {
                 min: *a,
                 nom: *n,
                 max: *b,
                 ..Dim::default()
             },
-            ([], ..) => return None,
+            _ => return None,
         };
         let dim = Dim {
             qualifier: qualifier.unwrap_or(dim.qualifier),
@@ -259,6 +268,22 @@ impl Dim {
         };
         (!dim.is_empty() && dim.is_ascending()).then_some(dim)
     }
+}
+
+/// Whether a comma stands where a decimal point would: after a digit of a number without a point
+/// and before another digit. `0.8,0.9,1.0` are three values.
+fn has_decimal_comma(text: &str) -> bool {
+    text.split_whitespace().any(|word| {
+        let mut parts = word.split(',').peekable();
+        while let Some(left) = parts.next() {
+            let digit = |c: Option<char>| c.is_some_and(|c| c.is_ascii_digit());
+            let right = parts.peek().and_then(|r| r.chars().next());
+            if !left.contains('.') && digit(left.chars().last()) && digit(right) {
+                return true;
+            }
+        }
+        false
+    })
 }
 
 fn parse_number(t: &str) -> Option<f64> {

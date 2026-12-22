@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use footprint_tools::dim::Unit;
 use footprint_tools::table::{Extracted, Page, extract};
-use footprint_tools::{Pick, generate};
+use footprint_tools::{Dim, Pick, generate};
 
 const TABLE: &str = " DIM  MIN   NOM   MAX
  A    0.80  0.90  1.00
@@ -89,4 +89,103 @@ fn an_unlikely_pitch_is_noted() {
     let noted = |f: &Extracted| f.notes.iter().any(|n| n.contains("check the unit"));
     assert!(noted(&read(&format!("(INCHES)\n{TABLE}"))));
     assert!(!noted(&read(&format!("(MM)\n{TABLE}"))));
+}
+
+#[test]
+fn footnotes_tolerances_and_unreadable_cells_keep_the_rest_of_a_row() {
+    let row = |cells: &str| {
+        let found = read(&format!("QFN-32 mm\n{TABLE} b    {cells}\n"));
+        let b = found.table().get("b").copied();
+        let notes: Vec<String> = (found.notes.into_iter())
+            .filter(|n| n.starts_with("row b"))
+            .collect();
+        (b, notes)
+    };
+    let all = Some(Dim::new(0.18, 0.25, 0.30));
+    for cells in [
+        "0.18  0.25  0.30",
+        "0.18  0.25⁴ 0.30",
+        "0.18  0.25* 0.30",
+        "0.18 0.25(4) 0.30",
+        "0.18  0.25  0.30   see note 3",
+        "0.18  0.25  0.30 mm",
+    ] {
+        assert_eq!(row(cells), (all, vec![]), "{cells}");
+    }
+    let (b, notes) = row("0.18  N/A   0.30");
+    assert_eq!((b, notes), (Some(Dim::range(0.18, 0.30)), vec![]));
+    for cells in ["0.18  0.2S  0.30", "0.18  TBD   0.30"] {
+        let (b, notes) = row(cells);
+        assert_eq!(b, Some(Dim::range(0.18, 0.30)), "{cells}");
+        assert_eq!(notes.len(), 1, "{cells}: {notes:?}");
+    }
+    // The first cell, or the only one, is the unreadable one.
+    let (b, notes) = row("0.1B  0.25  0.30");
+    assert_eq!((b.unwrap().nom, b.unwrap().max), (Some(0.25), Some(0.30)));
+    assert_eq!(notes, ["row b: could not read \"0.1B\""]);
+    let (b, notes) = row("      0.2S");
+    assert_eq!(b, None);
+    assert_eq!(notes, ["row b: could not read \"0.2S\""]);
+    for cells in [
+        "      0.25  ±0.05",
+        "      0.25±0.05",
+        "      0.25 ± 0.05",
+        "      0.25 +/- 0.05",
+    ] {
+        let (b, notes) = row(cells);
+        let b = b.unwrap();
+        let near = |a: Option<f64>, v: f64| (a.unwrap() - v).abs() < 1e-9;
+        assert!(
+            near(b.min, 0.20) && near(b.nom, 0.25) && near(b.max, 0.30),
+            "{cells}: {b}"
+        );
+        assert_eq!(notes, Vec::<String>::new(), "{cells}");
+    }
+}
+
+#[test]
+fn tolerances_read_without_a_header() {
+    let found = read(
+        "SOIC-8 millimeters\nA 0.90 ±0.10\nE 6.00 ±0.20\ne 1.27 BSC\nL 0.40 0.60 1.00\nb 0.31 0.51\n",
+    );
+    let t = found.table();
+    assert!((t.get("A").unwrap().maximum() - 1.0).abs() < 1e-9);
+    assert!((t.get("E").unwrap().minimum() - 5.8).abs() < 1e-9);
+    assert_eq!(t.get("e"), Some(&Dim::basic(1.27)));
+    assert_eq!(t.get("L"), Some(&Dim::new(0.40, 0.60, 1.00)));
+    assert_eq!(t.get("b"), Some(&Dim::range(0.31, 0.51)));
+}
+
+#[test]
+fn text_of_two_units_or_with_a_decimal_comma_is_refused() {
+    for text in [
+        "0.069 MAX 1.75",
+        "0.069 MAX 1.75 MAX",
+        "0.020 BSC 0.50",
+        "0.020 BSC 0.50 BSC",
+        "1,27 BSC",
+        "1,75 MAX",
+        "0,8 0,9 1,0",
+        "0.90 ±0.10mm",
+        "0.90 ±",
+        "0.90 ± 0.10 0.2",
+        "0.80 0.90 ±0.10",
+        "0.90 ±-0.10",
+        "0.80 0.90 1.00 1.10",
+        "0.031 0.035 0.039 0.80 0.90 1.00",
+        "1.00 MAX 0.80 MIN",
+    ] {
+        assert_eq!(Dim::parse(text), None, "{text}");
+    }
+    for (text, dim) in [
+        ("0.80 MIN 1.00 MAX", Dim::range(0.8, 1.0)),
+        ("0.80 MIN 0.90 NOM 1.00 MAX", Dim::new(0.8, 0.9, 1.0)),
+        ("0.8,0.9,1.0", Dim::new(0.8, 0.9, 1.0)),
+        ("0.8, 0.9, 1", Dim::new(0.8, 0.9, 1.0)),
+        ("8, 10", Dim::range(8.0, 10.0)),
+        ("- - 1.75 MAX", Dim::max_only(1.75)),
+        ("0.90 TYP", Dim::basic(0.9)),
+    ] {
+        assert_eq!(Dim::parse(text), Some(dim), "{text}");
+    }
 }
