@@ -17,11 +17,11 @@ pub const MAX_MARGIN: Coord = 10_000_000;
 /// Smallest courtyard margin.
 pub const MIN_COURTYARD: Coord = 120_000;
 /// How many contacts a package has.
-pub const CONTACTS: RangeInclusive<usize> = 2..=512;
+pub const CONTACTS: RangeInclusive<usize> = 1..=2048;
 /// How many windows a segmented land has.
 pub const WINDOWS_PER_LAND: RangeInclusive<usize> = 1..=64;
 /// Most windows of a footprint.
-pub const MAX_WINDOWS: usize = 512;
+pub const MAX_WINDOWS: usize = 2048;
 /// Most free holes.
 pub const MAX_HOLES: usize = 32;
 /// Most keep-outs.
@@ -52,10 +52,10 @@ pub(super) fn check(spec: &Spec) -> Result<(), Error> {
         return fail(Rule::Schema, "only schema 1 is supported");
     }
     if !CONTACTS.contains(&spec.contacts.len()) {
-        return fail(Rule::Count, "expected 2 to 512 contacts");
+        return fail(Rule::Count, "expected 1 to 2048 contacts");
     }
     if spec.lands.len() > *CONTACTS.end() {
-        return fail(Rule::Count, "at most 512 lands");
+        return fail(Rule::Count, "at most 2048 lands");
     }
     if spec.holes.len() > MAX_HOLES {
         return fail(Rule::Count, "at most 32 free holes");
@@ -236,7 +236,7 @@ fn lands(spec: &Spec) -> Result<(), Error> {
                 if !WINDOWS_PER_LAND.contains(&list.len()) || windows > MAX_WINDOWS {
                     return fail(
                         Rule::Count,
-                        "expected 1 to 64 windows, at most 512 in the footprint",
+                        "expected 1 to 64 windows, at most 2048 in the footprint",
                     );
                 }
                 for (index, w) in list.iter().enumerate() {

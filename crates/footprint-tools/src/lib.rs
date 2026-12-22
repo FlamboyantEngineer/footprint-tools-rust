@@ -363,6 +363,7 @@ pub fn generate_with(
         heels: spec.footprint.ipc.heels.or(Some(settings.heels)),
         ..spec.footprint.ipc
     };
+    let polarized = spec.polarized.unwrap_or_else(|| family.polarized());
     let opts = family::Options {
         ipc: &ipc,
         drawn: spec.footprint.drawn.as_ref(),
@@ -371,6 +372,8 @@ pub fn generate_with(
         paste_margin: spec.footprint.paste_margin.unwrap_or(0.0),
         exposed: &pinmap.exposed,
         settings,
+        through: &spec.footprint.through,
+        polarized,
     };
     let raw = family::generate(&family, &dims, pick, &opts)?;
     let terminal = table.value_or("A3", pick, 0.2);
@@ -390,7 +393,13 @@ pub fn generate_with(
             format!("T{x}X{y}")
         }
     });
-    let ipc_name = if raw.ipc_stem.contains("{n}") {
+    let whole = ["{s}", "{f}"].iter().any(|end| raw.ipc_stem.contains(end));
+    let ipc_name = if whole {
+        (raw.ipc_stem)
+            .replace("{n}", &numbered.to_string())
+            .replace("{s}", &density.suffix().to_string())
+            .replace("{f}", &format!("{density:?}"))
+    } else if raw.ipc_stem.contains("{n}") {
         format!(
             "{}{}",
             raw.ipc_stem.replace("{n}", &numbered.to_string()),
@@ -409,7 +418,8 @@ pub fn generate_with(
                 == spec::MarkingDirection::Along,
         pitch: raw.pitch,
     };
-    let notes = notes(spec, &family, raw.shortened);
+    let mut notes = notes(spec, &family, raw.shortened);
+    notes.extend(raw.notes.iter().cloned());
     let present = pinmap::present(&raw, &pinmap).count();
     // The footprint outlines the largest body.
     let largest = if pick == Pick::Max {
@@ -447,14 +457,13 @@ pub fn generate_with(
     if let Some(j) = &spec.jedec {
         tags.push(j.clone());
     }
-    let polarized = spec.polarized.unwrap_or_else(|| family.polarized());
     let draw = footprint::DrawOptions {
         silk_width: spec.footprint.silk_width.unwrap_or(0.12),
         silk_clearance: spec.footprint.silk_clearance.unwrap_or(0.2),
         pin1_corner: settings.silk_pin1_corner,
         polarized,
     };
-    let holes = &spec.footprint.holes;
+    let holes = &[spec.footprint.holes.as_slice(), &largest.holes].concat();
     if let Some(h) = (holes.iter()).find(|h| !h.diameter.is_finite() || h.diameter <= 0.0) {
         return Err(Error::Invalid(format!(
             "a hole of {} mm cannot be drilled",
@@ -570,6 +579,13 @@ fn palette(spec: &Spec, family: &spec::Family) -> model::Palette {
     let body_default = match family {
         spec::Family::Chip { prefix } if prefix.starts_with("CAP") => model::colors::CERAMIC,
         spec::Family::Chip { .. } => model::colors::RESISTOR,
+        spec::Family::Melf { .. } => model::colors::LACQUER,
+        spec::Family::ChipArray { .. }
+        | spec::Family::CornerConcave { .. }
+        | spec::Family::TestPoint { .. } => model::colors::WHITE,
+        spec::Family::ChipCarrier { prefix, .. } if prefix.starts_with("LCC") => {
+            model::colors::WHITE
+        }
         _ => model::colors::MOLD,
     };
     model::Palette {

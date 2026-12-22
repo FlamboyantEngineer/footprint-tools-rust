@@ -5,11 +5,13 @@ use std::collections::BTreeSet;
 use ecad_model::board::Model3d;
 
 use super::{
-    Binding, Component, EcadModel, Error, ModelData, Pinout, Placement, Role, SourceMesh, from_ecad,
+    Binding, Component, Conflict, EcadModel, Error, ModelData, Pinout, Placement, Role, SourceMesh,
+    from_ecad,
 };
 use crate::Generated;
 use crate::seat;
 use crate::solid::Material;
+use crate::spec::MountingHole;
 
 /// The 3D model that [`crate::generate`] made of any family, as a component in the package
 /// frame: every solid bound to its contact, with the bounds of the picked dimensions.
@@ -40,6 +42,7 @@ pub fn from_generated(made: &Generated) -> Result<Component, Error> {
         .into_iter()
         .map(|s| s.contact)
         .collect();
+    let origin = seat::origin(made);
     let ep = made.package.pins.iter().find(|p| p.id == "EP");
     let mut meshes = Vec::new();
     let mut bindings = Vec::new();
@@ -74,7 +77,10 @@ pub fn from_generated(made: &Generated) -> Result<Component, Error> {
             id,
             name: s.name.clone(),
             color: Some(s.color),
-            positions: mesh.positions.iter().map(|p| p.map(f64::from)).collect(),
+            positions: (mesh.positions.iter())
+                .map(|p| p.map(f64::from))
+                .map(|p| [p[0] - origin[0], p[1] - origin[1], p[2]])
+                .collect(),
             normals: mesh.normals.iter().map(|p| p.map(f64::from)).collect(),
             indices: mesh.indices,
         });
@@ -90,9 +96,18 @@ pub fn from_generated(made: &Generated) -> Result<Component, Error> {
     let pinout = Pinout {
         first_contact: first.map(|c| c.id.clone()).unwrap_or_default(),
         mounting: seat::mounting(made),
-        holes: made.footprint.holes.clone(),
+        holes: (made.footprint.holes.iter())
+            .map(|h| MountingHole {
+                at: [h.at[0] - origin[0], h.at[1] - origin[1]],
+                ..*h
+            })
+            .collect(),
         contacts,
         bindings,
     };
-    from_ecad(&[model], &pinout, &Placement::Given).map(Component::Supplied)
+    let mut part = from_ecad(&[model], &pinout, &Placement::Given)?;
+    // A body can stand off the board without anything of it that shows where the board is, as
+    // that of a SIP does. It is made in its place.
+    (part.diagnostics.conflicts).retain(|c| !matches!(c, Conflict::Seating { .. }));
+    Ok(Component::Supplied(part))
 }

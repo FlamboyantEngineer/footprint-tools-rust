@@ -419,6 +419,69 @@ impl Solid {
         s
     }
 
+    /// A section that follows a line in an upright plane, with mitred joints. `across` is the
+    /// level unit vector square to that plane; the section is a convex polygon,
+    /// counter-clockwise, its first axis along `across`. A `round` one of this radius shades
+    /// smoothly. Points on the same place count once; a line without length gives no faces.
+    pub fn tube(
+        name: &str,
+        color: Rgba,
+        material: Material,
+        path: &[P3],
+        across: P3,
+        section: &[[f64; 2]],
+        round: Option<f64>,
+    ) -> Self {
+        let mut s = Solid::new(name, color, material);
+        let mut line: Vec<P3> = Vec::with_capacity(path.len());
+        for p in path {
+            let apart = |q: &P3| dot(sub(*p, *q), sub(*p, *q)).sqrt() > 1e-6;
+            if line.last().is_none_or(apart) {
+                line.push(*p);
+            }
+        }
+        if line.len() < 2 || section.len() < 3 {
+            return s;
+        }
+        let runs: Vec<P3> = line
+            .windows(2)
+            .map(|w| normalize(sub(w[1], w[0])))
+            .collect();
+        let up = |run: P3| cross(run, across);
+        let n = section.len();
+        for (i, p) in line.iter().enumerate() {
+            let (a, b) = (
+                up(runs[i.saturating_sub(1)]),
+                up(runs[i.min(runs.len() - 1)]),
+            );
+            let v = scale(add(a, b), 1.0 / (1.0 + dot(a, b)));
+            for q in section {
+                s.vertices
+                    .push(add(*p, add(scale(across, q[0]), scale(v, q[1]))));
+            }
+        }
+        let at = |k: usize, i: usize| (k * n + i % n) as u32;
+        s.faces.push((0..n).rev().map(|i| at(0, i)).collect());
+        for k in 0..runs.len() {
+            for i in 0..n {
+                s.faces
+                    .push(vec![at(k, i), at(k, i + 1), at(k + 1, i + 1), at(k + 1, i)]);
+            }
+        }
+        s.faces.push((0..n).map(|i| at(runs.len(), i)).collect());
+        if let Some(radius) = round {
+            s.curves = (runs.iter().zip(&line))
+                .map(|(run, p)| Curve {
+                    shape: CurveShape::Cylinder(*run),
+                    center: *p,
+                    radius,
+                    concave: false,
+                })
+                .collect();
+        }
+        s
+    }
+
     /// A planar profile swept along a straight line. The profile is a simple polygon in the
     /// plane spanned by `u` and `v` (unit vectors, `u × v` pointing along the sweep), placed
     /// at `origin`; the sweep runs `length` along `u × v`.
@@ -493,6 +556,64 @@ impl Solid {
             })
             .collect();
         s
+    }
+
+    /// A vertical prism with holes through it (counter-clockwise from above).
+    pub fn plate(
+        name: &str,
+        color: Rgba,
+        material: Material,
+        ring: &[[f64; 2]],
+        holes: &[Vec<[f64; 2]>],
+        z0: f64,
+        z1: f64,
+    ) -> Self {
+        let mut s = Self::prism(name, color, material, ring, z0, z1);
+        let level = |s: &Solid, z: f64| {
+            let on = |i: &u32| (s.vertices[*i as usize][2] - z).abs() < 1e-9;
+            s.faces.iter().position(|f| f.iter().all(on))
+        };
+        let (Some(bottom), Some(top)) = (level(&s, z0), level(&s, z1)) else {
+            return s;
+        };
+        s.holes.resize(s.faces.len(), Vec::new());
+        for hole in holes {
+            let n = hole.len() as u32;
+            let base = s.vertices.len() as u32;
+            s.vertices.extend(hole.iter().map(|p| [p[0], p[1], z0]));
+            s.vertices.extend(hole.iter().map(|p| [p[0], p[1], z1]));
+            s.holes[bottom].push((base..base + n).collect());
+            s.holes[top].push((base + n..base + 2 * n).rev().collect());
+            for k in 0..n {
+                let next = (k + 1) % n;
+                s.faces
+                    .push(vec![base + k, base + n + k, base + n + next, base + next]);
+            }
+            s.curves
+                .extend(crate::plan::arcs(hole).into_iter().map(|a| Curve {
+                    shape: CurveShape::Cylinder([0.0, 0.0, 1.0]),
+                    center: [a.center[0], a.center[1], z0],
+                    radius: a.radius,
+                    concave: true,
+                }));
+        }
+        s
+    }
+
+    /// The solid tilted up by a quarter turn: its Y becomes Z, and its Z points along -Y.
+    #[must_use]
+    pub fn upright(mut self) -> Self {
+        let turn = |p: P3| [p[0], -p[2], p[1]];
+        for v in &mut self.vertices {
+            *v = turn(*v);
+        }
+        for c in &mut self.curves {
+            c.center = turn(c.center);
+            if let CurveShape::Cylinder(axis) = &mut c.shape {
+                *axis = turn(*axis);
+            }
+        }
+        self
     }
 
     /// A flat horizontal surface at height `z` covering a region: polygons, each an outline

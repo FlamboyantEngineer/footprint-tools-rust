@@ -29,7 +29,9 @@ toml = { version = "1", default-features = false, features = ["parse", "display"
 debug = 0
 incremental = true
 
+# Optimized a little: the tests make every built-in outline many times.
 [profile.test]
+opt-level = 1
 debug = 0
 incremental = false
 

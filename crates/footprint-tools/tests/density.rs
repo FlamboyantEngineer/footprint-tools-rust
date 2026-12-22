@@ -3,7 +3,8 @@
 use std::collections::BTreeMap;
 
 use footprint_tools::ipc::{Density, Heels};
-use footprint_tools::package::Land;
+use footprint_tools::package::{Land, LandShape};
+use footprint_tools::spec::Family;
 use footprint_tools::{Generated, Pick, Settings, Spec, generate_with, jedec};
 
 fn at(spec: &Spec, density: Density) -> Generated {
@@ -22,11 +23,21 @@ fn area(l: &Land) -> f64 {
     l.size[0] * l.size[1]
 }
 
-/// Clearance between two lands' bounding boxes.
+/// Clearance between two lands: circles, and the bounds of the others.
 fn clearance(a: &Land, b: &Land) -> f64 {
-    let (p, q) = (a.bounds(), b.bounds());
+    // A circle is its middle with a margin around it.
+    let part = |l: &Land| match l.shape {
+        LandShape::Circle => ([l.center; 2], l.size[0] / 2.0),
+        _ => (l.bounds(), 0.0),
+    };
+    let ((p, m), (q, n)) = (part(a), part(b));
     let gap = |k: usize| (p[0][k] - q[1][k]).max(q[0][k] - p[1][k]);
-    gap(0).max(gap(1))
+    let between = match [gap(0), gap(1)] {
+        // Past each other at a corner.
+        [x, y] if x > 0.0 && y > 0.0 => x.hypot(y),
+        [x, y] => x.max(y),
+    };
+    between - m - n
 }
 
 #[test]
@@ -35,13 +46,17 @@ fn every_outline_has_three_levels() {
         let s = spec(&format!("jedec = \"{}\"", o.id));
         let [a, b, c] = Density::ALL.map(|d| at(&s, d));
         // Larger lands and courtyards from least to most material, one name each. The lands of
-        // low chips are the same at the nominal and least levels.
+        // low chips and of terminals under the body are the same at the nominal and least levels.
         for (more, less) in [(&a, &b), (&b, &c)] {
             let (x, y) = (&more.footprint, &less.footprint);
             let (large, small) = (area(&x.lands[0]), area(&y.lands[0]));
-            let low_chip = o.id.len() == 4 && std::ptr::eq(less, &raw const c);
+            let same = o.id.len() == 4
+                || matches!(o.family(), Family::Dfn { .. } | Family::ChipArray { .. });
+            let same = same && std::ptr::eq(less, &raw const c);
+            // IPC-7352 has one table of holes and pads for all levels.
+            let same = same || x.lands[0].drill.is_some();
             assert!(
-                large > small || (low_chip && (large - small).abs() < 1e-9),
+                large > small || (same && (large - small).abs() < 1e-9),
                 "{}",
                 o.id
             );
@@ -49,7 +64,14 @@ fn every_outline_has_three_levels() {
             assert!(width(x.courtyard) > width(y.courtyard), "{}", o.id);
             assert_eq!(x.lands.len(), y.lands.len());
         }
-        for (g, suffix) in [(&a, 'M'), (&b, 'N'), (&c, 'L')] {
+        // Through-hole names have the letter of the level itself.
+        let through = a.footprint.lands.iter().all(|l| l.drill.is_some());
+        let ends = if through {
+            ['A', 'B', 'C']
+        } else {
+            ['M', 'N', 'L']
+        };
+        for (g, suffix) in [&a, &b, &c].into_iter().zip(ends) {
             assert!(g.footprint.name.ends_with(suffix), "{}", g.footprint.name);
             let lands = &g.footprint.lands;
             for (i, x) in lands.iter().enumerate() {

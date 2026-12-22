@@ -237,6 +237,13 @@ impl Target {
         let r = (self.bounds[1][0] - self.bounds[0][0]) / 2.0;
         distance([c[0] + shift[0], c[1] + shift[1]], self.at) <= r
     }
+
+    /// Whether the whole of a piece goes into this hole.
+    fn holds(&self, piece: &Piece, shift: [f64; 2]) -> bool {
+        let wide = (0..2).map(|k| piece.0[1][k] - piece.0[0][k]);
+        let room = self.bounds[1][0] - self.bounds[0][0];
+        self.takes(piece, shift) && wide.fold(0.0, f64::max) <= room
+    }
 }
 
 struct Match {
@@ -272,11 +279,13 @@ impl Piece {
 /// Follows pins and pegs up from their tips for as long as every piece of the cut stands in a
 /// hole. Pins are straight where they enter the body, so the highest cut that shows the most of
 /// them gives the position, whatever retention kinks they have below. What stands in no hole
-/// begins at the seat.
+/// begins at the seat, and so does a shoulder that is too wide for its hole.
 fn follow(triangles: &[Triangle], holes: &[Target]) -> Option<Match> {
     let heights = heights(triangles);
     let mut best: Option<Match> = None;
     let mut seat = None;
+    let mut fitted = false;
+    let mut shoulder = None;
     for w in heights.windows(2) {
         let pieces = cut(triangles, f64::midpoint(w[0], w[1]));
         let Some((shift, error)) = align(&pieces, holes) else {
@@ -286,6 +295,15 @@ fn follow(triangles: &[Triangle], holes: &[Target]) -> Option<Match> {
             seat = Some(w[0]);
             break;
         };
+        if pieces
+            .iter()
+            .all(|p| holes.iter().any(|h| h.holds(p, shift)))
+        {
+            fitted = true;
+            shoulder = None;
+        } else if fitted {
+            shoulder = shoulder.or(Some(w[0]));
+        }
         if best.as_ref().is_none_or(|b| pieces.len() >= b.count) {
             best = Some(Match {
                 shift,
@@ -297,7 +315,7 @@ fn follow(triangles: &[Triangle], holes: &[Target]) -> Option<Match> {
     }
     let best = best?;
     (best.error <= CLEARANCE).then_some(Match {
-        seat: seat?,
+        seat: shoulder.or(seat)?,
         ..best
     })
 }

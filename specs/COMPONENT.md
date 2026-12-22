@@ -14,7 +14,7 @@ A manufacturer's model for a generated footprint is [another thing](SUPPLIED-MOD
   seen from above, and Z away from the board.
 - **FP-COMP-1.2** Drawings and exact geometry are integer nanometres. Meshes, supplied parts and
   diagnostics are millimetres.
-- **FP-COMP-1.3** Contacts are `explicit::Contact`s: 2 to 512, with unique ids of 1 to 64 bytes.
+- **FP-COMP-1.3** Contacts are `explicit::Contact`s: 1 to 2048, with unique ids of 1 to 64 bytes.
   `first_contact` names one of them.
 - **FP-COMP-1.4** Nothing is read from disk or network. One source never stands in for the other.
 - **FP-COMP-1.5** An `Error` has the `Rule` that failed, its `Subject`, the other party when the rule is

@@ -948,18 +948,23 @@ fn finish(
         .map(|r| (String::new(), String::new(), None, r.triangles().collect()))
         .collect();
     let described = parts::describe(shapes, footprint);
+    // A terminal can be of several parts, and stands when one of them does.
+    let grounded: Vec<String> = (raw.iter())
+        .filter_map(|r| {
+            let id = r.binding.as_ref()?.1.as_ref()?;
+            let land = footprint.lands.iter().find(|l| l.number == *id)?;
+            let part: Vec<Triangle> = r.triangles().collect();
+            stands(&part, land).then(|| id.clone())
+        })
+        .collect();
     let mut parts = Vec::with_capacity(raw.len());
     for (i, (r, d)) in raw.into_iter().zip(described).enumerate() {
         let (role, contact, bound) = if let Some((role, contact)) = r.binding.clone() {
-            if let Some(id) = &contact {
-                let land = footprint.lands.iter().find(|l| l.number == *id);
-                let part: Vec<Triangle> = r.triangles().collect();
-                if !land.is_some_and(|l| stands(&part, l)) {
-                    conflicts.push(Conflict::Binding {
-                        part: i,
-                        contact: id.clone(),
-                    });
-                }
+            if let Some(id) = contact.as_ref().filter(|id| !grounded.contains(id)) {
+                conflicts.push(Conflict::Binding {
+                    part: i,
+                    contact: id.clone(),
+                });
             }
             (Some(role), contact, Some(Bound::Caller))
         } else {

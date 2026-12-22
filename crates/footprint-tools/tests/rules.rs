@@ -366,9 +366,19 @@ fn notes_tell_what_the_spec_did_not_get() {
     let notes = |text: &str| make(text).unwrap_or_else(|e| panic!("{text}: {e}")).notes;
     for o in jedec::all() {
         let own = notes(&format!("jedec = \"{}\"", o.id));
-        // Only a pad that is wide for its package takes something off the lands.
+        // Only a pad that is wide for its package or a fine pitch takes something off the lands,
+        // and a tight one off the holes.
         assert!(
-            own.iter().all(|n| n.contains("shortened")),
+            (own.iter()).all(|n| [
+                "shortened",
+                "narrower",
+                "shorter",
+                "smaller",
+                "pitch leaves",
+                "third contact"
+            ]
+            .iter()
+            .any(|k| n.contains(k))),
             "{}: {own:?}",
             o.id
         );

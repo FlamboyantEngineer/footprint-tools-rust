@@ -491,21 +491,17 @@ fn patches(s: &Solid, faces: &[usize]) -> (Vec<Patch>, HashMap<(u32, u32), usize
                 }
             }
         }
-        // Around the patch. A surface that closes on itself has no single outline: it keeps
-        // its facets.
-        let start = next.keys().copied().min();
-        let mut outline: Vec<u32> = Vec::with_capacity(next.len());
-        let mut v = start;
-        while let Some(b) = v.and_then(|v| next.remove(&v)) {
-            outline.push(b);
-            v = Some(b);
-        }
-        if next.is_empty() && v == start {
-            out.push(Patch {
-                face,
-                curve: Some(s.curves[curve]),
-                loops: vec![outline],
-            });
+        // Around the patch. A surface that closes on itself has no single outline: a straight
+        // cylinder becomes two halves, and any other keeps its facets.
+        let curved = |face, outline| Patch {
+            face,
+            curve: Some(s.curves[curve]),
+            loops: vec![outline],
+        };
+        if let Some(outline) = around(next) {
+            out.push(curved(face, outline));
+        } else if let Some(halves) = halves(s, &group, s.curves[curve]) {
+            out.extend(halves.map(|(face, outline)| curved(face, outline)));
         } else {
             out.extend(group.into_iter().map(|face| Patch {
                 face,
@@ -521,6 +517,60 @@ fn patches(s: &Solid, faces: &[usize]) -> (Vec<Patch>, HashMap<(u32, u32), usize
         }
     }
     (out, left)
+}
+
+/// The single loop that directed edges, by their start, make up.
+fn around(mut next: HashMap<u32, u32>) -> Option<Vec<u32>> {
+    let start = next.keys().copied().min()?;
+    let mut outline = Vec::with_capacity(next.len());
+    let mut v = start;
+    while let Some(b) = next.remove(&v) {
+        outline.push(b);
+        v = b;
+    }
+    (next.is_empty() && v == start).then_some(outline)
+}
+
+/// The two halves of a cylinder that is closed around and cut square at both ends, each as one
+/// of its facets and an outline.
+fn halves(s: &Solid, group: &[usize], c: Curve) -> Option<[(usize, Vec<u32>); 2]> {
+    let CurveShape::Cylinder(axis) = c.shape else {
+        return None;
+    };
+    let along = |v: u32| dot(sub(s.vertices[v as usize], c.center), axis);
+    let ends: Vec<f64> = (group.iter().flat_map(|&f| &s.faces[f]))
+        .map(|&v| along(v))
+        .collect();
+    let lo = ends.iter().copied().fold(f64::INFINITY, f64::min);
+    let hi = ends.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    if (ends.iter()).any(|e| (e - lo).abs() > 1e-6 && (e - hi).abs() > 1e-6) {
+        return None;
+    }
+    // From facet to facet around the axis.
+    let turn = |f: usize| {
+        let middle = (s.faces[f].iter()).fold([0.0; 3], |m, &v| add(m, s.vertices[v as usize]));
+        let r = c.radial(scale(middle, 1.0 / s.faces[f].len() as f64));
+        let first = c.radial(s.vertices[s.faces[group[0]][0] as usize]);
+        dot(cross(first, r), axis).atan2(dot(first, r))
+    };
+    let mut sorted: Vec<(f64, usize)> = group.iter().map(|&f| (turn(f), f)).collect();
+    sorted.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let (one, two) = sorted.split_at(sorted.len() / 2);
+    let half = |part: &[(f64, usize)]| {
+        let edges: HashSet<(u32, u32)> = (part.iter())
+            .flat_map(|(_, f)| {
+                let l = &s.faces[*f];
+                (0..l.len()).map(|k| (l[k], l[(k + 1) % l.len()]))
+            })
+            .collect();
+        // An edge between two facets of the half runs both ways.
+        let border = (edges.iter())
+            .filter(|(a, b)| !edges.contains(&(*b, *a)))
+            .copied()
+            .collect();
+        Some((part.first()?.1, around(border)?))
+    };
+    Some([half(one)?, half(two)?])
 }
 
 /// Splits a loop into edges, as vertex runs that share their ends: all of a curved patch's

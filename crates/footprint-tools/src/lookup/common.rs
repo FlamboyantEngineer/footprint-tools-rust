@@ -8,36 +8,95 @@ use crate::spec::Family;
 
 /// A name without what separates its parts.
 fn key(text: &str) -> String {
-    text.chars().filter(char::is_ascii_alphanumeric).collect()
+    (text.chars().filter(char::is_ascii_alphanumeric))
+        .map(|c| c.to_ascii_uppercase())
+        .collect()
 }
 
 /// The outline as it is.
-fn plain(o: &Outline) -> Candidate {
+pub(super) fn plain(o: &Outline) -> Candidate {
     let mut n = Named::new(o.family());
     n.exposed = true;
     standard(o, &n)
 }
 
-/// The outlines whose id or other name this is, also with a KiCad name's additions behind it.
+/// What a KiCad name says about the kind of part before its package, as in `D_DO-35` and
+/// `R_Axial_DIN0207`.
+const LEADING: &[&str] = &[
+    "R", "C", "CP", "L", "D", "LED", "CRYSTAL", "SMD", "AXIAL", "MELF",
+];
+
+/// The outlines whose id or other name this is, also with a KiCad name's additions around it.
 pub(super) fn outlines(text: &str) -> Vec<Candidate> {
-    let mut text = text;
+    let sized = text
+        .split('_')
+        .any(|w| w.starts_with('W') || sizes(w).is_some_and(|v| v.len() > 1));
+    let all = jedec::all();
+    let mut from = text;
     loop {
-        let want = key(text);
-        let chip = want.len() <= 6 && want.starts_with(|c: char| c.is_ascii_digit());
-        let found: Vec<Candidate> = jedec::all()
-            .iter()
-            .filter(|_| !chip)
-            .filter(|o| key(&o.id) == want || o.aliases().iter().any(|a| key(a) == want))
-            .map(plain)
-            .collect();
-        if !found.is_empty() {
-            return found;
+        let mut head = from;
+        loop {
+            let want = key(head);
+            // `0603` is read elsewhere, where it can be a capacitor too, but not `4X0603`.
+            let chip = want
+                .trim_end_matches('M')
+                .bytes()
+                .all(|c| c.is_ascii_digit());
+            let found: Vec<Outline> = all
+                .iter()
+                .filter(|_| !chip)
+                // A size behind the name of a kind says which of its packages it is.
+                .filter(|o| head == from || !sized || o.kinds().is_empty())
+                .filter(|o| key(&o.id) == want || o.aliases().any(|a| key(a) == want))
+                .cloned()
+                .collect();
+            if !found.is_empty() {
+                return with(&found, from.strip_prefix(head).unwrap_or_default());
+            }
+            match head.rsplit_once('_') {
+                Some((before, _)) => head = before,
+                None => break,
+            }
         }
-        match text.rsplit_once('_') {
-            Some((before, _)) => text = before,
-            None => return Vec::new(),
+        match from.split_once('_') {
+            Some((first, rest)) if LEADING.contains(&first) => from = rest,
+            _ => return Vec::new(),
         }
     }
+}
+
+/// The outlines with what the rest of a KiCad name adds to them: the distance between the holes,
+/// and whether the part lies or stands.
+fn with(found: &[Outline], rest: &str) -> Vec<Candidate> {
+    let has = |word: &str| rest.contains(word);
+    let holes = (rest.split('_'))
+        .find_map(|w| w.strip_prefix('P').and_then(sizes))
+        .and_then(|v| (v.len() == 1).then(|| v[0]));
+    let lies = |o: &Outline| match o.family() {
+        Family::Flange { lying, .. } => Some(lying),
+        _ => None,
+    };
+    let mut all = Vec::new();
+    for o in found {
+        if lies(o).is_some_and(|l| (l && has("VERTICAL")) || (!l && has("HORIZONTAL"))) {
+            continue;
+        }
+        let mut c = plain(o);
+        if let (Some(e), Family::Axial { .. } | Family::Radial { .. }) = (holes, o.family()) {
+            c.spec.dims.set("e", crate::dim::Dim::basic(e));
+            c.origins.insert("e".into(), super::Origin::Name);
+        }
+        if let (true, Family::Axial { prefix, .. }) = (has("VERTICAL"), o.family()) {
+            // A family of its own hides the outline's numbers.
+            c.spec.pins = o.pins();
+            c.spec.family = Some(Family::Axial {
+                prefix,
+                vertical: true,
+            });
+        }
+        all.push(c);
+    }
+    all
 }
 
 /// What a part is called in front of a chip size, and the IPC prefix of its chip.
@@ -75,6 +134,8 @@ struct Parts {
     /// The two or three sizes.
     body: Option<(f64, f64, Option<f64>)>,
     pitch: Option<f64>,
+    /// The distance between two rows of holes.
+    row: Option<f64>,
     /// It has an exposed pad.
     exposed: bool,
     /// Its size.
@@ -82,7 +143,7 @@ struct Parts {
     grid: Option<(usize, usize)>,
 }
 
-fn sizes(text: &str) -> Option<Vec<f64>> {
+pub(super) fn sizes(text: &str) -> Option<Vec<f64>> {
     let text = text.strip_suffix("MM").unwrap_or(text);
     text.split('X')
         .map(|v| v.trim_end_matches("MM").parse::<f64>().ok())
@@ -107,6 +168,9 @@ fn split(text: &str) -> Result<Parts, Error> {
                 return unknown(format!("{word:?} is not a pitch"));
             };
             p.pitch = Some(v[0]);
+            continue;
+        } else if letters == "W" {
+            p.row = sizes(number).filter(|v| v.len() == 1).map(|v| v[0]);
             continue;
         } else if letters == "EP" && !number.is_empty() {
             let v = sizes(number).filter(|v| v.len() == 2);
@@ -148,7 +212,7 @@ fn split(text: &str) -> Result<Parts, Error> {
 
 /// The packages of a name that is no outline's and no IPC name.
 pub(super) fn read(text: &str) -> Result<Vec<Candidate>, Error> {
-    if let Some(found) = chips(text) {
+    if let Some(found) = chips(text).or_else(|| super::parts::read(text)) {
         return found;
     }
     let p = split(text)?;
@@ -168,62 +232,53 @@ pub(super) fn read(text: &str) -> Result<Vec<Candidate>, Error> {
         }));
     };
     // An exposed pad may be counted with the pins.
-    let sides = match first.family() {
-        Family::GullWingDual { .. } | Family::NoLeadDual { .. } => 2,
-        Family::GullWingQuad { .. } | Family::NoLeadQuad { .. } => 4,
-        _ => 1,
-    };
-    let counted = pins > sides && pins % sides == 1 && sides == 4;
+    let four = matches!(
+        first.family(),
+        Family::GullWingQuad { .. } | Family::NoLeadQuad { .. }
+    );
+    let counted = four && pins > 4 && pins % 4 == 1;
     let leads = pins - usize::from(counted);
-    if leads == 0 || leads > 4096 || leads % sides.min(2) != 0 {
-        return unknown(format!(
-            "{kind} packages have an even number of pins, not {pins}"
-        ));
+    if leads == 0 || leads > 4096 {
+        return unknown(format!("{kind} packages do not have {pins} pins"));
     }
     let no_lead = matches!(
         first.family(),
         Family::NoLeadDual { .. } | Family::NoLeadQuad { .. }
     );
-    let mut family = match first.family() {
-        Family::GullWingDual { .. } => Family::GullWingDual { pins: leads },
-        Family::NoLeadDual { .. } => Family::NoLeadDual { pins: leads },
-        quad @ (Family::GullWingQuad { .. } | Family::NoLeadQuad { .. }) => {
-            let (x, y) = p.body.map_or((1.0, 1.0), |b| (b.0, b.1));
-            let [pins_x, pins_y] = share(leads, x, y);
-            if matches!(quad, Family::GullWingQuad { .. }) {
-                Family::GullWingQuad { pins_x, pins_y }
-            } else {
-                Family::NoLeadQuad { pins_x, pins_y }
-            }
-        }
-        other => other,
-    };
-    if let Family::Bga { .. } = family {
-        family = grid(&p, leads)?;
-    }
-    let mut n = Named::new(family);
+    let mut n = Named::new(resized(&first.family(), &p, leads)?);
     n.exposed = counted || p.exposed || no_lead;
     if let Some((x, y, h)) = p.body {
-        let quad = matches!(n.family, Family::GullWingQuad { .. });
-        let gull = quad || matches!(n.family, Family::GullWingDual { .. });
-        n.given.push((if gull { "E1" } else { "E" }, x));
-        n.given.push((if quad { "D1" } else { "D" }, y));
+        let [across, along] = body_symbols(&n.family);
+        n.given.extend([(across, x), (along, y)]);
         n.height = h;
     }
     n.given.extend(p.pitch.map(|v| ("e", v)));
+    if let (Family::DualInLine { .. }, Some(row)) = (&n.family, p.row) {
+        n.given.push(("eA", row));
+    }
     if let Some((x, y)) = p.pad {
         n.given.extend([("E2", x), ("D2", y)]);
     }
-    let missing = n.family.positions() - leads;
-    if missing > 0 {
+    let missing = n.family.positions().saturating_sub(leads);
+    if missing > 0 && matches!(n.family, Family::GullWingDual { .. }) {
+        n.pins = leads;
+        n.notes.push(
+            "three or five leads: the empty ones of the six positions go in pins.missing".into(),
+        );
+    } else if missing > 0 {
         n.notes.push(format!(
-            "{missing} of {} balls are left out: list them in pins.missing",
+            "{missing} of {} contacts are left out: list them in pins.missing",
             n.family.positions()
         ));
     }
     let found = complete(&n, |o| o.kinds().contains(&kind));
     // Without a size and a pitch, only a built-in outline says what the package is.
-    if found[0].standard.is_none() && (n.get("e").is_none() || p.body.is_none()) {
+    let enough = match n.family {
+        // Those with a usual pitch: the row spacing, or the pin count alone, says the rest.
+        Family::DualInLine { .. } | Family::SingleInLine { .. } => true,
+        _ => n.get("e").is_some() && p.body.is_some(),
+    };
+    if found[0].standard.is_none() && !enough {
         let mut have: Vec<usize> = same.iter().map(|o| o.pin_count()).collect();
         have.sort_unstable();
         have.dedup();
@@ -237,8 +292,56 @@ pub(super) fn read(text: &str) -> Result<Vec<Candidate>, Error> {
     Ok(found)
 }
 
+/// The rows that hold the two body sizes of a name.
+fn body_symbols(family: &Family) -> [&'static str; 2] {
+    match family {
+        Family::GullWingQuad { .. } => ["E1", "D1"],
+        Family::ChipCarrier { prefix, .. } if !prefix.starts_with("LCC") => ["E1", "D1"],
+        Family::GullWingDual { .. } | Family::SmallOutline { .. } | Family::DualInLine { .. } => {
+            ["E1", "D"]
+        }
+        Family::SingleInLine { .. } => ["D", "E1"],
+        _ => ["E", "D"],
+    }
+}
+
+/// The family of a built-in outline with another count of leads.
+fn resized(family: &Family, p: &Parts, leads: usize) -> Result<Family, Error> {
+    let (x, y) = p.body.map_or((1.0, 1.0), |b| (b.0, b.1));
+    let two = || {
+        if leads.is_multiple_of(2) {
+            Ok(leads)
+        } else {
+            unknown(format!(
+                "{} packages have an even number of pins, not {leads}",
+                p.kind
+            ))
+        }
+    };
+    let four = || two().map(|n| share(n.max(4), x, y));
+    let mut family = family.clone();
+    match &mut family {
+        // Three and five leads stand on six positions.
+        Family::GullWingDual { pins } if matches!(leads, 3 | 5) => *pins = 6,
+        Family::GullWingDual { pins }
+        | Family::NoLeadDual { pins }
+        | Family::SmallOutline { pins, .. }
+        | Family::ChipArray { pins, .. }
+        | Family::DualInLine { pins, .. } => *pins = two()?,
+        Family::SingleInLine { pins, .. } => *pins = leads,
+        Family::GullWingQuad { pins_x, pins_y }
+        | Family::NoLeadQuad { pins_x, pins_y }
+        | Family::ChipCarrier { pins_x, pins_y, .. } => [*pins_x, *pins_y] = four()?,
+        Family::Bga { rows, cols } | Family::GridArray { rows, cols, .. } => {
+            [*rows, *cols] = grid(p, leads)?;
+        }
+        _ => {}
+    }
+    Ok(family)
+}
+
 /// The rows and columns of a grid of balls.
-fn grid(p: &Parts, balls: usize) -> Result<Family, Error> {
+fn grid(p: &Parts, balls: usize) -> Result<[usize; 2], Error> {
     let most = crate::validate::MAX_ROWS;
     let side = (balls as f64).sqrt().round() as usize;
     if p.grid.is_none() && side * side != balls {
@@ -250,7 +353,7 @@ fn grid(p: &Parts, balls: usize) -> Result<Family, Error> {
     if cols == 0 || rows == 0 || cols > most || rows > most || cols * rows < balls {
         return unknown(format!("{balls} balls do not fit on {cols} x {rows}"));
     }
-    Ok(Family::Bga { rows, cols })
+    Ok([rows, cols])
 }
 
 /// A chip size with or without the kind of part and its other code: `0603`, `C0603`, `1608M`,
@@ -267,9 +370,9 @@ fn chips(text: &str) -> Option<Result<Vec<Candidate>, Error>> {
     let (digits, unit) = code.split_at(end);
     // KiCad joins both codes: `0603` and `1608Metric`, `01005` and `0402Metric`.
     let (code, metric) = match (digits.len(), unit) {
-        (4 | 5, "") => (digits, None),
+        (4..=6, "") => (digits, None),
         (4, "M" | "METRIC") => (digits, Some(true)),
-        (8 | 9, "METRIC") => (&digits[..digits.len() - 4], Some(false)),
+        (8..=10, "METRIC") => (&digits[..digits.len() - 4], Some(false)),
         _ => return None,
     };
     let prefixes: &[&str] = match &prefix {

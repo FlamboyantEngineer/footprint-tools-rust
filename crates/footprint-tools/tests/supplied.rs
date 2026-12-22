@@ -1,10 +1,12 @@
 //! Placing supplied 3D models on footprints by their contacts.
 
+mod outlines;
+
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use footprint_tools::supplied::{Fit, Triangle, fit};
-use footprint_tools::{Generated, Pick, Settings, Spec, generate_with, jedec, parts};
+use footprint_tools::{Generated, Pick, Settings, Spec, generate_with, parts};
 
 fn generate(text: &str) -> Generated {
     let spec = Spec::from_toml(text).expect("a spec");
@@ -207,7 +209,7 @@ fn a_part_that_fits_both_ways_says_so() {
 /// Surface parts: every generated model stands on its own footprint without being moved.
 #[test]
 fn generated_models_fit_their_footprints() {
-    for o in jedec::all() {
+    outlines::each_outline(|o| {
         let g = generate(&format!("jedec = \"{}\"", o.id));
         let mut t: Vec<Triangle> = Vec::new();
         for mesh in g
@@ -221,8 +223,12 @@ fn generated_models_fit_their_footprints() {
         }
         let f = fit(&t, &g.footprint, None).unwrap_or_else(|e| panic!("{}: {e}", o.id));
         assert!(unturned(&f), "{}: {f:?}", o.id);
-        assert!(f.offset.iter().all(|v| v.abs() < 0.2), "{}: {f:?}", o.id);
-    }
+        // Straight pins do not show how far their body stands off the board.
+        let off = g.package.body.z0;
+        let [x, y, z] = f.offset;
+        assert!(x.abs().max(y.abs()) < 0.2, "{}: {f:?}", o.id);
+        assert!(z.abs().min((z + off).abs()) < 0.2, "{}: {f:?}", o.id);
+    });
 }
 
 /// Pin 1 of a free arrangement can be at any corner; the marks go there.

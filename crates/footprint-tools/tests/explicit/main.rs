@@ -826,10 +826,10 @@ fn counts_are_bounded() {
         }
         s
     };
-    assert_eq!(build(&grid(512)).pads.len(), 1024);
-    assert_eq!(refused(&grid(513)).rule, Rule::Count);
-    assert_eq!(refused(&grid(1)).rule, Rule::Count);
-    let mut s = grid(512);
+    assert_eq!(build(&grid(2048)).pads.len(), 4096);
+    assert_eq!(refused(&grid(2049)).rule, Rule::Count);
+    assert_eq!(refused(&grid(0)).rule, Rule::Count);
+    let mut s = grid(2048);
     let again = windows(&mut s.lands[0])[0].clone();
     windows(&mut s.lands[0]).push(again.clone());
     assert_eq!(refused(&s).rule, Rule::Count);

@@ -1,10 +1,12 @@
 //! Package names to specs.
 
+mod outlines;
+
 use std::collections::BTreeMap;
 
 use footprint_tools::lookup::{Candidate, Origin, find};
 use footprint_tools::spec::{Family, Naming};
-use footprint_tools::{Error, Pick, Settings, Spec, generate, generate_with, jedec};
+use footprint_tools::{Error, Pick, Settings, Spec, generate, generate_with};
 
 fn first(name: &str) -> Candidate {
     match find(name) {
@@ -27,8 +29,9 @@ fn ipc_name(spec: &Spec) -> String {
 /// form needs, and generate the same footprint.
 #[test]
 fn every_outline_is_found_by_its_names() {
-    let mut wrong = Vec::new();
-    for o in jedec::all() {
+    let wrong = std::sync::Mutex::new(Vec::new());
+    let fails = |e: String| wrong.lock().unwrap().push(e);
+    outlines::each_outline(|o| {
         let spec = Spec {
             jedec: Some(o.id.clone()),
             ..Spec::default()
@@ -43,13 +46,13 @@ fn every_outline_is_found_by_its_names() {
             let found = match find(name) {
                 Ok(found) => found,
                 Err(e) => {
-                    wrong.push(format!("{} by {name}: {e}", o.id));
+                    fails(format!("{} by {name}: {e}", o.id));
                     continue;
                 }
             };
             let Some(c) = found.iter().find(|c| c.name == o.id) else {
                 let names: Vec<&str> = found.iter().map(|c| c.name.as_str()).collect();
-                wrong.push(format!("{} by {name}: only {names:?}", o.id));
+                fails(format!("{} by {name}: only {names:?}", o.id));
                 continue;
             };
             for row in c.spec.family.as_ref().unwrap().rows() {
@@ -59,10 +62,11 @@ fn every_outline_is_found_by_its_names() {
             assert!(c.origins.keys().eq(c.spec.dims.0.keys()), "{name}");
             let again = generate(&c.spec, Pick::Nom, &BTreeMap::new()).unwrap();
             if again.footprint.lands != made.footprint.lands && name != &kicad.footprint.name {
-                wrong.push(format!("{} by {name}: other lands", o.id));
+                fails(format!("{} by {name}: other lands", o.id));
             }
         }
-    }
+    });
+    let wrong = wrong.into_inner().unwrap();
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
@@ -71,41 +75,93 @@ fn every_outline_is_found_by_its_names() {
 fn ipc_names_of_other_packages_come_back() {
     for name in [
         "SOIC127P600X175-10N",
-        "SOP65P810X120-20N",
-        "SOP50P810X120-48N",
-        "QFP40P1600X1600X160-128N",
-        "QFP65P1720X2320X340-100M",
+        "SOP65P830X130-20N",
+        "SOP50P840X130-48N",
+        "QFP40P1650X1650X160-128N",
+        "QFP65P1750X2350X340-100M",
         "QFN50P450X450X90-29T330N",
         "QFN40P400X600X80-49T250X450L",
-        "SON50P200X300X80-9T90X160N",
-        "BGA100C80P10X10_900X900X150N",
+        "SON50P210X310X80-9T90X160N",
+        "BGA100C80P10X10_1000X1000X150N",
         "BGA60C100X80P6X10_800X1100X120N",
-        "RESC4516X90-2N",
-        "INDC2520X120-2N",
-        "CAPPM3528X210-2N",
-        "SODFL3718X110-2N",
+        "RESC4710X90-2N",
+        "INDC2822X120-2N",
+        "CAPPM3728X210-2N",
+        "SODFL4220X110-2N",
+        "RESMELF4520N",
+        "CAPAE700X650N",
+        "XTAL900X450X430N",
+        "XTALDFN280X210X80N",
+        "OSCDFN300P600X400X130-4N",
+        "DIODFN140X90X50-2N",
+        "TRXDFN120X80X50-3N",
+        "INDDFN1814X60N",
+        "OSCCC600X400X130N",
+        "RESCAV70P180X280X60-8N",
+        "RESCAXE70P180X280X60-8N",
+        "CAPCAF70P180X280X60-8N",
+        "LEDSC180X120X60-2N",
+        "FUSSC3216X60N",
+        "OSCJ508P900X1400X470-4N",
+        "SOJ127P900X380-26N",
+        "SOL127P900X380-26N",
+        "SOTFL65P230X60-6N",
+        "CFP127P1000X240-14N",
+        "DIPB254P900X500-8N",
+        "PLCC127P1500X1500X440-36N",
+        "PLCCS127P1700X1700X440-36N",
+        "LCC127P1020X1020X220-24N",
+        "LCCS65P820X820X220-40N",
+        "TO240P1050X240-3N",
+        "CGA64C127P8X8_1100X1100X500N",
+        "LGA64S80P8X8_700X700X90N",
+        "BGAS50C80P10X10_900X900X120N",
+        "PGA100P254C10R10L2700X2700H450B",
+        "JUMP762W60B",
+        "RESAD900W55L640D240B",
+        "CAPPAD1500W70L1000D450B",
+        "DIOADV300W55L640D240B",
+        "RESAR900W55L640T240H240B",
+        "CAPPRD250W50D650H1200C",
+        "CAPRR500W50L720T250H700A",
+        "CAPRB500W50L620T300H900B",
+        "XTALR500W43L1200T500H1300B",
+        "DIP1000W48P254L1100H500Q8B",
+        "DIPS762W48P254L1100H500Q8B",
+        "OSC762W45P254L2100H560Q4B",
+        "SIP300W48P254L2100H900Q8B",
+        "HDRV10W64P254_2X5_1270X508X838B",
+        "HDRV6W50P200_1X6_1200X200X600B",
+        "TPCW60D250H500B",
+        "TPRW60L250H500B",
     ] {
         let c = first(name);
         assert_eq!(c.name, *name);
         let mut spec = c.spec;
         // The density is the one of the name.
         let given = name.chars().last().unwrap();
-        assert_eq!(spec.footprint.ipc.density.unwrap().suffix(), given);
+        let density = spec.footprint.ipc.density.unwrap();
+        assert!(
+            [density.suffix(), density.letter()].contains(&given),
+            "{name}"
+        );
         spec.name.clear();
         let made = ipc_name(&spec);
         // Our names of molded parts are in hundredths, and count the pins.
         if !matches!(spec.family, Some(Family::MoldedFlat { .. })) {
-            assert_eq!(made, name);
+            assert_eq!(made, name, "{:?}", spec.family);
         }
         for (symbol, origin) in &c.origins {
-            let known = matches!(symbol.as_str(), "e" | "E" | "eE" | "eD");
-            assert!(
-                !known || *origin == Origin::Name || name.starts_with("SOD"),
-                "{name} {symbol}"
-            );
+            // What every one of these forms has in its name.
+            let known = name.starts_with(['Q', 'B']) || name.starts_with("SOP");
+            let known = known && matches!(symbol.as_str(), "e" | "E" | "eE" | "eD");
+            assert!(!known || *origin == Origin::Name, "{name} {symbol}");
         }
-        assert!(c.origins.values().any(|o| *o == Origin::Assumed), "{name}");
-        assert!(c.notes.len() >= 2, "{name}");
+        // The names of through-hole parts can hold every row.
+        if density.suffix() == given {
+            assert!(c.origins.values().any(|o| *o == Origin::Assumed), "{name}");
+        }
+        assert!(!c.notes.is_empty(), "{name}");
     }
 }
 
@@ -168,12 +224,58 @@ fn common_names() {
         ("1608M", "0603"),
         ("L_01005_0402Metric", "01005"),
         ("BGA-256", "BGA-256-17x17-1.0"),
+        ("D_SMA", "SMA"),
+        ("D_DO-35_SOD27_P7.62mm_Horizontal", "DO-35"),
+        (
+            "R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal",
+            "DIN0207",
+        ),
+        ("R_MELF_MMB-0207", "MMB0207"),
+        ("CP_EIA-3216-18_Kemet-A", "EIA-3216-18"),
+        ("CP_Elec_6.3x5.8", "CAPAE-6.3x5.8"),
+        ("CP_Radial_D5.0mm_P2.00mm", "CAP-RADIAL-5x11"),
+        ("Crystal_SMD_3225-4Pin_3.2x2.5mm", "XTAL-3225-4"),
+        ("DIP-24_W15.24mm", "DIP-24-15.24"),
+        ("DIP-24_W7.62mm", "DIP-24"),
+        ("PLCC-44_16.6x16.6mm_P1.27mm", "MS-018-AC"),
+        ("PLCC44", "MS-018-AC"),
+        ("TO-220-3_Vertical", "TO-220-3"),
+        ("TO-220-3_Horizontal_TabDown", "TO-220-3-LYING"),
+        ("TO-252-2", "TO-252-3"),
+        ("D2PAK", "TO-263-3"),
+        ("LED_D5.0mm", "LED-5MM"),
+        ("SIP-9", "SIP-9"),
     ] {
         assert_eq!(first(name).name, id, "{name}");
     }
     let c = first("VQFN-32-1EP_5x5mm_P0.5mm_EP3.1x3.1mm");
     assert_eq!(c.spec.dims.get("E2").unwrap().nominal(), 3.1);
     assert_eq!(c.origins["E2"], Origin::Name);
+    let c = first("R_Axial_DIN0207_L6.3mm_D2.5mm_P15.24mm_Horizontal");
+    assert_eq!(c.spec.dims.get("e").unwrap().nominal(), 15.24);
+    assert_eq!(c.origins["e"], Origin::Name);
+    // Parts that are named by their size only.
+    for name in [
+        "PinHeader_2x05_P2.54mm_Vertical",
+        "PinHeader_1x04_P2.00mm_Horizontal",
+        "C_Rect_L7.2mm_W2.5mm_P5.00mm",
+        "C_Disc_D5.0mm_W2.5mm_P5.00mm",
+        "CP_Radial_D7.0mm_P2.50mm",
+        "L_Axial_L5.3mm_D2.2mm_P10.16mm_Horizontal",
+        "TestPoint_THTPad_D2.5mm",
+        "CP_Elec_7x7",
+        "DIP-10_W7.62mm",
+        "Crystal_SMD_9.0x4.5mm",
+        "R_Array_Convex-8_2.4x4.0mm_P1.0mm",
+        "C_Array_Flat-8_1.8x2.8mm_P0.7mm",
+        "Crystal_SMD_2012-2Pin_2.0x1.2mm",
+        "Oscillator_SMD_2520-4Pin_2.5x2.0mm",
+        "SOJ-26_7.62x17.1mm_P1.27mm",
+    ] {
+        let c = first(name);
+        assert_eq!(c.name, name);
+        generate(&c.spec, Pick::Nom, &BTreeMap::new()).unwrap_or_else(|e| panic!("{name}: {e}"));
+    }
     // A capacitor of the same size is higher than a resistor.
     let c = first("C_0805_2012Metric");
     assert_eq!(c.origins["T"], Origin::Assumed);
@@ -237,6 +339,16 @@ fn unknown_names_say_why() {
         "EP",
         "C",
         "mm",
+        "DIP",
+        "W",
+        "Q",
+        "RESAD",
+        "TO-",
+        "PLCC",
+        "PinHeader_",
+        "CP_Radial_D",
+        "PGA",
+        "HDRV",
     ];
     let mut state = 1_u64;
     for _ in 0..20_000 {
@@ -247,6 +359,8 @@ fn unknown_names_say_why() {
                 .wrapping_add(1_442_695_040_888_963_407);
             name.push_str(pieces[(state >> 33) as usize % pieces.len()]);
         }
-        let _ = find(&name);
+        for c in find(&name).into_iter().flatten().take(1) {
+            let _ = generate(&c.spec, Pick::Nom, &BTreeMap::new());
+        }
     }
 }

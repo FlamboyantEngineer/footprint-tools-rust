@@ -16,6 +16,8 @@ use crate::seat::{self, even, nm};
 ///   tolerance: the lands already allow for that of the package. What a land does not cover of
 ///   its contact is left out, so the contact of a ball is as large as its land.
 /// - The mask openings are as large as the lands where the spec gives no margin.
+/// - The origin is the middle of the largest body with what sticks out of it, which a package
+///   with a tab or a row of pins at one side has off the middle of its footprint.
 /// - The body and height are the largest ones, and the first contact is marked when the part
 ///   has a polarity. The courtyard margin is at least [`MIN_COURTYARD`].
 ///
@@ -37,11 +39,13 @@ use crate::seat::{self, even, nm};
 /// [`super::build`] to say.
 pub fn from_generated(made: &Generated) -> Result<Spec, Error> {
     let fp = &made.footprint;
-    let largest = &made.largest;
+    let [lo, hi] = made.largest.envelope();
+    let origin = seat::origin(made);
+    let place = |p: [f64; 2]| Point::new(nm(p[0] - origin[0]), nm(p[1] - origin[1]));
     let mut spec = Spec::new(
         fp.name.clone(),
         seat::mounting(made),
-        Size::new(even(largest.x), even(largest.y)),
+        Size::new(even(hi[0] - lo[0]), even(hi[1] - lo[1])),
         nm(fp.height),
     );
     spec.revision = Revision {
@@ -79,7 +83,7 @@ pub fn from_generated(made: &Generated) -> Result<Spec, Error> {
                 "a land is turned by whole degrees",
             ));
         }
-        let mut center = Point::new(nm(l.center[0]), nm(l.center[1]));
+        let mut center = place(l.center);
         let mut size = Size::new(even(l.size[0]), even(l.size[1]));
         let shape = match &l.shape {
             LandShape::Polygon(ring) => {
@@ -119,7 +123,7 @@ pub fn from_generated(made: &Generated) -> Result<Spec, Error> {
         .unwrap_or_default();
     spec.holes = (fp.holes.iter())
         .map(|h| Hole {
-            position: Point::new(nm(h.at[0]), nm(h.at[1])),
+            position: place(h.at),
             drill: Drill {
                 diameter: even(h.diameter),
                 ..Drill::default()

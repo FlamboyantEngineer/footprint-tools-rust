@@ -363,7 +363,7 @@ fn contacts_must_be_whole_and_belong_to_the_template() {
             Rule::Missing,
             Subject::Drawing,
         ),
-        (|d| d.contacts.truncate(1), Rule::Count, Subject::Drawing),
+        (|d| d.contacts.clear(), Rule::Count, Subject::Drawing),
         (
             |d| d.contacts[0].center.x = i64::MIN,
             Rule::Range,

@@ -12,6 +12,9 @@
 mod assume;
 mod common;
 mod ipc;
+mod parts;
+mod template;
+mod usual;
 
 use std::collections::BTreeMap;
 
@@ -127,6 +130,8 @@ struct Named {
     /// Whether it has an exposed pad.
     exposed: bool,
     density: Option<Density>,
+    /// Positions without a lead.
+    missing: Vec<String>,
     notes: Vec<String>,
 }
 
@@ -139,6 +144,7 @@ impl Named {
             height: None,
             exposed: false,
             density: None,
+            missing: Vec::new(),
             notes: Vec::new(),
         }
     }
@@ -152,7 +158,8 @@ impl Named {
 fn slack(family: &Family) -> f64 {
     match family {
         // Chip codes are in tenths of a millimetre, and 0805 is 1.25 mm wide.
-        Family::Chip { .. } | Family::MoldedFlat { .. } => 0.11,
+        Family::Chip { .. } | Family::MoldedFlat { .. } | Family::Melf { .. } => 0.11,
+        Family::Can { .. } => 0.21,
         _ => 0.051,
     }
 }
@@ -168,7 +175,8 @@ fn complete(n: &Named, fits: impl Fn(&Outline) -> bool) -> Vec<Candidate> {
             let t = o.table();
             let mut off = 0.0;
             for (symbol, v) in &n.given {
-                if matches!(*symbol, "D2" | "E2") {
+                let bent = matches!(n.family, Family::Axial { .. }) && *symbol == "e";
+                if matches!(*symbol, "D2" | "E2") || (bent && t.get("e").is_none()) {
                     continue;
                 }
                 let d = (t.get(symbol)?.nominal() - v).abs();
@@ -201,8 +209,17 @@ fn alike(a: &Family, b: &Family) -> bool {
         (Family::MoldedFlat { prefix: a }, Family::MoldedFlat { prefix: b }) => {
             a.starts_with("SO") == b.starts_with("SO")
         }
+        (Family::Tab { prefix: a, .. }, Family::Tab { prefix: b, .. })
+        | (Family::RoundCan { prefix: a, .. }, Family::RoundCan { prefix: b, .. })
+        | (Family::DualInLine { prefix: a, .. }, Family::DualInLine { prefix: b, .. })
+        | (Family::SmallOutline { prefix: a, .. }, Family::SmallOutline { prefix: b, .. }) => {
+            a == b
+        }
         // Positions left out do not count: an SOT-23 has six.
         (Family::GullWingDual { .. }, Family::GullWingDual { .. })
+        // How the leads share the sides is a guess of the name's reader.
+        | (Family::GullWingQuad { .. }, Family::GullWingQuad { .. })
+        | (Family::NoLeadQuad { .. }, Family::NoLeadQuad { .. })
         | (Family::Chip { .. }, Family::Chip { .. }) => true,
         _ => a == b,
     }
@@ -210,13 +227,28 @@ fn alike(a: &Family, b: &Family) -> bool {
 
 /// The row that holds the overall height.
 fn height_row(family: &Family, t: &Table) -> Option<Dim> {
-    t.get(height_symbol(family)).copied()
+    t.get(height_symbol(family)?).copied()
 }
 
-fn height_symbol(family: &Family) -> &'static str {
+/// Whether `D2` and `E2` are an exposed pad in this family.
+fn has_pad(family: &Family) -> bool {
+    matches!(
+        family,
+        Family::GullWingDual { .. }
+            | Family::GullWingQuad { .. }
+            | Family::NoLeadDual { .. }
+            | Family::NoLeadQuad { .. }
+            | Family::Custom { .. }
+    )
+}
+
+/// The symbol of the height that a name gives, where the family has one.
+fn height_symbol(family: &Family) -> Option<&'static str> {
     match family {
-        Family::Chip { .. } => "T",
-        _ => "A",
+        Family::Chip { .. } => Some("T"),
+        // A cylinder is as high as wide, and axial names have the height among the sizes.
+        Family::Melf { .. } | Family::Axial { .. } => None,
+        _ => Some("A"),
     }
 }
 
@@ -249,15 +281,16 @@ fn standard(o: &Outline, n: &Named) -> Candidate {
         })
         .collect();
     let mut notes = n.notes.clone();
-    if !n.exposed && n.given.iter().any(|g| g.0 == "e") && table.0.remove("D2").is_some() {
+    let pad = has_pad(&n.family);
+    if pad && !n.exposed && n.given.iter().any(|g| g.0 == "e") && table.0.remove("D2").is_some() {
         table.0.remove("E2");
         origins.retain(|k, _| k != "D2" && k != "E2");
         notes.push("the name has no exposed pad: give D2 and E2 if the part has one".into());
     }
     // Chip codes have one decimal only.
-    let chip = matches!(n.family, Family::Chip { .. });
+    let chip = matches!(n.family, Family::Chip { .. } | Family::Melf { .. });
     for (symbol, v) in &n.given {
-        let near = if chip && matches!(*symbol, "L" | "W") {
+        let near = if chip && matches!(*symbol, "L" | "W" | "D") {
             0.051
         } else {
             0.006
@@ -269,12 +302,13 @@ fn standard(o: &Outline, n: &Named) -> Candidate {
         table.set(symbol, row);
         origins.insert((*symbol).into(), Origin::Name);
     }
-    if let Some(h) = n.height {
-        let symbol = height_symbol(&n.family);
+    if let (Some(h), Some(symbol)) = (n.height, height_symbol(&n.family)) {
         let same = (table.get(symbol)).is_some_and(|a| (a.maximum() - h).abs() < 0.006);
         if !same {
             let row = match (symbol, table.get(symbol)) {
-                ("T", Some(t)) => moved(t, h - (t.maximum() - t.nominal()), 0.006),
+                (_, Some(t)) if symbol == "T" || t.min.is_some() => {
+                    moved(t, h - (t.maximum() - t.nominal()), 0.006)
+                }
                 _ => Dim::max_only(h),
             };
             table.set(symbol, row);
@@ -325,7 +359,8 @@ fn standard(o: &Outline, n: &Named) -> Candidate {
         dims: table,
         ..Spec::default()
     };
-    spec.pins.exposed.omit = !spec.dims.0.contains_key("D2") && o.table().get("D2").is_some();
+    spec.pins.exposed.omit =
+        pad && !spec.dims.0.contains_key("D2") && o.table().get("D2").is_some();
     spec.footprint.ipc.density = n.density;
     Candidate {
         name: o.id.clone(),
@@ -345,8 +380,7 @@ fn assumed(n: &Named) -> Candidate {
         table.set(symbol, Dim::basic(*v));
         origins.insert((*symbol).to_owned(), Origin::Name);
     }
-    if let Some(h) = n.height {
-        let symbol = height_symbol(&n.family);
+    if let (Some(h), Some(symbol)) = (n.height, height_symbol(&n.family)) {
         table.set(symbol, Dim::max_only(h));
         origins.insert(symbol.to_owned(), Origin::Name);
     }
@@ -372,6 +406,7 @@ fn assumed(n: &Named) -> Candidate {
         dims: table,
         ..Spec::default()
     };
+    spec.pins.missing.clone_from(&n.missing);
     spec.footprint.ipc.density = n.density;
     Candidate {
         name: String::new(),
@@ -392,6 +427,44 @@ fn describe(family: &Family, pins: usize) -> String {
         Family::NoLeadDual { .. } => "terminals under two sides",
         Family::NoLeadQuad { .. } => "terminals under four sides",
         Family::Bga { .. } => "balls on a grid",
+        Family::Melf { .. } => return "Cylindrical part with end caps (MELF)".into(),
+        Family::Can { prefix } if prefix.starts_with("XTAL") => {
+            return "Surface-mount crystal can".into();
+        }
+        Family::Can { .. } => return "Aluminium electrolytic capacitor".into(),
+        Family::Axial { vertical: true, .. } => return "Axial part, standing".into(),
+        Family::Axial { prefix, .. } if prefix.starts_with("JUMP") => return "Wire jumper".into(),
+        Family::Axial { .. } => return "Axial part, lying".into(),
+        Family::Radial { .. } => return "Radial part with two leads".into(),
+        Family::TestPoint { .. } => return "Test point".into(),
+        Family::Dfn { .. } => "terminals under a small body",
+        Family::ChipArray { .. } => "terminals on two sides of a ceramic body",
+        Family::CornerConcave { .. } => "terminals in the corners",
+        Family::SmallOutline { prefix, .. } => match prefix.as_str() {
+            p if p.ends_with('J') => "J-leads on two sides",
+            p if p.ends_with("FL") => "flat leads on two sides",
+            p if p.starts_with("CFP") => "leads of a ceramic flat pack",
+            p if p.starts_with("DIPB") => "straight leads standing on the board",
+            _ => "leads bent inwards on two sides",
+        },
+        Family::ChipCarrier { prefix, .. } => match prefix.as_str() {
+            p if p.starts_with("PLCC") => "J-leads on four sides",
+            p if p.starts_with("LCC") => "castellations on four sides",
+            _ => "gull-wing leads on four sides",
+        },
+        Family::Tab { .. } => "leads, with a wide tab",
+        Family::GridArray { prefix, .. } => match prefix.as_str() {
+            p if p.starts_with("PGA") => "pins on a grid",
+            p if p.starts_with("LGA") => "lands on a grid",
+            p if p.starts_with("BGA") => "balls on a staggered grid",
+            _ => "columns on a grid",
+        },
+        Family::DualInLine { .. } => "pins in two rows",
+        Family::SingleInLine { .. } => "pins in one row",
+        Family::Flange { lying: true, .. } => "leads, lying on its flange",
+        Family::Flange { .. } => "leads, standing, with a flange",
+        Family::RoundCan { .. } => "pins on a circle",
+        Family::Header { .. } => "pins of a header",
         Family::Custom { .. } => "pads",
     };
     format!("{pins} {what}")

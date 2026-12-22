@@ -108,6 +108,7 @@ impl Lead {
                 hi: [max[0], max[1]],
                 round: false,
             },
+            Lead::Formed { seat, .. } => Area::about(seat.center, seat.size, seat.round),
             Lead::Prism { ring, .. } => {
                 let mut area = Area {
                     lo: [f64::INFINITY; 2],
@@ -253,7 +254,14 @@ pub(crate) struct Seated<'a> {
     pub land: &'a Land,
 }
 
-/// The contacts of every land in pad order, by pad number.
+/// The middle of the largest body with what sticks out of it: the origin of a recommendation and
+/// of a component. A tab or a row of pins at one side leaves it off the footprint's origin.
+pub(crate) fn origin(made: &Generated) -> [f64; 2] {
+    let [lo, hi] = made.largest.envelope();
+    [0, 1].map(|k| f64::midpoint(lo[k], hi[k]))
+}
+
+/// The contacts of every land in pad order, by pad number, about [`origin`].
 ///
 /// A surface contact is the seated part of the lead at the picked dimensions, as far as its
 /// land covers it: a land may be smaller than a ball. A pad without a lead is its own contact,
@@ -261,6 +269,7 @@ pub(crate) struct Seated<'a> {
 /// The tolerance is zero, as the lands already allow for that of the package.
 pub(crate) fn contacts(made: &Generated) -> Vec<Seated<'_>> {
     let mut out = Vec::new();
+    let origin = origin(made);
     for pin in &made.package.pins {
         let flat = pin.lands.first().is_some_and(|l| l.drill.is_none());
         for (i, land) in pin.lands.iter().enumerate() {
@@ -291,7 +300,7 @@ pub(crate) fn contacts(made: &Generated) -> Vec<Seated<'_>> {
             out.push(Seated {
                 contact: Contact {
                     id: land.number.clone(),
-                    center: Point::new(nm(c[0]), nm(c[1])),
+                    center: Point::new(nm(c[0] - origin[0]), nm(c[1] - origin[1])),
                     size: if area.round {
                         Size::new(size.width, size.width)
                     } else {
