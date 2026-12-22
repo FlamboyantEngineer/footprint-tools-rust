@@ -20,8 +20,9 @@ documents is distributed here, and none of their owners has reviewed this librar
 | Values | Where | Document |
 | --- | --- | --- |
 | Dimensions of the built-in outlines | `crates/footprint-tools/src/jedec.rs` | JEDEC and EIA/IEC outlines, as manufacturers commonly publish them |
-| Fillet goals, courtyards, hole and pad sizes | `crates/footprint-tools/src/ipc.rs`, [docs/ipc-7352.md](docs/ipc-7352.md) | IPC-7352, May 2023 |
-| The rules and tables of the older edition, for reference only | [docs/ipc-7351b.md](docs/ipc-7351b.md) | IPC-7351B, June 2010 |
+| Fillet goals, courtyards, hole and pad sizes | `crates/footprint-tools/src/ipc.rs`, [docs/ipc-sources.md](docs/ipc-sources.md) | IPC-7352, May 2023 |
+| Optional fabrication and placement tolerances | `crates/footprint-tools/src/ipc.rs` | IPC-7351B, June 2010 |
+| Largest default corner radius | `crates/footprint-tools/src/package.rs` | IPC-7351C |
 | Resistance codes | `crates/footprint-tools/src/resistance.rs` | IEC 60062 and the EIA-96 table |
 | Dimensions of one package | `examples/specs/ti-vma0023a.toml` | Texas Instruments drawing VMA0023A (4230225/A) |
 | Hole positions of one connector | `examples/specs/molex-43045-0612.toml` | Molex drawing SD-43045-005 |

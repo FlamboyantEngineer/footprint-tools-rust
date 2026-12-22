@@ -265,7 +265,7 @@ a spec, a datasheet or a 3D model on it. `scripts/build-web.sh` builds the web v
 
 - [specs/](specs/README.md): what everything does, with units, defaults, limits and known gaps.
 - API: `cargo doc -p footprint-tools --all-features --no-deps --open`
-- [docs/ipc-7352.md](docs/ipc-7352.md): the land pattern rules behind the density levels.
+- [docs/ipc-sources.md](docs/ipc-sources.md): which IPC table or section each land pattern value comes from.
 
 ## Build and test
 

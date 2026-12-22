@@ -4,8 +4,8 @@ Main tests: the tests of [`src/ipc.rs`](../crates/footprint-tools/src/ipc.rs) an
 [`tests/density.rs`](../crates/footprint-tools/tests/density.rs).
 
 Calculated lands follow equations 3-5 to 3-7 and the fillet goals of IPC-7352, *Generic Guideline
-for Land Pattern Design*, May 2023. [docs/ipc-7352.md](../docs/ipc-7352.md) collects the source
-values. Earlier versions took their goals from KiCad's tables; the present ones do not.
+for Land Pattern Design*, May 2023. [docs/ipc-sources.md](../docs/ipc-sources.md) names the
+table or section behind each value. Earlier versions took their goals from KiCad's tables; the present ones do not.
 
 ## 1. A pair of lands
 
