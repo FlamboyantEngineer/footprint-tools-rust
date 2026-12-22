@@ -239,7 +239,7 @@ fn unplated_holes_reach_the_board() {
 }
 
 /// A model file goes in as it is, placed; what the spec gives is kept.
-#[cfg(feature = "models")]
+#[cfg(feature = "step")]
 #[test]
 fn a_step_file_is_placed() {
     use ecad_model::board::{ModelFormat, ModelSource};
@@ -301,7 +301,7 @@ fn a_generated_model_takes_colors_by_solid() {
     assert!(e.contains("pin_9") && e.contains("pin_3"), "{e}");
 }
 
-#[cfg(feature = "models")]
+#[cfg(feature = "step")]
 #[test]
 fn a_supplied_step_file_takes_colors_by_part() {
     use ecad_model::board::ModelSource;
@@ -344,4 +344,55 @@ fn a_supplied_step_file_takes_colors_by_part() {
         panic!("not embedded");
     };
     assert_eq!(data[..], wrl[..]);
+}
+
+/// One file placed several times: read once, the same contents each time.
+#[cfg(feature = "models")]
+#[test]
+fn a_model_file_is_placed_again() {
+    use ecad_model::board::{ModelFormat, ModelSource};
+    use footprint_tools::export;
+    use footprint_tools::spec::SuppliedModel;
+    use footprint_tools::supplied::{ModelFile, place};
+
+    let small = generate("jedec = \"MS-012-AA\"");
+    let wrl = export::wrl::write(&small.model).into_bytes();
+    let spec = SuppliedModel {
+        file: "models/part.wrl".into(),
+        ..SuppliedModel::default()
+    };
+    let mut file = ModelFile::new(&spec.file, &wrl);
+    let once = place(&spec, &wrl, &small.footprint).expect("fits");
+    assert_eq!(once.1.expect("searched for").matched, 8);
+    let data = |m: &ecad_model::board::Model3d| match &m.source {
+        ModelSource::Embedded { data, .. } => data.clone(),
+        s => panic!("{s:?}"),
+    };
+    let first = file.place(&spec, &small.footprint).expect("fits");
+    let again = file.place(&spec, &small.footprint).expect("fits again");
+    assert_eq!((&first, &again), (&once, &once));
+    assert_eq!(first.0.format, ModelFormat::Wrl);
+    assert!(std::sync::Arc::ptr_eq(&data(&first.0), &data(&again.0)));
+    // Another footprint is searched anew.
+    let other = generate("jedec = \"SOT-23\"");
+    file.place(&spec, &other.footprint)
+        .expect_err("does not fit");
+    file.place(&spec, &small.footprint).expect("fits once more");
+}
+
+/// Without the STEP reader, a STEP file is refused with the reason.
+#[cfg(all(feature = "models", not(feature = "step")))]
+#[test]
+fn a_step_file_needs_the_step_feature() {
+    use footprint_tools::spec::SuppliedModel;
+
+    let g = generate("jedec = \"SOT-23\"");
+    let info = footprint_tools::export::step::StepInfo::default();
+    let step = footprint_tools::export::step::write(&g.model, &info);
+    let spec = SuppliedModel {
+        file: "sot23.step".into(),
+        ..SuppliedModel::default()
+    };
+    let e = footprint_tools::supplied::place(&spec, step.as_bytes(), &g.footprint);
+    assert!(e.expect_err("no reader").to_string().contains("`step`"));
 }

@@ -7,7 +7,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
-footprint-tools = { workspace = true, features = ["models"] }
+footprint-tools = { workspace = true, features = ["pdf", "step"] }
 serde_json = { workspace = true }
 kicad-tools = { workspace = true }
 altium-tools = { workspace = true }

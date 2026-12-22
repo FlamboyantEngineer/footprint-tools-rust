@@ -5,8 +5,9 @@
 //! falls into a hole of the footprint or, without holes, onto a land. The seating plane is
 //! where something that belongs in no hole begins, or the lowest contact of a surface part.
 //!
-//! With the `models` feature, `place` reads STEP, VRML and STL files and gives the
-//! [`Model3d`](ecad_model::board::Model3d) to attach to the board.
+//! With the `models` feature, `place` reads VRML and STL files and gives the
+//! [`Model3d`](ecad_model::board::Model3d) to attach to the board; the `step` feature adds STEP
+//! files. A `ModelFile` keeps what it read, to place one file several times.
 
 use std::collections::HashMap;
 
@@ -408,28 +409,54 @@ fn cut(triangles: &[Triangle], z: f64) -> Vec<Piece> {
 }
 
 #[cfg(feature = "models")]
-pub use file::{place, triangles};
+pub use file::{ModelFile, place, triangles};
 
 #[cfg(feature = "models")]
 mod file {
+    use std::collections::BTreeMap;
     use std::sync::Arc;
 
-    use ecad_model::board::{Model3d, ModelSource};
+    use ecad_model::board::{Model3d, ModelFormat, ModelSource};
     use ecad_model::geometry::{Point3, mm};
     use pcb_scene3d::gzip::{MAX_INFLATED, gunzip};
     use pcb_scene3d::loaders::{load_bytes, model_format};
 
     use super::{Fit, Footprint, Triangle, fit};
     use crate::Error;
-    use crate::parts::color_file;
-    use crate::spec::SuppliedModel;
+    use crate::spec::{Color, SuppliedModel};
 
-    /// Reads the triangles of a STEP, VRML or STL file, in millimetres.
+    /// STEP files take the `step` feature: says so instead of calling the file broken.
+    #[cfg(not(feature = "step"))]
+    fn no_step(name: &str) -> Error {
+        Error::Invalid(format!(
+            "{name}: this build reads no STEP models (feature `step`)"
+        ))
+    }
+
+    #[cfg(not(feature = "step"))]
+    fn color_file(
+        name: &str,
+        _: ModelFormat,
+        _: &[u8],
+        _: &BTreeMap<String, Color>,
+    ) -> Result<Vec<u8>, Error> {
+        Err(no_step(name))
+    }
+    #[cfg(feature = "step")]
+    use crate::parts::color_file;
+
+    /// Reads the triangles of a VRML or STL file, or with the `step` feature a STEP file, in
+    /// millimetres.
     ///
     /// # Errors
     /// When the file does not read as a model.
     pub fn triangles(name: &str, bytes: &[u8]) -> Result<Vec<Triangle>, Error> {
-        let model = load_bytes(bytes, model_format(name))
+        let format = model_format(name);
+        #[cfg(not(feature = "step"))]
+        if format == ModelFormat::Step {
+            return Err(no_step(name));
+        }
+        let model = load_bytes(bytes, format)
             .ok_or_else(|| Error::Parse(format!("{name} is not a STEP, VRML or STL model")))?;
         let mut out = Vec::new();
         for mesh in &model.meshes {
@@ -441,7 +468,8 @@ mod file {
 
     /// Places a supplied model file on a footprint: as the spec says, and by [`fit`] for what
     /// it leaves out. The file is embedded as it is, inflated when it was compressed
-    /// (`.stpz`, `.wrz`), with the spec's colours written into it.
+    /// (`.stpz`, `.wrz`), with the spec's colours written into it. [`ModelFile::place`] does the
+    /// same several times without reading the file again.
     ///
     /// # Errors
     /// When the file does not read, does not fit and the spec gives no placement, or lacks the
@@ -451,41 +479,88 @@ mod file {
         bytes: &[u8],
         footprint: &Footprint,
     ) -> Result<(Model3d, Option<Fit>), Error> {
-        let name = spec.file.rsplit(['/', '\\']).next().unwrap_or(&spec.file);
-        let inflated = gunzip(bytes, MAX_INFLATED);
-        let bytes = inflated.as_deref().unwrap_or(bytes);
-        let name = match name.rsplit_once('.') {
-            Some((stem, end)) if end.eq_ignore_ascii_case("stpz") => format!("{stem}.step"),
-            Some((stem, end)) if end.eq_ignore_ascii_case("wrz") => format!("{stem}.wrl"),
-            _ => name.to_owned(),
-        };
-        let (rotation, offset, found) = match (spec.rotation, spec.offset) {
-            (Some(r), Some(o)) => (r, o, None),
-            (rotation, offset) => {
-                let found = fit(&triangles(&name, bytes)?, footprint, rotation)?;
-                (found.rotation, offset.unwrap_or(found.offset), Some(found))
+        ModelFile::new(&spec.file, bytes).place(spec, footprint)
+    }
+
+    /// A supplied model file that remembers what was read from it, since a manufacturer's STEP
+    /// file can take seconds.
+    #[derive(Debug, Clone)]
+    pub struct ModelFile {
+        name: String,
+        format: ModelFormat,
+        bytes: Arc<[u8]>,
+        triangles: Option<Vec<Triangle>>,
+        /// The last colours and the file with them.
+        colored: Option<(BTreeMap<String, Color>, Arc<[u8]>)>,
+    }
+
+    impl ModelFile {
+        /// A file by its name or path, whose extension tells the format, and its contents.
+        pub fn new(name: &str, bytes: &[u8]) -> Self {
+            let name = name.rsplit(['/', '\\']).next().unwrap_or(name);
+            let name = match name.rsplit_once('.') {
+                Some((stem, end)) if end.eq_ignore_ascii_case("stpz") => format!("{stem}.step"),
+                Some((stem, end)) if end.eq_ignore_ascii_case("wrz") => format!("{stem}.wrl"),
+                _ => name.to_owned(),
+            };
+            Self {
+                format: model_format(&name),
+                name,
+                bytes: gunzip(bytes, MAX_INFLATED).map_or_else(|| Arc::from(bytes), Arc::from),
+                triangles: None,
+                colored: None,
             }
-        };
-        let format = model_format(&name);
-        let data = if spec.colors.is_empty() {
-            Arc::from(bytes)
-        } else {
-            Arc::from(color_file(&name, format, bytes, &spec.colors)?)
-        };
-        let model = Model3d {
-            format,
-            rotation,
-            offset: Point3 {
-                x: mm(offset[0]),
-                y: mm(offset[1]),
-                z: mm(offset[2]),
-            },
-            ..Model3d::from_path(&name)
-        };
-        let model = Model3d {
-            source: ModelSource::Embedded { name, data },
-            ..model
-        };
-        Ok((model, found))
+        }
+
+        /// Like [`place`], for this file whatever `spec.file` says. With the same colours as the
+        /// last time, the model holds the same allocation of the file's contents.
+        ///
+        /// # Errors
+        /// As [`place`].
+        pub fn place(
+            &mut self,
+            spec: &SuppliedModel,
+            footprint: &Footprint,
+        ) -> Result<(Model3d, Option<Fit>), Error> {
+            let (rotation, offset, found) = match (spec.rotation, spec.offset) {
+                (Some(r), Some(o)) => (r, o, None),
+                (rotation, offset) => {
+                    let read = match self.triangles.take() {
+                        Some(t) => t,
+                        None => triangles(&self.name, &self.bytes)?,
+                    };
+                    let found = fit(self.triangles.insert(read), footprint, rotation)?;
+                    (found.rotation, offset.unwrap_or(found.offset), Some(found))
+                }
+            };
+            let data = if spec.colors.is_empty() {
+                self.bytes.clone()
+            } else {
+                match &self.colored {
+                    Some((colors, data)) if *colors == spec.colors => data.clone(),
+                    _ => {
+                        let data: Arc<[u8]> =
+                            color_file(&self.name, self.format, &self.bytes, &spec.colors)?.into();
+                        self.colored = Some((spec.colors.clone(), data.clone()));
+                        data
+                    }
+                }
+            };
+            let model = Model3d {
+                format: self.format,
+                rotation,
+                offset: Point3 {
+                    x: mm(offset[0]),
+                    y: mm(offset[1]),
+                    z: mm(offset[2]),
+                },
+                source: ModelSource::Embedded {
+                    name: self.name.clone(),
+                    data,
+                },
+                ..Model3d::from_path(&self.name)
+            };
+            Ok((model, found))
+        }
     }
 }

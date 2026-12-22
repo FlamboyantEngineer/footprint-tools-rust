@@ -86,8 +86,8 @@ holes = [{ at = [6.0, 2.0], diameter = 1.02 }] # unplated, for pegs and screws
 ```
 
 Pegs need their holes in the footprint, or the part is taken to stand on them. In the library,
-`supplied::fit` works on plain triangles; `supplied::place` reads the files and needs the `models`
-feature. [`molex-43045-0612.toml`](examples/specs/molex-43045-0612.toml) is a header to try it with.
+`supplied::fit` works on plain triangles; `supplied::place` reads VRML and STL files with the
+`models` feature, and STEP files with `step`. [`molex-43045-0612.toml`](examples/specs/molex-43045-0612.toml) is a header to try it with.
 
 Many manufacturers export a part as one gray solid. `fptool parts <spec> --model header.step` (in
 the library, `parts::of_supplied` and `parts::of_model`) lists what the model is made of: solids,
@@ -120,6 +120,18 @@ explicit::verify(&spec, &board, Population::Populated)?; // rebuilds and compare
 placement. The module needs no default feature and runs on `wasm32-unknown-unknown`. See
 [`examples/explicit_qfn.rs`](crates/footprint-tools/examples/explicit_qfn.rs); the profile's
 limits are the constants of `explicit::limits`.
+
+## Features of the library
+
+None is on by default: specs, footprints, generated models and their exports need none.
+
+| Feature | Adds |
+| --- | --- |
+| `pdf` | `pdf`: reading a datasheet's pages, for `drawing::draft` and `table::extract` |
+| `models` | `supplied::place` and `ModelFile`: supplied VRML and STL models |
+| `step` | `models`, and STEP files with `parts::of_supplied` and colors for their parts |
+
+`fptool` and the previewer have them all.
 
 The ecosystem crates are used from sibling checkouts: `pcb-viewer-rust` (`ecad-model`,
 `ecad-draw`, `ecad-egui`, `pcb-scene3d`), `kicad-tools-rust` and `altium-tools-rust` (the
