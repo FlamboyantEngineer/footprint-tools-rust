@@ -1,6 +1,6 @@
 //! The footprint: lands, silkscreen, fabrication drawing and courtyard.
 
-use crate::package::{Body, BodyKind, Land, LandShape, Package, Side};
+use crate::package::{Body, BodyKind, Land, LandShape, Package};
 use crate::spec::MountingHole;
 
 /// A layer of footprint artwork.
@@ -149,15 +149,15 @@ pub fn build(
         .collect();
     let (bx, by) = (body_max.x / 2.0, body_max.y / 2.0);
     let mut draws = Vec::new();
-    let first = pkg.pins.first().and_then(|p| p.lands.first());
-    // The body corner that marks pin 1: the top left one, unless a free arrangement of pins
-    // has it elsewhere. The corner is drawn at the top left and mirrored to its place.
+    let first = pin1_land(pkg);
+    // The body corner that marks pin 1: the top left one, unless pin 1 is elsewhere. The corner
+    // is drawn at the top left and mirrored to its place.
     let mirror = match first {
-        Some(l) if l.side.is_none() => [
+        Some(l) => [
             if l.center[0] > 1e-6 { -1.0 } else { 1.0 },
             if l.center[1] < -1e-6 { -1.0 } else { 1.0 },
         ],
-        _ => [1.0; 2],
+        None => [1.0; 2],
     };
     let place = |p: [f64; 2]| [p[0] * mirror[0], p[1] * mirror[1]];
 
@@ -233,11 +233,11 @@ pub fn build(
         }
     }
     // Pin 1 mark: a dot beyond the toe of pin 1's land, or past the body corner when pin 1
-    // has no row land.
+    // has no row land or something is in the way there.
     let dot_r = (w * 1.2).max(0.1);
-    let dot = match first {
-        Some(l) if l.side.is_some() => {
-            let side = l.side.unwrap_or(Side::Left);
+    let toe = first
+        .and_then(|l| Some((l, l.side?)))
+        .map(|(l, side)| {
             let o = side.out();
             let b = l.bounds();
             // Toe end of the land, then outward by the clearance.
@@ -259,23 +259,26 @@ pub fn build(
             ];
             let s = opt.silk_clearance + dot_r;
             [toe[0] + o[0] * s, toe[1] + o[1] * s]
-        }
-        _ => {
-            let lb = bbox(&lands).unwrap_or([[-bx, -by], [bx, by]]);
-            let s = opt.silk_clearance + dot_r;
-            let x = if mirror[0] > 0.0 {
-                lb[0][0].min(-sx) - s
-            } else {
-                lb[1][0].max(sx) + s
-            };
-            let y = if mirror[1] > 0.0 {
-                lb[1][1].max(sy) + s
-            } else {
-                lb[0][1].min(-sy) - s
-            };
-            [x, y]
-        }
-    };
+        })
+        .filter(|at| {
+            let clear = opt.silk_clearance + dot_r - 1e-9;
+            lands.iter().all(|l| distance(*at, l.bounds()) >= clear)
+        });
+    let dot = toe.unwrap_or_else(|| {
+        let lb = bbox(&lands).unwrap_or([[-bx, -by], [bx, by]]);
+        let s = opt.silk_clearance + dot_r;
+        let x = if mirror[0] > 0.0 {
+            lb[0][0].min(-sx) - s
+        } else {
+            lb[1][0].max(sx) + s
+        };
+        let y = if mirror[1] > 0.0 {
+            lb[1][1].max(sy) + s
+        } else {
+            lb[0][1].min(-sy) - s
+        };
+        [x, y]
+    });
     if opt.polarized {
         draws.push(Draw::Circle {
             layer: Layer::Silk,
@@ -343,6 +346,24 @@ pub fn build(
         courtyard: cy,
         height: body_max.z1,
     }
+}
+
+/// The land of pin 1: that of pad `1`, else of `A1`, else the first one listed. `None` for a BGA,
+/// whose ball A1 is always at the top left, whether it is there or not.
+fn pin1_land(pkg: &Package) -> Option<&Land> {
+    if matches!(pkg.body.kind, BodyKind::Bga { .. }) {
+        return None;
+    }
+    let named = |number: &str| pkg.lands().find(|l| l.number.trim() == number);
+    named("1")
+        .or_else(|| named("A1"))
+        .or_else(|| pkg.lands().next())
+}
+
+/// Distance from a point to a box, 0 inside it.
+fn distance(p: [f64; 2], [lo, hi]: [[f64; 2]; 2]) -> f64 {
+    let d = [0, 1].map(|k| (lo[k] - p[k]).max(p[k] - hi[k]).max(0.0));
+    d[0].hypot(d[1])
 }
 
 /// The area of a hole, as a land the drawing can keep clear of.

@@ -15,7 +15,10 @@ Main tests: [`tests/settings.rs`](../crates/footprint-tools/tests/settings.rs),
   the lands leave room for, down to 0.2 mm. The setting `silk_pin1_corner` turns it off.
 - **FP-ART-1.4** A filled silkscreen dot marks pin 1, with a radius of 1.2 pens, at least 0.1 mm. It
   stands beyond the toe of pin 1's land, or beyond the corner of the lands where pin 1 is when that
-  land belongs to no side.
+  land belongs to no side or another land or a hole is within the silkscreen clearance there. Pin 1
+  is pad `1`, else `A1`, else the first pad, whatever the order of the pads. A BGA has its mark at the
+  top left, whether ball A1 is there or not. The angled corners of 1.1 and 1.3 are at the corner of
+  the body where pin 1 is.
 - **FP-ART-1.5** A part without polarity has no dot and no angled corner on any layer.
 - **FP-ART-1.6** The courtyard is a rectangle around the lands, holes, the largest body and the dot,
   larger by the [courtyard excess](LANDS.md#2-fillet-goals) on every side and rounded outward to
