@@ -1,0 +1,58 @@
+# Molex Micro-Fit 3.0 vertical header, 6 circuits (43045-0612), component side view.
+# Holes from the recommended PCB layout of drawing SD-43045-005: rows 3.00 mm apart,
+# circuits 3.00 mm apart, peg holes 12.00 mm apart and 0.94 mm above the upper row, all of them
+# 1.02 mm. The drawing gives no pad diameter: 1.50 mm leaves a 0.24 mm ring.
+#
+# Give Molex's own model with it: fptool generate molex-43045-0612.toml --model 430450612.stp
+name = "MOLEX_43045-0612"
+description = "Molex Micro-Fit 3.0 vertical header, 2x3, 3.00 mm pitch, with PCB polarizing pegs"
+family = { type = "custom", prefix = "CONN" }
+pin1 = { kind = "none" }
+
+[dims]
+A = 9.91
+D = 8.77 # with the latch
+E = 13.15
+
+[footprint]
+holes = [
+  { at = [-6.0, 2.025], diameter = 1.02 },
+  { at = [6.0, 2.025], diameter = 1.02 },
+]
+
+[[pins.extra]]
+number = "1"
+at = [3.0, -1.915]
+size = [1.5, 1.5]
+shape = "roundrect"
+drill = 1.02
+[[pins.extra]]
+number = "2"
+at = [0.0, -1.915]
+size = [1.5, 1.5]
+shape = "circle"
+drill = 1.02
+[[pins.extra]]
+number = "3"
+at = [-3.0, -1.915]
+size = [1.5, 1.5]
+shape = "circle"
+drill = 1.02
+[[pins.extra]]
+number = "4"
+at = [3.0, 1.085]
+size = [1.5, 1.5]
+shape = "circle"
+drill = 1.02
+[[pins.extra]]
+number = "5"
+at = [0.0, 1.085]
+size = [1.5, 1.5]
+shape = "circle"
+drill = 1.02
+[[pins.extra]]
+number = "6"
+at = [-3.0, 1.085]
+size = [1.5, 1.5]
+shape = "circle"
+drill = 1.02

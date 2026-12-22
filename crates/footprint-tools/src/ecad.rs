@@ -164,6 +164,21 @@ pub fn to_board(fp: &Footprint, models: Vec<Model3d>) -> Board {
     for l in &fp.lands {
         board.pads.extend(pads(l));
     }
+    // An unplated hole is a pad without copper around it, the form footprint libraries have.
+    board.pads.extend(fp.holes.iter().map(|h| Pad {
+        component: Some(0),
+        kind: PadKind::NonPlated,
+        position: pt(h.at),
+        shape: PadShape::Circle,
+        size: size([h.diameter; 2]),
+        copper: Some(LayerSpan::THROUGH),
+        mask: [true, true],
+        drill: Some(Drill {
+            diameter: mm(h.diameter),
+            ..Drill::default()
+        }),
+        ..Pad::default()
+    }));
     for d in &fp.draws {
         let (l, shape, width, filled) = match d {
             Draw::Line {

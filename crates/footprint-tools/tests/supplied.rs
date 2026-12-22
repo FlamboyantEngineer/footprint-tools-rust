@@ -1,0 +1,274 @@
+//! Placing supplied 3D models on footprints by their contacts.
+
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+
+use footprint_tools::supplied::{Fit, Triangle, fit};
+use footprint_tools::{Generated, Pick, Settings, Spec, generate_with, jedec};
+
+fn generate(text: &str) -> Generated {
+    let spec = Spec::from_toml(text).expect("a spec");
+    generate_with(&spec, Pick::Nom, &BTreeMap::new(), &Settings::default()).expect("generates")
+}
+
+/// The twelve triangles of a box, its top moved sideways by `lean`.
+fn block(lo: [f64; 3], hi: [f64; 3], lean: f64) -> Vec<Triangle> {
+    let p = |i: usize| {
+        let pick = |k: usize| if i >> k & 1 == 1 { hi[k] } else { lo[k] };
+        [
+            pick(0),
+            pick(1) + if i & 4 == 4 { lean } else { 0.0 },
+            pick(2),
+        ]
+    };
+    [
+        [0, 1, 3, 2],
+        [4, 5, 7, 6],
+        [0, 1, 5, 4],
+        [2, 3, 7, 6],
+        [0, 2, 6, 4],
+        [1, 3, 7, 5],
+    ]
+    .iter()
+    .flat_map(|q| [[p(q[0]), p(q[1]), p(q[2])], [p(q[0]), p(q[2]), p(q[3])]])
+    .collect()
+}
+
+const PINS: [[f64; 2]; 4] = [[-2.0, -1.5], [2.0, -1.5], [-2.0, 1.5], [2.0, 1.5]];
+const PEGS: [[f64; 2]; 2] = [[-4.0, 2.5], [4.0, 2.5]];
+
+fn header_spec() -> String {
+    let mut s = String::from(
+        "family = { type = \"custom\" }\ndims = { A = 6.0, D = 8.0, E = 10.0 }\n[footprint]\nholes = [{ at = [-4.0, 2.5], diameter = 1.1 }, { at = [4.0, 2.5], diameter = 1.1 }]\n",
+    );
+    for (i, [x, y]) in PINS.iter().enumerate() {
+        let _ = write!(
+            s,
+            "[[pins.extra]]\nnumber = \"{}\"\nat = [{x:?}, {y:?}]\nsize = [1.6, 1.6]\ndrill = 1.0\n",
+            i + 1
+        );
+    }
+    s
+}
+
+/// A header standing on the board at height 0: pins whose tails lean, short pegs, a body.
+fn header() -> Vec<Triangle> {
+    let mut t = Vec::new();
+    for [x, y] in PINS {
+        let r = 0.3;
+        t.extend(block(
+            [x - r, y - r - 0.15, -3.0],
+            [x + r, y + r - 0.15, -1.5],
+            0.15,
+        ));
+        t.extend(block([x - r, y - r, -1.5], [x + r, y + r, 0.0], 0.0));
+    }
+    for [x, y] in PEGS {
+        t.extend(block(
+            [x - 0.45, y - 0.45, -0.9],
+            [x + 0.45, y + 0.45, 0.0],
+            0.0,
+        ));
+    }
+    t.extend(block([-5.0, -4.0, 0.0], [5.0, 4.0, 6.0], 0.0));
+    t
+}
+
+/// The same model in the frame its maker drew it in.
+fn moved(t: &[Triangle], frame: impl Fn([f64; 3]) -> [f64; 3]) -> Vec<Triangle> {
+    t.iter().map(|t| t.map(&frame)).collect()
+}
+
+/// Where a fit puts a point.
+fn put(f: &Fit, mut p: [f64; 3]) -> [f64; 3] {
+    for (axis, angle) in f.rotation.iter().enumerate() {
+        let (s, c) = angle.to_radians().sin_cos();
+        let (i, j) = ((axis + 1) % 3, (axis + 2) % 3);
+        (p[i], p[j]) = (p[i] * c - p[j] * s, p[i] * s + p[j] * c);
+    }
+    [0, 1, 2].map(|k| p[k] + f.offset[k])
+}
+
+#[test]
+fn a_header_goes_into_its_holes_from_any_frame() {
+    let fp = generate(&header_spec()).footprint;
+    let frames: [fn([f64; 3]) -> [f64; 3]; 5] = [
+        |[x, y, z]| [x, y, z],
+        |[x, y, z]| [x + 12.5, y - 3.25, z - 4.955],
+        // Y up, as many mechanical tools have it.
+        |[x, y, z]| [x, z, -y],
+        |[x, y, z]| [y + 1.0, -x, z],
+        // Lying on its side and turned.
+        |[x, y, z]| [z - 2.0, x, y + 7.0],
+    ];
+    for (i, frame) in frames.iter().enumerate() {
+        let model = moved(&header(), frame);
+        let f = fit(&model, &fp, None).unwrap_or_else(|e| panic!("frame {i}: {e}"));
+        assert_eq!((f.matched, f.alternatives), (6, 0), "frame {i}: {f:?}");
+        assert!(f.error < 1e-6, "frame {i}: {f:?}");
+        for p in [[-2.0, -1.5, 0.0], [4.0, 2.5, -0.9], [5.0, -4.0, 6.0]] {
+            let q = put(&f, frame(p));
+            assert!(
+                (0..3).all(|k| (p[k] - q[k]).abs() < 1e-6),
+                "frame {i}: {p:?} went to {q:?} by {f:?}"
+            );
+        }
+    }
+    // A model already in the board's frame is left as it is.
+    let f = fit(&header(), &fp, None).expect("fits");
+    assert_eq!(f.rotation, [0.0; 3]);
+}
+
+#[test]
+fn a_model_that_does_not_fit_is_refused() {
+    let fp = generate(&header_spec()).footprint;
+    // Stretched by a tenth: the pegs miss their holes.
+    let wide = moved(&header(), |[x, y, z]| [x * 1.2, y, z]);
+    assert!(fit(&wide, &fp, None).is_err());
+    assert!(fit(&[], &fp, None).is_err());
+    // Only the given turn is tried.
+    assert!(fit(&header(), &fp, Some([90.0, 0.0, 0.0])).is_err());
+    let given = fit(&header(), &fp, Some([0.0; 3])).expect("fits as it is");
+    assert_eq!(given.matched, 6);
+}
+
+#[test]
+fn a_part_that_fits_both_ways_says_so() {
+    let fp = generate(&header_spec().replace("holes", "tags = []\nholes = []\n#")).footprint;
+    let t: Vec<Triangle> = header();
+    // Without pegs the four pins fit turned half around as well.
+    let no_pegs: Vec<Triangle> = (t[..4 * 24].iter().chain(&t[t.len() - 12..]).copied()).collect();
+    let f = fit(&no_pegs, &fp, None).expect("fits");
+    assert_eq!((f.rotation, f.matched, f.alternatives), ([0.0; 3], 4, 1));
+}
+
+/// Surface parts: every generated model stands on its own footprint without being moved.
+#[test]
+fn generated_models_fit_their_footprints() {
+    for o in jedec::all() {
+        let g = generate(&format!("jedec = \"{}\"", o.id));
+        let mut t: Vec<Triangle> = Vec::new();
+        for mesh in g
+            .model
+            .solids
+            .iter()
+            .map(footprint_tools::solid::Solid::mesh)
+        {
+            let at = |i: u32| mesh.positions[i as usize].map(f64::from);
+            t.extend(mesh.indices.as_chunks::<3>().0.iter().map(|t| t.map(at)));
+        }
+        let f = fit(&t, &g.footprint, None).unwrap_or_else(|e| panic!("{}: {e}", o.id));
+        assert_eq!(f.rotation, [0.0; 3], "{}: {f:?}", o.id);
+        assert!(f.offset.iter().all(|v| v.abs() < 0.2), "{}: {f:?}", o.id);
+    }
+}
+
+/// Pin 1 of a free arrangement can be at any corner; the marks go there.
+#[test]
+fn pin1_marks_follow_pin1() {
+    use footprint_tools::footprint::{Draw, Layer};
+    let text = header_spec().replace("holes = [", "holes = []\n#");
+    for (turn, corner) in [
+        (["-2.0", "1.5"], [-1.0, 1.0]),
+        (["2.0", "1.5"], [1.0, 1.0]),
+        (["2.0", "-1.5"], [1.0, -1.0]),
+        (["-2.0", "-1.5"], [-1.0, -1.0]),
+    ] {
+        let [x, y] = turn;
+        let text = text.replacen("at = [-2.0, -1.5]", &format!("at = [{x}, {y}]"), 1);
+        let fp = generate(&text).footprint;
+        let dot = fp.draws.iter().find_map(|d| match d {
+            Draw::Circle {
+                layer: Layer::Silk,
+                center,
+                ..
+            } => Some(*center),
+            _ => None,
+        });
+        let dot = dot.expect("a pin 1 dot");
+        assert!(
+            dot[0] * corner[0] > 5.0 && dot[1] * corner[1] > 4.0,
+            "{turn:?}: {dot:?}"
+        );
+        let angled = fp.draws.iter().any(|d| {
+            matches!(d, Draw::Line { layer: Layer::Silk, a, b, .. }
+                if (a[0] - b[0]).abs() > 0.1 && (a[1] - b[1]).abs() > 0.1
+                    && a[0] * corner[0] > 3.0 && a[1] * corner[1] > 2.0)
+        });
+        assert!(angled, "{turn:?}");
+        // The body corner opposite to it stays square.
+        let fab = fp.draws.iter().find_map(|d| match d {
+            Draw::Polygon {
+                layer: Layer::Fab,
+                points,
+                ..
+            } => Some(points),
+            _ => None,
+        });
+        let fab = fab.expect("a body outline");
+        assert_eq!(fab.len(), 5);
+        assert!(
+            !fab.contains(&[5.0 * corner[0], 4.0 * corner[1]]),
+            "{turn:?}: {fab:?}"
+        );
+        assert!(
+            fab.contains(&[-5.0 * corner[0], -4.0 * corner[1]]),
+            "{turn:?}: {fab:?}"
+        );
+    }
+}
+
+#[test]
+fn unplated_holes_reach_the_board() {
+    use ecad_model::board::PadKind;
+    let g = generate(&header_spec());
+    let board = footprint_tools::ecad::to_board(&g.footprint, Vec::new());
+    let holes: Vec<_> = (board.pads.iter())
+        .filter(|p| p.kind == PadKind::NonPlated)
+        .collect();
+    assert_eq!(holes.len(), 2);
+    assert!(holes.iter().all(|h| {
+        h.number.is_empty()
+            && h.drill
+                .as_ref()
+                .is_some_and(|d| d.diameter == h.size.width && !d.plated)
+    }));
+    let bad = header_spec().replace("diameter = 1.1", "diameter = 0.0");
+    let spec = Spec::from_toml(&bad).expect("a spec");
+    assert!(generate_with(&spec, Pick::Nom, &BTreeMap::new(), &Settings::default()).is_err());
+}
+
+/// A model file goes in as it is, placed; what the spec gives is kept.
+#[cfg(feature = "models")]
+#[test]
+fn a_step_file_is_placed() {
+    use ecad_model::board::{ModelFormat, ModelSource};
+    use ecad_model::geometry::mm;
+    use footprint_tools::spec::SuppliedModel;
+    use footprint_tools::{export, supplied};
+
+    let g = generate("jedec = \"MS-012-AA\"");
+    let info = export::step::StepInfo {
+        name: "part".into(),
+        description: String::new(),
+        timestamp: String::new(),
+    };
+    let step = export::step::write(&g.model, &info).into_bytes();
+    let mut spec = SuppliedModel {
+        file: "models/part.STEP".into(),
+        ..SuppliedModel::default()
+    };
+    let (model, fit) = supplied::place(&spec, &step, &g.footprint).expect("fits");
+    let fit = fit.expect("was searched for");
+    assert_eq!((fit.matched, model.rotation), (8, [0.0; 3]));
+    assert_eq!(model.format, ModelFormat::Step);
+    assert!(matches!(&model.source, ModelSource::Embedded { name, data }
+            if name == "part.STEP" && data[..] == step[..]));
+    spec.rotation = Some([0.0, 0.0, 90.0]);
+    spec.offset = Some([1.0, 2.0, 3.0]);
+    let (model, fit) = supplied::place(&spec, &step, &g.footprint).expect("as given");
+    assert_eq!(fit, None);
+    assert_eq!(model.rotation, [0.0, 0.0, 90.0]);
+    assert_eq!(model.offset.y, mm(2.0));
+    assert!(supplied::place(&SuppliedModel::default(), b"nonsense", &g.footprint).is_err());
+}
