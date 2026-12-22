@@ -14,6 +14,8 @@ pub(super) const KEY: f64 = 1.33;
 const KEY_HALF: f64 = 0.23;
 /// Radius of the boss around the bore, in radii of the hub.
 pub(super) const BOSS: f64 = 0.44;
+/// Width of the ribs around the windows, in gaps between the hub and the edge of the flange.
+const RIB: f64 = 0.022;
 /// Facets of the bore from one keyway to the next, and of an arc of a window.
 const BORE: usize = 28;
 const ARC: usize = 24;
@@ -50,7 +52,8 @@ fn spindle(r: f64, keys: u32) -> Vec<Xy> {
 /// A window between two radii, `half` an angle to both sides of `center`, with rounded corners.
 fn window(center: f64, inner: f64, outer: f64, half: f64) -> Vec<Xy> {
     let arc = |r: f64, inset: f64, half: f64| -> Vec<Xy> {
-        let sweep = (inset.abs() / r).min(0.14);
+        // In a narrow window the corners leave some of the edge between them.
+        let sweep = (inset.abs() / r).min(0.14).min(0.8 * half);
         let corner = |i: usize| {
             let (s, c) = (FRAC_PI_2 * i as f64 / CORNER as f64).sin_cos();
             (r + inset * (1.0 - s), half - sweep * (1.0 - c))
@@ -73,6 +76,24 @@ fn window(center: f64, inner: f64, outer: f64, half: f64) -> Vec<Xy> {
     let mut ring = arc(outer, -fillet, half);
     ring.extend(arc(inner, fillet, half - 0.07).into_iter().rev());
     ring
+}
+
+/// The window of a flange with these radii, `half` an angle to both sides of `center`.
+fn opening(center: f64, hub: f64, outer: f64, half: f64) -> Vec<Xy> {
+    let gap = outer - hub;
+    window(center, hub + 0.13 * gap, outer - 0.16 * gap, half)
+}
+
+/// Whether the spokes between the windows are wide enough for the ribs on both sides of them.
+pub(super) fn spokes(reel: &Reel, m: &Molding) -> bool {
+    if m.windows < 2 {
+        return true;
+    }
+    let (outer, hub) = (mm(reel.flange) / 2.0, mm(reel.hub) / 2.0);
+    // A window centred on X, and the middle of the spoke beside it.
+    let (s, c) = (TAU / f64::from(2 * m.windows)).sin_cos();
+    (opening(0.0, hub, outer, m.window.to_radians() / 2.0).iter())
+        .all(|[x, y]| s * x - c * y > RIB * (outer - hub))
 }
 
 /// A rib around a window: a flat top `height` above the flange face at `z`, then a chamfer.
@@ -144,10 +165,10 @@ pub(super) fn reel(
     for i in 0..m.windows {
         let angle = FRAC_PI_2 + TAU * (f64::from(i) + 0.5) / f64::from(m.windows);
         let half = m.window.to_radians() / 2.0;
-        let opening = window(angle, hub + 0.13 * gap, outer - 0.16 * gap, half);
+        let opening = opening(angle, hub, outer, half);
         let height = mm(m.rib);
         flange.wall(&opening, inside, face + height, false, false);
-        panel.push(rib(&mut ribs, &opening, 0.022 * gap, face, height));
+        panel.push(rib(&mut ribs, &opening, RIB * gap, face, height));
         underside.push(opening);
     }
     flange.flat(&panel, face, true);
@@ -225,4 +246,37 @@ pub(super) fn winding(
         axle,
     ));
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// How often a closed outline crosses itself.
+    fn crossings(ring: &[Xy]) -> usize {
+        let n = ring.len();
+        let side =
+            |a: Xy, b: Xy, p: Xy| (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
+        let edge = |i: usize| (ring[i], ring[(i + 1) % n]);
+        let cross = |i: usize, j: usize| {
+            let ((a, b), (c, d)) = (edge(i), edge(j));
+            side(a, b, c) * side(a, b, d) < 0.0 && side(c, d, a) * side(c, d, b) < 0.0
+        };
+        (0..n)
+            .flat_map(|i| (i + 2..n).map(move |j| (i, j)))
+            .filter(|&(i, j)| cross(i, j))
+            .count()
+    }
+
+    /// FP-CAR-4.2: from the narrowest window allowed to the widest.
+    #[test]
+    fn windows_do_not_cross_themselves() {
+        for (flange, hub) in [(90.0, 30.0), (165.0, 30.0), (165.0, 50.0), (165.0, 10.0)] {
+            for degrees in 20..=170 {
+                let half = f64::from(degrees).to_radians() / 2.0;
+                let ring = opening(FRAC_PI_2, hub, flange, half);
+                assert_eq!(crossings(&ring), 0, "{flange}/{hub} mm, {degrees} degrees");
+            }
+        }
+    }
 }

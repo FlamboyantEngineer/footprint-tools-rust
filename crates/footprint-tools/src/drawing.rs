@@ -24,6 +24,12 @@ type P2 = [f64; 2];
 /// Page units (points) per millimetre of paper.
 const POINTS: f64 = 72.0 / 25.4;
 
+/// Scales a view can be printed at.
+const SCALES: std::ops::RangeInclusive<f64> = 0.1..=1000.0;
+
+/// Farthest point of a page, page units: 20 times the largest page a PDF file can state.
+const MAX_PAGE: f64 = 288_000.0;
+
 /// Lines meet within this distance, mm.
 const TOUCH: f64 = 0.02;
 
@@ -294,8 +300,13 @@ fn title(page: &Page, code: Option<&str>) -> Option<String> {
 }
 
 fn value(w: &Word) -> Option<f64> {
-    let digits = w.text.bytes().all(|c| c.is_ascii_digit() || c == b'.');
-    w.text.parse().ok().filter(|_| digits)
+    number_of(&w.text)
+}
+
+/// A plain number: no sign, exponent or `nan`.
+fn number_of(text: &str) -> Option<f64> {
+    let digits = text.bytes().all(|c| c.is_ascii_digit() || c == b'.');
+    text.parse().ok().filter(|_| digits)
 }
 
 /// The printed tolerances: a larger value over a smaller one, or a value and what is left of
@@ -674,9 +685,18 @@ fn view(page: &Page, caption: &str) -> Result<(f64, f64), String> {
         .windows(2)
         .filter(|w| w[0].text == "SCALE:")
         .filter(|w| w[0].y > caption.y && w[0].y < caption.y + 60.0)
-        .find_map(|w| w[1].text.strip_suffix('X')?.parse::<f64>().ok())
+        .filter_map(|w| number_of(w[1].text.strip_suffix('X')?))
+        .find(|s| SCALES.contains(s))
         .ok_or("the view gives no scale")?;
     Ok((caption.y - caption.size, scale * POINTS))
+}
+
+/// The lines of a page: strokes of two points or more, all of them possible places.
+fn strokes(page: &Page) -> impl Iterator<Item = &Stroke> {
+    page.strokes.iter().filter(|s| {
+        // Also leaves out NaN.
+        s.points.len() > 1 && s.points.iter().flatten().all(|v| v.abs() <= MAX_PAGE)
+    })
 }
 
 fn to_mm(s: &Stroke, scale: f64) -> Ring {
@@ -690,8 +710,7 @@ fn lands(page: &Page) -> Result<Lands, String> {
     let (floor, scale) = view(page, "LAND PATTERN EXAMPLE")?;
     let above = |s: &&Stroke| s.points.iter().all(|p| p[1] < floor);
     let of = |i: Ink| {
-        page.strokes
-            .iter()
+        strokes(page)
             .filter(above)
             .filter(move |s| ink(s) == Some(i))
     };
@@ -923,9 +942,7 @@ fn edges(b: &[P2; 2], body: P2) -> Vec<Side> {
 }
 
 fn bottom_view(page: &Page, pairs: &[Dim], lands: &Lands) -> Option<View> {
-    let lines: Vec<Ring> = page
-        .strokes
-        .iter()
+    let lines: Vec<Ring> = strokes(page)
         .filter(|s| ink(s) == Some(Ink::Metal))
         .map(|s| s.points.clone())
         .collect();
@@ -1186,9 +1203,7 @@ fn terminals(ring: &Ring, body: P2, size: &mut impl FnMut(f64, Extent) -> Dim) -
 /// The exposed pad's paste windows as a grid: count, window size and pitch.
 fn windows(page: &Page, lands: &Lands, exposed: &Ring) -> Option<([usize; 2], P2, P2)> {
     let (floor, scale) = view(page, "SOLDER PASTE EXAMPLE").ok()?;
-    let lines: Vec<Ring> = page
-        .strokes
-        .iter()
+    let lines: Vec<Ring> = strokes(page)
         .filter(|s| ink(s) == Some(Ink::Paste) && s.points.iter().all(|p| p[1] < floor))
         .map(|s| to_mm(s, scale))
         .collect();

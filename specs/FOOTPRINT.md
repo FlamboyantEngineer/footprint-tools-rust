@@ -15,7 +15,10 @@ Main tests: [`tests/settings.rs`](../crates/footprint-tools/tests/settings.rs),
   the lands leave room for, down to 0.2 mm. The setting `silk_pin1_corner` turns it off.
 - **FP-ART-1.4** A filled silkscreen dot marks pin 1, with a radius of 1.2 pens, at least 0.1 mm. It
   stands beyond the toe of pin 1's land, or beyond the corner of the lands where pin 1 is when that
-  land belongs to no side.
+  land belongs to no side or another land or a hole is within the silkscreen clearance there. Pin 1
+  is pad `1`, else `A1`, else the first pad, whatever the order of the pads. A BGA has its mark at the
+  top left, whether ball A1 is there or not. The angled corners of 1.1 and 1.3 are at the corner of
+  the body where pin 1 is.
 - **FP-ART-1.5** A part without polarity has no dot and no angled corner on any layer.
 - **FP-ART-1.6** The courtyard is a rectangle around the lands, holes, the largest body and the dot,
   larger by the [courtyard excess](LANDS.md#2-fillet-goals) on every side and rounded outward to
@@ -52,11 +55,13 @@ Main tests: [`tests/settings.rs`](../crates/footprint-tools/tests/settings.rs),
   at most 6 positions at more than 1.5 mm pitch. Otherwise it is `SOIC` from 1.27 mm pitch and `SOP`
   below.
 - **FP-ART-2.4** The pad count is that of the pins after the pin map, and the exposed pad, so
-  joined pins that share one land count once.
+  joined pins that share one land count once. An extra pad counts whatever its number is.
 - **FP-ART-2.5** The setting `naming = "kicad"` gives names in the style of the KiCad libraries, such as
   `SOIC-8_3.9x4.9mm_P1.27mm`, `QFN-32-1EP_5x5mm_P0.5mm_EP3.45x3.45mm`, `R_0603_1608Metric` and `SOT-23`.
   The number is that of the package's pins: joined ones count singly and missing ones do not, so an
-  SO-8 with four fused pins stays `SOIC-8`.
+  SO-8 with four fused pins stays `SOIC-8`. A chip has the code of the size whose code
+  or usual measure, such as 2.0 x 1.25 mm for `2012`, is within 0.06 mm of its nominal length and
+  width. A BGA with two pitches gives both, X first: `P0.65x0.5mm`, and `C65X50P` in the IPC style.
   At level A or C, `_DensityA` or `_DensityC` follows.
 - **FP-ART-2.6** The description is the spec's, or the IPC name with the density level, or with
   "lands as drawn". The keywords are `footprint.tags` and the outline's id.

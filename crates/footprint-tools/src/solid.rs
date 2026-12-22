@@ -192,7 +192,7 @@ impl Solid {
             radius,
             concave: false,
         });
-        s.exact = Some(Exact::TruncatedSphere {
+        s.exact = (!s.faces.is_empty()).then_some(Exact::TruncatedSphere {
             center,
             radius,
             z0: center[2] + lo,
@@ -259,7 +259,8 @@ impl Solid {
         s
     }
 
-    /// A vertical cylinder, faceted with `segments`; the exact shape is kept for STEP.
+    /// A vertical cylinder, faceted with `segments`; the exact shape is kept for STEP. With
+    /// fewer than three segments the solid is empty.
     pub fn cylinder(
         name: &str,
         color: Rgba,
@@ -276,7 +277,7 @@ impl Solid {
             })
             .collect();
         let mut s = Self::prism(name, color, material, &ring, center[2], center[2] + height);
-        s.exact = Some(Exact::Cylinder {
+        s.exact = (!s.faces.is_empty()).then_some(Exact::Cylinder {
             center,
             radius,
             height,
@@ -332,7 +333,8 @@ impl Solid {
     }
 
     /// A box whose edges along X are rounded to `radius`, and at the ends asked for (`-x`,
-    /// `+x`) its outer edges and corners too, as facets of a 16-sided circle.
+    /// `+x`) its outer edges and corners too, as facets of a 16-sided circle. The radius is at
+    /// most half the width and height, and what the length leaves for the rounded ends.
     pub fn rounded_bar(
         name: &str,
         color: Rgba,
@@ -345,10 +347,23 @@ impl Solid {
         const STEPS: usize = 4;
         let quarter = |k: usize| k as f64 / STEPS as f64 * std::f64::consts::FRAC_PI_2;
         let (hy, hz) = ((max[1] - min[1]) / 2.0, (max[2] - min[2]) / 2.0);
-        let r = radius.min(hy).min(hz);
+        let length = max[0] - min[0];
+        let along = if ends[0] && ends[1] {
+            length / 2.0
+        } else if ends[0] || ends[1] {
+            length
+        } else {
+            f64::INFINITY
+        };
+        let r = radius.min(hy).min(hz).min(along);
         if r < 1e-6 {
             return Solid::cuboid(name, color, material, min, max);
         }
+        // Where the corners share a centre their points meet: they have to be equal to the last
+        // bit to weld. So the quarters are turns of one, and a flat that is no more than
+        // rounding is none.
+        let flat = |h: f64| if h - r < 1e-6 { 0.0 } else { h - r };
+        let (fy, fz) = (flat(hy), flat(hz));
         // The section with corners of radius `rk` about fixed centres, in the Y-Z plane.
         let section = |rk: f64| -> Vec<[f64; 2]> {
             [[1.0, 1.0], [-1.0, 1.0], [-1.0, -1.0], [1.0, -1.0]]
@@ -356,9 +371,20 @@ impl Solid {
                 .enumerate()
                 .flat_map(|(q, c)| {
                     (0..=STEPS).map(move |k| {
-                        let (s, o) =
-                            (q as f64 * std::f64::consts::FRAC_PI_2 + quarter(k)).sin_cos();
-                        [c[0] * (hy - r) + rk * o, c[1] * (hz - r) + rk * s]
+                        // Exactly 0 and 1 at both ends of the quarter.
+                        let (o, s) = match k {
+                            0 => (1.0, 0.0),
+                            STEPS => (0.0, 1.0),
+                            _ => (quarter(k).cos(), quarter(k).sin()),
+                        };
+                        let (o, s) = match q {
+                            0 => (o, s),
+                            1 => (-s, o),
+                            2 => (-o, -s),
+                            _ => (s, -o),
+                        };
+                        // Adding 0.0 makes -0.0 positive.
+                        [c[0] * fy + rk * o + 0.0, c[1] * fz + rk * s + 0.0]
                     })
                 })
                 .collect()
@@ -376,6 +402,11 @@ impl Solid {
         } else {
             sections.push((section(r), min[0]));
         }
+        // Nothing straight between the ends: they share their full section.
+        let used = if ends[0] { r } else { 0.0 } + if ends[1] { r } else { 0.0 };
+        if length - used < 1e-6 {
+            sections.pop();
+        }
         if ends[1] {
             sections.extend(cap.iter().rev().map(|(s, x)| (s.clone(), max[0] - x)));
         } else {
@@ -391,14 +422,18 @@ impl Solid {
         }
         // The rounded edges along X, then at each rounded end its corners and edges.
         let mut curve = |shape, center| {
-            s.curves.push(Curve {
+            let c = Curve {
                 shape,
                 center,
                 radius: r,
                 concave: false,
-            });
+            };
+            // Edges that share an axis are one surface.
+            if !s.curves.contains(&c) {
+                s.curves.push(c);
+            }
         };
-        let (ys, zs) = ([min[1] + r, max[1] - r], [min[2] + r, max[2] - r]);
+        let (ys, zs) = ([mid[0] - fy, mid[0] + fy], [mid[1] - fz, mid[1] + fz]);
         for (y, z) in ys.into_iter().flat_map(|y| zs.map(|z| (y, z))) {
             curve(CurveShape::Cylinder([1.0, 0.0, 0.0]), [min[0], y, z]);
         }
@@ -421,7 +456,8 @@ impl Solid {
 
     /// A planar profile swept along a straight line. The profile is a simple polygon in the
     /// plane spanned by `u` and `v` (unit vectors, `u × v` pointing along the sweep), placed
-    /// at `origin`; the sweep runs `length` along `u × v`.
+    /// at `origin`; the sweep runs `length` along `u × v`. A profile without area gives an empty
+    /// solid.
     #[allow(clippy::too_many_arguments)] // the look, the profile frame and the sweep
     pub fn sweep(
         name: &str,
@@ -434,12 +470,20 @@ impl Solid {
         length: f64,
     ) -> Self {
         let mut ring = profile.to_vec();
-        if signed_area(&ring) < 0.0 {
+        ring.dedup();
+        while ring.len() > 1 && ring.first() == ring.last() {
+            ring.pop();
+        }
+        let area = signed_area(&ring);
+        if area < 0.0 {
             ring.reverse();
         }
         let w = cross(u, v);
         let n = ring.len();
         let mut s = Solid::new(name, color, material);
+        if n < 3 || area.abs() < 1e-12 {
+            return s;
+        }
         for k in 0..2 {
             let off = length * f64::from(k);
             for p in &ring {
@@ -457,6 +501,7 @@ impl Solid {
                 .push(vec![at(0, i), at(0, i + 1), at(1, i + 1), at(1, i)]);
         }
         s.faces.push((0..n).map(|i| at(1, i)).collect());
+        s.drop_degenerate();
         s.curves = crate::plan::arcs(&ring)
             .into_iter()
             .map(|a| Curve {
@@ -651,7 +696,7 @@ impl Solid {
     /// Enclosed volume (divergence theorem), positive for an outward-oriented shell.
     pub fn volume(&self) -> f64 {
         let mut v = 0.0;
-        for f in self.loops() {
+        for f in self.loops().filter(|f| f.len() >= 3) {
             let a = self.vertices[f[0] as usize];
             for i in 1..f.len() - 1 {
                 let b = self.vertices[f[i] as usize];

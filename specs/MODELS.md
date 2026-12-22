@@ -15,29 +15,47 @@ Main tests: the tests of [`src/model.rs`](../crates/footprint-tools/src/model.rs
 - **FP-BODY-1.4** Default colours: black mold compound; tan for chips with a `CAP` prefix; near black
   for other chips; matte tin for leads; solder for balls. `body.color`, `body.lead_color` and
   `body.marking_color` replace them, given as `#rrggbb`, `[r, g, b]` or `[r, g, b, a]`. A colour that
-  does not read leaves the default.
+  does not read, here or in `markings`, is an error: a component outside 0 to 1, or a text that is not
+  six hexadecimal digits after one `#` or none.
 - **FP-BODY-1.5** `model.colors` colours single solids of a generated model by name. See
   [SUPPLIED-MODELS.md](SUPPLIED-MODELS.md#3-parts-and-colours).
 
 ## 2. Leads
 
 - **FP-BODY-2.1** A gull-wing lead leaves the body at the parting line, runs level, slopes down through
-  two bends, and has a foot of the picked length that ends at half the picked span.
+  two bends, and has a foot of the picked length that ends at half the picked span. No part of the
+  lead goes beyond the span. The foot is measured from the corner where the undersides of slope and
+  foot meet, drawn sharp. The slope gets as steep as the room asks for. The foot differs from the
+  picked `L` in two cases:
+  - More than stands out of the body, `(E - E1) / 2` at the pick, is cut to that without a note. Some
+    built-in outlines have such a foot at `Max`.
+  - A foot too short to bend the lead in the room there is grows, to 1.12 thicknesses at most. When
+    not even that much stands out, the lead is a wall as thick as it stands out.
+
+  A span that is not wider than the body has no lead: `model::check` returns `Error::Invalid` with the
+  dimensions, and so does generating at that pick.
 - **FP-BODY-2.2** Bends are arcs of a 16-sided circle with a centre-line radius of up to 1.25 times the
   thickness. Where there is no room the corner is plain.
 - **FP-BODY-2.3** A no-lead terminal is a box from the body edge inward, `A3` thick, at most 90 % of the
-  height. It stands out of the side by 0.005 mm so that it shows.
-- **FP-BODY-2.4** A ball is a sphere cut flat at the board and where it meets the body.
+  height. It stands out of the side by 0.005 mm so that it shows. It goes on up to a body that stands
+  higher than that.
+- **FP-BODY-2.4** A ball is a sphere cut flat at the board and where it meets the body. One with `A1`
+  above 0.95 `b` is up to 5 % wider so that it reaches the body, and one with `A1` above `b` is a
+  column of the diameter `b`.
 - **FP-BODY-2.5** End caps and the ceramic between them have rounded edges: 12 % of the shorter of width
   and height, at most 0.1 mm.
 - **FP-BODY-2.6** An exposed pad is a box, or a prism with a cut corner when it has a `chamfer`. On a
   gull-wing package it ends 0.01 mm above the bottom of the body.
+- **FP-BODY-2.7** The lead of a molded flat package is a bar on the board. Under a body whose `A1` is
+  above the lead's thickness it also rises, one thickness wide, just inside the body's side into its
+  bottom.
 
 ## 3. Pin 1 mark
 
 - **FP-BODY-3.1** `pin1 = { kind = "dot" }` is a disc 0.01 mm high on the body top, with an optional
-  `diameter` (12 % of the shorter side, 0.25 to 1 mm) and centre `at` (near the top left corner).
-  `{ kind = "none" }` leaves it out.
+  `diameter` (12 % of the shorter side, 0.25 to 1 mm, but at most 60 % of the flat top) and
+  centre `at` (near the corner of the body where [pin 1](FOOTPRINT.md#1-drawing) is, as on the
+  silkscreen). `{ kind = "none" }` leaves it out.
 - **FP-BODY-3.2** Without `pin1` there is a dot, except on parts without polarity and on `SOT-23`,
   `SC-70` and `SOT-223`.
 
@@ -49,13 +67,14 @@ Main tests: the tests of [`src/model.rs`](../crates/footprint-tools/src/model.rs
   the spec's. A key without a value stays as written: `{YYWW}`.
 - **FP-BODY-4.3** `part` is the footprint's name when it has no value.
 - **FP-BODY-4.4** Lines without `at` are stacked around the centre, the first on top, 1.6 heights
-  apart. Lines without a height share one that fits the longest line on 80 % of the body's length and
-  all of them on 55 % of its width (80 % on a chip), between 0.1 and 1.2 mm.
+  apart (1.6 times the mean of two heights that differ). Lines with `at` take no part in the stack.
+  Lines without a height share one that fits the longest line on 80 % of the body's length and
+  the stack on 55 % of its width (80 % on a chip), between 0.1 and 1.2 mm.
 - **FP-BODY-4.5** On two-row gull-wing packages, and two-row no-lead ones longer than wide, text reads
   along the rows of pins, turned by 270 degrees. `body.marking_direction = "across"`, or the setting
   `markings`, turns it to 0. Every other package reads along X.
-- **FP-BODY-4.6** The ink lies 0.01 mm above the body top. Letters are strokes with round ends, 14 % of
-  the height wide, or 20 % in bold, merged into outlines with holes.
+- **FP-BODY-4.6** The ink lies 0.012 mm above the body top, over the pin 1 mark. Letters are
+  strokes with round ends, 14 % of the height wide, or 20 % in bold, merged into outlines with holes.
 - **FP-BODY-4.7** The model reports each line as placed: name, template, text, centre, height, rotation
   and the keys it uses.
 

@@ -15,8 +15,11 @@ fptool extract <datasheet.pdf|table.txt> [--out spec.toml] [--page N] [--dump]
 ## 1. Common
 
 - **FP-CLI-1.1** Success exits with 0. An error exits with 1 and prints `fptool: <message>` to standard
-  error. A missing or unknown command prints the usage and exits with 2.
-- **FP-CLI-1.2** A file ending in `.json` is read as JSON, any other as TOML.
+  error. A missing or unknown command prints the usage and exits with 2. An argument that is not UTF-8
+  is an error. A standard output that is closed early, as by `head`, is not: the rest is left out, and
+  the files are written all the same.
+- **FP-CLI-1.2** A file ending in `.json` is read as JSON, any other as TOML. Either may start with a
+  byte order mark.
 - **FP-CLI-1.3** `list` prints the id, standard and description of every built-in outline.
 - **FP-CLI-1.4** There is no `--help` or `--version`.
 
@@ -54,11 +57,15 @@ fptool extract <datasheet.pdf|table.txt> [--out spec.toml] [--page N] [--dump]
 - **FP-CLI-2.4** A supplied model is placed and reported on standard output with its rotation, offset
   and error, and a warning when it fits more than one way around. No generated model is written.
 - **FP-CLI-2.5** `--model` is relative to the current folder, `model.file` to the spec.
-- **FP-CLI-2.6** Existing files are overwritten without a question.
+- **FP-CLI-2.6** Existing files are overwritten without a question, but for those of 2.9.
 - **FP-CLI-2.7** An unknown `--format` is an error before anything is generated.
-- **FP-CLI-2.8** All specs are generated before the first file is written, so one that is wrong leaves
-  no files. Two footprints whose names give the same file name, upper and lower case alike, are an
-  error.
+- **FP-CLI-2.8** Everything is made before the first file is written, so a spec or model that is wrong
+  leaves no files. Two footprints whose names give the same file name, upper and lower case alike, are
+  an error, and so are two different files for one place, such as the minimum model of `X` and the
+  nominal one of `X_min` in a library.
+- **FP-CLI-2.9** A spec or supplied model that the run read is never written over: a file that would
+  take its place, such as the report `LM358.json` of a part of that name, is an error and nothing is
+  written. A supplied model already in the library stays as it is.
 
 ## 3. Libraries
 
@@ -68,21 +75,24 @@ fptool extract <datasheet.pdf|table.txt> [--out spec.toml] [--page N] [--dump]
 - **FP-CLI-3.2** The footprint refers to `${KIPRJMOD}/<lib>.3dshapes/<name>.step`. The library therefore
   works from the project's folder. A supplied model is copied there under its own file name.
   If two supplied models in one run would write different bytes to the same KiCad model file
-  (ignoring case), generation fails before writing anything. Identical models can share a file.
+  (ignoring case), generation fails before writing anything and names both. Identical models can share
+  a file.
 - **FP-CLI-3.3** `--altium DIR` writes `DIR/<lib>.PcbLib` with every footprint and its nominal STEP
   model inside, and the three STEP files into `DIR/<lib>.3dshapes/`.
 - **FP-CLI-3.4** An Altium library takes STEP models only. A supplied VRML or STL model is an error.
-- **FP-CLI-3.5** What the Altium writer leaves out is printed to standard error.
+- **FP-CLI-3.5** What the KiCad and the Altium writer leave out is printed to standard error. That a
+  `.kicad_mod` does not hold the height is said once, for the first footprint that has one.
 
 ## 4. `parts`
 
 - **FP-CLI-4.1** Prints the [parts](SUPPLIED-MODELS.md#3-parts-and-colours) of the 3D model: id, colour,
   pads, bounds and name. `--model` tries a file on a spec that names none. A supplied file must be STEP.
+  It takes one spec; a second is an error.
 
 ## 5. `extract`
 
 - **FP-CLI-5.1** Drafts a spec from a PDF, or from text when the file does not start with `%PDF`. See
-  [EXTRACTION.md](EXTRACTION.md).
+  [EXTRACTION.md](EXTRACTION.md). It takes one file, which `--out` may not replace.
 - **FP-CLI-5.2** It prints what was found and each row beside the text it came from. The draft goes to
   `--out`, and the rest to standard output. Without `--out` the draft goes to standard output, and
   the rest, with the text of `--dump`, to standard error.
@@ -93,8 +103,11 @@ fptool extract <datasheet.pdf|table.txt> [--out spec.toml] [--page N] [--dump]
 
 - **FP-CLI-6.1** `find NAME` prints every [package the name can mean](NAMES.md), the likeliest first,
   with each dimension, whether it comes from the name, a standard or an assumption, and what to check.
-- **FP-CLI-6.2** `--out FILE` writes the first one as a TOML spec with every row filled in.
+- **FP-CLI-6.2** `--out FILE` writes the first one as a TOML spec with every row filled in, before the
+  list is printed. A name that is not understood leaves no file.
 
 ## Known gaps
 
-- Separate runs can overwrite an existing model file in the destination library.
+- Different supplied models of the same file name cannot go into one library in one run: it is refused.
+- Separate runs can overwrite an existing model file in the destination library, but for one that the
+  run reads (2.9).

@@ -1,0 +1,160 @@
+//! The public solid builders at their limits (FP-BODY-1.1).
+
+use std::collections::HashMap;
+
+use footprint_tools::Model;
+use footprint_tools::export::{step, stl, wrl};
+use footprint_tools::model::append;
+use footprint_tools::solid::{Material, Solid};
+
+const C: [f32; 4] = [0.5, 0.5, 0.5, 1.0];
+
+fn step_of(s: Solid) -> String {
+    let m = Model {
+        solids: vec![s],
+        markings: Vec::new(),
+    };
+    let _ = (wrl::write(&m), stl::write(&m, ""));
+    step::write(&m, &step::StepInfo::default())
+}
+
+/// Every edge of the triangles is shared by two of them, in opposite directions.
+fn mesh_is_closed(s: &Solid) -> bool {
+    let mesh = s.mesh();
+    let at = |i: u32| mesh.positions[i as usize].map(|v| (v + 0.0).to_bits());
+    let mut edges: HashMap<_, i32> = HashMap::new();
+    for t in mesh.indices.as_chunks::<3>().0 {
+        for k in 0..3 {
+            *edges.entry((at(t[k]), at(t[(k + 1) % 3]))).or_default() += 1;
+        }
+    }
+    edges
+        .iter()
+        .all(|((a, b), n)| *n == 1 && edges.get(&(*b, *a)) == Some(&1))
+}
+
+#[test]
+fn bars_stay_closed_at_any_radius() {
+    let sizes = [
+        [1.0, 0.2, 0.2],
+        [1.0, 0.2, 0.5],
+        [1.0, 0.5, 0.33],
+        [0.2, 0.2, 0.2],
+        [0.15, 0.5, 0.33],
+        [0.1, 1.0, 1.0],
+    ];
+    for size in sizes {
+        for min in [[0.0; 3], [-0.37, 1.13, 0.021]] {
+            let max = [0, 1, 2].map(|k| min[k] + size[k]);
+            for radius in [
+                0.0,
+                1e-7,
+                1e-4,
+                0.05,
+                0.0999,
+                0.1,
+                0.1 - 1e-9,
+                0.15,
+                0.165,
+                0.25,
+                1.0,
+            ] {
+                for ends in [[false, false], [true, false], [false, true], [true, true]] {
+                    let s = Solid::rounded_bar("b", C, Material::Metal, min, max, radius, ends);
+                    let what = format!("{size:?} at {min:?}, radius {radius}, {ends:?}");
+                    assert!(s.is_closed(), "{what}");
+                    assert!(mesh_is_closed(&s), "{what}");
+                    let volume: f64 = size.iter().product();
+                    assert!(s.volume() > 0.4 * volume, "{what}: {}", s.volume());
+                    assert!(s.volume() < volume + 1e-9, "{what}: {}", s.volume());
+                    let (lo, hi) = s.bounds();
+                    for k in 0..3 {
+                        assert!((lo[k] - min[k]).abs() < 2e-6, "{what}: {lo:?}");
+                        assert!((hi[k] - max[k]).abs() < 2e-6, "{what}: {hi:?}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn builders_without_enough_points_give_nothing() {
+    let sweep = |p: &[[f64; 2]]| {
+        let (u, v) = ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
+        Solid::sweep("s", C, Material::Metal, p, [0.0; 3], u, v, 1.0)
+    };
+    let line = [[0.0, 0.0], [1.0, 0.0], [2.0, 0.0]];
+    let empty = [
+        sweep(&[]),
+        sweep(&line[..2]),
+        sweep(&line),
+        Solid::cylinder("s", C, Material::Metal, [0.0; 3], 1.0, 1.0, 2),
+        Solid::truncated_sphere("s", C, Material::Metal, [0.0; 3], 1.0, (-0.5, 0.5), 2, 4),
+    ];
+    for s in empty {
+        assert!(s.faces.is_empty() && s.exact.is_none(), "{s:?}");
+        assert!(!step_of(s).contains("BREP("));
+    }
+    // A repeated point is dropped.
+    let s = sweep(&[[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [1.0, 1.0], [0.0, 1.0]]);
+    assert_eq!((s.vertices.len(), s.faces.len()), (8, 6));
+    assert!(s.is_closed() && (s.volume() - 1.0).abs() < 1e-12);
+    assert!(!step_of(s).contains("DIRECTION('',(0.,0.,0.))"));
+    // A bar rounded to a ball has no border to write: it keeps its facets.
+    let ball = Solid::rounded_bar(
+        "s",
+        C,
+        Material::Metal,
+        [0.0; 3],
+        [0.2; 3],
+        0.1,
+        [true, true],
+    );
+    let facets = ball.faces.len();
+    let text = step_of(ball);
+    assert!(!text.contains("EDGE_LOOP('',())"));
+    assert_eq!(text.matches("ADVANCED_FACE(").count(), facets);
+    // A face without corners is skipped.
+    let mut s = Solid::cuboid("s", C, Material::Metal, [0.0; 3], [1.0; 3]);
+    s.faces.push(Vec::new());
+    assert!((s.volume() - 1.0).abs() < 1e-12);
+    assert_eq!(step_of(s).matches("ADVANCED_FACE(").count(), 6);
+}
+
+#[test]
+fn appended_shells_and_holes_reach_every_format() {
+    let mut a = Solid::sphere("s", C, Material::Metal, [0.0; 3], 1.0, 16, 8);
+    let cube = Solid::cuboid("b", C, Material::Metal, [3.0; 3], [4.0; 3]);
+    append(&mut a, cube);
+    assert!(a.is_closed());
+    assert_eq!(step_of(a).matches("MANIFOLD_SOLID_BREP(").count(), 2);
+
+    let square = |a: f64, b: f64| vec![[a, a], [b, a], [b, b], [a, b]];
+    let full = Solid::region_face("w", C, Material::Marking, &[vec![square(9.0, 10.0)]], 0.0);
+    let holed = Solid::region_face(
+        "w",
+        C,
+        Material::Marking,
+        &[vec![square(0.0, 4.0), square(1.0, 3.0)]],
+        0.0,
+    );
+    let mut ink = full;
+    append(&mut ink, holed.clone());
+    append(&mut ink, holed);
+    let holes: Vec<usize> = (0..3).map(|i| ink.face_holes(i).len()).collect();
+    assert_eq!(holes, [0, 1, 1]);
+    // The holes are the appended faces' own: 1 and twice 12 mm² of ink.
+    let mesh = ink.mesh();
+    let area: f64 = mesh
+        .indices
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .map(|t| {
+            let [a, b, c] = t.map(|k| mesh.positions[k as usize].map(f64::from));
+            ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])) / 2.0
+        })
+        .sum();
+    assert!((area - 25.0).abs() < 1e-6, "{area}");
+}

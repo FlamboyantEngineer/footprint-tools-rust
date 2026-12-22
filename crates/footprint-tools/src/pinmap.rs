@@ -35,6 +35,11 @@ fn grid(id: &str) -> Option<(usize, usize)> {
     Some((bga_row_index(r)?, c.parse().ok()?))
 }
 
+/// A pad number that a spec gives: a blank one is none.
+pub(crate) fn given(number: Option<&str>) -> Option<&str> {
+    number.map(str::trim).filter(|n| !n.is_empty())
+}
+
 fn bbox(lands: &[Land]) -> [[f64; 2]; 2] {
     let mut lo = [f64::INFINITY; 2];
     let mut hi = [f64::NEG_INFINITY; 2];
@@ -101,6 +106,11 @@ pub fn apply(
     for k in map.rename.keys().chain(map.overrides.keys()) {
         check(k, "pins.rename/overrides")?;
     }
+    if let Some((id, _)) = map.rename.iter().find(|(_, n)| n.trim().is_empty()) {
+        return Err(Error::Invalid(format!(
+            "pins.rename gives position {id:?} no number: pins.missing removes a position"
+        )));
+    }
     for k in &map.no_lead {
         check(k, "pins.no_lead")?;
     }
@@ -135,10 +145,8 @@ pub fn apply(
         }
         let m = &map.merge[g];
         let members: Vec<&Slot> = slots.iter().filter(|x| m.pins.contains(&x.id)).collect();
-        let number = m
-            .number
-            .clone()
-            .unwrap_or_else(|| members[0].land.number.clone());
+        let number = given(m.number.as_deref())
+            .map_or_else(|| members[0].land.number.clone(), str::to_owned);
         let lands: Vec<Land> = match m.pad {
             PadJoin::Separate => members
                 .iter()
@@ -150,10 +158,12 @@ pub fn apply(
             PadJoin::Bbox => {
                 let all: Vec<Land> = members.iter().map(|x| x.land.clone()).collect();
                 let [lo, hi] = bbox(&all);
+                let size = [hi[0] - lo[0], hi[1] - lo[1]];
                 vec![Land {
                     number: number.clone(),
                     center: [f64::midpoint(lo[0], hi[0]), f64::midpoint(lo[1], hi[1])],
-                    size: [hi[0] - lo[0], hi[1] - lo[1]],
+                    size,
+                    shape: around(&members[0].land, size),
                     rotation: 0.0,
                     paste: None,
                     ..members[0].land.clone()
@@ -219,7 +229,7 @@ pub fn apply(
         }
         // Only now have the lands their final sizes.
         for l in &mut p.lands {
-            l.shape = l.shape.clone().usual(l.size);
+            l.shape = l.shape.clone().usual(l.size).round_as(l.size);
         }
     }
     for c in &map.extra {
@@ -227,7 +237,7 @@ pub fn apply(
     }
     if let Some((land, lead)) = &raw.exposed {
         let mut land = land.clone();
-        if raw.slots.is_empty() && map.exposed.number.is_none() {
+        if raw.slots.is_empty() && given(map.exposed.number.as_deref()).is_none() {
             land.number = next_number(&map.extra);
         }
         let mut lands = vec![land.clone()];
@@ -244,6 +254,19 @@ pub fn apply(
         own_paste(l, settings.paste);
     }
     Ok(pins)
+}
+
+/// The shape of a land of `size` around lands like `one`. Round ones of one row join into an oval;
+/// around several rows that would leave out the lands at its corners, so there it is a rectangle
+/// whose corners are as round as they are.
+fn around(one: &Land, size: [f64; 2]) -> LandShape {
+    let round = matches!(one.shape, LandShape::Circle | LandShape::Oval);
+    let [own, short] = [one.size, size].map(|s| s[0].min(s[1]));
+    if round && short > own + 1e-6 {
+        LandShape::RoundRect(own / 2.0 / short)
+    } else {
+        one.shape.clone()
+    }
 }
 
 /// The number after those of a custom package's pads: one past the highest, or past their count
@@ -319,14 +342,12 @@ fn thermal_vias(ep: &Land, v: &ViaGrid) -> Result<Vec<Land>, Error> {
             "pins.exposed.vias needs a pitch above 0 or positions".into(),
         ));
     }
-    let count = |w: f64| (((w - v.diameter) / v.pitch).floor() as i64 + 1).max(1) as usize;
-    let (nx, ny) = (count(ep.size[0]), count(ep.size[1]));
-    if nx.saturating_mul(ny) > MAX_PER_PAD {
-        return Err(Error::Invalid(format!(
-            "a via pitch of {} mm gives {nx} x {ny} vias: at most {MAX_PER_PAD}",
+    let [nx, ny] = grid_in(ep.size, [v.diameter; 2], [v.pitch; 2]).ok_or_else(|| {
+        Error::Invalid(format!(
+            "a via pitch of {} mm gives more than {MAX_PER_PAD} vias",
             v.pitch
-        )));
-    }
+        ))
+    })?;
     let mut out = Vec::new();
     for j in 0..ny {
         for i in 0..nx {
@@ -336,6 +357,15 @@ fn thermal_vias(ep: &Land, v: &ViaGrid) -> Result<Vec<Land>, Error> {
         }
     }
     Ok(out)
+}
+
+/// How many items of `size` fit in `area` at `pitch`, at least one each way; `None` for more than
+/// a pad may have.
+pub(crate) fn grid_in(area: [f64; 2], size: [f64; 2], pitch: [f64; 2]) -> Option<[usize; 2]> {
+    // The hair is for a grid that fits exactly: 2.4 / 0.8 is a little under 3.
+    let [x, y] = [0, 1].map(|k| (((area[k] - size[k]) / pitch[k] + 1e-6).floor() + 1.0).max(1.0));
+    // Compared before the conversion: a pitch near zero gives a number no integer holds.
+    (x * y <= MAX_PER_PAD as f64).then_some([x as usize, y as usize])
 }
 
 /// One wide lead spanning the group of row leads on the same side.
@@ -398,7 +428,7 @@ fn custom_pin(
     if let (LandShape::RoundRect(k), Some(r)) = (&mut land.shape, c.radius) {
         *k = (r / land.size[0].min(land.size[1])).clamp(0.0, 0.5);
     }
-    if let Some(m) = c.mask_defined.filter(|_| c.metal.is_empty()) {
+    if let Some(m) = c.mask_defined.filter(|_| land.mask.is_none()) {
         // The land given is the mask opening: grow the copper, and pull mask and paste back.
         // A free-form land was grown before its corners were rounded.
         if !matches!(land.shape, LandShape::Polygon(_)) {
@@ -407,9 +437,24 @@ fn custom_pin(
         land.mask_margin = Some(-m);
         land.paste_margin = -m;
     }
+    if let Some(d) = land.drill {
+        // The box of a free-form land about its centre is that of the opening.
+        let under = match (&land.shape, land.mask_margin) {
+            (LandShape::Polygon(_), Some(m)) => -2.0 * m,
+            _ => 0.0,
+        };
+        let least = land.size[0].min(land.size[1]) + under;
+        if d + 1e-6 >= least {
+            return Err(Error::Invalid(format!(
+                "the {d} mm hole of pad {} leaves no ring in a land {least} mm wide",
+                c.number
+            )));
+        }
+    }
     if c.radius.is_none() {
         land.shape = land.shape.usual(land.size);
     }
+    land.shape = land.shape.round_as(land.size);
     let mut leads: Vec<Lead> = c
         .lead_height
         .map(|h| {
@@ -503,8 +548,35 @@ fn free_form(
         )
     };
     let opening = |corners| about(center, &ring, &radii, corners);
-    if let Some(plate) = c.metal.first() {
-        let metal = joined(&c.metal, &c.number)?;
+    // Growing moves every corner by the margin and keeps the radii, unless it closes a slit: then
+    // the copper is another shape than the opening.
+    let margin = c.mask_defined.unwrap_or(0.0);
+    let grown = plan::grow(&ring, margin);
+    let mut plates = c.metal.clone();
+    if plates.is_empty() && margin > 0.0 {
+        let wide: Vec<[f64; 4]> = (c.boxes.iter())
+            .map(|b| {
+                [
+                    b[0].min(b[2]) - margin,
+                    b[1].min(b[3]) - margin,
+                    b[0].max(b[2]) + margin,
+                    b[1].max(b[3]) + margin,
+                ]
+            })
+            .collect();
+        let copper = joined(&wide, &c.number).map_err(|_| {
+            Error::Invalid(format!(
+                "the copper of pad {} closes around a hole: a smaller mask_defined, or metal",
+                c.number
+            ))
+        })?;
+        let kept = |p: &[f64; 2]| copper.iter().any(|q| near(*p, *q) < 1e-5);
+        if copper.len() != grown.len() || !grown.iter().all(kept) {
+            plates = wide;
+        }
+    }
+    if let Some(plate) = plates.first() {
+        let metal = joined(&plates, &c.number)?;
         // A corner over one of the opening's keeps an even band around it.
         let over: Vec<Option<(f64, f64)>> = metal
             .iter()
@@ -517,10 +589,20 @@ fn free_form(
             })
             .collect();
         let band = over.iter().flatten().map(|o| o.0).fold(0.0, f64::max);
-        let metal_radii: Vec<f64> = over
-            .iter()
-            .map(|o| o.map_or(radius + band, |(d, r)| r + d))
-            .collect();
+        let metal_radii: Vec<f64> = if c.metal.is_empty() {
+            // Grown by the margin: a corner of the opening keeps its radius.
+            let moved = |p: &[f64; 2]| {
+                ring.iter()
+                    .zip(&radii)
+                    .find(|(q, _)| (near(*p, **q) - margin).abs() < 1e-3)
+                    .map_or(radius, |(_, r)| *r)
+            };
+            metal.iter().map(moved).collect()
+        } else {
+            over.iter()
+                .map(|o| o.map_or(radius + band, |(d, r)| r + d))
+                .collect()
+        };
         (land.center, land.size) = place(*plate);
         land.shape = about(land.center, &metal, &metal_radii, settings.pads);
         let aperture = |corners| Aperture {
@@ -534,13 +616,7 @@ fn free_form(
         }
         return Ok(());
     }
-    // Growing moves every corner by the margin and keeps the radii.
-    land.shape = about(
-        center,
-        &plan::grow(&ring, c.mask_defined.unwrap_or(0.0)),
-        &radii,
-        settings.pads,
-    );
+    land.shape = about(center, &grown, &radii, settings.pads);
     if settings.paste != settings.pads && land.paste.is_none() {
         land.paste = Some(vec![Aperture {
             center: [0.0, 0.0],

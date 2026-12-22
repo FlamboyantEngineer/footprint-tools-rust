@@ -29,23 +29,31 @@ Main tests: the tests of [`src/edit.rs`](../crates/footprint-tools/src/edit.rs).
 - **FP-EDIT-2.1** `numbers` names the pads by the numbers they had before the edit, so that numbers can
   be swapped. `*` is every pad with a number. A number that the footprint lacks is an error that lists
   those it has.
-- **FP-EDIT-2.2** `at` chooses the pad within 0.005 mm of that place, among several of one number.
+- **FP-EDIT-2.2** `at` chooses the pad within 0.005 mm of that place, among several of one number. Where pads
+  of one number and different kinds share it, as an exposed pad and the via in its middle, it is the
+  largest one. That via cannot be chosen.
 - **FP-EDIT-2.3** `new_number`, `center`, `shift`, `outward`, `size`, `rotation`, `shape`, `corner` and
   `drill` apply in this order. `center` is for one pad. `outward` moves away from the origin along the
-  axis on which the pad is farther out, or towards it when negative.
+  axis on which the pad is farther out, or towards it when negative, but not to it or over it. A new
+  number is not blank.
 - **FP-EDIT-2.4** `shape` is `rect`, `round_rect`, `circle` or `oval`. `corner` is the radius of a round
   rectangle as a part of the shorter side, 0 to 0.5. A pad keeps that part when only its size changes,
-  and one that had none gets 0.25.
+  and one that had none gets 0.25. `corner` with another shape is an error.
 - **FP-EDIT-2.5** A circle that is given two different sides becomes an oval. Asking for a circle with
   two different sides is an error.
 - **FP-EDIT-2.6** A custom, chamfered or trapezoid pad takes a new size or corner only together with a
-  new shape.
+  new shape. A pad with another shape on some layers (a pad stack) takes no new size, shape or corner.
 - **FP-EDIT-2.7** `drill` changes the hole of a pad that has one. The straight part of a slot keeps its
-  length.
+  length. Sizes and holes are at least 0.001 mm, and after a new size or hole a plated pad is larger
+  than its hole both ways.
 - **FP-EDIT-2.8** Pads of one number but of different kinds, such as an exposed pad and its vias, are not
-  given one size, shape or hole. `at` chooses among them.
+  given one size, shape, corner or hole, whichever other pads the edit names. `at` chooses among them.
 - **FP-EDIT-2.9** A new pad copies everything else from the largest pad with the number `like`, as it was
   before the edit, without its net.
+- **FP-EDIT-2.10** A mask or paste opening of its own shape is a pad without number and copper. It belongs
+  to the smallest numbered pad that contains it, to 0.1 mm, a pad without a hole first. It moves, turns,
+  is copied and is removed with that pad. A new size or shape for a pad with such openings is an error.
+- **FP-EDIT-2.11** A footprint that had a pad with a number keeps one.
 
 ## 3. The 3D model
 
@@ -54,17 +62,20 @@ Main tests: the tests of [`src/edit.rs`](../crates/footprint-tools/src/edit.rs).
   STEP files.
 - **FP-EDIT-3.2** Without `file`, `rotation` and `offset` replace those of the first model, and `colors`
   are written into it when it is an embedded STEP file. The other models stay.
-- **FP-EDIT-3.3** `remove` takes all models out.
+- **FP-EDIT-3.3** `remove` takes all models out. Another key beside it is an error.
 
 ## 4. Helpers
 
 - **FP-EDIT-4.1** `outline` gives the numbered lands and the unplated holes of a board as a `Footprint`,
-  to place models on it and to list their parts.
+  to place models on it and to list their parts. The center of a drilled land is that of its hole, and a
+  free-form pad is the box around its copper. A slot is a round hole of its width there:
+  [`supplied::fit_board`](SUPPLIED-MODELS.md#2-placement) takes the board itself.
 - **FP-EDIT-4.2** `changes` lists the differences of two versions for people, one line for pads that
   changed alike.
 
 ## Known gaps
 
 - Silkscreen, fabrication and courtyard do not follow the pads.
-- Mask and paste settings, layers, and pads without a number cannot be changed.
+- Mask and paste settings and layers cannot be changed, nor pads without a number other than with the
+  pad they belong to.
 - `fptool` and the previewer have no command for it.

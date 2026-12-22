@@ -21,13 +21,15 @@ pub const MIN_STEP_LENGTH: Coord = 2_000;
 /// Writes a view as binary glTF 2.0: one node per mesh, and one material per slot and colour,
 /// named `slot_` with its number.
 ///
-/// Vertices stay in millimetres, Z up. The root node alone turns them Y up and scales them to
+/// Colours are limited to 0 to 1, as glTF asks, and what is not a number is 0. Vertices stay in
+/// millimetres, Z up. The root node alone turns them Y up and scales them to
 /// metres.
 pub fn glb(view: &View, name: &str) -> Vec<u8> {
+    let share = |v: f32| if v.is_nan() { 0.0 } else { v.clamp(0.0, 1.0) };
     let parts = view.meshes.iter().map(|m| Part {
         name: &m.name,
         mesh: Cow::Borrowed(&m.mesh),
-        color: m.finish.color,
+        color: m.finish.color.map(share),
         metal: matches!(m.role, Some(Role::Terminal | Role::ExposedPad | Role::Ball)),
         slot: Some(m.finish.slot),
     });

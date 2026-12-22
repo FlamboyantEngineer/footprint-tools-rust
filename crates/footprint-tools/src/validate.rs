@@ -9,7 +9,7 @@ use toml::Value;
 use crate::Error;
 use crate::dim::{Dim, Pick, Table};
 use crate::family::Dims;
-use crate::package::{Body, BodyKind, Pin};
+use crate::package::{Body, BodyKind, LandShape, Pin};
 use crate::spec::{Family, Pin1Mark, PinMap, Spec};
 
 /// Most lead positions of a leaded or no-lead package: many times the largest one made.
@@ -76,6 +76,20 @@ pub(crate) fn spec(
     let ep = &pins.exposed;
     least("pins.exposed.radius", ep.radius, 0.0)?;
     least("pins.exposed.chamfer", ep.chamfer, 0.0)?;
+    // The cut leaves something of the shorter side, of the land and of the metal at every pick.
+    let sides = (ep.size.into_iter().flatten()).chain(
+        ["D2", "E2"]
+            .iter()
+            .filter_map(|s| Some(dims.get(s)?.pick(Pick::Min))),
+    );
+    if let (Some(chamfer), Some(short)) = (ep.chamfer, sides.reduce(f64::min))
+        && !ep.omit
+        && chamfer > short - MIN_LENGTH
+    {
+        return invalid(format!(
+            "pins.exposed.chamfer of {chamfer} mm cuts the whole side of a pad {short} mm wide"
+        ));
+    }
     for size in ep.paste_size.iter().chain(&ep.paste_pitch) {
         let short = size[0].min(size[1]);
         least(
@@ -104,12 +118,20 @@ pub(crate) fn spec(
             row(&name("terminal width"), &t.width, MIN_LENGTH)?;
             row(&name("terminal length"), &t.length, MIN_LENGTH)?;
             least(&name("terminal radius"), Some(t.radius), 0.0)?;
+            least(&name("terminal setback"), Some(t.setback), 0.0)?;
+            // The outer end is outside the inner one at every pick.
+            least(
+                &name("terminal length less its setback"),
+                Some(t.length.pick(Pick::Min) - t.setback),
+                MIN_LENGTH,
+            )?;
         }
     }
     let f = &spec.footprint;
     least("footprint.silk_width", f.silk_width, 0.0)?;
     least("footprint.silk_clearance", f.silk_clearance, 0.0)?;
     least("footprint.ipc.round_off", f.ipc.round_off, 1e-6)?;
+    least("footprint.ipc.courtyard", f.ipc.courtyard, 0.0)?;
     least("body.draft", spec.body.draft, 0.0)?;
     least("body.pin1_chamfer", spec.body.pin1_chamfer, 0.0)?;
     if let Some(Pin1Mark::Dot { diameter, .. }) = &spec.pin1 {
@@ -117,6 +139,19 @@ pub(crate) fn spec(
     }
     for m in &spec.markings {
         least("the height of a marking", m.height, MIN_LENGTH)?;
+    }
+    let body = [
+        ("body.color", &spec.body.color),
+        ("body.lead_color", &spec.body.lead_color),
+        ("body.marking_color", &spec.body.marking_color),
+    ];
+    let ink = (spec.markings.iter()).map(|m| ("the color of a line of markings", &m.color));
+    for (name, color) in body.into_iter().chain(ink) {
+        if color.as_ref().is_some_and(|c| c.rgba().is_none()) {
+            return invalid(format!(
+                "{name} is not #rrggbb, or 3 or 4 components from 0 to 1"
+            ));
+        }
     }
     Ok(())
 }
@@ -198,6 +233,26 @@ fn row(name: &str, d: &Dim, least: f64) -> Result<(), Error> {
     Ok(())
 }
 
+/// The paste windows of an exposed pad lie on its land.
+pub(crate) fn windows(
+    land: [f64; 2],
+    grid: [usize; 2],
+    pitch: [f64; 2],
+    window: [f64; 2],
+) -> Result<(), Error> {
+    for k in 0..2 {
+        let reach = (grid[k].max(1) - 1) as f64 * pitch[k] + window[k];
+        if reach > land[k] + 1e-6 {
+            return invalid(format!(
+                "the paste windows of the exposed pad reach over {reach:.3} mm of a land of {:.3} mm: \
+                 pins.exposed.paste_grid, paste_pitch or paste_size",
+                land[k]
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Checks the body and the lands made for one pick.
 pub(crate) fn made(body: &Body, pins: &[Pin]) -> Result<(), Error> {
     if body.z1 <= body.z0 {
@@ -221,6 +276,25 @@ pub(crate) fn made(body: &Body, pins: &[Pin]) -> Result<(), Error> {
         let sized = land.size.iter().all(|v| v.is_finite() && *v > 0.0);
         if !sized || land.center.iter().any(|v| !v.is_finite()) {
             return invalid(format!("the land of pad {} has no size", land.number));
+        }
+        // Without windows of its own, the paste is the land less the margin. That of a free-form
+        // land is its own mask opening, which was checked with it.
+        let plain = land.paste.is_none() && !matches!(land.shape, LandShape::Polygon(_));
+        let paste = land.paste.iter().flatten().map(|a| a.size);
+        let shrunk = plain.then(|| land.size.map(|v| v + 2.0 * land.paste_margin));
+        if (paste.chain(shrunk).flatten()).any(|v| !v.is_finite() || v <= 0.0) {
+            return invalid(format!(
+                "footprint.paste_margin of {} mm leaves no paste on pad {}",
+                land.paste_margin, land.number
+            ));
+        }
+        if let Some(mask) = &land.mask
+            && mask.size.iter().any(|v| !v.is_finite() || *v <= 0.0)
+        {
+            return invalid(format!(
+                "the mask opening of pad {} has no size",
+                land.number
+            ));
         }
     }
     Ok(())

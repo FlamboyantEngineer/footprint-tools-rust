@@ -18,6 +18,18 @@ pub struct Finish {
     pub color: Rgba,
 }
 
+impl Finish {
+    /// Refuses a colour that is not four numbers from 0 to 1.
+    pub(super) fn check(&self, subject: Subject) -> Result<(), Error> {
+        // Also refuses NaN.
+        if self.color.iter().all(|v| (0.0..=1.0).contains(v)) {
+            return Ok(());
+        }
+        let detail = format!("the colour {:?} is not within 0 to 1", self.color);
+        Err(Error::new(Rule::Range, subject, detail))
+    }
+}
+
 /// How a component looks. It has no part in geometry or measurements.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Appearance {
@@ -134,12 +146,17 @@ impl View {
 /// Draws a component.
 ///
 /// # Errors
-/// When nothing is visible.
+/// When nothing is visible, or a colour of the appearance is not within 0 to 1.
 pub fn meshes(
     component: &Component,
     appearance: &Appearance,
     visibility: Visibility,
 ) -> Result<View, Error> {
+    let a = appearance;
+    let finishes = [a.body, a.terminal, a.exposed, a.ball, a.unknown];
+    for finish in finishes.iter().chain(&a.first_contact) {
+        finish.check(Subject::View)?;
+    }
     let shown = |role: Option<Role>, contact: Option<&String>| match (role, contact) {
         (Some(Role::Body), _) => visibility.body,
         (Some(_), _) | (None, Some(_)) => visibility.terminals,

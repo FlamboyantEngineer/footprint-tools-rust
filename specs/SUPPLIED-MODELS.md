@@ -20,17 +20,21 @@ on triangles and needs no feature. Reading files needs `models`, and STEP files 
 
 - **FP-SUP-2.1** A model is turned about X, then Y, then Z, in degrees, and then moved by the offset in
   millimetres. The board's surface is at height 0.
-- **FP-SUP-2.2** With both `rotation` and `offset` the model is placed as given and nothing is checked.
+- **FP-SUP-2.2** With both `rotation` and `offset` the model is placed as given, and whether it fits is not
+  checked. Every angle and offset is a finite number of at most 1000, or the model is refused.
 - **FP-SUP-2.3** Without `rotation`, the 24 quarter turns are tried. With `rotation` only that turn is
   tried. An `offset` given alone replaces the one found.
 - **FP-SUP-2.4** On a footprint with plated holes, the model is cut at each level from its lowest point
   up. Every piece of a cut must stand in a hole of its own, plated or not. The highest cut with the
   most pieces gives the position, and the first level where something fits no hole is the seating
-  plane.
-- **FP-SUP-2.5** That fit needs at least one piece for every plated hole and at most 0.25 mm from any
-  hole's centre.
+  plane. A drilled land whose middle lies in a larger land of its number without a hole is a via, such
+  as a thermal via of an exposed pad: it is no hole for a pin.
+- **FP-SUP-2.5** That fit needs a piece in every plated hole and at most 0.25 mm from any hole's centre.
+  Of the ways to put the pieces into holes, the one that fills the most plated holes counts, then the
+  one with the smallest error.
 - **FP-SUP-2.6** On a footprint without plated holes, and for a model without pegs in 2.9, the contacts within 0.1 mm of the lowest point
-  are centred on the lands as a whole. Every contact must lie on a land and every land must have one.
+  are centred on the lands as a whole. Every contact must lie on a land and every land must have one,
+  except the vias of 2.4. A contact where lands overlap is on all of them.
 - **FP-SUP-2.7** The best fit has the most contacts, then the smallest error. `alternatives` counts the
   other turns that fit as well, within 0.01 mm: check pin 1 when it is not 0.
 - **FP-SUP-2.8** When no turn fits, the result is an error that asks for a rotation and an offset.
@@ -38,6 +42,12 @@ on triangles and needs no feature. Reading files needs `models`, and STEP files 
   pegs of a surface part are followed up from their tips as in 2.4 and give the position, at most
   0.25 mm from the centres of their holes. Where something that stands in no hole begins, every other
   contact within 0.1 mm must lie on a land and every land must have one. A hole may stay empty.
+- **FP-SUP-2.10** `fit_board`, `place_on_board` and `parts::of_supplied_on_board` take the board of a
+  library footprint instead of a `Footprint`, and go by the holes its pads really have: slots with
+  their length and direction, and holes beside the middle of their copper.
+- **FP-SUP-2.11** A search takes at most 1,000,000,000 steps, about one for every triangle, hole or land
+  looked at, which is some seconds. A model that needs more is an error that asks for a rotation and an
+  offset, as is one that is not finite or reaches farther than 1 km.
 
 ## 3. Parts and colours
 
@@ -53,7 +63,7 @@ on triangles and needs no feature. Reading files needs `models`, and STEP files 
 - **FP-SUP-3.4** `model.colors` maps ids to colours. A key that ends in `*` is for every id that starts
   with the rest. The exact id wins, then the longest key.
 - **FP-SUP-3.5** A key that names no part is an error that lists the ids. So is a colour that does not
-  read.
+  read: a component outside 0 to 1, or a text that is not `#` and six hexadecimal digits.
 - **FP-SUP-3.6** Without `model.file` the colours are for the generated model. With it, the file must
   be STEP, and the colours are written into it.
 
