@@ -1,23 +1,28 @@
 //! Footprint names in the style of the KiCad libraries.
 
 use crate::family::Dims;
+use crate::jedec;
 use crate::package::Package;
 use crate::spec::{Family, Spec};
 
-/// Imperial chip sizes by metric code.
-const CHIPS: &[(&str, &str)] = &[
-    ("0402", "01005"),
-    ("0603", "0201"),
-    ("1005", "0402"),
-    ("1608", "0603"),
-    ("2012", "0805"),
-    ("3216", "1206"),
-    ("3225", "1210"),
-    ("4516", "1806"),
-    ("4532", "1812"),
-    ("5025", "2010"),
-    ("6332", "2512"),
+/// Metric code, imperial code, nominal length and width of the chip sizes.
+const CHIPS: &[(&str, &str, [f64; 2])] = &[
+    ("0402", "01005", [0.4, 0.2]),
+    ("0603", "0201", [0.6, 0.3]),
+    ("1005", "0402", [1.0, 0.5]),
+    ("1608", "0603", [1.6, 0.8]),
+    ("2012", "0805", [2.0, 1.25]),
+    ("3216", "1206", [3.2, 1.6]),
+    ("3225", "1210", [3.2, 2.5]),
+    ("4516", "1806", [4.5, 1.6]),
+    ("4532", "1812", [4.5, 3.2]),
+    ("5025", "2010", [5.0, 2.5]),
+    ("6332", "2512", [6.3, 3.2]),
 ];
+
+/// How far the nominal size of a chip may be from that of its code: datasheets of one size round
+/// it differently (6.30 and 6.35 mm).
+const CHIP_TOLERANCE: f64 = 0.06;
 
 /// A length without trailing zeros.
 fn num(v: f64) -> String {
@@ -43,6 +48,11 @@ pub fn kicad(spec: &Spec, family: &Family, d: &Dims, pkg: &Package, pins: usize)
             num(y)
         )
     };
+    // The outline by its own name, however the spec writes it.
+    let outline = spec
+        .jedec
+        .as_ref()
+        .map(|id| jedec::find(id).map_or_else(|| id.clone(), |o| o.id));
     match family {
         Family::Chip { prefix } => {
             let class = match prefix.as_str() {
@@ -55,24 +65,23 @@ pub fn kicad(spec: &Spec, family: &Family, d: &Dims, pkg: &Package, pins: usize)
                 other => other,
             };
             let code = |v: f64| format!("{:02}", (v * 10.0).round() as i64);
-            let metric = format!("{}{}", code(nom("L")), code(nom("W")));
-            match CHIPS.iter().find(|(m, _)| *m == metric) {
-                Some((_, imperial)) => format!("{class}_{imperial}_{metric}Metric"),
-                None => format!("{class}_{metric}Metric"),
+            let size = [nom("L"), nom("W")];
+            let own = format!("{}{}", code(size[0]), code(size[1]));
+            let near =
+                |of: &[f64; 2]| (0..2).all(|k| (size[k] - of[k]).abs() <= CHIP_TOLERANCE + 1e-9);
+            match (CHIPS.iter()).find(|(metric, _, of)| *metric == own || near(of)) {
+                Some((metric, imperial, _)) => format!("{class}_{imperial}_{metric}Metric"),
+                None => format!("{class}_{own}Metric"),
             }
         }
-        Family::MoldedFlat { prefix } => match &spec.jedec {
+        Family::MoldedFlat { prefix } => match &outline {
             Some(id) => format!("D_{id}"),
             None => format!("{prefix}_{}x{}mm", num(nom("D")), num(nom("E"))),
         },
         Family::GullWingDual { .. } => {
             // The small-outline transistors go by their own names.
-            if let Some(id) = spec
-                .jedec
-                .as_ref()
-                .filter(|j| j.starts_with("SOT") || j.starts_with("SC"))
-            {
-                return id.clone();
+            if let Some(id) = outline.filter(|j| j.starts_with("SOT") || j.starts_with("SC")) {
+                return id;
             }
             let (x, y) = (nom("E1"), nom("D"));
             let pitch = nom("e");
@@ -101,12 +110,16 @@ pub fn kicad(spec: &Spec, family: &Family, d: &Dims, pkg: &Package, pins: usize)
         }
         Family::NoLeadDual { .. } => full("DFN", nom("E"), nom("D"), pkg.pitch),
         Family::NoLeadQuad { .. } => full("QFN", nom("E"), nom("D"), pkg.pitch),
-        Family::Bga { rows, cols } => format!(
-            "BGA-{pins}_{:.1}x{:.1}mm_Layout{cols}x{rows}_P{}mm",
-            nom("E"),
-            nom("D"),
-            num(nom("e"))
-        ),
+        Family::Bga { rows, cols } => {
+            let [x, y] =
+                ["eE", "eD"].map(|s| num(d.get(s).map_or_else(|| nom("e"), |p| p.nominal())));
+            let pitch = if x == y { x } else { format!("{x}x{y}") };
+            format!(
+                "BGA-{pins}_{:.1}x{:.1}mm_Layout{cols}x{rows}_P{pitch}mm",
+                nom("E"),
+                nom("D"),
+            )
+        }
         Family::Custom { prefix } => {
             // An IPC prefix may carry the pitch: `QFN50P`.
             let stem = prefix.trim_end_matches('P');

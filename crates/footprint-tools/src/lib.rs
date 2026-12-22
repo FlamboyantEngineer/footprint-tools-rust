@@ -387,8 +387,8 @@ pub fn generate_with(
         return Err(Error::Invalid("the package has no pads".into()));
     }
     validate::made(&raw.body, &pins)?;
-    let numbered =
-        pins.iter().filter(|p| p.id != "EP").count() + usize::from(raw.exposed.is_some());
+    // The exposed pad is one of them, and so is an extra pad called `EP`.
+    let numbered = pins.len();
     // `T345` or `T345X200`: the exposed pad's size, last before the density level.
     let thermal = raw.exposed.as_ref().map_or(String::new(), |(land, _)| {
         let [x, y] = land.size.map(family::hundredths);
@@ -453,7 +453,7 @@ pub fn generate_with(
     }
     let mut tags = spec.footprint.tags.clone();
     if let Some(j) = &spec.jedec {
-        tags.push(j.clone());
+        tags.push(jedec::find(j).map_or_else(|| j.clone(), |o| o.id));
     }
     let polarized = spec.polarized.unwrap_or_else(|| family.polarized());
     let draw = footprint::DrawOptions {
