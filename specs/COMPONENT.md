@@ -1,0 +1,105 @@
+# Component models
+
+Main tests: [`tests/component/`](../crates/footprint-tools/tests/component/main.rs). Examples:
+[`component_drawing.rs`](../crates/footprint-tools/examples/component_drawing.rs) and
+[`component_ecad.rs`](../crates/footprint-tools/examples/component_ecad.rs).
+
+`component` is the 3D side of [`explicit`](EXPLICIT.md): for a caller that has every contact and
+dimension of a drawing, or a model somebody else made. The house style and the spec file do not apply.
+A manufacturer's model for a generated footprint is [another thing](SUPPLIED-MODELS.md).
+
+## 1. Conventions
+
+- **FP-COMP-1.1** The origin is the centre of the body on the seating plane. X points right and Y up,
+  seen from above, and Z away from the board.
+- **FP-COMP-1.2** Drawings and exact geometry are integer nanometres. Meshes, supplied parts and
+  diagnostics are millimetres.
+- **FP-COMP-1.3** Contacts are `explicit::Contact`s: 2 to 512, with unique ids of 1 to 64 bytes.
+  `first_contact` names one of them.
+- **FP-COMP-1.4** Nothing is read from disk or network. One source never stands in for the other.
+- **FP-COMP-1.5** An `Error` has the `Rule` that failed, its `Subject`, the other party when the rule is
+  between two things, and a sentence. The first problem found is returned.
+- **FP-COMP-1.6** Drawings, geometry and prepared meshes need no feature. Model files need `models`
+  (VRML, STL) or `step`.
+
+## 2. From a drawing
+
+- **FP-COMP-2.1** A `Drawing` has a name, a revision, a `Template`, the contacts and exactly the
+  dimensions that `Template::dimensions` lists, each once:
+
+  | Template | Package | Dimensions besides `body_width`, `body_depth`, `height`, `pitch`, `coplanarity` |
+  | --- | --- | --- |
+  | `GullWing` | formed leads on two or four sides | `contact_length`, `contact_width`, `standoff`, `lead_thickness` |
+  | `WrappedChip` | a chip with wrapped ends | `contact_length`, `contact_width`, `contact_thickness` |
+  | `NoLead` | terminals under the body's edge | the same, and `exposed_side` with an exposed pad |
+  | `BallGrid` | full balls on a grid | `ball_diameter` |
+  | `Header` | two columns of posts through a housing | `housing_height`, `post_size`, `tail_length` |
+
+- **FP-COMP-2.2** A dimension has a minimum, nominal and maximum reading, 0 to 500 mm and in order. A
+  basic one has a single value. A reading that is `Missing` or `Uncertain` is an error, never a guess.
+- **FP-COMP-2.3** `Dimension::minus` bounds the difference to another dimension. It is checked for the
+  values selected.
+- **FP-COMP-2.4** `Selection::Pick` takes the minimum, nominal or maximum of every dimension.
+  `Selection::Custom` takes given values within the limits, and the nominal of the others. A value
+  taken is an even number of nanometres, so that edges lie on the grid.
+- **FP-COMP-2.5** `coplanarity` is 0: every contact stands on the seat. Contacts lie on the pitch.
+- **FP-COMP-2.6** `build` gives blocks and balls: `body` first, then the features of each contact in
+  contact order, named `pin-<id>-<feature>`. Bends are square steps. No coordinate lies farther out
+  than `Drawing::reach`, 20 mm unless changed.
+- **FP-COMP-2.7** The result is centred on the origin, from the seat (or the tail of a post) to
+  `height`. One feature of every contact stands on the seat, centred on it and of its size within
+  twice its tolerance. Solids touch but do not intersect, all are connected to the body, and those of
+  two contacts do not touch.
+- **FP-COMP-2.8** `validate` checks geometry from anywhere against a drawing: that it was made from it
+  and from the values selected, the rules of 2.7, and that every solid is the one `build` gives.
+
+## 3. Measuring
+
+- **FP-COMP-3.1** `measure` gives the volume, shortest edge and surface of every solid, and of each
+  face the whole area and what is `joined` to the same contact, `covered` between a contact and the
+  body, and `exposed`. Volumes and areas are mm³ and mm², the shortest edge micrometres.
+- **FP-COMP-3.2** It takes 1 to 2048 named solids within 1 m of the origin, from any source. Solids that
+  intersect, and contacts that share a face, are errors.
+
+## 4. From ECAD models
+
+- **FP-COMP-4.1** `from_ecad` takes 1 to 32 `EcadModel`s: the entry on the component (scale, then turns
+  about X, Y and Z, then offset) with its embedded file, the bytes of a file, or meshes. A path in an
+  entry is never opened. Entries that are not visible are left out.
+- **FP-COMP-4.2** `Placement::Given` keeps the models where their entries put them, and a bad fit is
+  only reported. `Placement::Inferred` turns and moves all of them together until their contacts meet
+  the pinout's, by the search of [SUPPLIED-MODELS.md](SUPPLIED-MODELS.md#2-placement), and is an error
+  when they do not.
+- **FP-COMP-4.3** `Pinout::holes` are the unplated holes for pegs, of through-hole and surface parts.
+- **FP-COMP-4.4** With `polarized`, a model that fits more than one way around is refused until a turn or
+  a `Binding` of a contact chooses. A model that fits upright is not taken to be tipped over.
+- **FP-COMP-4.5** A `Binding` says what a part is: its role and, but for the body, its contact. Without
+  one, a part over one contact and no other gets that contact and no role. `bound` tells the two
+  apart.
+- **FP-COMP-4.6** A closed part that faces inwards is turned around, and `facing` says so. An open one
+  keeps its faces.
+- **FP-COMP-4.7** `Diagnostics` holds the pose that was added, where the way around comes from, other
+  poses that fit, the distance of every match, the contacts that nothing stands on or belongs to, and
+  conflicts: a seat more than 0.1 mm off the board, or a bound part that is not on its contact.
+- **FP-COMP-4.8** `Supplied::check` refuses the first unmatched contact, conflict or, when pin 1 matters,
+  ambiguous way around.
+- **FP-COMP-4.9** At most 4096 parts, 4 million triangles and 256 MiB a file. Placed parts lie within
+  500 mm of the origin.
+
+## 5. Drawing them
+
+- **FP-COMP-5.1** `meshes` draws a `Component` of either source, one closed, outward mesh for each solid
+  of a drawing, and the surface of each supplied part. A supplied part is named `model-<n>-<id>`, its
+  model counted from 1.
+- **FP-COMP-5.2** `Appearance` gives a colour and a material slot for the body, terminals, exposed pad,
+  balls, unknown parts and, if wanted, the first contact. Supplied parts keep their own colours unless
+  `source_colors` is off.
+- **FP-COMP-5.3** `Visibility` shows the body, the terminals and the unknown parts, each or not. A view
+  without anything visible is an error.
+
+## Known gaps
+
+- Bends, fillets and mold draft are not modelled. The [families](FAMILIES.md) have them.
+- A supplied model has no volume, dimensions or limits: it is a surface somebody else made.
+- J-leads, staggered pins and headers of other than two columns have no template.
+- `fptool` and the previewer do not use this module.
