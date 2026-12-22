@@ -87,30 +87,33 @@ pub fn write(model: &Model, name: &str) -> Vec<u8> {
     while !bin.len().is_multiple_of(4) {
         bin.push(0);
     }
-    let children: Vec<usize> = (1..=nodes.len()).collect();
-    let mut all_nodes = vec![json!({
+    let mut root = json!({
         "name": name,
         // Z up (board) to Y up (glTF): a quarter turn about X.
         "rotation": [-std::f64::consts::FRAC_1_SQRT_2, 0.0, 0.0, std::f64::consts::FRAC_1_SQRT_2],
-        "children": children,
-    })];
-    all_nodes.extend(nodes);
-    let doc = json!({
+    });
+    let mut doc = json!({
         "asset": {"version": "2.0", "generator": "footprint-tools"},
         "scene": 0,
         "scenes": [{"name": name, "nodes": [0]}],
-        "nodes": all_nodes,
-        "meshes": meshes,
-        "materials": materials,
-        "accessors": accessors,
-        "bufferViews": views,
-        "buffers": [{"byteLength": bin.len()}],
     });
+    // glTF allows no empty array and no empty buffer: a model without solids has none of them.
+    if !nodes.is_empty() {
+        root["children"] = (1..=nodes.len()).collect();
+        doc["meshes"] = meshes.into();
+        doc["materials"] = materials.into();
+        doc["accessors"] = accessors.into();
+        doc["bufferViews"] = views.into();
+        doc["buffers"] = json!([{"byteLength": bin.len()}]);
+    }
+    nodes.insert(0, root);
+    doc["nodes"] = nodes.into();
     let mut js = serde_json::to_vec(&doc).unwrap_or_default();
     while !js.len().is_multiple_of(4) {
         js.push(b' ');
     }
-    let total = 12 + 8 + js.len() + 8 + bin.len();
+    let chunk = if bin.is_empty() { 0 } else { 8 + bin.len() };
+    let total = 12 + 8 + js.len() + chunk;
     let mut out = Vec::with_capacity(total);
     out.extend_from_slice(b"glTF");
     out.extend_from_slice(&2u32.to_le_bytes());
@@ -118,8 +121,10 @@ pub fn write(model: &Model, name: &str) -> Vec<u8> {
     out.extend_from_slice(&(js.len() as u32).to_le_bytes());
     out.extend_from_slice(b"JSON");
     out.extend_from_slice(&js);
-    out.extend_from_slice(&(bin.len() as u32).to_le_bytes());
-    out.extend_from_slice(b"BIN\0");
-    out.extend_from_slice(&bin);
+    if !bin.is_empty() {
+        out.extend_from_slice(&(bin.len() as u32).to_le_bytes());
+        out.extend_from_slice(b"BIN\0");
+        out.extend_from_slice(&bin);
+    }
     out
 }

@@ -149,6 +149,16 @@ pub fn write(fp: &Footprint) -> String {
             );
         }
     }
+    // Unplated holes have no copper to show them: they get a rim.
+    for h in &fp.holes {
+        let _ = write!(
+            s,
+            "<circle cx=\"{:.4}\" cy=\"{:.4}\" r=\"{:.4}\" stroke=\"#9fb3c8\" stroke-width=\"0.03\"/>",
+            h.at[0],
+            -h.at[1],
+            h.diameter / 2.0
+        );
+    }
     s.push_str("</g>");
     for d in &fp.draws {
         match d {
