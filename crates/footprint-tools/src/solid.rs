@@ -645,9 +645,6 @@ impl Solid {
         let f = &self.faces[i];
         let n = self.face_normal(f);
         let holes = self.face_holes(i);
-        if holes.is_empty() {
-            return triangulate(&self.vertices, f, n);
-        }
         let corners = self.face_corners(i);
         let (u, w) = plane_axes(n);
         let data = corners.iter().map(|&k| {
@@ -724,69 +721,6 @@ fn plane_axes(n: P3) -> (P3, P3) {
     };
     let u = normalize(cross(a, n));
     (u, cross(n, u))
-}
-
-/// Ear-clipping triangulation of a planar face; returns local corner indices.
-fn triangulate(v: &[P3], f: &[u32], n: P3) -> Vec<[u32; 3]> {
-    // Project on the plane most aligned with the normal, keeping counter-clockwise order.
-    let ax = (0..3)
-        .max_by(|&a, &b| n[a].abs().total_cmp(&n[b].abs()))
-        .unwrap_or(2);
-    let (i, j) = match ax {
-        0 => (1, 2),
-        1 => (2, 0),
-        _ => (0, 1),
-    };
-    let flip = n[ax] < 0.0;
-    let pts: Vec<[f64; 2]> = f
-        .iter()
-        .map(|&k| {
-            let p = v[k as usize];
-            if flip { [p[j], p[i]] } else { [p[i], p[j]] }
-        })
-        .collect();
-    let mut idx: Vec<u32> = (0..f.len() as u32).collect();
-    let mut out = Vec::with_capacity(f.len().saturating_sub(2));
-    let cross2 = |a: [f64; 2], b: [f64; 2], c: [f64; 2]| {
-        (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
-    };
-    let mut guard = 0;
-    while idx.len() > 3 && guard < 10_000 {
-        guard += 1;
-        let m = idx.len();
-        let mut clipped = false;
-        for k in 0..m {
-            let (a, b, c) = (idx[(k + m - 1) % m], idx[k], idx[(k + 1) % m]);
-            let (pa, pb, pc) = (pts[a as usize], pts[b as usize], pts[c as usize]);
-            if cross2(pa, pb, pc) <= 1e-15 {
-                continue;
-            }
-            let inside = idx.iter().any(|&q| {
-                if q == a || q == b || q == c {
-                    return false;
-                }
-                let p = pts[q as usize];
-                cross2(pa, pb, p) > 0.0 && cross2(pb, pc, p) > 0.0 && cross2(pc, pa, p) > 0.0
-            });
-            if !inside {
-                out.push([a, b, c]);
-                idx.remove(k);
-                clipped = true;
-                break;
-            }
-        }
-        if !clipped {
-            // Degenerate remainder: fan it.
-            for k in 1..idx.len() - 1 {
-                out.push([idx[0], idx[k], idx[k + 1]]);
-            }
-            return out;
-        }
-    }
-    if idx.len() == 3 {
-        out.push([idx[0], idx[1], idx[2]]);
-    }
-    out
 }
 
 /// `a + b`.
