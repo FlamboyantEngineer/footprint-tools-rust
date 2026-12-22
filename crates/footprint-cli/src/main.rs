@@ -15,7 +15,7 @@
 //! their footprints.
 
 use std::cell::OnceCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -128,7 +128,8 @@ fn run_parts(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-/// Finds the dimension table in a datasheet and writes a draft spec.
+/// Finds the dimension table in a datasheet and writes a draft spec. When that goes to standard
+/// output, everything else goes to standard error.
 fn run_extract(args: &[String]) -> Result<(), String> {
     let mut input = None;
     let mut out = None;
@@ -163,9 +164,16 @@ fn run_extract(args: &[String]) -> Result<(), String> {
     if let Some(n) = page_only {
         pages.retain(|p| p.number == n);
     }
+    let say = |line: String| {
+        if out.is_some() {
+            println!("{line}");
+        } else {
+            eprintln!("{line}");
+        }
+    };
     if dump {
         for p in &pages {
-            println!("--- page {}\n{}", p.number, p.text());
+            say(format!("--- page {}\n{}", p.number, p.text()));
         }
     }
     let document = input
@@ -173,34 +181,39 @@ fn run_extract(args: &[String]) -> Result<(), String> {
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
     let (spec, notes) = footprint_tools::drawing::draft(&pages, &document)?;
-    println!("{}", spec.description);
+    say(spec.description.clone());
     // The rows a table gave, to compare with the datasheet; a drawing gives none.
     if spec.pins.extra.is_empty()
         && let Some(found) = footprint_tools::table::extract(&pages)
     {
-        println!(
+        say(format!(
             "page {}: {} rows ({:?}), family {:?}, pins {:?}",
             found.page,
             found.rows.len(),
             found.unit,
             found.family_hint,
             found.pins_hint
-        );
+        ));
         for r in &found.rows {
-            println!("  {:<4} {:<28} <- {}", r.symbol, r.dim.to_string(), r.text);
+            say(format!(
+                "  {:<4} {:<28} <- {}",
+                r.symbol,
+                r.dim.to_string(),
+                r.text
+            ));
         }
     }
     for n in &notes {
-        println!("note: {n}");
+        say(format!("note: {n}"));
     }
     let mut text = String::new();
     for n in &notes {
         let _ = writeln!(text, "# CHECK: {n}");
     }
     text.push_str(&spec.to_toml().map_err(|e| e.to_string())?);
-    match out {
+    match &out {
         Some(p) => {
-            std::fs::write(&p, text).map_err(|e| format!("{}: {e}", p.display()))?;
+            std::fs::write(p, text).map_err(|e| format!("{}: {e}", p.display()))?;
             println!("draft spec: {}", p.display());
         }
         None => print!("{text}"),
@@ -208,15 +221,16 @@ fn run_extract(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+/// What `generate` writes for every pick, or once for the drawing and the report.
+const FORMATS: [&str; 6] = ["step", "wrl", "glb", "stl", "svg", "json"];
+
 fn run_generate(args: &[String]) -> Result<(), String> {
     // Each spec with its file, which a model it names is relative to.
     let mut specs: Vec<(Spec, PathBuf)> = Vec::new();
     let mut model: Option<PathBuf> = None;
     let mut out = PathBuf::from(".");
     let mut picks = Pick::ALL.to_vec();
-    let mut formats: Vec<String> = ["step", "wrl", "glb", "stl", "svg", "json"]
-        .map(String::from)
-        .to_vec();
+    let mut formats: Vec<String> = FORMATS.map(String::from).to_vec();
     let mut values = BTreeMap::new();
     let mut kicad: Option<PathBuf> = None;
     let mut altium: Option<PathBuf> = None;
@@ -305,6 +319,9 @@ fn run_generate(args: &[String]) -> Result<(), String> {
                     .split(',')
                     .map(|s| s.trim().to_ascii_lowercase())
                     .collect();
+                if let Some(f) = formats.iter().find(|f| !FORMATS.contains(&f.as_str())) {
+                    return Err(format!("--format takes {}, not {f:?}", FORMATS.join(",")));
+                }
             }
             "--set" => {
                 let v = next()?;
@@ -335,14 +352,15 @@ fn run_generate(args: &[String]) -> Result<(), String> {
         })
         .map(Option::transpose)
         .collect::<Result<_, _>>()?;
-    std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
     // The library holds a model of every pick, the output folder of those asked for.
     let made = if kicad.is_some() || altium.is_some() {
         &Pick::ALL[..]
     } else {
         &picks
     };
-    let mut boards = Vec::new();
+    // Everything is made before the first file is written, so that a mistake leaves none behind.
+    let mut jobs = Vec::new();
+    let mut names = BTreeSet::new();
     for ((spec, _), supplied) in specs.iter().zip(&mut supplied) {
         // One footprint per density level, or one alone where the level makes no difference.
         let fixed = spec.lands_are_drawn() || spec.footprint.ipc.density.is_some();
@@ -353,13 +371,26 @@ fn run_generate(args: &[String]) -> Result<(), String> {
                 ..settings
             };
             let job = Job::new(spec, &values, &settings, supplied.as_mut(), made)?;
-            write_outputs(&job, &out, &picks, &formats)?;
-            if let Some(dir) = &kicad {
-                write_kicad(&job, dir, &lib, embed)?;
+            if let Some(name) = job.made.first().map(|m| &m.g.footprint.name)
+                && !names.insert(safe_name(name).to_lowercase())
+            {
+                return Err(format!(
+                    "two footprints are called {name} and would share their files: give one of \
+                     the specs another `name`"
+                ));
             }
-            if let Some(dir) = &altium {
-                boards.push(altium_board(&job, dir, &lib)?);
-            }
+            jobs.push(job);
+        }
+    }
+    create_dir(&out)?;
+    let mut boards = Vec::new();
+    for job in &jobs {
+        write_outputs(job, &out, &picks, &formats)?;
+        if let Some(dir) = &kicad {
+            write_kicad(job, dir, &lib, embed)?;
+        }
+        if let Some(dir) = &altium {
+            boards.push(altium_board(job, dir, &lib)?);
         }
     }
     if let Some(dir) = &altium {
@@ -572,6 +603,9 @@ fn write_outputs(job: &Job, out: &Path, picks: &[Pick], formats: &[String]) -> R
     let Some(stem) = job.made.first().map(|m| safe_name(&m.g.footprint.name)) else {
         return Ok(());
     };
+    for n in job.made.first().into_iter().flat_map(|m| &m.g.notes) {
+        eprintln!("fptool: {stem}: note: {n}");
+    }
     let wanted = |m: &&Made| job.supplied.is_some() || picks.contains(&m.g.pick);
     for (i, Made { g, .. }) in job.made.iter().filter(wanted).enumerate() {
         let pick = g.pick.name();
@@ -590,8 +624,8 @@ fn write_outputs(job: &Job, out: &Path, picks: &[Pick], formats: &[String]) -> R
                     &out.join(format!("{stem}.svg")),
                     export::svg::write(&g.footprint).as_bytes(),
                 )?,
-                "svg" | "json" => {}
-                other => return Err(format!("unknown format {other:?}")),
+                // The drawing is written, and the report comes last.
+                _ => {}
             }
         }
         let model = job.supplied.as_ref().map(report_supplied);
@@ -609,6 +643,7 @@ fn write_outputs(job: &Job, out: &Path, picks: &[Pick], formats: &[String]) -> R
                 "at": m.at, "height": m.height, "rotation": m.rotation })).collect::<Vec<_>>(),
             "solids": g.model.solids.iter().map(|s| s.name.clone()).collect::<Vec<_>>(),
             "values": g.values,
+            "notes": g.notes,
         }));
         println!(
             "{} ({pick}): {} pads, {} solids",

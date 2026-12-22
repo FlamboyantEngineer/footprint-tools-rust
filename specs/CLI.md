@@ -1,8 +1,8 @@
 # `fptool`
 
 The command line. Its source is one file,
-[`crates/footprint-cli/src/main.rs`](../crates/footprint-cli/src/main.rs); it has no tests of its own
-beyond the library's.
+[`crates/footprint-cli/src/main.rs`](../crates/footprint-cli/src/main.rs). Main tests:
+[`crates/footprint-cli/tests/cli.rs`](../crates/footprint-cli/tests/cli.rs).
 
 ```sh
 fptool list
@@ -46,14 +46,18 @@ fptool extract <datasheet.pdf|table.txt> [--out spec.toml] [--page N] [--dump]
 - **FP-CLI-2.1** Models are `<name>_<pick>.<format>`. The drawing is `<name>.svg`, because the footprint
   is the same for every pick, and the report `<name>.json`.
 - **FP-CLI-2.2** The report is a list with one entry per pick: `pick`, `name`, `ipc_name`, `body`,
-  `lands` (`number`, `at`, `size`, `drill`), `holes`, `markings`, the names of the `solids`, `values`
-  and `supplied_model`.
+  `lands` (`number`, `at`, `size`, `drill`), `holes`, `markings`, the names of the `solids`, `values`,
+  [`notes`](CONVENTIONS.md#3-generation) and `supplied_model`. The notes also go to standard error.
 - **FP-CLI-2.3** `--density all` writes a footprint for each level. A spec whose lands are drawn, or
   that states its own level, gives one.
 - **FP-CLI-2.4** A supplied model is placed and reported on standard output with its rotation, offset
   and error, and a warning when it fits more than one way around. No generated model is written.
 - **FP-CLI-2.5** `--model` is relative to the current folder, `model.file` to the spec.
 - **FP-CLI-2.6** Existing files are overwritten without a question.
+- **FP-CLI-2.7** An unknown `--format` is an error before anything is generated.
+- **FP-CLI-2.8** All specs are generated before the first file is written, so one that is wrong leaves
+  no files. Two footprints whose names give the same file name, upper and lower case alike, are an
+  error.
 
 ## 3. Libraries
 
@@ -77,14 +81,11 @@ fptool extract <datasheet.pdf|table.txt> [--out spec.toml] [--page N] [--dump]
 - **FP-CLI-5.1** Drafts a spec from a PDF, or from text when the file does not start with `%PDF`. See
   [EXTRACTION.md](EXTRACTION.md).
 - **FP-CLI-5.2** It prints what was found and each row beside the text it came from. The draft goes to
-  `--out`, or to standard output.
+  `--out`, and the rest to standard output. Without `--out` the draft goes to standard output, and
+  the rest, with the text of `--dump`, to standard error.
 - **FP-CLI-5.3** Every note stands in the draft as a comment, `# CHECK: ...`.
 - **FP-CLI-5.4** `--page N` reads one page only, counted from 1. `--dump` prints the text of the pages.
 
 ## Known gaps
 
-- An unknown `--format` is reported only when it is its turn, after files of earlier formats are
-  written.
-- Two specs that give the same name overwrite each other's files.
-- Without `--out`, `extract` prints the summary and the draft to the same stream. Use `--out` to get a
-  file that parses.
+- Supplied models of the same file name in different folders overwrite each other in a library.

@@ -1,0 +1,105 @@
+//! The command line as a user runs it.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+/// A new empty folder of one test.
+fn folder(name: &str) -> PathBuf {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("a folder");
+    dir
+}
+
+fn fptool(dir: &Path, args: &[&str]) -> Output {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_fptool"));
+    command.current_dir(dir).args(args);
+    command.output().expect("runs")
+}
+
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+fn files(dir: &Path) -> Vec<String> {
+    let entries = std::fs::read_dir(dir).expect("the folder");
+    let mut names: Vec<String> = entries
+        .map(|e| {
+            e.expect("a file")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    names.sort();
+    names
+}
+
+/// FP-CLI-2.7
+#[test]
+fn an_unknown_format_writes_nothing() {
+    let dir = folder("format");
+    for list in ["step,obj", "obj", "svg,,json", ""] {
+        let args = ["generate", "--jedec", "0603", "--out", "out", "--format"];
+        let out = fptool(&dir, &[&args[..], &[list]].concat());
+        assert_eq!(out.status.code(), Some(1), "{list}");
+        assert!(text(&out.stderr).contains("--format"), "{list}: {out:?}");
+        assert_eq!(files(&dir), [""; 0], "{list}");
+    }
+    let args = ["generate", "--jedec", "0603", "--format", "SVG, json"];
+    assert!(fptool(&dir, &args).status.success());
+    assert_eq!(files(&dir), ["RESC1608X55-2N.json", "RESC1608X55-2N.svg"]);
+}
+
+/// FP-CLI-2.8
+#[test]
+fn two_specs_of_one_name_write_nothing() {
+    let dir = folder("names");
+    let spec = |name: &str| format!("jedec = \"0603\"\nname = \"{name}\"\n");
+    // The same file on a system that does not tell upper and lower case apart.
+    for (file, name) in [("a", "Part 1"), ("b", "part_1"), ("c", "Part 2")] {
+        std::fs::write(dir.join(file).with_extension("toml"), spec(name)).expect("writes");
+    }
+    let before = files(&dir);
+    let args = ["a.toml", "c.toml", "b.toml", "--out", "out", "--kicad", "k"];
+    let out = fptool(&dir, &[&["generate"], &args[..]].concat());
+    assert_eq!(out.status.code(), Some(1));
+    let said = text(&out.stderr);
+    assert!(said.contains("part_1") && said.contains("name"), "{said}");
+    assert_eq!(files(&dir), before);
+    // Levels of one spec have names of their own.
+    let args = [
+        "generate",
+        "a.toml",
+        "c.toml",
+        "--density",
+        "all",
+        "--format",
+        "svg",
+    ];
+    let out = fptool(&dir, &args);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(files(&dir).len(), before.len() + 6);
+}
+
+/// FP-CLI-5.2
+#[test]
+fn a_draft_on_standard_output_is_a_spec() {
+    let dir = folder("draft");
+    let table = "SOIC 8-PIN, MILLIMETERS\nSYMBOL  MIN   NOM   MAX\nA       1.35  1.55  1.75\n\
+                 e             1.27\n";
+    std::fs::write(dir.join("table.txt"), table).expect("writes");
+    let out = fptool(&dir, &["extract", "table.txt", "--dump"]);
+    assert!(out.status.success(), "{out:?}");
+    let draft = text(&out.stdout);
+    let spec = footprint_tools::Spec::from_toml(&draft).expect("a spec");
+    assert_eq!(spec.dims.get("A").and_then(|a| a.max), Some(1.75));
+    let said = text(&out.stderr);
+    assert!(said.contains("rows") && said.contains("page 1"), "{said}");
+    // With a file for the draft, the summary is the output.
+    let out = fptool(&dir, &["extract", "table.txt", "--out", "draft.toml"]);
+    assert!(text(&out.stdout).contains("rows"), "{out:?}");
+    assert_eq!(text(&out.stderr), "");
+    let written = std::fs::read_to_string(dir.join("draft.toml")).expect("the draft");
+    assert_eq!(written, draft);
+}
