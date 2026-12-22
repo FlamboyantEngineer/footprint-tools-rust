@@ -1,6 +1,6 @@
 //! Through-hole families.
 
-use super::forms::{PARTS, bar, bent, block, body, part, rod};
+use super::forms::{PARTS, bar, bent, block, body, part, rod, tipped};
 use super::rounds::{self, Axis, Foot};
 use super::surface::stadium;
 use super::{Dims, Options, Raw, Slot, along_positions, corners, hundredths, land_shape};
@@ -1242,7 +1242,8 @@ pub(super) fn header(
             "a header has 1 to 8 rows of pins, not {rows} rows of {pins}"
         ));
     }
-    let (e, b, a) = (d.need("e")?.nominal(), d.need("b")?, d.need("A")?);
+    let (e, a) = (d.need("e")?.nominal(), d.need("A")?);
+    let b = d.or("b", Dim::basic(header_pin(e)));
     let across = d.get("e1").map_or(e, |v| v.nominal());
     let long = d.or("D", Dim::basic(pins as f64 * e));
     let socket = prefix.starts_with("HDRS");
@@ -1306,6 +1307,8 @@ pub(super) fn header(
                     pin.section(pick),
                 )
             };
+            // The end in the housing of a socket cannot be seen.
+            let shape = tipped(shape, [true, !socket]);
             slots.push(Slot {
                 land: hole.land(&id, at, slots.is_empty(), o),
                 lead: Some(pin.lead(at, pick, false, vec![shape])),
@@ -1373,6 +1376,15 @@ pub(super) fn header(
         notes,
         ..Raw::new(slots, package, courtyard(o), stem)
     })
+}
+
+/// The usual side of the square pins of a header with the pitch `e`: 0.64 mm at 2.54 mm.
+pub(crate) fn header_pin(e: f64) -> f64 {
+    if e > 2.5 {
+        0.64
+    } else {
+        (25.0 * e).round() / 100.0
+    }
 }
 
 /// Height of the housing of a socket, in pitches.

@@ -60,6 +60,11 @@ const PREFIXES: &[(&str, Fields)] = &[
     ("BGA", Fields::Balls),
 ];
 
+/// Every prefix, on its own.
+pub(super) fn prefixes() -> impl Iterator<Item = &'static [&'static str]> {
+    PREFIXES.iter().map(|(p, _)| std::slice::from_ref(p))
+}
+
 /// Reads fields one after the other.
 pub(super) struct Cursor<'a> {
     pub rest: &'a str,

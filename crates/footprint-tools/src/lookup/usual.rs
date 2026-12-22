@@ -231,9 +231,8 @@ fn grid(f: &mut Filler, prefix: &str) {
 
 /// The through-hole families. Their names hold nearly all of the dimensions.
 fn through(f: &mut Filler, family: &Family) {
-    // Pins of a header are square and grow with the pitch.
     let usual = match family {
-        Family::Header { .. } => 0.25 * f.get("e").unwrap_or(2.54),
+        Family::Header { .. } => crate::family::header_pin(f.get("e").unwrap_or(2.54)),
         Family::TestPoint { .. } => 1.0,
         _ => 0.5,
     };

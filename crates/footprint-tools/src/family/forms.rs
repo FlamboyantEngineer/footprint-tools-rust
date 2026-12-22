@@ -25,6 +25,7 @@ pub(super) fn bar(from: [f64; 3], to: [f64; 3], diameter: f64) -> Shape {
             [1.0, 0.0]
         },
         section: Section::Round(diameter),
+        tips: [false; 2],
     }
 }
 
@@ -73,7 +74,16 @@ pub(super) fn rod(origin: [f64; 2], out: [f64; 2], line: &[[f64; 2]], section: S
             .collect(),
         across: [-out[1], out[0]],
         section,
+        tips: [false; 2],
     }
+}
+
+/// The same line with chamfered tips, at its start and at its end.
+pub(super) fn tipped(mut shape: Shape, at: [bool; 2]) -> Shape {
+    if let Shape::Rod { tips, .. } = &mut shape {
+        *tips = at;
+    }
+    shape
 }
 
 /// A place in a row of leads.

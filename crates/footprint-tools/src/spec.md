@@ -21,7 +21,7 @@ Orientation: top view, X right, Y up, package centre at the origin, pin 1 at the
   - `{"type":"axial","prefix":"RESAD"}` (DIOAD, CAPPAD, JUMP; `vertical`): b L D, e hole spacing; `{"type":"radial","prefix":"CAPPRD"}` (CAPRD, CAPRB disc, CAPRR box, LEDRD and LEDRR lamps, `pins` 3 or 4 for several colors, XTALR): b e A, D or L W
   - `{"type":"dual_in_line","prefix":"DIP","pins":8}`: e eA b b1 c E1 D A A1 L; `{"type":"single_in_line","prefix":"SIP","pins":8}` (ZIP, TO for TO-92): e b c D E1 A A1 Q
   - `{"type":"flange","prefix":"TO","pins":3}` (TO-220, TO-247; `lying`): e b c D A H H1 P Q Q1 L1; `{"type":"round_can","prefix":"TO","pins":8}` (TO-39, TO-99, TO-3): D D1 A b e
-  - `{"type":"header","prefix":"HDRV","rows":2,"pins":5}` (HDRRA right angle; HDRSV and HDRSRA sockets): e b A D E A2, L below the board, for a socket on spacers A2 its housing and A3 one spacer; `{"type":"test_point","prefix":"TPC"}`: b D A
+  - `{"type":"header","prefix":"HDRV","rows":2,"pins":5}` (HDRRA right angle; HDRSV and HDRSRA sockets): e A, b side of the pins (0.64 at a pitch of 2.54 unless given), D E A2, L below the board, for a socket on spacers A2 its housing and A3 one spacer; `{"type":"test_point","prefix":"TPC"}`: b D A
   - `{"type":"custom","prefix":"QFN50P"}`: every pad in `pins.extra`, body from A A1 A3 D E, with D2 E2 for the exposed pad
 - `dims`: the datasheet's table. A row is `[min, nom, max]`, `[min, max]`, a number (basic) or text such as `"0.50 BSC"`, `"0.20 REF"`, `"1.75 MAX"`.
 - `aliases`: `{"L":"Lp"}` when the datasheet uses another symbol for a row.

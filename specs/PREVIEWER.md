@@ -9,28 +9,35 @@ Main tests: the tests of
 
 - **FP-VIEW-1.1** `fpview [spec.toml|spec.json|datasheet.pdf|EXAMPLE|PACKAGE]` opens a file, an example
   by its title, or a package by any [name](NAMES.md). Without an argument, or with an unknown one, it
-  opens the first example, and says why the name is unknown.
+  opens an 0603 resistor, and says why the name is unknown.
 - **FP-VIEW-1.2** `scripts/build-web.sh` builds the web version into `dist/web`: `index.html`,
   `footprint_viewer.js` and `footprint_viewer_bg.wasm`. It needs a web server and WebGL 2, and nothing
   from the network.
 - **FP-VIEW-1.3** On the web, `?spec=` names the example or the package: `index.html?spec=MS-012-AA`,
-  `?spec=SOJ127P1118X376-32N`. A text with an equals sign is a spec in TOML.
+  `?spec=SOJ127P1118X376-32N`. A text with an equals sign is a spec in TOML. `index.html#MS-012-AA`
+  opens a package as well.
 - **FP-VIEW-1.4** `scripts\demo-web.cmd` builds and serves the web version on Windows.
 
 ## 2. The panel
 
-- **FP-VIEW-2.1** The list has the examples and every built-in outline. The field above it takes any
+- **FP-VIEW-2.1** The field at the top takes any
   [package name](NAMES.md) and Enter, and opens the likeliest package or says why there is none.
 - **FP-VIEW-2.2** `min`, `nom` and `max` choose the pick of the 3D model.
 - **FP-VIEW-2.3** Settings are those of [FOOTPRINT.md](FOOTPRINT.md#4-house-style). The density level is
   not offered where it changes nothing: for drawn lands, or a level set by the spec.
 - **FP-VIEW-2.4** Every marking value has a field. A value typed there wins over the spec's text until
   another spec is opened.
-- **FP-VIEW-2.5** Below stand the name, the IPC name when it differs, the pad count (vias included), the body size, and
-  the dimension table with the picked values.
+- **FP-VIEW-2.5** Below stand the name, the IPC name when it differs, the pad count (vias included) and
+  the body size.
 - **FP-VIEW-2.6** "Edit spec" opens the spec as TOML. The views follow 0.2 s after the last key. An
   error is shown in the panel, and the views keep the last footprint that worked.
 - **FP-VIEW-2.7** The [notes](CONVENTIONS.md#3-generation) of the generator stand in the panel.
+
+- **FP-VIEW-2.8** Every dimension that the family reads has fields for its least, nominal and greatest
+  value in millimetres, filled with the values used. An emptied row takes the outline's values again.
+  The counts, switches and prefix of the family and the form, lens, colors and bands of the body are
+  fields as well. A change is written to the spec, whose comments are then gone, and the views follow
+  as in 2.6. "Reset" opens the package again with the usual values and settings.
 
 ## 3. The views
 
@@ -52,6 +59,18 @@ Main tests: the tests of
   come in any order.
 - **FP-VIEW-4.5** Any other file, a spec that is not UTF-8 or a JSON spec that does not read leaves the
   spec, the values and the model as they are, and the panel says why.
+
+## 5. The list
+
+- **FP-VIEW-5.1** The list beside the panel has one package of every kind that can be made, with its
+  usual sizes and looks, by group: at least one for each family, each form of [name](NAMES.md) and each
+  kind of outline. The examples follow. "Every outline" lists the [built-in outlines](OUTLINES.md)
+  instead.
+- **FP-VIEW-5.2** "Previous" and "Next", or the up and down arrow keys, open the packages one after the
+  other. The settings and the pick stay.
+- **FP-VIEW-5.3** The filter keeps the packages that have all of its words in their title, name or
+  group, and those are the ones walked through.
+- **FP-VIEW-5.4** "List" at the top of the panel hides the list.
 
 ## Known gaps
 

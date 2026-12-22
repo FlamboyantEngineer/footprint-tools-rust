@@ -910,6 +910,7 @@ dependencies = [
  "log",
  "pcb-scene3d",
  "rusty-theme",
+ "serde_json",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",

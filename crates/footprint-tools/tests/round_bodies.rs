@@ -365,3 +365,57 @@ fn right_angle_sockets_open_outward() {
     let [lo, hi] = g.footprint.courtyard;
     assert!(lo[0] < body.bounds().0[0] && hi[0] > g.footprint.lands[0].center[0]);
 }
+
+/// FP-FAM-8.7: pins are 0.64 mm square, gold and chamfered at their free ends, unless told
+/// otherwise.
+#[test]
+fn header_pins_have_usual_sizes_and_tips() {
+    for prefix in ["HDRV", "HDRRA", "HDRSV", "HDRSRA"] {
+        let of = |more: &str| {
+            make(&format!(
+                "family = {{ type = 'header', prefix = '{prefix}', rows = 2, pins = 3 }}\n{more}"
+            ))
+        };
+        let g = of("dims = { e = 2.54, A = 8.5 }");
+        let given = of("dims = { e = 2.54, b = 0.64, A = 8.5 }");
+        assert_eq!(g.footprint.lands, given.footprint.lands);
+        let pin = solid(&g, "pin_1");
+        assert_eq!(pin.color, footprint_tools::model::colors::GOLD);
+        assert!(pin.is_closed() && pin.volume() > 0.0, "{prefix}");
+        // Width and depth of the pin in the plane at its lower end, and a little higher.
+        let ([x0, y0, low], [_, y1, _]) = pin.bounds();
+        assert!((y1 - y0 - 0.64).abs() < 1e-9, "{prefix} {x0} {y0} {y1}");
+        let wide = |z: f64| {
+            let at = pin.vertices.iter().filter(|v| (v[2] - z).abs() < 1e-6);
+            let (lo, hi) = at.fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| {
+                (lo.min(v[1]), hi.max(v[1]))
+            });
+            hi - lo
+        };
+        assert!((wide(low) - 0.384).abs() < 1e-6, "{prefix} {}", wide(low));
+        assert!((wide(low + 0.192) - 0.64).abs() < 1e-6, "{prefix}");
+        // Both ends of a pin are free, but only one of a contact of a socket.
+        let tips = if prefix.starts_with("HDRS") { 1 } else { 2 };
+        let straight = pin.faces.len() - 4 * tips - 2;
+        assert_eq!(straight % 4, 0, "{prefix}");
+        let small = pin.faces.iter().filter(|f| {
+            let p = |k: usize| pin.vertices[f[k] as usize];
+            let side = |a: [f64; 3], b: [f64; 3]| {
+                (0..3).map(|k| (a[k] - b[k]).powi(2)).sum::<f64>().sqrt()
+            };
+            (0..f.len()).all(|k| (side(p(k), p((k + 1) % f.len())) - 0.384).abs() < 1e-6)
+        });
+        assert_eq!(small.count(), tips, "{prefix}");
+        let own = of("dims = { e = 2.54, b = 0.5, A = 8.5 }\nbody.lead_color = '#c0c0c0'");
+        let pin = solid(&own, "pin_1");
+        assert!(pin.color != footprint_tools::model::colors::GOLD);
+        assert!((pin.bounds().1[1] - pin.bounds().0[1] - 0.5).abs() < 1e-9);
+    }
+    // Finer pitches have finer pins.
+    let g = make(
+        "family = { type = 'header', prefix = 'HDRV', rows = 1, pins = 3 }\n\
+         dims = { e = 2, A = 6 }",
+    );
+    let (lo, hi) = solid(&g, "pin_1").bounds();
+    assert!((hi[1] - lo[1] - 0.5).abs() < 1e-9);
+}

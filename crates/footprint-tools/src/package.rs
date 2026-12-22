@@ -326,6 +326,8 @@ pub enum Shape {
         across: [f64; 2],
         /// The section.
         section: Section,
+        /// Whether it ends in a chamfered tip, at the start and at the end of the line.
+        tips: [bool; 2],
     },
     /// A plate with round holes through it.
     Plate {

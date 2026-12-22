@@ -386,7 +386,7 @@ const TWO_PIN_CAN: &[Row] = &[
 ];
 const HEADER: &[Row] = &[
     PITCH,
-    need("b", "Side of the square pins"),
+    may("b", "Side of the square pins"),
     need("A", "Overall height"),
     may("e1", "Distance between the rows"),
     may("D", "Housing length, along the rows"),
@@ -396,7 +396,7 @@ const HEADER: &[Row] = &[
 ];
 const SOCKET: &[Row] = &[
     PITCH,
-    need("b", "Side of the square pins"),
+    may("b", "Side of the square pins"),
     need("A", "Overall height, with spacers"),
     may("e1", "Distance between the rows"),
     may("D", "Housing length, along the rows"),
@@ -407,7 +407,7 @@ const SOCKET: &[Row] = &[
 ];
 const RIGHT_ANGLE_SOCKET: &[Row] = &[
     PITCH,
-    need("b", "Side of the square pins"),
+    may("b", "Side of the square pins"),
     need("A", "Overall height"),
     may("e1", "Distance between the rows"),
     may("D", "Housing length, along the rows"),
@@ -417,7 +417,7 @@ const RIGHT_ANGLE_SOCKET: &[Row] = &[
 ];
 const RIGHT_ANGLE_HEADER: &[Row] = &[
     PITCH,
-    need("b", "Side of the square pins"),
+    may("b", "Side of the square pins"),
     need("A", "Overall height"),
     may("e1", "Distance between the rows"),
     may("D", "Housing length, along the rows"),

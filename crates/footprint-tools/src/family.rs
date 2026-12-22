@@ -10,6 +10,8 @@ mod rounds;
 mod surface;
 mod through;
 
+pub(crate) use through::header_pin;
+
 use crate::Error;
 use crate::dim::{Dim, Pick, Table};
 use crate::ipc::{Ipc, IpcOverrides, LandPair, LeadFamily};

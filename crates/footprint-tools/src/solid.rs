@@ -650,6 +650,51 @@ impl Solid {
         s
     }
 
+    /// A [`Solid::tube`] whose section has `n` points, with a slight chamfer all around its start
+    /// and its end where `tips` says so.
+    #[must_use]
+    pub fn tipped(mut self, tips: [bool; 2], n: usize) -> Self {
+        /// Width and height of the chamfer, as a share of the section's smaller size.
+        const CHAMFER: [f64; 2] = [0.2, 0.3];
+        if n < 3 || self.vertices.len() < 2 * n {
+            return self;
+        }
+        for (_, last) in (tips.into_iter().zip([false, true])).filter(|(tip, _)| *tip) {
+            let count = self.vertices.len();
+            // The caps are the first and the last face of a tube.
+            let cap = if last { self.faces.len() - 1 } else { 0 };
+            let ring = self.faces[cap].clone();
+            let ends: Vec<P3> = ring.iter().map(|i| self.vertices[*i as usize]).collect();
+            let middle = scale(
+                ends.iter().fold([0.0; 3], |sum, p| add(sum, *p)),
+                1.0 / n as f64,
+            );
+            let half = (0..n)
+                .map(|i| scale(add(ends[i], ends[(i + 1) % n]), 0.5))
+                .map(|p| dot(sub(p, middle), sub(p, middle)).sqrt())
+                .fold(f64::INFINITY, f64::min);
+            // The next ring is one section further on.
+            let next = if last { -(n as i64) } else { n as i64 };
+            let run = sub(self.vertices[(i64::from(ring[0]) + next) as usize], ends[0]);
+            let long = dot(run, run).sqrt();
+            let back = scale(normalize(run), (2.0 * half * CHAMFER[1]).min(0.5 * long));
+            for (i, p) in ring.iter().zip(&ends) {
+                self.vertices[*i as usize] = add(*p, back);
+                let inward = scale(sub(middle, *p), 2.0 * CHAMFER[0]);
+                self.vertices.push(add(*p, inward));
+            }
+            let new = |k: usize| (count + k % n) as u32;
+            self.faces[cap] = (0..n).map(new).collect();
+            let sides: Vec<Vec<u32>> = (0..n)
+                .map(|k| vec![ring[k], ring[(k + 1) % n], new(k + 1), new(k)])
+                .collect();
+            // Before the last cap, which stays the last face.
+            let at = self.faces.len() - 1;
+            self.faces.splice(at..at, sides);
+        }
+        self
+    }
+
     /// A solid of revolution about the line from `base` along the unit vector `axis`. Its outline
     /// starts at `from`, runs with the material on its right (away from the axis on the left as
     /// it goes along it) and has both ends on the axis or at a flat end. `sides` facets go around.

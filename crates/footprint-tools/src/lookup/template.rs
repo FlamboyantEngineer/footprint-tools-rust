@@ -122,6 +122,11 @@ const PATTERNS: &[(&[&str], Kind, &str)] = &[
     (&["TPR"], Kind::Test, "W{b}L{D}H{A}"),
 ];
 
+/// The prefixes of each pattern.
+pub(super) fn prefixes() -> impl Iterator<Item = &'static [&'static str]> {
+    PATTERNS.iter().map(|(p, ..)| *p)
+}
+
 /// The family that a pattern gives.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Kind {

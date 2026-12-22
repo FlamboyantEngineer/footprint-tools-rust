@@ -34,7 +34,7 @@ rows with a label for a form.
 | `single_in_line` | `prefix` (`SIP`), `pins` | `e` `b` `D` `E1` `A` [`A1` `c` `Q` `e1` `L`] |
 | `flange` | `prefix` (`TO`), `pins`, `lying` | `e` `b` `D` `A` `H` [`H1` `P` `Q1` `Q` `L1` `e1` `c` `L`] |
 | `round_can` | `prefix` (`TO`), `pins` 2 to 16 | `D` `A` `b` `e` [`D1` `A1` `L`, with two pins `E` `Q` `P` `F`] |
-| `header` | `prefix` (`HDRV`), `rows` 1 to 8, `pins` | `e` `b` `A` [`e1` `D` `E` `A2` `A3` `F` `L1` `L`] |
+| `header` | `prefix` (`HDRV`), `rows` 1 to 8, `pins` | `e` `A` [`b` `e1` `D` `E` `A2` `A3` `F` `L1` `L`] |
 | `test_point` | `prefix` (`TPC`) | `b` `D` `A` [`c` `L`] |
 | `custom` | `prefix` (empty) | `E` `D` [`A` `A1` `A2` `A3` `D2` `E2`] |
 
@@ -143,7 +143,9 @@ except for `axial`, whose `L` is the body.
 - **FP-FAM-8.6** `round_can` has its pins on a circle of the diameter `e`, counter-clockwise from the
   tab at the top. A three-pin can has 4 positions with one missing. With two pins and `E` it is a TO-3:
   `E` long, screws `Q` apart with holes of `P`, and the pins off the middle by `F`.
-- **FP-FAM-8.7** `header` has square pins, numbered across the rows first, so that a two-row header
+- **FP-FAM-8.7** `header` has square pins with a slight chamfer at their free ends, gold unless
+  `body.lead_color` says otherwise. Without `b` they are 0.64 mm wide at a pitch of 2.54 mm, and a
+  quarter of a smaller pitch. They are numbered across the rows first, so that a two-row header
   has 1 and 2 at the top. `HDRRA` has its housing beside the last row, `F` from it, and mating ends of
   the length `L1`. `HDRSV` and `HDRSRA` are sockets, upright and at a right angle, with an opening for
   each pin. They are numbered as the header that goes into them, seen from the other side: pin 1 at

@@ -439,6 +439,7 @@ fn shape_solid(name: &str, color: Rgba, material: Material, shape: &Shape) -> So
             path,
             across,
             section,
+            tips,
         } => {
             let (ring, round) = match section {
                 Section::Round(d) => (circle(*d), Some(d / 2.0)),
@@ -453,7 +454,7 @@ fn shape_solid(name: &str, color: Rgba, material: Material, shape: &Shape) -> So
                 ),
             };
             let across = [across[0], across[1], 0.0];
-            Solid::tube(name, color, material, path, across, &ring, round)
+            Solid::tube(name, color, material, path, across, &ring, round).tipped(*tips, ring.len())
         }
         Shape::Plate {
             ring,
