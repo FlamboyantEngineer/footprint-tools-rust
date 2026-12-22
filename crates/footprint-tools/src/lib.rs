@@ -18,6 +18,7 @@
 pub mod dim;
 pub mod drawing;
 pub mod ecad;
+pub mod edit;
 pub mod explicit;
 pub mod export;
 pub mod family;
