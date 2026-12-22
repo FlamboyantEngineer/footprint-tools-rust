@@ -75,13 +75,22 @@ fn two_pin(outline: Option<&str>, family: &Family, d: &Dims, height: f64) -> Str
             let stand = if *vertical { "Vertical" } else { "Horizontal" };
             format!("{class}_Axial{}{pitch}_{stand}", size('L', 'D'))
         }
-        (Family::Radial { prefix }, _) => {
+        (Family::Radial { prefix, pins }, _) => {
             let form = match prefix.as_str() {
                 p if p.ends_with("RB") => "Disc",
                 _ if d.get("D").is_none() => "Rect",
                 _ => "Radial",
             };
-            format!("{class}_{form}{}_H{}mm{pitch}", size('L', 'H'), num(height))
+            let leads = if *pins > 2 {
+                format!("-{pins}")
+            } else {
+                String::new()
+            };
+            format!(
+                "{class}_{form}{leads}{}_H{}mm{pitch}",
+                size('L', 'H'),
+                num(height)
+            )
         }
         _ => String::new(),
     }
@@ -284,9 +293,14 @@ pub fn kicad(spec: &Spec, family: &Family, d: &Dims, pkg: &Package, pins: usize)
             }
         }
         Family::Header { prefix, rows, pins } => format!(
-            "PinHeader_{rows}x{pins:02}_P{:.2}mm_{}",
+            "{}_{rows}x{pins:02}_P{:.2}mm_{}",
+            if prefix.starts_with("HDRS") {
+                "PinSocket"
+            } else {
+                "PinHeader"
+            },
             nom("e"),
-            if prefix.starts_with("HDRRA") {
+            if prefix.starts_with("HDRRA") || prefix.starts_with("HDRSRA") {
                 "Horizontal"
             } else {
                 "Vertical"

@@ -164,11 +164,23 @@ pub(crate) fn spec(
         ("body.lead_color", &spec.body.lead_color),
         ("body.marking_color", &spec.body.marking_color),
     ];
+    if let Some(form) = spec.body.form
+        && !crate::spec::Form::of(family).contains(&form)
+    {
+        return invalid("body.form is not one that a body of this family can have".into());
+    }
+    let bands = spec.body.bands.as_deref().unwrap_or_default();
+    if bands.len() > crate::family::MAX_BANDS || bands.iter().any(|c| c.rgba().is_none()) {
+        return invalid(format!(
+            "body.bands takes up to {} colors: names, #rrggbb, or 3 or 4 components from 0 to 1",
+            crate::family::MAX_BANDS
+        ));
+    }
     let ink = (spec.markings.iter()).map(|m| ("the color of a line of markings", &m.color));
     for (name, color) in body.into_iter().chain(ink) {
         if color.as_ref().is_some_and(|c| c.rgba().is_none()) {
             return invalid(format!(
-                "{name} is not #rrggbb, or 3 or 4 components from 0 to 1"
+                "{name} is not a color name, #rrggbb, or 3 or 4 components from 0 to 1"
             ));
         }
     }

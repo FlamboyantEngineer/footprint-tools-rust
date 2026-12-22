@@ -60,13 +60,146 @@ pub enum CurveShape {
     Cylinder(P3),
     /// A sphere.
     Sphere,
+    /// A torus: a circle of the curve's radius that runs around an axis through its centre.
+    Torus {
+        /// Unit axis.
+        axis: P3,
+        /// From the axis to the middle of the circle.
+        major: f64,
+    },
+}
+
+/// The next piece of the outline of [`Solid::turned`]: distance along the axis and from it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Turn {
+    /// Straight to here, along the axis or square to it.
+    Line([f64; 2]),
+    /// Around the second point to the first, less than half a turn.
+    Arc([f64; 2], [f64; 2]),
+}
+
+impl Turn {
+    /// Where it ends.
+    pub fn end(self) -> [f64; 2] {
+        match self {
+            Turn::Line(p) | Turn::Arc(p, _) => p,
+        }
+    }
+}
+
+/// Cosine of the most that the normal of a facet leans from its surface's at a corner, 21 degrees. A
+/// flat cut on a round part, whose corners are on the surface too, leans more.
+const FACET: f64 = 0.93;
+
+/// How finely [`Solid::turned`] divides an arc of its outline.
+const ARC_STEP: f64 = std::f64::consts::PI / 9.0;
+
+/// Two unit vectors square to `axis` and to each other, that turn to the left about it.
+fn around_axis(axis: P3) -> [P3; 2] {
+    let u = if axis[2].abs() > 0.9 {
+        [1.0, 0.0, 0.0]
+    } else {
+        [0.0, 0.0, 1.0]
+    };
+    let v = normalize(cross(axis, u));
+    [cross(v, axis), v]
+}
+
+/// The outline of a solid of revolution as points, and the surfaces that its pieces give.
+fn turned_line(
+    base: P3,
+    axis: P3,
+    from: [f64; 2],
+    outline: &[Turn],
+) -> (Vec<[f64; 2]>, Vec<Curve>) {
+    let mut line = vec![from];
+    let mut curves: Vec<Curve> = Vec::new();
+    let mut at = from;
+    let place = |along: f64| add(base, scale(axis, along));
+    let mut uneven = 0;
+    for t in outline {
+        let end = t.end();
+        if (end[0] - at[0]).hypot(end[1] - at[1]) < 1e-9 {
+            continue;
+        }
+        match *t {
+            Turn::Line(_) => {
+                uneven = 0;
+                if (end[1] - at[1]).abs() < 1e-9 {
+                    curves.push(Curve {
+                        shape: CurveShape::Cylinder(axis),
+                        center: base,
+                        radius: at[1],
+                        concave: end[0] < at[0],
+                    });
+                }
+            }
+            Turn::Arc(_, c) => {
+                let (a, b) = ([at[0] - c[0], at[1] - c[1]], [end[0] - c[0], end[1] - c[1]]);
+                let sweep = (a[0] * b[1] - a[1] * b[0]).atan2(a[0] * b[0] + a[1] * b[1]);
+                // Two like arcs in a row get unlike facets, or those where they meet would be in one
+                // line, which the triangulation of a flat side leaves out.
+                let steps = ((sweep.abs() / ARC_STEP).ceil() as usize).max(2) + uneven;
+                uneven = 1 - uneven;
+                for k in 1..steps {
+                    let (sin, cos) = (sweep * k as f64 / steps as f64).sin_cos();
+                    line.push([
+                        c[0] + a[0] * cos - a[1] * sin,
+                        c[1] + a[0] * sin + a[1] * cos,
+                    ]);
+                }
+                curves.push(Curve {
+                    shape: if c[1].abs() < 1e-9 {
+                        CurveShape::Sphere
+                    } else {
+                        CurveShape::Torus { axis, major: c[1] }
+                    },
+                    center: place(c[0]),
+                    radius: a[0].hypot(a[1]),
+                    concave: sweep > 0.0,
+                });
+            }
+        }
+        line.push(end);
+        at = end;
+    }
+    (line, curves)
+}
+
+/// An outline moved away from the axis by `by`, square to itself. Its arcs keep their centres.
+fn moved(from: [f64; 2], outline: &[Turn], by: f64) -> ([f64; 2], Vec<Turn>) {
+    let mut at = from;
+    let mut start = None;
+    let mut out = Vec::with_capacity(outline.len());
+    for t in outline {
+        let end = t.end();
+        let (first, turn) = match *t {
+            Turn::Line(_) => ([at[0], at[1] + by], Turn::Line([end[0], end[1] + by])),
+            Turn::Arc(_, c) => {
+                let (a, b) = ([at[0] - c[0], at[1] - c[1]], [end[0] - c[0], end[1] - c[1]]);
+                let r = a[0].hypot(a[1]);
+                let outside = a[0] * b[1] - a[1] * b[0] < 0.0;
+                let k = (r + if outside { by } else { -by }) / r;
+                let to = |v: [f64; 2]| [c[0] + k * v[0], c[1] + k * v[1]];
+                (to(a), Turn::Arc(to(b), c))
+            }
+        };
+        start.get_or_insert(first);
+        out.push(turn);
+        at = end;
+    }
+    (start.unwrap_or(from), out)
 }
 
 impl Curve {
-    /// From the axis or centre to `p`.
+    /// From the axis or centre to `p`; on a torus from the middle of its circle.
     pub fn radial(&self, p: P3) -> P3 {
         let d = sub(p, self.center);
         match self.shape {
+            CurveShape::Torus { axis, major } => {
+                let out = sub(d, scale(axis, dot(d, axis)));
+                sub(d, scale(normalize(out), major))
+            }
             CurveShape::Cylinder(axis) => sub(d, scale(axis, dot(d, axis))),
             CurveShape::Sphere => d,
         }
@@ -517,6 +650,262 @@ impl Solid {
         s
     }
 
+    /// A [`Solid::tube`] whose section has `n` points, with a slight chamfer all around its start
+    /// and its end where `tips` says so.
+    #[must_use]
+    pub fn tipped(mut self, tips: [bool; 2], n: usize) -> Self {
+        /// Width and height of the chamfer, as a share of the section's smaller size.
+        const CHAMFER: [f64; 2] = [0.2, 0.3];
+        if n < 3 || self.vertices.len() < 2 * n {
+            return self;
+        }
+        for (_, last) in (tips.into_iter().zip([false, true])).filter(|(tip, _)| *tip) {
+            let count = self.vertices.len();
+            // The caps are the first and the last face of a tube.
+            let cap = if last { self.faces.len() - 1 } else { 0 };
+            let ring = self.faces[cap].clone();
+            let ends: Vec<P3> = ring.iter().map(|i| self.vertices[*i as usize]).collect();
+            let middle = scale(
+                ends.iter().fold([0.0; 3], |sum, p| add(sum, *p)),
+                1.0 / n as f64,
+            );
+            let half = (0..n)
+                .map(|i| scale(add(ends[i], ends[(i + 1) % n]), 0.5))
+                .map(|p| dot(sub(p, middle), sub(p, middle)).sqrt())
+                .fold(f64::INFINITY, f64::min);
+            // The next ring is one section further on.
+            let next = if last { -(n as i64) } else { n as i64 };
+            let run = sub(self.vertices[(i64::from(ring[0]) + next) as usize], ends[0]);
+            let long = dot(run, run).sqrt();
+            let back = scale(normalize(run), (2.0 * half * CHAMFER[1]).min(0.5 * long));
+            for (i, p) in ring.iter().zip(&ends) {
+                self.vertices[*i as usize] = add(*p, back);
+                let inward = scale(sub(middle, *p), 2.0 * CHAMFER[0]);
+                self.vertices.push(add(*p, inward));
+            }
+            let new = |k: usize| (count + k % n) as u32;
+            self.faces[cap] = (0..n).map(new).collect();
+            let sides: Vec<Vec<u32>> = (0..n)
+                .map(|k| vec![ring[k], ring[(k + 1) % n], new(k + 1), new(k)])
+                .collect();
+            // Before the last cap, which stays the last face.
+            let at = self.faces.len() - 1;
+            self.faces.splice(at..at, sides);
+        }
+        self
+    }
+
+    /// A solid of revolution about the line from `base` along the unit vector `axis`. Its outline
+    /// starts at `from`, runs with the material on its right (away from the axis on the left as
+    /// it goes along it) and has both ends on the axis or at a flat end. `sides` facets go around.
+    #[allow(clippy::too_many_arguments)] // the look, the frame and the outline
+    pub fn turned(
+        name: &str,
+        color: Rgba,
+        material: Material,
+        base: P3,
+        axis: P3,
+        from: [f64; 2],
+        outline: &[Turn],
+        sides: usize,
+    ) -> Self {
+        let mut s = Solid::new(name, color, material);
+        let (line, curves) = turned_line(base, axis, from, outline);
+        s.curves = curves;
+        let [u, v] = around_axis(axis);
+        let rings: Vec<Vec<u32>> = (line.iter())
+            .map(|p| {
+                let start = s.vertices.len() as u32;
+                let middle = add(base, scale(axis, p[0]));
+                if p[1] < 1e-9 {
+                    s.vertices.push(middle);
+                    return vec![start; sides];
+                }
+                for i in 0..sides {
+                    let (sin, cos) = (std::f64::consts::TAU * i as f64 / sides as f64).sin_cos();
+                    let out = add(scale(u, cos), scale(v, sin));
+                    s.vertices.push(add(middle, scale(out, p[1])));
+                }
+                (start..start + sides as u32).collect()
+            })
+            .collect();
+        let back = |ring: &[u32]| ring.iter().rev().copied().collect::<Vec<u32>>();
+        let hole = |s: &mut Solid, outer: Vec<u32>, inner: Vec<u32>| {
+            s.faces.push(outer);
+            s.holes.resize(s.faces.len() - 1, Vec::new());
+            s.holes.push(vec![inner]);
+        };
+        if line.first().is_some_and(|p| p[1] >= 1e-9) {
+            s.faces.push(back(&rings[0]));
+        }
+        for (k, w) in line.windows(2).enumerate() {
+            let (a, b) = (&rings[k], &rings[k + 1]);
+            if (w[0][0] - w[1][0]).abs() < 1e-9 {
+                // A flat ring, or a disc where it reaches the axis.
+                match (w[0][1] < 1e-9, w[1][1] < 1e-9) {
+                    (true, _) => s.faces.push(back(b)),
+                    (_, true) => s.faces.push(a.clone()),
+                    _ if w[0][1] > w[1][1] => hole(&mut s, a.clone(), back(b)),
+                    _ => hole(&mut s, back(b), a.clone()),
+                }
+                continue;
+            }
+            for i in 0..sides {
+                let j = (i + 1) % sides;
+                let mut face = vec![a[i], a[j], b[j], b[i]];
+                face.dedup();
+                s.faces.push(face);
+            }
+        }
+        if line.last().is_some_and(|p| p[1] >= 1e-9) {
+            s.faces.push(rings[rings.len() - 1].clone());
+        }
+        // The poles of flat ends belong to no face.
+        s.drop_unused();
+        s
+    }
+
+    /// A skin over part of a solid of revolution: between its outline moved out by `out` and in by
+    /// `depth`, from one angle to another (radians, from the direction of `zero` about `axis`).
+    #[allow(clippy::too_many_arguments)] // the look, the frame, the outline and the piece of it
+    pub fn turned_skin(
+        name: &str,
+        color: Rgba,
+        material: Material,
+        base: P3,
+        axis: P3,
+        zero: P3,
+        from: [f64; 2],
+        outline: &[Turn],
+        [out, depth]: [f64; 2],
+        [start, end]: [f64; 2],
+    ) -> Self {
+        let mut s = Solid::new(name, color, material);
+        let v = cross(axis, zero);
+        let steps =
+            (((end - start).abs() / (std::f64::consts::PI / 16.0) - 1e-6).ceil() as usize).max(2);
+        let mut layer = |by: f64| -> Vec<Vec<u32>> {
+            let (from, outline) = moved(from, outline, by);
+            let (line, curves) = turned_line(base, axis, from, &outline);
+            s.curves.extend(curves.into_iter().map(|c| Curve {
+                concave: c.concave != (by < 0.0),
+                ..c
+            }));
+            (line.iter())
+                .map(|p| {
+                    let first = s.vertices.len() as u32;
+                    for i in 0..=steps {
+                        let turn = start + (end - start) * i as f64 / steps as f64;
+                        let to = add(scale(zero, turn.cos()), scale(v, turn.sin()));
+                        s.vertices
+                            .push(add(add(base, scale(axis, p[0])), scale(to, p[1])));
+                    }
+                    (first..=first + steps as u32).collect()
+                })
+                .collect()
+        };
+        let (outer, inner) = (layer(out), layer(-depth));
+        let last = outer.len() - 1;
+        for k in 0..last {
+            for i in 0..steps {
+                let (a, b) = (&outer[k], &outer[k + 1]);
+                s.faces.push(vec![a[i], a[i + 1], b[i + 1], b[i]]);
+                let (a, b) = (&inner[k], &inner[k + 1]);
+                s.faces.push(vec![a[i + 1], a[i], b[i], b[i + 1]]);
+            }
+        }
+        let column = |l: &[Vec<u32>], i: usize| l.iter().map(|r| r[i]).collect::<Vec<u32>>();
+        let ring = |mut a: Vec<u32>, b: Vec<u32>| {
+            a.extend(b.into_iter().rev());
+            a
+        };
+        s.faces.push(ring(column(&outer, 0), column(&inner, 0)));
+        s.faces
+            .push(ring(column(&inner, steps), column(&outer, steps)));
+        s.faces.push(ring(inner[0].clone(), outer[0].clone()));
+        s.faces.push(ring(outer[last].clone(), inner[last].clone()));
+        s
+    }
+
+    /// A box with square openings in one of its faces, each `wide[0]` at the face, narrowing to
+    /// `wide[1]` at the depth `deep[0]` and straight from there to `deep[1]`. The openings are in the
+    /// top, at places in plan, or with `front` in the face towards +X or, when negative, -X, at places
+    /// in Y and Z.
+    #[allow(clippy::too_many_arguments)] // the look, the box and its openings
+    pub fn socket(
+        name: &str,
+        color: Rgba,
+        material: Material,
+        min: P3,
+        max: P3,
+        front: Option<f64>,
+        openings: &[[f64; 2]],
+        wide: [f64; 2],
+        deep: [f64; 2],
+    ) -> Self {
+        // Built with the openings on top; turning the axes round keeps the faces outward.
+        let turn = front.map(f64::signum);
+        let (lo, hi) = match turn {
+            Some(k) => {
+                let (a, b) = ([k * min[0], k * min[1]], [k * max[0], k * max[1]]);
+                (
+                    [a[1].min(b[1]), min[2], a[0].min(b[0])],
+                    [a[1].max(b[1]), max[2], a[0].max(b[0])],
+                )
+            }
+            None => (min, max),
+        };
+        let mut s = Solid::cuboid(name, color, material, lo, hi);
+        let top = hi[2];
+        let mut holes = Vec::with_capacity(openings.len());
+        for at in openings {
+            let start = s.vertices.len() as u32;
+            for (size, z) in [(wide[0], 0.0), (wide[1], deep[0]), (wide[1], deep[1])] {
+                let h = size / 2.0;
+                for [x, y] in [[-h, -h], [h, -h], [h, h], [-h, h]] {
+                    let along = turn.unwrap_or(1.0) * at[0];
+                    s.vertices.push([along + x, at[1] + y, top - z]);
+                }
+            }
+            holes.push((0..4).rev().map(|i| start + i).collect());
+            for level in [0, 4] {
+                for i in 0..4 {
+                    let j = (i + 1) % 4;
+                    let k = start + level;
+                    // Seen from inside the opening.
+                    s.faces.push(vec![k + i, k + j, k + 4 + j, k + 4 + i]);
+                }
+            }
+            s.faces.push((0..4).map(|i| start + 8 + i).collect());
+        }
+        let lid = (0..s.faces.len()).find(|&i| s.face_normal(&s.faces[i])[2] > 0.5);
+        if let Some(i) = lid {
+            s.holes.resize(i + 1, Vec::new());
+            s.holes[i] = holes;
+        }
+        if let Some(k) = turn {
+            for v in &mut s.vertices {
+                *v = [k * v[2], k * v[0], v[1]];
+            }
+        }
+        s
+    }
+
+    /// Leaves out the vertices of no face.
+    fn drop_unused(&mut self) {
+        let mut to: HashMap<u32, u32> = HashMap::new();
+        let mut kept = Vec::new();
+        for l in (self.faces.iter_mut()).chain(self.holes.iter_mut().flatten()) {
+            for i in l {
+                *i = *to.entry(*i).or_insert_with(|| {
+                    kept.push(self.vertices[*i as usize]);
+                    kept.len() as u32 - 1
+                });
+            }
+        }
+        self.vertices = kept;
+    }
+
     /// A planar profile swept along a straight line. The profile is a simple polygon in the
     /// plane spanned by `u` and `v` (unit vectors, `u × v` pointing along the sweep), placed
     /// at `origin`; the sweep runs `length` along `u × v`. A profile without area gives an empty
@@ -786,10 +1175,16 @@ impl Solid {
         let f = &self.faces[i];
         let n = self.face_normal(f);
         self.curves.iter().position(|c| {
+            // The flat end that a torus runs into has its corners on it, and its normal there.
+            if let CurveShape::Torus { axis, .. } = c.shape
+                && dot(axis, n).abs() > 1.0 - 1e-9
+            {
+                return false;
+            }
             f.iter().all(|&k| {
                 let p = self.vertices[k as usize];
                 let d = c.radial(p);
-                (dot(d, d).sqrt() - c.radius).abs() < 1e-6 && dot(c.normal(p), n) > 0.8
+                (dot(d, d).sqrt() - c.radius).abs() < 1e-6 && dot(c.normal(p), n) > FACET
             })
         })
     }

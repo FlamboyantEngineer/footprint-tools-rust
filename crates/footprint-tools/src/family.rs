@@ -6,16 +6,20 @@
 
 mod forms;
 mod grid;
+mod rounds;
 mod surface;
 mod through;
+
+pub(crate) use through::header_pin;
 
 use crate::Error;
 use crate::dim::{Dim, Pick, Table};
 use crate::ipc::{Ipc, IpcOverrides, LandPair, LeadFamily};
 use crate::package::{Aperture, Body, BodyKind, Land, LandShape, Lead, Side};
 use crate::pinmap::grid_in;
+use crate::solid::Rgba;
 use crate::spec::{
-    BodyOptions, Corners, DrawnLands, Family, LandShapeSpec, MountingHole, Settings, Through,
+    BodyOptions, Corners, DrawnLands, Family, Form, LandShapeSpec, MountingHole, Settings, Through,
 };
 use crate::validate::MAX_PER_PAD;
 
@@ -117,6 +121,10 @@ pub struct Options<'a> {
     pub drawn: Option<&'a DrawnLands>,
     /// Exposed pad options.
     pub exposed: &'a crate::spec::ExposedPad,
+    /// Colour bands of an axial or MELF resistor.
+    pub bands: &'a [Rgba],
+    /// Form of the body of a round part, when it is not the usual one.
+    pub form: Option<Form>,
     /// House style.
     pub settings: &'a Settings,
     /// Holes of a through-hole family.
@@ -125,7 +133,15 @@ pub struct Options<'a> {
     pub polarized: bool,
 }
 
+/// The most colour bands a resistor has.
+pub(crate) const MAX_BANDS: usize = rounds::BANDS.len();
+
 impl Options<'_> {
+    /// The body's colour, when the spec has one.
+    fn color(&self) -> Option<Rgba> {
+        self.body.color.as_ref().and_then(crate::spec::Color::rgba)
+    }
+
     /// The lands across a lead span, on the left and right or (`vertical`) at the top and
     /// bottom.
     fn lands(&self, ipc: &Ipc, span: &Dim, term: &Dim, width: &Dim, vertical: bool) -> LandPair {
@@ -271,7 +287,7 @@ fn lay_out(family: &Family, d: &Dims, pick: Pick, o: &Options) -> Result<Raw, Er
             grid::grid_array(d, pick, o, grid)
         }
         Family::Axial { prefix, vertical } => through::axial(d, pick, o, prefix, *vertical),
-        Family::Radial { prefix } => through::radial(d, pick, o, prefix),
+        Family::Radial { prefix, pins } => through::radial(d, pick, o, prefix, *pins),
         Family::DualInLine { prefix, pins } => through::dual_in_line(d, pick, o, prefix, *pins),
         Family::SingleInLine { prefix, pins } => through::single_in_line(d, pick, o, prefix, *pins),
         Family::Flange {

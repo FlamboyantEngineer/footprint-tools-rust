@@ -36,9 +36,31 @@ pub mod colors {
     /// Glass and lacquer of diodes and film resistors.
     pub const LACQUER: Rgba = [0.55, 0.68, 0.72, 1.0];
     /// Sleeve of an electrolytic capacitor.
-    pub const SLEEVE: Rgba = [0.10, 0.12, 0.20, 1.0];
+    pub const SLEEVE: Rgba = [0.07, 0.07, 0.09, 1.0];
+    /// Lacquer of a carbon film resistor, whose tolerance is 5 % or more.
+    pub const CARBON_FILM: Rgba = [0.84, 0.72, 0.53, 1.0];
+    /// Lacquer of a metal film resistor.
+    pub const METAL_FILM: Rgba = [0.27, 0.53, 0.72, 1.0];
+    /// Clear glass.
+    pub const GLASS: Rgba = [0.86, 0.90, 0.88, 0.36];
+    /// Copper-clad studs in the glass of a diode.
+    pub const STUD: Rgba = [0.78, 0.25, 0.10, 1.0];
+    /// Water-clear epoxy.
+    pub const CLEAR: Rgba = [0.92, 0.94, 0.96, 0.32];
+    /// The chip of a lamp.
+    pub const CHIP: Rgba = [0.93, 0.80, 0.30, 1.0];
+    /// Stripe on the sleeve of an electrolytic capacitor.
+    pub const STRIPE: Rgba = [0.58, 0.65, 0.70, 1.0];
+    /// Score lines of a vent.
+    pub const SCORE: Rgba = [0.52, 0.53, 0.55, 1.0];
+    /// Case of a film capacitor.
+    pub const FILM: Rgba = [0.16, 0.33, 0.55, 1.0];
+    /// Housing of a header.
+    pub const HOUSING: Rgba = [0.20, 0.20, 0.21, 1.0];
+    /// Gold-plated contacts of a header.
+    pub const GOLD: Rgba = [0.85, 0.68, 0.32, 1.0];
     /// Diffused lens of a light-emitting diode.
-    pub const LENS: Rgba = [0.80, 0.16, 0.13, 1.0];
+    pub const LENS: Rgba = [0.86, 0.09, 0.07, 0.82];
     /// Pin 1 dimple.
     pub const DIMPLE: Rgba = [0.30, 0.30, 0.32, 1.0];
 }
@@ -417,6 +439,7 @@ fn shape_solid(name: &str, color: Rgba, material: Material, shape: &Shape) -> So
             path,
             across,
             section,
+            tips,
         } => {
             let (ring, round) = match section {
                 Section::Round(d) => (circle(*d), Some(d / 2.0)),
@@ -431,7 +454,7 @@ fn shape_solid(name: &str, color: Rgba, material: Material, shape: &Shape) -> So
                 ),
             };
             let across = [across[0], across[1], 0.0];
-            Solid::tube(name, color, material, path, across, &ring, round)
+            Solid::tube(name, color, material, path, across, &ring, round).tipped(*tips, ring.len())
         }
         Shape::Plate {
             ring,
@@ -451,6 +474,32 @@ fn shape_solid(name: &str, color: Rgba, material: Material, shape: &Shape) -> So
             } else {
                 Solid::plate(name, color, material, ring, &holes, *from, *to)
             }
+        }
+        Shape::Socket {
+            min,
+            max,
+            front,
+            openings,
+            wide,
+            deep,
+        } => Solid::socket(
+            name, color, material, *min, *max, *front, openings, *wide, *deep,
+        ),
+        Shape::Turned {
+            base,
+            axis,
+            from,
+            outline,
+            skin,
+        } => {
+            if let Some(k) = skin {
+                return Solid::turned_skin(
+                    name, color, material, *base, *axis, k.zero, *from, outline, k.layer, k.angles,
+                );
+            }
+            let widest = (outline.iter()).fold(from[1], |m, t| m.max(t.end()[1]));
+            let sides = circle(2.0 * widest).len();
+            Solid::turned(name, color, material, *base, *axis, *from, outline, sides)
         }
     }
 }

@@ -103,6 +103,12 @@ pub fn find(name: &str) -> Result<Vec<Candidate>, Error> {
     common::read(&text).map(|c| titled(c, name))
 }
 
+/// The prefixes of the IPC names that [`find`] reads, those with the same fields behind them
+/// together.
+pub fn prefixes() -> impl Iterator<Item = &'static [&'static str]> {
+    ipc::prefixes().chain(template::prefixes())
+}
+
 /// Gives candidates that are no built-in outline the name they were asked for by, and all of them
 /// rows without the noise of the sums they come from.
 fn titled(mut found: Vec<Candidate>, name: &str) -> Vec<Candidate> {

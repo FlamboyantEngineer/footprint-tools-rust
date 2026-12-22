@@ -7,6 +7,9 @@
 //! `.json` spec, a datasheet PDF whose dimension table becomes a draft
 //! spec, or a supplied 3D model, which takes the place of the generated one.
 
+mod lab;
+mod params;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::sync::Arc;
@@ -21,7 +24,7 @@ use footprint_tools::footprint::Footprint;
 use footprint_tools::ipc::{Density, Heels};
 use footprint_tools::spec::{Corners, MarkingDirection, Naming, SuppliedModel, Vias};
 use footprint_tools::supplied::ModelFile;
-use footprint_tools::{Pick, Settings, Spec, export, generate_with, jedec, lookup};
+use footprint_tools::{Pick, Settings, Spec, export, generate_with, jedec};
 use pcb_scene3d::loaders::{LoadedModel, ModelLoader, load_bytes};
 
 /// Example specs shipped with the repository.
@@ -43,7 +46,7 @@ pub const EXAMPLES: &[(&str, &str)] = &[
         include_str!("../../../examples/specs/bga-depop.toml"),
     ),
     (
-        "SOT-223",
+        "SOT-223, by hand",
         include_str!("../../../examples/specs/sot223.toml"),
     ),
     (
@@ -67,6 +70,9 @@ pub const EXAMPLES: &[(&str, &str)] = &[
         include_str!("../../../examples/specs/molex-43045-0612.toml"),
     ),
 ];
+
+/// What the previewer opens with.
+const FIRST: &str = "0603";
 
 /// A file with its name, and its bytes or why it could not be read.
 type Opened = (String, Result<Vec<u8>, String>);
@@ -112,7 +118,97 @@ struct Shown {
     ipc_name: String,
     pads: usize,
     body: [f64; 3],
-    rows: Vec<(String, String, f64)>,
+}
+
+/// The list of packages.
+struct List {
+    shown: bool,
+    /// Every outline instead of one package of each kind.
+    outlines: bool,
+    /// Only the packages with these words.
+    filter: String,
+    /// The package opened from it.
+    open: Option<String>,
+    /// Bring the open one into view.
+    follow: bool,
+    /// The outlines with their descriptions.
+    all: Vec<(String, String)>,
+}
+
+/// A package of the list: its title, what it opens, and what more to say about it.
+struct Item<'a> {
+    title: &'a str,
+    what: &'a str,
+    hint: &'a str,
+}
+
+impl List {
+    fn new() -> Self {
+        Self {
+            shown: true,
+            outlines: false,
+            filter: String::new(),
+            open: None,
+            follow: false,
+            all: (jedec::all().into_iter())
+                .map(|o| (o.id, o.description))
+                .collect(),
+        }
+    }
+
+    /// The packages to show, by group.
+    fn items(&self) -> Vec<(&str, Vec<Item<'_>>)> {
+        let words: Vec<String> = (self.filter.split_whitespace())
+            .map(str::to_lowercase)
+            .collect();
+        let wanted = |group: &str, i: &Item| {
+            let text = format!("{group} {} {} {}", i.title, i.what, i.hint).to_lowercase();
+            words.iter().all(|w| text.contains(w))
+        };
+        let mut groups: Vec<(&str, Vec<Item>)> = Vec::new();
+        if self.outlines {
+            let all = self.all.iter().map(|(id, about)| Item {
+                title: id,
+                what: id,
+                hint: about,
+            });
+            groups.push(("JEDEC and EIA outlines", all.collect()));
+        } else {
+            for (group, entries) in lab::KINDS {
+                let all = entries.iter().map(|(title, what)| Item {
+                    title,
+                    what,
+                    hint: if what.contains('=') { "" } else { what },
+                });
+                groups.push((group, all.collect()));
+            }
+            let examples = EXAMPLES.iter().map(|(title, _)| Item {
+                title,
+                what: title,
+                hint: "",
+            });
+            groups.push(("Examples", examples.collect()));
+        }
+        for (group, items) in &mut groups {
+            items.retain(|i| wanted(group, i));
+        }
+        groups.retain(|(_, items)| !items.is_empty());
+        groups
+    }
+
+    /// The package `by` places from the open one, or the first.
+    fn step(&self, by: isize) -> Option<String> {
+        let groups = self.items();
+        let all: Vec<&str> = (groups.iter())
+            .flat_map(|(_, items)| items.iter().map(|i| i.what))
+            .collect();
+        let now = all.iter().position(|w| Some(*w) == self.open.as_deref());
+        let next = match now {
+            Some(i) => i.checked_add_signed(by)?,
+            None => 0,
+        };
+        all.get(next).map(|w| (*w).to_owned())
+    }
 }
 
 /// The previewer.
@@ -147,8 +243,10 @@ pub struct ViewerApp {
     /// Fit the views to the next footprint: another one was chosen.
     refit: bool,
     /// Layers over the 2D view that start hidden: kind, label, shown.
-    extra_layers: [(LayerKind, &'static str, bool); 3],
+    extra_layers: [(LayerKind, &'static str, bool); 4],
     show_editor: bool,
+    list: List,
+    params: params::Params,
     /// Files read in the background (dropped files on the web).
     inbox: Inbox,
 }
@@ -188,39 +286,51 @@ impl ViewerApp {
                 (LayerKind::SolderMask, "Solder mask", false),
                 (LayerKind::SolderPaste, "Solder paste", false),
                 (LayerKind::Fabrication, "Fabrication", false),
+                (LayerKind::Courtyard, "Courtyard", true),
             ],
             show_editor: false,
+            list: List::new(),
+            params: params::Params::default(),
             inbox: Arc::default(),
         };
-        let initial = initial.unwrap_or(EXAMPLES[0].0);
-        if let Some((title, text)) = EXAMPLES.iter().find(|(t, _)| *t == initial) {
-            app.load(title, text.to_string());
-        } else {
-            app.load(EXAMPLES[0].0, EXAMPLES[0].1.to_string());
+        let initial = initial.unwrap_or(FIRST);
+        if !app.open_listed(initial) {
+            app.open_listed(FIRST);
             initial.clone_into(&mut app.wanted);
             app.look_up();
         }
         app
     }
 
+    /// Opens an example by its title, a package by its name or a spec in TOML, and says whether
+    /// it could.
+    fn open_listed(&mut self, what: &str) -> bool {
+        let example = EXAMPLES.iter().find(|(t, _)| *t == what);
+        let spec = match example {
+            Some((title, text)) => Ok(((*title).to_owned(), (*text).to_owned())),
+            None => lab::spec(what),
+        };
+        match spec {
+            Ok((name, text)) => {
+                self.load(&name, text);
+                self.list.open = Some(what.to_owned());
+                self.list.follow = true;
+                self.not_found = None;
+                true
+            }
+            Err(e) => {
+                self.not_found = Some(e.to_string());
+                false
+            }
+        }
+    }
+
     /// Opens the package of the name in the name field, or says why there is none.
     fn look_up(&mut self) {
         let name = self.wanted.trim().to_owned();
         self.not_found = None;
-        if name.is_empty() {
-            return;
-        }
-        if jedec::find(&name).is_some() {
-            self.load(&name, format!("jedec = \"{name}\"\n"));
-            return;
-        }
-        let found = lookup::find(&name).and_then(|mut found| {
-            let first = found.swap_remove(0);
-            Ok((first.name, first.spec.to_toml()?))
-        });
-        match found {
-            Ok((name, text)) => self.load(&name, text),
-            Err(e) => self.not_found = Some(e.to_string()),
+        if !name.is_empty() {
+            self.open_listed(&name);
         }
     }
 
@@ -231,6 +341,7 @@ impl ViewerApp {
         self.edited.clear();
         self.notes.clear();
         self.supplied = None;
+        self.list.open = None;
         self.refit = true;
         self.dirty = true;
     }
@@ -242,10 +353,12 @@ impl ViewerApp {
         let mut spec = match Spec::from_toml(&self.spec_text) {
             Ok(s) => s,
             Err(e) => {
+                self.params.follow(None, self.refit);
                 self.status = Err(e.to_string());
                 return;
             }
         };
+        self.params.follow(Some(&spec), self.refit);
         self.fixed_lands = if spec.lands_are_drawn() {
             Some("As drawn")
         } else {
@@ -323,23 +436,18 @@ impl ViewerApp {
                 v.fit();
             }
         }
-        let rows = spec
-            .resolved()
-            .map(|(_, table, _)| {
-                table
-                    .0
-                    .iter()
-                    .map(|(k, d)| (k.clone(), d.to_string(), d.pick(self.pick)))
-                    .collect()
-            })
-            .unwrap_or_default();
+        let color = |name: &str| {
+            let mut all = g.model.solids.iter();
+            all.find(|s| s.name == name)
+                .map_or([128; 3], |s| params::bytes(s.color))
+        };
+        self.params.made = [color("body"), color(&first_lead(&g))];
         let b = &g.package.body;
         self.status = Ok(Shown {
             name: g.footprint.name.clone(),
             ipc_name: g.package.ipc_name.clone(),
             pads: g.footprint.lands.len(),
             body: [b.x, b.y, b.z1 - b.z0],
-            rows,
         });
     }
 
@@ -478,8 +586,6 @@ impl ViewerApp {
     fn settings_panel(&mut self, ui: &mut egui::Ui) {
         let before = self.settings;
         let s = &mut self.settings;
-        ui.add_space(6.0);
-        ui.label(egui::RichText::new("Settings").strong());
         egui::Grid::new("settings").num_columns(2).show(ui, |ui| {
             ui.label("Density level");
             ui.horizontal(|ui| {
@@ -574,8 +680,81 @@ impl ViewerApp {
         self.dirty |= self.settings != before;
     }
 
+    /// The packages to choose from.
+    fn list_panel(&mut self, ui: &mut egui::Ui) {
+        let mut chosen = None;
+        ui.add(
+            egui::TextEdit::singleline(&mut self.list.filter)
+                .hint_text("Filter the list")
+                .desired_width(f32::INFINITY),
+        );
+        let outlines = self.list.outlines;
+        ui.horizontal(|ui| {
+            ui.selectable_value(&mut self.list.outlines, false, "Every type");
+            ui.selectable_value(&mut self.list.outlines, true, "Every outline");
+        });
+        // An outline can be in both lists.
+        self.list.follow |= self.list.outlines != outlines;
+        let typing = ui.ctx().memory(|m| m.focused().is_some());
+        let key = |k| !typing && ui.input(|i| i.key_pressed(k));
+        let (up, down) = (key(egui::Key::ArrowUp), key(egui::Key::ArrowDown));
+        ui.horizontal(|ui| {
+            for (label, by, pressed) in [("Previous", -1, up), ("Next", 1, down)] {
+                let hint = "Also with the up and down arrow keys";
+                if ui.button(label).on_hover_text(hint).clicked() || pressed {
+                    chosen = self.list.step(by);
+                }
+            }
+        });
+        ui.add_space(4.0);
+        let follow = std::mem::take(&mut self.list.follow);
+        egui::ScrollArea::vertical()
+            .auto_shrink(false)
+            .show(ui, |ui| {
+                let groups = self.list.items();
+                if groups.is_empty() {
+                    ui.weak("Nothing in the list has these words.");
+                }
+                for (group, items) in groups {
+                    ui.add_space(6.0);
+                    ui.label(egui::RichText::new(group).strong());
+                    for item in items {
+                        let open = self.list.open.as_deref() == Some(item.what);
+                        let mut row = ui.selectable_label(open, item.title);
+                        if !item.hint.is_empty() {
+                            row = row.on_hover_text(item.hint);
+                        }
+                        if open && follow {
+                            row.scroll_to_me(None);
+                        }
+                        if row.clicked() {
+                            row.surrender_focus();
+                            chosen = Some(item.what.to_owned());
+                        }
+                    }
+                }
+            });
+        if let Some(what) = chosen {
+            self.open_listed(&what);
+        }
+    }
+
     fn side_panel(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Package");
+        ui.horizontal(|ui| {
+            ui.heading("Package");
+            ui.toggle_value(&mut self.list.shown, "List");
+            let open = self.list.open.clone();
+            let reset = ui.add_enabled(open.is_some(), egui::Button::new("Reset"));
+            if let Some(what) = open
+                && reset
+                    .on_hover_text("Back to the usual values and settings")
+                    .clicked()
+            {
+                self.settings = Settings::default();
+                self.pick = Pick::Nom;
+                self.open_listed(&what);
+            }
+        });
         let field = ui.add(
             egui::TextEdit::singleline(&mut self.wanted)
                 .hint_text("IPC, JEDEC or KiCad name, then Enter")
@@ -587,28 +766,9 @@ impl ViewerApp {
         if let Some(why) = &self.not_found {
             ui.colored_label(ui.visuals().error_fg_color, why);
         }
-        egui::ComboBox::from_id_salt("source")
-            .selected_text(self.source.clone())
-            .width(ui.available_width())
-            .show_ui(ui, |ui| {
-                ui.label(egui::RichText::new("Examples").strong());
-                for (title, text) in EXAMPLES {
-                    if ui.selectable_label(self.source == *title, *title).clicked() {
-                        self.load(title, (*text).to_owned());
-                    }
-                }
-                ui.separator();
-                ui.label(egui::RichText::new("JEDEC and EIA outlines").strong());
-                for o in jedec::all() {
-                    let label = format!("{}  {}", o.id, o.description);
-                    if ui.selectable_label(self.source == o.id, label).clicked() {
-                        self.load(&o.id, format!("jedec = \"{}\"\n", o.id));
-                    }
-                }
-            });
         ui.add_space(6.0);
         ui.horizontal(|ui| {
-            ui.label("Dimensions");
+            ui.label("3D model");
             for pick in Pick::ALL {
                 if ui
                     .selectable_label(self.pick == pick, pick.name())
@@ -620,10 +780,39 @@ impl ViewerApp {
                 }
             }
         });
-        self.settings_panel(ui);
+        ui.add_space(6.0);
+        match &self.status {
+            Ok(s) => {
+                ui.label(egui::RichText::new(&s.name).strong());
+                if s.ipc_name != s.name {
+                    ui.label(&s.ipc_name);
+                }
+                ui.label(format!(
+                    "{} pads, body {:.2} x {:.2} x {:.2} mm",
+                    s.pads, s.body[0], s.body[1], s.body[2]
+                ));
+            }
+            Err(e) if !e.is_empty() => {
+                ui.colored_label(ui.visuals().error_fg_color, e);
+            }
+            Err(_) => {}
+        }
+        for n in self.notes.iter().chain(&self.made_notes) {
+            ui.colored_label(ui.visuals().warn_fg_color, format!("Check: {n}"));
+        }
+        ui.add_space(6.0);
+        if let Some(spec) = self.params.show(ui) {
+            match spec.to_toml() {
+                Ok(text) => {
+                    self.spec_text = text;
+                    self.typed = Some(ui.input(|i| i.time));
+                }
+                Err(e) => self.status = Err(e.to_string()),
+            }
+        }
         if !self.values.is_empty() {
             ui.add_space(6.0);
-            ui.label(egui::RichText::new("Markings").strong());
+            ui.label(egui::RichText::new("Values").strong());
             egui::Grid::new("values").num_columns(2).show(ui, |ui| {
                 for (k, v) in &mut self.values {
                     ui.label(k.as_str());
@@ -636,41 +825,9 @@ impl ViewerApp {
             });
         }
         ui.add_space(6.0);
-        match &self.status {
-            Ok(s) => {
-                ui.label(egui::RichText::new(&s.name).strong());
-                if s.ipc_name != s.name {
-                    ui.label(&s.ipc_name);
-                }
-                ui.label(format!(
-                    "{} pads, body {:.2} x {:.2} x {:.2} mm",
-                    s.pads, s.body[0], s.body[1], s.body[2]
-                ));
-                ui.add_space(4.0);
-                egui::Grid::new("dims")
-                    .striped(true)
-                    .num_columns(3)
-                    .show(ui, |ui| {
-                        ui.label("");
-                        ui.label("min nom max");
-                        ui.label(self.pick.name());
-                        ui.end_row();
-                        for (k, d, v) in &s.rows {
-                            ui.monospace(k);
-                            ui.monospace(d);
-                            ui.monospace(format!("{v:.3}"));
-                            ui.end_row();
-                        }
-                    });
-            }
-            Err(e) if !e.is_empty() => {
-                ui.colored_label(ui.visuals().error_fg_color, e);
-            }
-            Err(_) => {}
-        }
-        for n in self.notes.iter().chain(&self.made_notes) {
-            ui.colored_label(ui.visuals().warn_fg_color, format!("Check: {n}"));
-        }
+        egui::CollapsingHeader::new("Settings")
+            .default_open(true)
+            .show(ui, |ui| self.settings_panel(ui));
         if !self.placed.is_empty() {
             ui.add_space(6.0);
             ui.label(egui::RichText::new("Supplied 3D model").strong());
@@ -693,6 +850,13 @@ impl ViewerApp {
     }
 }
 
+/// The name of the solid of the first lead.
+fn first_lead(g: &footprint_tools::Generated) -> String {
+    let names = g.model.solids.iter().map(|s| &s.name);
+    let mut leads = names.filter(|n| n.starts_with("pin_"));
+    leads.next().cloned().unwrap_or_default()
+}
+
 /// Turns the camera to the isometric direction, where the three axes look equally long in a
 /// parallel view.
 fn isometric(v: &mut Scene3dView) {
@@ -710,9 +874,15 @@ impl eframe::App for ViewerApp {
         } else if let Some(s) = left {
             ctx.request_repaint_after(std::time::Duration::from_secs_f64(s));
         }
+        if self.list.shown {
+            egui::Panel::left("list")
+                .resizable(true)
+                .default_size(230.0)
+                .show(ui, |ui| self.list_panel(ui));
+        }
         egui::Panel::left("side")
             .resizable(true)
-            .default_size(330.0)
+            .default_size(400.0)
             .show(ui, |ui| {
                 egui::ScrollArea::vertical().show(ui, |ui| self.side_panel(ui));
             });
@@ -782,7 +952,8 @@ impl eframe::App for ViewerApp {
 }
 
 /// Starts the previewer in the page's `<canvas id="footprint-viewer">`. A `?spec=` query names
-/// the first spec (an example title or a JEDEC id).
+/// the first spec (an example title or a package name) or is one, in TOML. Without it a `#` and a
+/// package name does the same.
 ///
 /// # Panics
 ///
@@ -800,7 +971,13 @@ pub fn start() {
             .search()
             .ok()
             .and_then(|q| web_sys::UrlSearchParams::new_with_str(&q).ok())
-            .and_then(|p| p.get("spec"));
+            .and_then(|p| p.get("spec"))
+            .or_else(|| {
+                let hash = window.location().hash().ok()?;
+                hash.strip_prefix('#')
+                    .filter(|h| !h.is_empty())
+                    .map(str::to_owned)
+            });
         let canvas = document
             .get_element_by_id("footprint-viewer")
             .expect("a canvas with id footprint-viewer")
@@ -930,6 +1107,51 @@ mod tests {
         name(&app);
         assert!(app.placed.starts_with("part.step"), "{}", app.placed);
         assert!(Arc::ptr_eq(&first, &kept(&app)));
+    }
+
+    /// FP-VIEW-5.2 and 5.3: the list is walked in its order, as far as it is filtered.
+    #[test]
+    fn the_list_is_walked() {
+        let mut app = ViewerApp::open(None);
+        assert_eq!(app.list.open.as_deref(), Some(FIRST));
+        assert_eq!(app.list.step(-1), None);
+        let mut seen = BTreeSet::from([FIRST.to_owned()]);
+        while let Some(next) = app.list.step(1) {
+            assert!(app.open_listed(&next), "{next}: {:?}", app.not_found);
+            assert!(seen.insert(next.clone()), "{next} is there twice");
+        }
+        let listed: usize = lab::KINDS.iter().map(|(_, all)| all.len()).sum();
+        assert_eq!(seen.len(), listed + EXAMPLES.len());
+        app.list.filter = "pinsocket RIGHT".into();
+        let first = app.list.step(1).expect("a socket");
+        assert!(first.starts_with("PinSocket_1x06"), "{first}");
+        app.list.outlines = true;
+        app.list.filter.clear();
+        assert_eq!(app.list.items()[0].1.len(), jedec::all().len());
+        app.list.filter = "no such package".into();
+        assert!(app.list.items().is_empty() && app.list.step(1).is_none());
+    }
+
+    /// FP-VIEW-2.8: a parameter changed by hand is written to the spec.
+    #[test]
+    fn parameters_follow_the_spec() {
+        let mut app = ViewerApp::open(Some("PinHeader_1x06_P2.54mm_Vertical"));
+        app.regenerate();
+        let before = name(&app).to_owned();
+        let ctx = egui::Context::default();
+        let mut shown = None;
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            shown = app.params.show(ui);
+        });
+        out.textures_delta.clear();
+        // Looking at them changes nothing.
+        assert!(shown.is_none());
+        text(&mut app, "jedec = ");
+        assert!(app.status.is_err());
+        let again = "PinHeader_1x06_P2.54mm_Vertical";
+        assert!(app.open_listed(again));
+        app.regenerate();
+        assert_eq!(name(&app), before);
     }
 
     /// FP-VIEW-4.5: the user's text has no other copy.

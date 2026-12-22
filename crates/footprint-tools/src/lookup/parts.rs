@@ -53,17 +53,20 @@ pub(super) fn read(text: &str) -> Option<Result<Vec<Candidate>, Error>> {
     let (first, rest) = words.split_first()?;
     let given = Sizes::of(rest);
     let named = match (*first, rest.first().copied()) {
-        ("PINHEADER" | "PINSOCKET", Some(count)) => header(count, &given, rest),
+        ("PINHEADER", Some(count)) => header(["HDRV", "HDRRA"], count, &given, rest),
+        ("PINSOCKET", Some(count)) => header(["HDRSV", "HDRSRA"], count, &given, rest),
         ("TESTPOINT", _) => test_point(&given),
         ("R" | "C" | "L", Some("ARRAY")) => array(kind(first)?, rest.get(1..).unwrap_or_default()),
         ("CRYSTAL" | "OSCILLATOR", Some("SMD")) => oscillator(first, rest),
         ("CP", Some("ELEC")) => can(rest.get(1).copied().unwrap_or_default()),
-        ("LED", Some(w)) if w.starts_with('D') => round("LEDRD", &given),
+        ("LED", Some(w)) if w.starts_with('D') => round("LEDRD", &given, 2),
         (class, Some(form)) => {
             let kind = kind(class)?;
             match form {
                 "AXIAL" => axial(kind, &given, rest),
-                "RADIAL" if given.get('D').is_some() => round(&format!("{kind}RD"), &given),
+                "RADIAL" if given.get('D').is_some() => round(&format!("{kind}RD"), &given, 2),
+                "RADIAL-3" => round(&format!("{kind}RD"), &given, 3),
+                "RADIAL-4" => round(&format!("{kind}RD"), &given, 4),
                 "DISC" => disc(kind, &given),
                 "RECT" | "RADIAL" => rect(kind, &given),
                 _ => return None,
@@ -81,7 +84,7 @@ fn named(family: Family, given: Vec<(&'static str, f64)>, height: Option<f64>) -
     n
 }
 
-fn round(prefix: &str, s: &Sizes) -> Result<Named, Error> {
+fn round(prefix: &str, s: &Sizes, pins: usize) -> Result<Named, Error> {
     let d = s.need('D', "diameter")?;
     let mut given = vec![("D", d)];
     let usual = prefix.starts_with("LED").then_some(2.54);
@@ -90,7 +93,7 @@ fn round(prefix: &str, s: &Sizes) -> Result<Named, Error> {
         None => return unknown("it needs the distance between the leads, such as P2.00mm"),
     }
     let prefix = prefix.to_owned();
-    Ok(named(Family::Radial { prefix }, given, s.get('H')))
+    Ok(named(Family::Radial { prefix, pins }, given, s.get('H')))
 }
 
 fn disc(kind: &str, s: &Sizes) -> Result<Named, Error> {
@@ -100,7 +103,7 @@ fn disc(kind: &str, s: &Sizes) -> Result<Named, Error> {
         ("e", s.need('P', "distance between the leads")?),
     ];
     let prefix = format!("{kind}RB");
-    Ok(named(Family::Radial { prefix }, given, s.get('H')))
+    Ok(named(Family::Radial { prefix, pins: 2 }, given, s.get('H')))
 }
 
 fn rect(kind: &str, s: &Sizes) -> Result<Named, Error> {
@@ -113,7 +116,7 @@ fn rect(kind: &str, s: &Sizes) -> Result<Named, Error> {
         "XTAL" => "XTALR".to_owned(),
         _ => format!("{kind}RR"),
     };
-    Ok(named(Family::Radial { prefix }, given, s.get('H')))
+    Ok(named(Family::Radial { prefix, pins: 2 }, given, s.get('H')))
 }
 
 fn axial(kind: &str, s: &Sizes, words: &[&str]) -> Result<Named, Error> {
@@ -157,7 +160,8 @@ fn can(size: &str) -> Result<Named, Error> {
     Ok(n)
 }
 
-fn header(count: &str, s: &Sizes, words: &[&str]) -> Result<Named, Error> {
+/// A header or socket; `kinds` are the prefixes of an upright one and one at a right angle.
+fn header(kinds: [&str; 2], count: &str, s: &Sizes, words: &[&str]) -> Result<Named, Error> {
     let numbers: Option<Vec<usize>> = count.split('X').map(|v| v.parse().ok()).collect();
     let Some(&[rows, pins]) = numbers.as_deref() else {
         return unknown(format!(
@@ -172,7 +176,7 @@ fn header(count: &str, s: &Sizes, words: &[&str]) -> Result<Named, Error> {
     let right = words.contains(&"HORIZONTAL");
     let pitch = s.get('P').unwrap_or(2.54);
     let family = Family::Header {
-        prefix: if right { "HDRRA" } else { "HDRV" }.into(),
+        prefix: kinds[usize::from(right)].into(),
         rows,
         pins,
     };

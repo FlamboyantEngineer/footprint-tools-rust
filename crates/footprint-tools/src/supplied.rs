@@ -544,7 +544,12 @@ fn follow(triangles: &[Triangle], holes: &Holes, work: &mut Work) -> Result<Opti
         } else if fitted {
             shoulder = shoulder.or(Some(w[0]));
         }
-        if best.as_ref().is_none_or(|b| found.count >= b.count) {
+        // Leads that spread above the board no longer show where they go through it.
+        let spread = |b: &Match| found.error > CLEARANCE && b.error <= CLEARANCE;
+        if best
+            .as_ref()
+            .is_none_or(|b| found.count >= b.count && !spread(b))
+        {
             best = Some(found);
         }
         last = pieces;

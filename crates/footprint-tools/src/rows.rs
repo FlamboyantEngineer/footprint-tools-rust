@@ -308,6 +308,19 @@ const RADIAL: &[Row] = &[
     may("c", "Lead thickness, if it is flat"),
     A1,
 ];
+const ROUND_LAMP: &[Row] = &[
+    WIRE,
+    need("e", "Lead spacing"),
+    need("A", "Overall height"),
+    need("D", "Lens diameter"),
+    may("D1", "Flange diameter"),
+    may("A2", "Height of the flange or block"),
+    may("L", "Block length, if it has no flange"),
+    may("W", "Block width, if it has no flange"),
+    may("c", "Lead thickness, if it is flat"),
+    A1,
+    PINS,
+];
 const DUAL_IN_LINE: &[Row] = &[
     PITCH,
     need("eA", "Row spacing"),
@@ -373,7 +386,7 @@ const TWO_PIN_CAN: &[Row] = &[
 ];
 const HEADER: &[Row] = &[
     PITCH,
-    need("b", "Side of the square pins"),
+    may("b", "Side of the square pins"),
     need("A", "Overall height"),
     may("e1", "Distance between the rows"),
     may("D", "Housing length, along the rows"),
@@ -381,9 +394,30 @@ const HEADER: &[Row] = &[
     may("A2", "Housing height"),
     PINS,
 ];
+const SOCKET: &[Row] = &[
+    PITCH,
+    may("b", "Side of the square pins"),
+    need("A", "Overall height, with spacers"),
+    may("e1", "Distance between the rows"),
+    may("D", "Housing length, along the rows"),
+    may("E", "Housing width"),
+    may("A2", "Housing height, without spacers"),
+    may("A3", "Height of one spacer"),
+    PINS,
+];
+const RIGHT_ANGLE_SOCKET: &[Row] = &[
+    PITCH,
+    may("b", "Side of the square pins"),
+    need("A", "Overall height"),
+    may("e1", "Distance between the rows"),
+    may("D", "Housing length, along the rows"),
+    may("E", "Housing depth"),
+    may("F", "From the last row to the housing"),
+    PINS,
+];
 const RIGHT_ANGLE_HEADER: &[Row] = &[
     PITCH,
-    need("b", "Side of the square pins"),
+    may("b", "Side of the square pins"),
     need("A", "Overall height"),
     may("e1", "Distance between the rows"),
     may("D", "Housing length, along the rows"),
@@ -432,6 +466,7 @@ pub(crate) fn of(family: &Family) -> &'static [Row] {
         Family::GridArray { .. } => GRID,
         Family::Axial { prefix, .. } if prefix.starts_with("JUMP") => JUMP,
         Family::Axial { .. } => AXIAL,
+        Family::Radial { prefix, .. } if prefix.starts_with("LEDRD") => ROUND_LAMP,
         Family::Radial { .. } => RADIAL,
         Family::DualInLine { .. } => DUAL_IN_LINE,
         Family::SingleInLine { .. } => SINGLE_IN_LINE,
@@ -439,6 +474,8 @@ pub(crate) fn of(family: &Family) -> &'static [Row] {
         Family::RoundCan { pins: 2, .. } => TWO_PIN_CAN,
         Family::RoundCan { .. } => ROUND_CAN,
         Family::Header { prefix, .. } if prefix.starts_with("HDRRA") => RIGHT_ANGLE_HEADER,
+        Family::Header { prefix, .. } if prefix.starts_with("HDRSRA") => RIGHT_ANGLE_SOCKET,
+        Family::Header { prefix, .. } if prefix.starts_with("HDRS") => SOCKET,
         Family::Header { .. } => HEADER,
         Family::TestPoint { .. } => TEST_POINT,
     }

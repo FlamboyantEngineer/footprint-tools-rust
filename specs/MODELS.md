@@ -10,15 +10,16 @@ Main tests: the tests of [`src/model.rs`](../crates/footprint-tools/src/model.rs
 - **FP-BODY-1.1** A model is a list of named, coloured solids. Every one is closed and faces outward,
   except the marking ink, which is a flat sheet.
 - **FP-BODY-1.2** The names are `body`, `substrate` (BGA), `base`, `top`, `lid`, `flange` and `tab` for
-  other pieces of a body, `polarity_band`, `polarity_stripe` and `polarity_mark`, `pin_<number>` for every lead with its pad's
+  other pieces of a body, those of section 6, `polarity_band`, `polarity_stripe` and `polarity_mark`, `pin_<number>` for every lead with its pad's
   number, `pin1_mark`, and `marking_<name>`. Several leads of one pad share a name.
 - **FP-BODY-1.3** Each solid has a material: body, metal, substrate or marking.
 - **FP-BODY-1.4** Default colours: black mold compound; tan for chips with a `CAP` prefix; near black
   for other chips; white ceramic for castellated bodies; metal for cans, lids and flanges; red for
-  `LED` lenses; matte tin for leads; solder for balls. `body.color`, `body.lead_color` and
-  `body.marking_color` replace them, given as `#rrggbb`, `[r, g, b]` or `[r, g, b, a]`. A colour that
-  does not read, here or in `markings`, is an error: a component outside 0 to 1, or a text that is not
-  six hexadecimal digits after one `#` or none.
+  `LED` lenses; matte tin for leads, gold for those of headers; solder for balls. `body.color`, `body.lead_color` and
+  `body.marking_color` replace them, given as `#rrggbb`, `[r, g, b]`, `[r, g, b, a]` or a name: the
+  colours of the resistor code, `amber`, and `clear`. A colour that
+  does not read, here or in `markings`, is an error: a component outside 0 to 1, or a text that is
+  neither a name nor six hexadecimal digits after one `#` or none.
 - **FP-BODY-1.5** `model.colors` colours single solids of a generated model by name. See
   [SUPPLIED-MODELS.md](SUPPLIED-MODELS.md#3-parts-and-colours).
 
@@ -100,10 +101,41 @@ Main tests: the tests of [`src/model.rs`](../crates/footprint-tools/src/model.rs
 - **FP-BODY-5.5** A value that needs a third digit gets it at any tolerance. More than three
   significant digits, or a value outside 0.1 mΩ to 1 TΩ, is an error. Zero is `0`.
 
+## 6. Round parts and lamps
+
+No standard gives these shapes. Their proportions are measured on photographs of common parts. STEP
+files have the true surfaces: cylinders, balls and tori.
+
+- **FP-BODY-6.1** `body.form` chooses another form than the usual one of an axial, MELF or lamp body.
+  One that the family does not have is an error.
+
+  | Form | Usual for | What it is |
+  |---|---|---|
+  | `dog_bone` | axial `RES`, `IND` | Domed ends over the metal caps, 0.3 of the length each with the slope, then a waist thinner by 0.25 mm all around, or by 0.1 of the diameter where that is less |
+  | `cylinder` | other axial and MELF | Rounded edges |
+  | `glass` | axial and MELF `DIO` under 2.1 mm | Clear, with two copper-red studs, the chip between them and a black band |
+  | `can` | axial `CAPP` | Black sleeve, rolled in near pin 1, and a metal end |
+  | `dome`, `flat_top` | round lamps: `dome` | The top of the lens |
+  | `side_view` | none | A rectangular lamp with a lens on its front |
+
+- **FP-BODY-6.2** A round resistor has the colour bands of IEC 60062 for the values `resistance`
+  (default `10k`), `tolerance` (default `1`) and, for a sixth band, `tempco` in ppm/K. Looser than 2 %
+  there are two digits where they are enough, else three. Zero is one black band, and an empty
+  `resistance` gives none. A value without a code is an error. `body.bands` lists up to 6 colours
+  instead, or none with `[]`. The lacquer is blue with five bands and more, beige with fewer. The
+  solids are `band_1` to `band_6` from pin 1.
+- **FP-BODY-6.3** A glass body shows `stud_1`, `stud_2` and `chip`. `body.color` tints the glass.
+- **FP-BODY-6.4** A lamp is `diffused`, or `clear` or `opaque` with `body.finish`. The alpha of a
+  `body.color` with one wins. A clear lamp without a colour is water-clear. Lenses that light goes
+  through show the lead frame, `frame_1` onwards, with the `chip` on pin 1.
+- **FP-BODY-6.5** `CAPPRD` has a sleeve rolled in around the seal, a metal `top` inside its edge, with
+  the score lines of a `vent` above 6 mm, and a stripe with minus signs, `minus_1` onwards, over pin 2.
+  The can of a `CAPAE` is bare. Discs have rounded edges and a `coating` down their leads.
+
 ## Known gaps
 
 - Logos and images cannot be marked. Text uses the glyphs of one stroke font.
 - Bodies are boxes with draft. Cavities, heat slugs on top, notches and ejector marks are not drawn.
-- Lenses are flat, and axial bodies have no thicker ends.
+- Text on the side of a round body is not drawn.
 - Leads of `custom` through-hole parts are not generated, apart from `lead_height`. Use a
   [supplied model](SUPPLIED-MODELS.md).

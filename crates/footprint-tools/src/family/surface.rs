@@ -1,6 +1,8 @@
 //! Surface-mount families other than chips, gull wings, no-lead packages and balls.
 
-use super::forms::{PARTS, Place, bar, block, body, part};
+use super::forms::{PARTS, Place, bar, block, part};
+use super::rounds::{self, Axis};
+use super::through::GLASS_BELOW;
 use super::{
     Dims, Options, Raw, Slot, along_positions, clear_corners, hundredths, land_shape, molded_body,
     row_land,
@@ -11,6 +13,7 @@ use crate::ipc::{Ipc, LandPair, LeadFamily};
 use crate::model::colors;
 use crate::package::{Body, BodyKind, Land, LandShape, Lead, Seat, Shape, Side};
 use crate::solid::Material;
+use crate::spec::Form;
 
 /// Tenths of a millimetre, as in the names of chips.
 fn tenths(v: f64) -> String {
@@ -97,19 +100,26 @@ pub(super) fn melf(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Ra
             }
         })
         .collect();
-    let inner = lp / 2.0 - tp;
-    let glass = 0.94 * dp;
-    let mut parts = body(bar([-inner, 0.0, axis], [inner, 0.0, axis], glass));
-    if prefix.starts_with("DIO") {
-        // The cathode band.
-        let end = -inner + (0.18 * lp).min(0.5 * inner);
-        parts.push(part(
-            "polarity_band",
-            Some(colors::MOLD),
-            Material::Marking,
-            bar([-inner + 0.02, 0.0, axis], [end, 0.0, axis], glass + 0.02),
-        ));
-    }
+    let long = lp - 2.0 * tp;
+    let on = Axis::lying(long, axis);
+    let polar = prefix.starts_with("DIO");
+    let form = o.form.unwrap_or(if polar && diameter < GLASS_BELOW {
+        Form::Glass
+    } else {
+        Form::Cylinder
+    });
+    let thick = 0.94 * dp;
+    let parts = if form == Form::Glass {
+        rounds::glass(o.color(), [long, thick], on, 0.9 * long)
+    } else {
+        let color = o.color().or(match (polar, o.bands.len()) {
+            (true, _) => Some(colors::MOLD),
+            (_, 0) => Some(colors::LACQUER),
+            (_, 1..=4) => Some(colors::CARBON_FILM),
+            _ => Some(colors::METAL_FILM),
+        });
+        rounds::axial(form, color, o.bands, polar, [long, thick], on)
+    };
     let body = Body {
         parts,
         ..Body::new([lp, dp], 0.0, dp, PARTS)
@@ -191,10 +201,10 @@ pub(super) fn can(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Raw
             "body",
             Some(colors::CAN),
             Material::Metal,
-            bar([0.0, 0.0, base], [0.0, 0.0, top], around),
+            rounds::bare_can([0.0; 2], [base, top], around),
         ));
         // The black half moon on the negative side of the top.
-        let r = 0.46 * around;
+        let r = 0.41 * around;
         let half = (0..=12)
             .map(|k| (f64::from(k) / 12.0 * 100.0 - 50.0).to_radians().sin_cos())
             .map(|(s, c)| [r * c, r * s])

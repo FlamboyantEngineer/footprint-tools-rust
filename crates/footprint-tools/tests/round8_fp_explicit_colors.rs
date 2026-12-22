@@ -19,7 +19,7 @@ fn a_color_that_does_not_read_is_refused() {
         parts::color_model(&mut model, &colors)
     };
     for hex in [
-        "#+f0000", "+f0000", "##ff0000", "#fff", "", "#", "red", "#ff00000",
+        "#+f0000", "+f0000", "##ff0000", "#fff", "", "#", "reddish", "#ff00000",
     ] {
         paint(Color::Hex(hex.into())).expect_err(hex);
     }

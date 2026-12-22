@@ -114,13 +114,18 @@ const PATTERNS: &[(&[&str], Kind, &str)] = &[
     ),
     (&["SIP", "ZIP"], Kind::Sip, "{E1}W{b}P{e}L{D}H{A}Q{n}"),
     (
-        &["HDRV", "HDRRA"],
+        &["HDRSRA", "HDRSV", "HDRV", "HDRRA"],
         Kind::Header,
         "{n}W{b}P{e}_{r}X{c}_{D}X{E}X{A}",
     ),
     (&["TPC"], Kind::Test, "W{b}D{D}H{A}"),
     (&["TPR"], Kind::Test, "W{b}L{D}H{A}"),
 ];
+
+/// The prefixes of each pattern.
+pub(super) fn prefixes() -> impl Iterator<Item = &'static [&'static str]> {
+    PATTERNS.iter().map(|(p, ..)| *p)
+}
 
 /// The family that a pattern gives.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -268,9 +273,15 @@ pub(super) fn read(text: &str) -> Option<Result<Vec<Named>, Error>> {
             }
             longest = prefix.len();
             let (rest, density) = kind.level(prefix, rest);
+            // A lamp of several colours ends in its number of leads.
+            let (rest, leads) = match rest.rsplit_once('-') {
+                Some((r, n @ ("3" | "4"))) if matches!(kind, Kind::Radial) => (r, n.parse().ok()),
+                _ => (rest, None),
+            };
             let mut c = Cursor { rest };
             let grid = matches!(kind, Kind::Grid | Kind::Header);
-            let named = Read::follow(pattern, grid, &mut c).and_then(|read| {
+            let named = Read::follow(pattern, grid, &mut c).and_then(|mut read| {
+                read.pins = read.pins.or(leads);
                 if c.rest.is_empty() {
                     family(*kind, prefix, &read)
                 } else {
@@ -400,7 +411,10 @@ fn family(kind: Kind, prefix: &str, read: &Read) -> Result<Named, Error> {
                 vertical: standing,
             }
         }
-        Kind::Radial => Family::Radial { prefix: own },
+        Kind::Radial => Family::Radial {
+            prefix: own,
+            pins: pins.max(2),
+        },
         Kind::Round => {
             if !(2..=16).contains(&pins) {
                 return unknown(format!("a can has 2 to 16 pins, not {pins}"));

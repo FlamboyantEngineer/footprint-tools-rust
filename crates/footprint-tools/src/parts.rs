@@ -322,7 +322,7 @@ mod tests {
 
         let e = resolve(&colors, &["2", "3"]).expect_err("no such part");
         assert!(e.to_string().contains("2, 3"), "{e}");
-        let bad = BTreeMap::from([("2".to_owned(), hex("gray"))]);
+        let bad = BTreeMap::from([("2".to_owned(), hex("grayish"))]);
         resolve(&bad, &["2"]).expect_err("no such colour");
     }
 }
