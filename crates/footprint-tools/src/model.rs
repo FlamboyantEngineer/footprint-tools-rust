@@ -351,11 +351,33 @@ fn rect_ring(x: f64, y: f64, chamfer: f64) -> Vec<[f64; 2]> {
     }
 }
 
+/// The ring of [`rect_ring`] with every side moved in by `draft`. That shortens the cut corner;
+/// one that would shrink to less than nothing is a sharp corner, still of two points.
+fn inset(x: f64, y: f64, chamfer: f64, draft: f64) -> Vec<[f64; 2]> {
+    let (x, y) = (x - 2.0 * draft, y - 2.0 * draft);
+    if chamfer <= 0.0 {
+        return rect_ring(x, y, 0.0);
+    }
+    let left = chamfer - (2.0 - std::f64::consts::SQRT_2) * draft;
+    if left > 1e-6 {
+        return rect_ring(x, y, left);
+    }
+    let mut ring = rect_ring(x, y, 0.0);
+    ring.push(ring[3]);
+    ring
+}
+
 fn body_solids(b: &Body, color: Rgba) -> Vec<Solid> {
-    let ring = rect_ring(b.x, b.y, b.pin1_chamfer);
+    // A cut of less than a nanometre is no cut.
+    let chamfer = if b.pin1_chamfer < 1e-6 {
+        0.0
+    } else {
+        b.pin1_chamfer
+    };
+    let ring = rect_ring(b.x, b.y, chamfer);
     match b.kind {
         BodyKind::Molded { parting, draft } => {
-            let small = crate::plan::grow(&ring, -draft);
+            let small = inset(b.x, b.y, chamfer, draft);
             let mut sections: Vec<(&[[f64; 2]], f64)> = Vec::new();
             if parting > b.z0 + 1e-6 {
                 sections.push((&small, b.z0));
@@ -845,7 +867,18 @@ mod tests {
 
     #[test]
     fn inset_square() {
-        let r = crate::plan::grow(&rect_ring(2.0, 2.0, 0.0), -0.1);
-        assert!((r[0][0] + 0.9).abs() < 1e-12 && (r[0][1] + 0.9).abs() < 1e-12);
+        // The same as moving the sides in, where the cut is long enough for that.
+        for (chamfer, draft) in [(0.0, 0.1), (0.3, 0.1), (0.3, 0.0), (0.2, 0.3), (1.0, 0.2)] {
+            let grown = crate::plan::grow(&rect_ring(2.0, 3.0, chamfer), -draft);
+            let r = inset(2.0, 3.0, chamfer, draft);
+            assert_eq!(r.len(), grown.len());
+            for (p, q) in r.iter().zip(&grown) {
+                assert!((p[0] - q[0]).abs() < 1e-12 && (p[1] - q[1]).abs() < 1e-12);
+            }
+        }
+        // Where it is not, no side turns around.
+        let r = inset(2.0, 3.0, 0.05, 0.2);
+        assert_eq!(r[3], r[4]);
+        assert!((r[3][0] + 0.8).abs() < 1e-12 && (r[3][1] - 1.3).abs() < 1e-12);
     }
 }
