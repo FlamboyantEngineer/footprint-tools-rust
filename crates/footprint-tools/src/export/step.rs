@@ -83,7 +83,9 @@ fn shells(s: &Solid) -> Vec<Vec<usize>> {
         }
         // A hole belongs to its face's shell.
         for h in s.face_holes(i) {
-            join(f[0], h[0]);
+            if let (Some(&a), Some(&b)) = (f.first(), h.first()) {
+                join(a, b);
+            }
             for w in h.windows(2) {
                 join(w[0], w[1]);
             }
@@ -92,6 +94,10 @@ fn shells(s: &Solid) -> Vec<Vec<usize>> {
     let mut groups: HashMap<usize, Vec<usize>> = HashMap::new();
     let mut order = Vec::new();
     for (i, f) in s.faces.iter().enumerate() {
+        // A face without corners has nothing to write.
+        if f.is_empty() {
+            continue;
+        }
         let r = find(&mut parent, f[0] as usize);
         groups
             .entry(r)
