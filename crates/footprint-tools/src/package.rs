@@ -124,18 +124,19 @@ impl Land {
 
     /// Axis-aligned bounds of the land (rotation taken into account).
     pub fn bounds(&self) -> [[f64; 2]; 2] {
+        let (s, c) = self.rotation.to_radians().sin_cos();
         if let LandShape::Polygon(p) = &self.shape {
             let mut lo = [f64::INFINITY; 2];
             let mut hi = [f64::NEG_INFINITY; 2];
             for q in p {
+                let turned = [q[0] * c - q[1] * s, q[0] * s + q[1] * c];
                 for k in 0..2 {
-                    lo[k] = lo[k].min(self.center[k] + q[k]);
-                    hi[k] = hi[k].max(self.center[k] + q[k]);
+                    lo[k] = lo[k].min(self.center[k] + turned[k]);
+                    hi[k] = hi[k].max(self.center[k] + turned[k]);
                 }
             }
             return [lo, hi];
         }
-        let (s, c) = self.rotation.to_radians().sin_cos();
         let (hx, hy) = (self.size[0] / 2.0, self.size[1] / 2.0);
         let ex = (hx * c).abs() + (hy * s).abs();
         let ey = (hx * s).abs() + (hy * c).abs();
@@ -363,5 +364,34 @@ impl Package {
                 )
             })
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_turned_polygon_has_turned_bounds() {
+        let land = Land {
+            number: "1".into(),
+            center: [10.0, -5.0],
+            size: [1.0, 1.0],
+            rotation: 90.0,
+            shape: LandShape::Polygon(vec![[-1.0, -0.5], [4.0, -0.5], [-1.0, 2.0]]),
+            drill: None,
+            paste: None,
+            paste_margin: 0.0,
+            mask: None,
+            mask_margin: None,
+            side: None,
+        };
+        let [lo, hi] = land.bounds();
+        for (found, expected) in [(lo, [8.0, -6.0]), (hi, [10.5, -1.0])] {
+            assert!(
+                (0..2).all(|k| (found[k] - expected[k]).abs() < 1e-9),
+                "{found:?}"
+            );
+        }
     }
 }
