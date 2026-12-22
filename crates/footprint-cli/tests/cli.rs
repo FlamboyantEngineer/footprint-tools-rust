@@ -35,6 +35,31 @@ fn files(dir: &Path) -> Vec<String> {
     names
 }
 
+#[test]
+fn conflicting_model_files_do_not_overwrite_each_other() {
+    let dir = folder("model-collision");
+    for name in ["one", "two"] {
+        std::fs::create_dir(dir.join(name)).unwrap();
+        let spec = format!(
+            "jedec = '0603'\nname = '{name}'\n[model]\nfile = '{name}/body.step'\n\
+             rotation = [0,0,0]\noffset = [0,0,0]\n"
+        );
+        std::fs::write(dir.join(format!("{name}.toml")), spec).unwrap();
+        std::fs::write(dir.join(name).join("body.step"), name).unwrap();
+    }
+    let args = [
+        "generate", "one.toml", "two.toml", "--kicad", "lib", "--out", "out",
+    ];
+    let output = fptool(&dir, &args);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(text(&output.stderr).contains("body.step"));
+    assert!(!dir.join("lib").exists());
+    assert!(!dir.join("out").exists());
+    std::fs::write(dir.join("two/body.step"), "one").unwrap();
+    let output = fptool(&dir, &args);
+    assert!(output.status.success(), "{}", text(&output.stderr));
+}
+
 /// FP-CLI-2.7
 #[test]
 fn an_unknown_format_writes_nothing() {
