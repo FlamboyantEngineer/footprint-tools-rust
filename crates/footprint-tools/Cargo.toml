@@ -5,6 +5,11 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+repository.workspace = true
+documentation = "https://github.com/FlamboyantEngineer/footprint-tools-rust/tree/HEAD/specs"
+readme = "../../README.md"
+keywords = ["pcb", "footprint", "land-pattern", "step", "jedec"]
+categories = ["science", "graphics"]
 
 [dependencies]
 ecad-model = { workspace = true }

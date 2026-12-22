@@ -48,6 +48,27 @@ pub(crate) const JOIN: f64 = 0.01;
 /// Finds the placement of a model on a footprint, trying every quarter turn, or only
 /// `rotation` when it is given.
 ///
+/// ```
+/// use std::collections::BTreeMap;
+/// use footprint_tools::{Pick, Spec, generate, supplied};
+///
+/// let spec = Spec::from_toml("jedec = 'MS-012-AA'")?;
+/// let made = generate(&spec, Pick::Nom, &BTreeMap::new())?;
+/// // The generated leads stand in for a supplied model, 2 mm too high.
+/// let mut triangles = Vec::new();
+/// for solid in made.model.solids.iter().filter(|s| s.name != "body") {
+///     for i in 0..solid.faces.len() {
+///         triangles.extend(solid.face_triangles(i).into_iter().map(|t| {
+///             t.map(|k| solid.vertices[k as usize]).map(|[x, y, z]| [x, y, z + 2.0])
+///         }));
+///     }
+/// }
+/// let fit = supplied::fit(&triangles, &made.footprint, None)?;
+/// assert_eq!(fit.matched, 8);
+/// assert!((fit.offset[2] + 2.0).abs() < 1e-6);
+/// # Ok::<(), footprint_tools::Error>(())
+/// ```
+///
 /// # Errors
 /// When no turn brings the model's contacts to the footprint's.
 pub fn fit(

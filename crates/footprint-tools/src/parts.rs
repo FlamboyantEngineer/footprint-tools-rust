@@ -45,6 +45,18 @@ const CONTACT: f64 = 0.1;
 type Triangle = [[f64; 3]; 3];
 
 /// The parts of a generated model.
+///
+/// ```
+/// use std::collections::BTreeMap;
+/// use footprint_tools::{Pick, Spec, generate, parts};
+///
+/// let spec = Spec::from_toml("jedec = 'SOT-23'")?;
+/// let made = generate(&spec, Pick::Nom, &BTreeMap::new())?;
+/// let parts = parts::of_model(&made.model, &made.footprint);
+/// let pin = parts.iter().find(|p| p.id == "pin_3").unwrap();
+/// assert_eq!(pin.pads, ["3"]);
+/// # Ok::<(), footprint_tools::Error>(())
+/// ```
 pub fn of_model(model: &Model, footprint: &Footprint) -> Vec<Part> {
     let solids = model.solids.iter().filter(|s| !s.faces.is_empty());
     let parts = solids.map(|s| {

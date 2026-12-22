@@ -2,7 +2,7 @@
 //!
 //! A datasheet's package page holds a table of JEDEC-style symbols with minimum, nominal and
 //! maximum values, often twice (millimetres and inches). This module finds that table in
-//! positioned words, which come from a PDF page ([`crate::pdf`], feature `pdf`) or from pasted
+//! positioned words, which come from a PDF page (`pdf`, feature `pdf`) or from pasted
 //! text ([`Page::from_text`], where character columns stand in for positions), and turns it into
 //! a draft [`Spec`]:
 //!
@@ -662,6 +662,24 @@ fn pins_from_text(text: &str, keyword: Option<&str>) -> Option<usize> {
 }
 
 /// Finds the dimension table in `pages`: the page with the most known symbols.
+///
+/// ```
+/// use footprint_tools::table::{Page, draft_spec, extract};
+///
+/// let text = "\
+/// 8-LEAD SOIC
+///          MILLIMETERS
+/// SYMBOL   MIN    NOM    MAX
+/// A        1.35          1.75
+/// E        5.80   6.00   6.20
+/// e               1.27
+/// ";
+/// let found = extract(&[Page::from_text(1, text)]).expect("a table");
+/// assert_eq!(found.rows.len(), 3);
+/// let (spec, notes) = draft_spec(&found, "datasheet.pdf");
+/// assert_eq!(spec.dims.get("A").unwrap().max, Some(1.75));
+/// assert!(!notes.is_empty()); // what to check
+/// ```
 pub fn extract(pages: &[Page]) -> Option<Extracted> {
     let (mut best, _) = pages
         .iter()
