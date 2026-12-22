@@ -158,10 +158,12 @@ pub fn apply(
             PadJoin::Bbox => {
                 let all: Vec<Land> = members.iter().map(|x| x.land.clone()).collect();
                 let [lo, hi] = bbox(&all);
+                let size = [hi[0] - lo[0], hi[1] - lo[1]];
                 vec![Land {
                     number: number.clone(),
                     center: [f64::midpoint(lo[0], hi[0]), f64::midpoint(lo[1], hi[1])],
-                    size: [hi[0] - lo[0], hi[1] - lo[1]],
+                    size,
+                    shape: around(&members[0].land, size),
                     rotation: 0.0,
                     paste: None,
                     ..members[0].land.clone()
@@ -252,6 +254,19 @@ pub fn apply(
         own_paste(l, settings.paste);
     }
     Ok(pins)
+}
+
+/// The shape of a land of `size` around lands like `one`. Round ones of one row join into an oval;
+/// around several rows that would leave out the lands at its corners, so there it is a rectangle
+/// whose corners are as round as they are.
+fn around(one: &Land, size: [f64; 2]) -> LandShape {
+    let round = matches!(one.shape, LandShape::Circle | LandShape::Oval);
+    let [own, short] = [one.size, size].map(|s| s[0].min(s[1]));
+    if round && short > own + 1e-6 {
+        LandShape::RoundRect(own / 2.0 / short)
+    } else {
+        one.shape.clone()
+    }
 }
 
 /// The number after those of a custom package's pads: one past the highest, or past their count

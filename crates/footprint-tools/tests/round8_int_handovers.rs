@@ -216,3 +216,50 @@ fn gap(p: &[[f64; 2]], q: &[[f64; 2]]) -> f64 {
     one(p, q).min(one(q, p))
 }
 
+/// FP-PIN-2.2: one land over the lands it joins, as far from the others as they were.
+#[test]
+fn joined_balls_cover_their_lands_and_keep_the_distance_to_the_others() {
+    let plain = ecad::to_board(&make("jedec = 'BGA-64-5x5-0.5'").footprint, vec![]);
+    let ball = |n: &str| copper(plain.pads.iter().find(|p| p.number == n).unwrap());
+    let usual = gap(&ball("C3"), &ball("C4"));
+    assert!(usual > 0.2 && usual < 0.3, "{usual}");
+    for (pins, shape) in [
+        (&["C3", "C4", "C5"][..], Some(LandShape::Oval)),
+        (&["C3", "D3"], Some(LandShape::Oval)),
+        (&["C3", "C4", "D3", "D4"], None),
+        (&["C3", "C4", "C5", "D3", "D4", "D5"], None),
+        (
+            &["C3", "C4", "C5", "D3", "D4", "D5", "E3", "E4", "E5"],
+            None,
+        ),
+    ] {
+        let list = pins.join("', '");
+        let g = make(&format!(
+            "jedec = 'BGA-64-5x5-0.5'\n[pins]\nmerge = [{{ pins = ['{list}'] }}]"
+        ));
+        let board = ecad::to_board(&g.footprint, vec![]);
+        let joined = copper(board.pads.iter().find(|p| p.number == "C3").unwrap());
+        if let Some(shape) = shape {
+            let l = g.footprint.lands.iter().find(|l| l.number == "C3").unwrap();
+            assert_eq!(l.shape, shape);
+        }
+        for p in &board.pads {
+            if p.number != "C3" {
+                let far = gap(&joined, &copper(p));
+                assert!(far > usual - 1e-3, "{pins:?} to {}: {far}", p.number);
+            }
+        }
+        for pin in pins {
+            let land = ball(pin);
+            let n = land.len() as f64;
+            let c = [0, 1].map(|k| land.iter().map(|v| v[k]).sum::<f64>() / n);
+            for v in &land {
+                // A micrometre inside the ball's land.
+                let r = [v[0] - c[0], v[1] - c[1]];
+                let long = r[0].hypot(r[1]);
+                let q = [0, 1].map(|k| v[k] - r[k] / long * 1e-3);
+                assert!(inside(q, &joined), "{pins:?}: {pin} at {q:?}");
+            }
+        }
+    }
+}

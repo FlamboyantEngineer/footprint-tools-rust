@@ -22,8 +22,10 @@ Main tests: [`tests/rules.rs`](../crates/footprint-tools/tests/rules.rs),
 
 - **FP-PIN-2.1** `merge` joins the listed positions into one pin with the id of its first position. Its
   `number` is given or, absent or blank, that of the first position.
-- **FP-PIN-2.2** `pad = "bbox"` (default) makes one land over the bounds of the lands. `pad =
-  "separate"` keeps them, under one number.
+- **FP-PIN-2.2** `pad = "bbox"` (default) makes one land over the bounds of the lands. Balls of one row
+  or column join into an oval, those of several into a rectangle with corners as round as the balls',
+  at most 0.25 mm. So the land covers theirs, and where it joins a whole rectangle of the grid it is
+  no nearer to the others than they were. `pad = "separate"` keeps them, under one number.
 - **FP-PIN-2.3** `leads = "separate"` (default) keeps the 3D leads. `leads = "fused"` makes one lead as
   wide as the group, when they all leave the same side; otherwise they stay separate.
 - **FP-PIN-2.4** A position in two groups is an error. Members that are missing are left out.
