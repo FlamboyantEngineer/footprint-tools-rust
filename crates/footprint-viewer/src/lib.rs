@@ -157,7 +157,7 @@ impl ViewerApp {
 
     fn regenerate(&mut self) {
         self.dirty = false;
-        let spec = match Spec::from_toml(&self.spec_text) {
+        let mut spec = match Spec::from_toml(&self.spec_text) {
             Ok(s) => s,
             Err(e) => {
                 self.status = Err(e.to_string());
@@ -175,6 +175,10 @@ impl ViewerApp {
         };
         for (k, v) in &spec.values {
             self.values.entry(k.clone()).or_insert_with(|| v.clone());
+        }
+        // A dropped model takes the spec's colours, whether or not the spec names it.
+        if let (Some(own), Some((name, _))) = (&mut spec.model, &self.supplied) {
+            own.file.clone_from(name);
         }
         let g = match generate_with(&spec, self.pick, &self.values, &self.settings) {
             Ok(g) => g,
@@ -263,7 +267,7 @@ impl ViewerApp {
         footprint: &Footprint,
     ) -> Result<Option<Model3d>, String> {
         let Some((name, bytes)) = &self.supplied else {
-            if let Some(m) = &spec.model {
+            if let Some(m) = spec.model.as_ref().filter(|m| !m.file.is_empty()) {
                 self.placed = format!("Drop {} here to see it on the footprint.", m.file);
             }
             return Ok(None);

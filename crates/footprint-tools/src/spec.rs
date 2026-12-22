@@ -82,21 +82,29 @@ pub struct Spec {
     pub values: BTreeMap<String, String>,
     /// Footprint options.
     pub footprint: FootprintOptions,
-    /// A 3D model file supplied with the part, to use instead of the generated model.
+    /// A 3D model file supplied with the part, to use instead of the generated model, and
+    /// colours for the parts of either.
     pub model: Option<SuppliedModel>,
 }
 
-/// A 3D model supplied with a part, such as a manufacturer's STEP file.
+/// A 3D model supplied with a part, such as a manufacturer's STEP file, and the colours of its
+/// parts. Without a file, the colours are for the generated model.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct SuppliedModel {
-    /// File, relative to the spec.
+    /// File, relative to the spec; the generated model when empty.
+    #[serde(skip_serializing_if = "String::is_empty")]
     pub file: String,
     /// Degrees about X, then Y, then Z. When absent, the quarter turn that brings the model's
     /// contacts to the footprint's holes or lands, see [`crate::supplied`].
     pub rotation: Option<[f64; 3]>,
     /// Offset after the turn, millimetres; found like the rotation when absent.
     pub offset: Option<[f64; 3]>,
+    /// Colours by part id, as [`crate::parts`] lists them. A key ending in `*` is for every id
+    /// that starts with what precedes it; a longer key wins over a shorter one. A supplied model
+    /// must be a STEP file, and its colours are written into it.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub colors: BTreeMap<String, Color>,
 }
 
 /// An unplated round hole, such as one for a locating peg.

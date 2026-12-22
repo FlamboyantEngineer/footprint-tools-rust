@@ -27,6 +27,7 @@ pub mod jedec;
 pub mod model;
 mod naming;
 pub mod package;
+pub mod parts;
 #[cfg(feature = "pdf")]
 pub mod pdf;
 pub mod pinmap;
@@ -314,7 +315,11 @@ pub fn generate_with(
     }
     let mut fields = all_values.clone();
     fields.extend(code.map(|c| ("resistance_code".into(), c)));
-    let model = model::build(&package, &pin1, &markings, &fields, palette);
+    let mut model = model::build(&package, &pin1, &markings, &fields, palette);
+    // The colours of a supplied model are for its own parts.
+    if let Some(own) = spec.model.as_ref().filter(|m| m.file.is_empty()) {
+        parts::color_model(&mut model, &own.colors)?;
+    }
     Ok(Generated {
         package,
         footprint: fp,
