@@ -64,6 +64,5 @@ brackets is optional.
 
 - J-leads, MELF, castellated and concave terminals, flat lugs and column grids have no family. A
   `custom` package can carry their pads.
-- `A2` of a BGA is accepted and not read.
 - All pins of a family have one lead width, length and pitch, apart from `overrides`.
 - Corner terminals and rows that are not centred need `custom`.

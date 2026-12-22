@@ -225,6 +225,9 @@ pub struct Generated {
     pub pick: Pick,
     /// Marking parameter values used.
     pub values: BTreeMap<String, String>,
+    /// What the author of the spec should know: lands that are shorter than the density level
+    /// asks for, and entries of the spec that this family does not use.
+    pub notes: Vec<String>,
 }
 
 impl Spec {
@@ -233,6 +236,39 @@ impl Spec {
         self.footprint.drawn.is_some()
             || (self.jedec.is_none() && matches!(self.family, Some(spec::Family::Custom { .. })))
     }
+}
+
+/// What [`Generated::notes`] says about a spec. `shortened` when lead lands were.
+fn notes(spec: &Spec, family: &spec::Family, shortened: bool) -> Vec<String> {
+    let mut out = Vec::new();
+    if shortened {
+        out.push(format!(
+            "the lead lands are shortened to end {} mm from the exposed pad: check the heel joints",
+            ipc::LandPair::EXPOSED_CLEARANCE
+        ));
+    }
+    let read: Vec<&str> = (family.symbols().iter())
+        .map(|s| spec.aliases.get(*s).map_or(*s, String::as_str))
+        .collect();
+    // Bottom terminals, which extra pads of any family can have, are as thick as `A3`.
+    let terminals = spec.pins.extra.iter().any(|p| !p.terminals.is_empty());
+    let unused: Vec<&str> = (spec.dims.0.keys().map(String::as_str))
+        .filter(|k| !(read.contains(k) || terminals && *k == "A3"))
+        .collect();
+    if !unused.is_empty() {
+        out.push(format!(
+            "rows not used by this family: {}",
+            unused.join(", ")
+        ));
+    }
+    let own = matches!(
+        family,
+        spec::Family::Bga { .. } | spec::Family::Custom { .. }
+    );
+    if own && spec.footprint.drawn.is_some() {
+        out.push("footprint.drawn is not used by this family".into());
+    }
+    out
 }
 
 /// Generates the footprint and the model of a spec for one pick in the default house style.
@@ -350,6 +386,8 @@ pub fn generate_with(
                 == spec::MarkingDirection::Along,
         pitch: raw.pitch,
     };
+    let notes = notes(spec, &family, raw.shortened);
+    let present = pinmap::present(&raw, &pinmap).count();
     // The footprint outlines the largest body.
     let largest = if pick == Pick::Max {
         raw
@@ -365,7 +403,8 @@ pub fn generate_with(
     let name = if !spec.name.is_empty() {
         spec.name.clone() + &level
     } else if settings.naming == spec::Naming::Kicad {
-        naming::kicad(spec, &family, &dims, &package) + &level
+        let extra = pinmap.extra.iter().filter(|p| p.number != "EP").count();
+        naming::kicad(spec, &family, &dims, &package, present + extra) + &level
     } else {
         ipc_name.clone()
     };
@@ -462,6 +501,7 @@ pub fn generate_with(
         model,
         pick,
         values: all_values,
+        notes,
     })
 }
 

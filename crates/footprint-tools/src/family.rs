@@ -40,6 +40,8 @@ pub struct Raw {
     pub pitch: Option<f64>,
     /// Nominal width of the leads in a row.
     pub lead_width: Option<f64>,
+    /// Whether the lead lands were shortened to keep clear of the exposed pad.
+    pub shortened: bool,
 }
 
 /// Reads table symbols through the spec's aliases.
@@ -275,13 +277,14 @@ fn gull_wing(d: &Dims, pick: Pick, o: &Options, sides: &[(Side, usize)]) -> Resu
         (Dim::default(), d.need("D")?)
     };
     let ipc = Ipc::gull_wing(&span_x, &l, &body_x, pitch, o.ipc);
-    let pair_x = o.lands(&ipc, &span_x, &l, &b, false);
-    let pair_y = if quad {
+    let mut pair_x = o.lands(&ipc, &span_x, &l, &b, false);
+    let mut pair_y = if quad {
         let ipc = Ipc::gull_wing(&span_y, &l, &body_y, pitch, o.ipc);
         o.lands(&ipc, &span_y, &l, &b, true)
     } else {
         pair_x
     };
+    let shortened = clear_exposed_pad(d, o, quad, &mut pair_x, &mut pair_y);
     let body = molded_body(
         d,
         pick,
@@ -371,6 +374,7 @@ fn gull_wing(d: &Dims, pick: Pick, o: &Options, sides: &[(Side, usize)]) -> Resu
         reads_down: !quad,
         pitch: Some(pitch),
         lead_width: Some(b.nominal()),
+        shortened,
     })
 }
 
@@ -388,12 +392,7 @@ fn no_lead(d: &Dims, pick: Pick, o: &Options, sides: &[(Side, usize)]) -> Result
     let ipc = Ipc::new(LeadFamily::NoLead { wall }, o.ipc);
     let mut pair_x = o.lands(&ipc, &ex, &l, &b, false);
     let mut pair_y = o.lands(&ipc, &dy, &l, &b, true);
-    if let (None, Some(size)) = (o.drawn, exposed_size(d, o)) {
-        let at = o.exposed.at.unwrap_or([0.0, 0.0]);
-        for (pair, k) in [(&mut pair_x, 0), (&mut pair_y, 1)] {
-            pair.keep_heels_from(size[k] / 2.0 + at[k].abs());
-        }
-    }
+    let shortened = clear_exposed_pad(d, o, quad, &mut pair_x, &mut pair_y);
     let mut body = molded_body(
         d,
         pick,
@@ -465,6 +464,7 @@ fn no_lead(d: &Dims, pick: Pick, o: &Options, sides: &[(Side, usize)]) -> Result
         reads_down,
         pitch: Some(pitch),
         lead_width: Some(b.nominal()),
+        shortened,
     })
 }
 
@@ -475,6 +475,32 @@ fn exposed_size(d: &Dims, o: &Options) -> Option<[f64; 2]> {
     }
     let (d2, e2) = (d.get("D2")?, d.get("E2")?);
     Some(o.exposed.size.unwrap_or([e2.nominal(), d2.nominal()]))
+}
+
+/// Pulls the inner ends of calculated lead lands back from the exposed pad's land, on the left
+/// and right and, of a `quad` package, at the top and bottom. Says whether that moved any.
+fn clear_exposed_pad(
+    d: &Dims,
+    o: &Options,
+    quad: bool,
+    x: &mut LandPair,
+    y: &mut LandPair,
+) -> bool {
+    let (None, Some(size)) = (o.drawn, exposed_size(d, o)) else {
+        return false;
+    };
+    let at = o.exposed.at.unwrap_or([0.0, 0.0]);
+    let mut moved = false;
+    for (k, pair) in [x, y]
+        .into_iter()
+        .take(if quad { 2 } else { 1 })
+        .enumerate()
+    {
+        let inner = pair.g;
+        pair.keep_heels_from(size[k] / 2.0 + at[k].abs());
+        moved |= pair.g > inner;
+    }
+    moved
 }
 
 fn exposed_pad(
@@ -698,6 +724,7 @@ fn bga(d: &Dims, pick: Pick, o: &Options, rows: usize, cols: usize) -> Result<Ra
         reads_down: false,
         pitch: Some(px),
         lead_width: None,
+        shortened: false,
     })
 }
 
@@ -768,6 +795,7 @@ fn chip(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Raw, Error> {
         reads_down: false,
         pitch: None,
         lead_width: None,
+        shortened: false,
     })
 }
 
@@ -834,6 +862,7 @@ fn molded_flat(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Raw, E
         reads_down: false,
         pitch: None,
         lead_width: None,
+        shortened: false,
     })
 }
 
@@ -861,5 +890,6 @@ fn custom(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Raw, Error>
         reads_down: false,
         pitch: None,
         lead_width: None,
+        shortened: false,
     })
 }

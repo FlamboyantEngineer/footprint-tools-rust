@@ -86,7 +86,7 @@ pub struct Pinout {
 pub struct Binding {
     /// Which model, counted from 0.
     pub model: usize,
-    /// Id of the part: that of a [`SourceMesh`], of [`crate::parts::of_model`]'s kind (`1`,
+    /// Id of the part: that of a [`SourceMesh`], the one `parts::of_supplied` lists (`1`,
     /// `1.2`) in a STEP file, or the number of the mesh from 1 in a VRML or STL file.
     pub part: String,
     /// Its role.

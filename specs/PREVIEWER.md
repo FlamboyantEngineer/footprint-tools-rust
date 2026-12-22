@@ -28,6 +28,7 @@ Main tests: the tests of
   the dimension table with the picked values.
 - **FP-VIEW-2.6** "Edit spec" opens the spec as TOML. The views follow 0.2 s after the last key. An
   error is shown in the panel, and the views keep the last footprint that worked.
+- **FP-VIEW-2.7** The [notes](CONVENTIONS.md#3-generation) of the generator stand in the panel.
 
 ## 3. The views
 

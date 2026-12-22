@@ -2,8 +2,9 @@
 //!
 //! Such a model comes in a frame of its own. [`fit`] finds how to turn and move it: it cuts the
 //! model just above its lowest points and looks for the turn in which every contact it cuts
-//! falls into a hole of the footprint or, without holes, onto a land. The seating plane is
-//! where something that belongs in no hole begins, or the lowest contact of a surface part.
+//! falls into a hole of the footprint or, without plated holes, onto a land. The seating plane is
+//! where something that belongs in no hole begins, or the lowest contact of a surface part
+//! without pegs.
 //!
 //! With the `models` feature, `place` reads VRML and STL files and gives the
 //! [`Model3d`](ecad_model::board::Model3d) to attach to the board; the `step` feature adds STEP
@@ -27,7 +28,7 @@ pub struct Fit {
     pub offset: [f64; 3],
     /// Contacts and pegs of the model found in holes, or contacts on lands.
     pub matched: usize,
-    /// Largest distance between a hole's centre and what stands in it; for a surface part,
+    /// Largest distance between a hole's centre and what stands in it; for a surface part, also
     /// between a land's and its contact's.
     pub error: f64,
     /// Other turns that fit as well: more than 0 when the part looks the same turned around,
@@ -79,32 +80,26 @@ pub fn fit(
     if triangles.iter().flatten().flatten().any(|v| !v.is_finite()) || triangles.is_empty() {
         return Err(Error::Invalid("the 3D model has no geometry".into()));
     }
-    let drilled: Vec<Target> = (footprint.lands.iter())
+    let holes: Vec<Target> = (footprint.lands.iter())
         .filter_map(|l| Some(Target::round(l.center, l.drill?, true)))
         .chain((footprint.holes.iter()).map(|h| Target::round(h.at, h.diameter, false)))
         .collect();
-    let through = drilled.iter().any(|t| t.contact);
-    let targets = if through {
-        drilled
-    } else {
-        footprint
-            .lands
-            .iter()
-            .map(|l| Target {
-                at: l.center,
-                bounds: l.bounds(),
-                contact: true,
-            })
-            .collect()
-    };
+    let through = holes.iter().any(|t| t.contact);
+    let lands: Vec<Target> = (footprint.lands.iter())
+        .map(|l| Target {
+            at: l.center,
+            bounds: l.bounds(),
+            contact: true,
+        })
+        .collect();
     let turns = rotation.map_or_else(quarter_turns, |r| vec![r]);
     let mut best: Option<Fit> = None;
     for rotation in turns {
         let turned: Vec<Triangle> = triangles.iter().map(|t| turn(t, rotation)).collect();
         let found = if through {
-            in_holes(&turned, &targets)
+            in_holes(&turned, &holes)
         } else {
-            on_lands(&turned, &targets)
+            on_lands(&turned, &lands, &holes)
         };
         let Some(m) = found else { continue };
         let fit = Fit {
@@ -235,6 +230,13 @@ impl Target {
             contact,
         }
     }
+
+    /// Whether the middle of a piece is in this hole after the shift.
+    fn takes(&self, piece: &Piece, shift: [f64; 2]) -> bool {
+        let c = piece.center();
+        let r = (self.bounds[1][0] - self.bounds[0][0]) / 2.0;
+        distance([c[0] + shift[0], c[1] + shift[1]], self.at) <= r
+    }
 }
 
 struct Match {
@@ -267,10 +269,11 @@ impl Piece {
     }
 }
 
-/// Follows the pins of a through-hole part up from their tips for as long as every piece of
-/// the cut stands in a hole. Pins are straight where they enter the body, so the highest cut
-/// that shows the most of them gives the position, whatever retention kinks they have below.
-fn in_holes(triangles: &[Triangle], holes: &[Target]) -> Option<Match> {
+/// Follows pins and pegs up from their tips for as long as every piece of the cut stands in a
+/// hole. Pins are straight where they enter the body, so the highest cut that shows the most of
+/// them gives the position, whatever retention kinks they have below. What stands in no hole
+/// begins at the seat.
+fn follow(triangles: &[Triangle], holes: &[Target]) -> Option<Match> {
     let heights = heights(triangles);
     let mut best: Option<Match> = None;
     let mut seat = None;
@@ -293,41 +296,65 @@ fn in_holes(triangles: &[Triangle], holes: &[Target]) -> Option<Match> {
         }
     }
     let best = best?;
-    let needed = holes.iter().filter(|h| h.contact).count();
-    // Every contact is there, pegs come on top of them, and what is there goes in.
-    (best.count >= needed && best.error <= CLEARANCE).then_some(Match {
+    (best.error <= CLEARANCE).then_some(Match {
         seat: seat?,
         ..best
     })
 }
 
-/// Sets the lowest contacts of a surface part on the lands, centred as a whole. Contacts are
-/// not all equally low, so the first cut within the coplanarity that has one on every land
-/// counts.
-fn on_lands(triangles: &[Triangle], lands: &[Target]) -> Option<Match> {
+/// Sets the pins of a through-hole part into the holes. Every contact is there, and pegs come on
+/// top of them.
+fn in_holes(triangles: &[Triangle], holes: &[Target]) -> Option<Match> {
+    let needed = holes.iter().filter(|h| h.contact).count();
+    follow(triangles, holes).filter(|m| m.count >= needed)
+}
+
+/// Sets a surface part on the lands: by its pegs when it has some that go into the holes, or
+/// centred as a whole.
+fn on_lands(triangles: &[Triangle], lands: &[Target], holes: &[Target]) -> Option<Match> {
+    (follow(triangles, holes))
+        .and_then(|pegs| stand(triangles, lands, Some((&pegs, holes))))
+        .or_else(|| stand(triangles, lands, None))
+}
+
+/// Sets the contacts of a surface part on the lands: those at the seat of its pegs, where those
+/// put them, or without pegs the lowest ones. Contacts are not all equally low, so the first cut
+/// within the coplanarity that has one on every land counts.
+fn stand(
+    triangles: &[Triangle],
+    lands: &[Target],
+    pegs: Option<(&Match, &[Target])>,
+) -> Option<Match> {
     let heights = heights(triangles);
-    let seat = *heights.first()?;
+    let seat = pegs.map_or(*heights.first()?, |(p, _)| p.seat);
     let low: Vec<Triangle> = (triangles.iter().copied())
         .filter(|t| t.iter().any(|p| p[2] <= seat + 2.0 * COPLANARITY))
         .collect();
     (heights.windows(2))
+        .skip_while(|w| w[0] < seat)
         .take_while(|w| w[0] <= seat + COPLANARITY)
         .find_map(|w| {
             let level = w[0] + ((w[1] - w[0]) / 2.0).min(COPLANARITY);
-            let pieces = cut(&low, level);
-            let (shift, error) = cover(&pieces, lands)?;
+            let mut pieces = cut(&low, level);
+            let shift = match pegs {
+                Some((pegs, holes)) => {
+                    pieces.retain(|p| !holes.iter().any(|h| h.takes(p, pegs.shift)));
+                    pegs.shift
+                }
+                None => centred(&pieces, lands)?,
+            };
+            let error = cover(&pieces, lands, shift)?;
             Some(Match {
                 shift,
                 seat,
-                count: pieces.len(),
-                error,
+                count: pieces.len() + pegs.map_or(0, |(p, _)| p.count),
+                error: pegs.map_or(error, |(p, _)| p.error.max(error)),
             })
         })
 }
 
-/// The shift that centres the pieces on the lands, with every piece on a land and every land
-/// taken, and the largest distance left between a land and what stands on it.
-fn cover(pieces: &[Piece], lands: &[Target]) -> Option<([f64; 2], f64)> {
+/// The shift that centres the pieces on the lands.
+fn centred(pieces: &[Piece], lands: &[Target]) -> Option<[f64; 2]> {
     let all = |pieces: &mut dyn Iterator<Item = Piece>| {
         pieces.reduce(|mut a, b| {
             a.join(&b);
@@ -336,7 +363,12 @@ fn cover(pieces: &[Piece], lands: &[Target]) -> Option<([f64; 2], f64)> {
     };
     let from = all(&mut pieces.iter().copied())?.center();
     let to = all(&mut lands.iter().map(|l| Piece(l.bounds)))?.center();
-    let shift = [to[0] - from[0], to[1] - from[1]];
+    Some([to[0] - from[0], to[1] - from[1]])
+}
+
+/// The largest distance between a land and what stands on it after the shift, with every piece
+/// on a land and every land taken.
+fn cover(pieces: &[Piece], lands: &[Target], shift: [f64; 2]) -> Option<f64> {
     let mut covered = vec![false; lands.len()];
     let mut error = 0.0_f64;
     for p in pieces {
@@ -347,7 +379,7 @@ fn cover(pieces: &[Piece], lands: &[Target]) -> Option<([f64; 2], f64)> {
         covered[i] = true;
         error = error.max(distance(c, lands[i].at));
     }
-    covered.iter().all(|c| *c).then_some((shift, error))
+    covered.iter().all(|c| *c).then_some(error)
 }
 
 fn distance(a: [f64; 2], b: [f64; 2]) -> f64 {

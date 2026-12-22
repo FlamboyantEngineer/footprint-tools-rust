@@ -180,10 +180,22 @@ pub fn build(
         width: FAB_WIDTH,
     });
 
-    // Silkscreen: the body outline, moved out by half the pen, cut where it would come within
-    // the clearance of a land.
+    // What the courtyard goes around, but for the pin 1 mark.
+    let ex = pkg.courtyard_excess;
+    let mut lo = [-bx, -by];
+    let mut hi = [bx, by];
+    if let Some(b) = bbox(&lands) {
+        for k in 0..2 {
+            lo[k] = lo[k].min(b[0][k]);
+            hi[k] = hi[k].max(b[1][k]);
+        }
+    }
+
+    // Silkscreen: the body outline, moved out by half the pen or as far as the courtyard leaves
+    // room for, cut where it would come within the clearance of a land.
     let w = opt.silk_width;
-    let (sx, sy) = (bx + w / 2.0, by + w / 2.0);
+    let [sx, sy] =
+        [(bx, 0), (by, 1)].map(|(half, k)| (half + w / 2.0).min(hi[k].min(-lo[k]) + ex - w / 2.0));
     let keep = opt.silk_clearance + w / 2.0;
     let mut line = |a, b| {
         draws.push(Draw::Line {
@@ -275,21 +287,12 @@ pub fn build(
     }
 
     // Courtyard: lands, body and the pin 1 mark, plus the excess, on a 0.01 mm grid.
-    let mut lo = [-bx, -by];
-    let mut hi = [bx, by];
-    if let Some(b) = bbox(&lands) {
-        for k in 0..2 {
-            lo[k] = lo[k].min(b[0][k]);
-            hi[k] = hi[k].max(b[1][k]);
-        }
-    }
     if opt.polarized {
         for k in 0..2 {
             lo[k] = lo[k].min(dot[k] - dot_r);
             hi[k] = hi[k].max(dot[k] + dot_r);
         }
     }
-    let ex = pkg.courtyard_excess;
     let cy = [
         [round_out(lo[0] - ex, 0.01), round_out(lo[1] - ex, 0.01)],
         [round_out(hi[0] + ex, 0.01), round_out(hi[1] + ex, 0.01)],
