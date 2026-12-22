@@ -19,16 +19,67 @@
 //!
 //! [`carrier`] draws such a component on its reel, loaded in the first pockets of the tape.
 //!
-//! Exports: STEP AP214 with exact planar B-rep faces and named, coloured solids
-//! ([`export::step`]), VRML for KiCad ([`export::wrl`]), binary glTF ([`export::glb`]) and STL
-//! ([`export::stl`]); [`ecad`] converts a footprint into an `ecad-model` board for the viewers
-//! and the KiCad and Altium writers.
+//! ```
+//! use std::collections::BTreeMap;
+//! use footprint_tools::{Pick, Spec, export, generate};
+//!
+//! // An SOIC-8 whose datasheet gives its own height and lead width.
+//! let spec = Spec::from_toml(
+//!     r#"
+//!     jedec = "MS-012-AA"
+//!     [dims]
+//!     A = "1.75 MAX"
+//!     b = [0.33, 0.51]
+//!     "#,
+//! )?;
+//! let made = generate(&spec, Pick::Nom, &BTreeMap::new())?;
+//! assert_eq!(made.footprint.name, "SOIC127P600X175-8N");
+//! assert_eq!(made.footprint.lands.len(), 8);
+//!
+//! let info = export::step::StepInfo { name: made.footprint.name.clone(), ..Default::default() };
+//! let step = export::step::write(&made.model, &info);
+//! let drawing = export::svg::write(&made.footprint);
+//! # assert!(step.starts_with("ISO-10303-21") && drawing.starts_with("<svg"));
+//! # Ok::<(), footprint_tools::Error>(())
+//! ```
+//!
+//! # From spec to files
+//!
+//! | Step | Modules |
+//! | --- | --- |
+//! | Write or read a spec | [`spec`], [`dim`], [`jedec`] |
+//! | Draft one from a datasheet | [`table`], [`drawing`], `pdf` |
+//! | Lay out the package | [`family`], [`ipc`], [`pinmap`], giving a [`Package`] |
+//! | Draw the footprint | [`footprint`] |
+//! | Build the 3D model | [`model`] from [`solid`], or [`supplied`] for a manufacturer's |
+//! | Name and colour its parts | [`parts`] |
+//! | Model a part whose contacts are given | [`component`] |
+//! | Show it on its reel | [`carrier`] |
+//! | Change a footprint of a library | [`edit`] |
+//! | Write files | [`export`], and [`ecad`] for the KiCad and Altium writers and the viewers |
+//!
+//! [`generate`] and [`generate_with`] do the middle steps; the modules behind them are public for
+//! callers that need one alone, such as [`ipc::Ipc::pair`]. [`Settings`] holds the house style.
+//!
+//! Lengths are millimetres, X right and Y up seen from the top, Z up from the board's surface.
+//! Pin 1 is at the top left and numbers run counter-clockwise. The
+//! [specifications](https://github.com/FlamboyantEngineer/footprint-tools-rust/tree/HEAD/specs)
+//! state every rule, default and limit.
+//!
+//! # Features
+//!
+//! None is on by default.
+//!
+//! - `pdf`: the module `pdf`, which reads the pages of a datasheet.
+//! - `models`: `supplied::place`, for supplied VRML and STL models.
+//! - `step`: `models`, and STEP files with the colours of their parts.
 
 pub mod carrier;
 pub mod component;
 pub mod dim;
 pub mod drawing;
 pub mod ecad;
+pub mod edit;
 pub mod explicit;
 pub mod export;
 pub mod family;
@@ -59,6 +110,11 @@ pub use model::Model;
 pub use package::Package;
 pub use spec::{Settings, Spec};
 
+// The examples of the README compile and run with the documentation tests.
+#[cfg(doctest)]
+#[doc = include_str!("../../../README.md")]
+struct Readme;
+
 /// Errors of spec reading and generation.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Error {
@@ -86,10 +142,21 @@ impl fmt::Display for Error {
 impl std::error::Error for Error {}
 
 impl Spec {
-    /// Reads a TOML spec.
+    /// Reads a TOML spec. The keys are in the [`spec`] module and in [`spec::GUIDE`].
+    ///
+    /// ```
+    /// use footprint_tools::{Error, Spec};
+    ///
+    /// let spec = Spec::from_toml("jedec = 'SOT-23'\ndims = { A = '1.12 MAX' }")?;
+    /// assert_eq!(spec.dims.get("A").and_then(|a| a.max), Some(1.12));
+    /// // Unknown keys are errors.
+    /// assert!(matches!(Spec::from_toml("jedce = 'SOT-23'"), Err(Error::Parse(_))));
+    /// # Ok::<(), Error>(())
+    /// ```
     ///
     /// # Errors
-    /// When the text is not a valid spec.
+    /// [`Error::Parse`] when the text is not a valid spec. Whether its numbers make sense is
+    /// checked when generating.
     pub fn from_toml(text: &str) -> Result<Spec, Error> {
         toml::from_str(text).map_err(|e| Error::Parse(e.to_string()))
     }
@@ -175,8 +242,23 @@ impl Spec {
 /// Generates the footprint and the model of a spec for one pick in the default house style.
 /// `values` override the spec's marking parameters.
 ///
+/// ```
+/// use std::collections::BTreeMap;
+/// use footprint_tools::{Pick, Spec, generate};
+///
+/// let spec = Spec::from_toml("jedec = '0805'")?;
+/// let values = BTreeMap::from([("resistance".to_owned(), "4k7".to_owned())]);
+/// let [least, most] = [Pick::Min, Pick::Max].map(|pick| generate(&spec, pick, &values));
+/// let (least, most) = (least?, most?);
+/// assert_eq!(least.footprint, most.footprint);
+/// assert!(least.model.bounds().1[0] < most.model.bounds().1[0]);
+/// assert_eq!(least.model.markings[0].text, "4701");
+/// # Ok::<(), footprint_tools::Error>(())
+/// ```
+///
 /// # Errors
-/// When the spec is incomplete or inconsistent.
+/// When the spec is incomplete or inconsistent: [`Error::MissingDimension`],
+/// [`Error::UnknownOutline`] or [`Error::Invalid`].
 pub fn generate(
     spec: &Spec,
     pick: Pick,
@@ -187,8 +269,21 @@ pub fn generate(
 
 /// Like [`generate`], with the house style `settings`.
 ///
+/// ```
+/// use std::collections::BTreeMap;
+/// use footprint_tools::ipc::Density;
+/// use footprint_tools::spec::Naming;
+/// use footprint_tools::{Pick, Settings, Spec, generate_with};
+///
+/// let spec = Spec::from_toml("jedec = 'MS-012-AA'")?;
+/// let settings = Settings { density: Density::C, naming: Naming::Kicad, ..Settings::default() };
+/// let made = generate_with(&spec, Pick::Nom, &BTreeMap::new(), &settings)?;
+/// assert_eq!(made.footprint.name, "SOIC-8_3.9x4.9mm_P1.27mm_DensityC");
+/// # Ok::<(), footprint_tools::Error>(())
+/// ```
+///
 /// # Errors
-/// When the spec is incomplete or inconsistent.
+/// As [`generate`].
 pub fn generate_with(
     spec: &Spec,
     pick: Pick,

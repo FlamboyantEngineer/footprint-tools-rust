@@ -1,0 +1,82 @@
+# 3D bodies, leads and markings
+
+Main tests: the tests of [`src/model.rs`](../crates/footprint-tools/src/model.rs),
+[`src/solid.rs`](../crates/footprint-tools/src/solid.rs) and
+[`src/resistance.rs`](../crates/footprint-tools/src/resistance.rs), and
+[`tests/settings.rs`](../crates/footprint-tools/tests/settings.rs).
+
+## 1. Solids
+
+- **FP-BODY-1.1** A model is a list of named, coloured solids. Every one is closed and faces outward,
+  except the marking ink, which is a flat sheet.
+- **FP-BODY-1.2** The names are `body`, `substrate` (BGA), `pin_<number>` for every lead with its pad's
+  number, `pin1_mark`, and `marking_<name>`. Several leads of one pad share a name.
+- **FP-BODY-1.3** Each solid has a material: body, metal, substrate or marking.
+- **FP-BODY-1.4** Default colours: black mold compound; tan for chips with a `CAP` prefix; near black
+  for other chips; matte tin for leads; solder for balls. `body.color`, `body.lead_color` and
+  `body.marking_color` replace them, given as `#rrggbb`, `[r, g, b]` or `[r, g, b, a]`. A colour that
+  does not read leaves the default.
+- **FP-BODY-1.5** `model.colors` colours single solids of a generated model by name. See
+  [SUPPLIED-MODELS.md](SUPPLIED-MODELS.md#3-parts-and-colours).
+
+## 2. Leads
+
+- **FP-BODY-2.1** A gull-wing lead leaves the body at the parting line, runs level, slopes down through
+  two bends, and has a foot of the picked length that ends at half the picked span.
+- **FP-BODY-2.2** Bends are arcs of a 16-sided circle with a centre-line radius of up to 1.25 times the
+  thickness. Where there is no room the corner is plain.
+- **FP-BODY-2.3** A no-lead terminal is a box from the body edge inward, `A3` thick, at most 90 % of the
+  height. It stands out of the side by 0.005 mm so that it shows.
+- **FP-BODY-2.4** A ball is a sphere cut flat at the board and where it meets the body.
+- **FP-BODY-2.5** End caps and the ceramic between them have rounded edges: 12 % of the shorter of width
+  and height, at most 0.1 mm.
+- **FP-BODY-2.6** An exposed pad is a box, or a prism with a cut corner when it has a `chamfer`. On a
+  gull-wing package it ends 0.01 mm above the bottom of the body.
+
+## 3. Pin 1 mark
+
+- **FP-BODY-3.1** `pin1 = { kind = "dot" }` is a disc 0.01 mm high on the body top, with an optional
+  `diameter` (12 % of the shorter side, 0.25 to 1 mm) and centre `at` (near the top left corner).
+  `{ kind = "none" }` leaves it out.
+- **FP-BODY-3.2** Without `pin1` there is a dot, except on parts without polarity and on `SOT-23`,
+  `SC-70` and `SOT-223`.
+
+## 4. Markings
+
+- **FP-BODY-4.1** `markings` lists lines of text, each with a `name`, a `text`, and optionally `at`,
+  `height` (of capitals), `rotation`, `bold` and `color`.
+- **FP-BODY-4.2** `{key}` in a text is filled from `values`. `values` passed to the generator win over
+  the spec's. A key without a value stays as written: `{YYWW}`.
+- **FP-BODY-4.3** `part` is the footprint's name when it has no value.
+- **FP-BODY-4.4** Lines without `at` are stacked around the centre, the first on top, 1.6 heights
+  apart. Lines without a height share one that fits the longest line on 80 % of the body's length and
+  all of them on 55 % of its width (80 % on a chip), between 0.1 and 1.2 mm.
+- **FP-BODY-4.5** On two-row gull-wing packages, and two-row no-lead ones longer than wide, text reads
+  along the rows of pins, turned by 270 degrees. `body.marking_direction = "across"`, or the setting
+  `markings`, turns it to 0. Every other package reads along X.
+- **FP-BODY-4.6** The ink lies 0.01 mm above the body top. Letters are strokes with round ends, 14 % of
+  the height wide, or 20 % in bold, merged into outlines with holes.
+- **FP-BODY-4.7** The model reports each line as placed: name, template, text, centre, height, rotation
+  and the keys it uses.
+
+## 5. Resistance codes
+
+- **FP-BODY-5.1** A `chip` whose prefix starts with `RES` and is longer than 1.45 mm, and that has no
+  `markings`, carries the code of `resistance` (default `10k`) at `tolerance` percent (default `1`).
+  `{resistance_code}` gives it to a marking of the spec. An empty `resistance` leaves the part blank.
+- **FP-BODY-5.2** A resistance is a number with an optional `m`, `R`, `k`, `M` or `G`, which may stand
+  for the decimal point, and an optional ohm sign or word: `4700`, `4.7k`, `4k7`, `0R05`, `10 mΩ`.
+  Anything else is an error.
+- **FP-BODY-5.3** Looser than 1 % the code has two digits and a multiplier: `103`, `4R7`, `R47`. At 1 %
+  and tighter it has three: `1002`, `49R9`, `R050`.
+- **FP-BODY-5.4** On a chip shorter than 1.8 mm (0603), 1 % and tighter gives the EIA-96 code, `01C`,
+  for a value of the E96 series, and the three-character code for others.
+- **FP-BODY-5.5** A value that needs a third digit gets it at any tolerance. More than three
+  significant digits, or a value outside 0.1 mΩ to 1 TΩ, is an error. Zero is `0`.
+
+## Known gaps
+
+- Logos and images cannot be marked. Text uses the glyphs of one stroke font.
+- Bodies are boxes with draft. Cavities, heat slugs on top, notches and ejector marks are not drawn.
+- Leads of connectors and through-hole parts are not generated, apart from `lead_height`. Use a
+  [supplied model](SUPPLIED-MODELS.md).

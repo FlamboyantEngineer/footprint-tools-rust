@@ -14,7 +14,8 @@
 //! `L − 2T`, with the statistical spread `sqrt(CL² + 2 CT²)` of its two tolerances around its
 //! middle. Equation 3-6 has `Smax`, but then the lands of most parts end under the contact: the
 //! heel goal `JH` is only met from `Smin`, which is also where IPC-7351B's equation ends up
-//! without board tolerances. [`Heels`] chooses between them. Lands are rounded away from the terminal: `Z` up, `G` down and `X` up.
+//! without board tolerances. [`Heels`] chooses between them. Lands are rounded away from the
+//! terminal: `Z` up, `G` down and `X` up.
 //!
 //! IPC-7351B added the board fabrication tolerance `F` and the placement accuracy `P` to the
 //! tolerances; IPC-7352 does not. A spec that gives them ([`IpcOverrides`]) gets lands grown by
@@ -331,6 +332,19 @@ impl Ipc {
     /// `span` is the tip-to-tip lead span (`E` of an SOIC, `L` of a chip), `term` the
     /// terminal length measured from the tip inward (`L` of an SOIC, the end band of a chip)
     /// and `width` the lead width (`b`).
+    ///
+    /// ```
+    /// use footprint_tools::Dim;
+    /// use footprint_tools::ipc::{Ipc, IpcOverrides};
+    ///
+    /// // An SOIC: span, foot, body width and lead width.
+    /// let (e, l) = (Dim::range(5.8, 6.2), Dim::range(0.4, 1.27));
+    /// let (e1, b) = (Dim::range(3.8, 4.0), Dim::range(0.31, 0.51));
+    /// let ipc = Ipc::gull_wing(&e, &l, &e1, 1.27, &IpcOverrides::default());
+    /// let pair = ipc.pair(&e, &l, &b);
+    /// // Z = 6.2 + 2 x 0.35, X = 0.51 + 2 x 0.03.
+    /// assert!((pair.z - 6.9).abs() < 1e-9 && (pair.x - 0.57).abs() < 1e-9);
+    /// ```
     pub fn pair(&self, span: &Dim, term: &Dim, width: &Dim) -> LandPair {
         let (s_min, s_max) = heel_span(span, term);
         let g = &self.goals;

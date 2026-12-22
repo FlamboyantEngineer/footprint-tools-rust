@@ -138,6 +138,17 @@ fn contour(points: &[[f64; 2]]) -> Contour {
 }
 
 /// The footprint with its 3D model inside as a STEP file, ready for a library writer.
+///
+/// ```
+/// use std::collections::BTreeMap;
+/// use footprint_tools::{Pick, Spec, ecad, generate};
+///
+/// let spec = Spec::from_toml("jedec = 'SOT-23'")?;
+/// let board = ecad::library_board(&generate(&spec, Pick::Nom, &BTreeMap::new())?);
+/// assert_eq!(board.pads.len(), 3);
+/// assert_eq!(board.components[0].models.len(), 1);
+/// # Ok::<(), footprint_tools::Error>(())
+/// ```
 pub fn library_board(g: &crate::Generated) -> Board {
     let info = crate::export::step::StepInfo {
         name: g.footprint.name.clone(),
@@ -290,7 +301,11 @@ pub fn to_board(fp: &Footprint, models: Vec<Model3d>) -> Board {
 /// The footprint on a small two-layer board for previews: the board outline is the courtyard's
 /// extent (or the pads') grown by `margin_mm`, 1.6 mm thick.
 pub fn preview_board(fp: &Footprint, models: Vec<Model3d>, margin_mm: f64) -> Board {
-    let mut board = to_board(fp, models);
+    mounted(to_board(fp, models), margin_mm)
+}
+
+/// A footprint as a library reader gives it, on a small board like that of [`preview_board`].
+pub fn mounted(mut board: Board, margin_mm: f64) -> Board {
     let mut bbox = ecad_model::geometry::BBox::default();
     for g in &board.graphics {
         if g.layer == Layer::Courtyard(Side::Top) {
@@ -299,7 +314,9 @@ pub fn preview_board(fp: &Footprint, models: Vec<Model3d>, margin_mm: f64) -> Bo
     }
     if bbox.is_empty() {
         for p in &board.pads {
-            bbox.include(p.position);
+            let reach = p.size.width.max(p.size.height) / 2;
+            bbox.include(Point::new(p.position.x - reach, p.position.y - reach));
+            bbox.include(Point::new(p.position.x + reach, p.position.y + reach));
         }
     }
     let m = mm(margin_mm);

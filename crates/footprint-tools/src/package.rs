@@ -355,7 +355,7 @@ pub struct Package {
     pub pins: Vec<Pin>,
     /// Body.
     pub body: Body,
-    /// The IPC lead family used for lands.
+    /// Courtyard excess around the lands and the body.
     pub courtyard_excess: f64,
     /// IPC style name.
     pub ipc_name: String,
