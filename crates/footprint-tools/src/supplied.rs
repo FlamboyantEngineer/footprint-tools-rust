@@ -36,14 +36,14 @@ pub struct Fit {
 }
 
 /// How far coplanar contacts may lie apart.
-const COPLANARITY: f64 = 0.1;
+pub(crate) const COPLANARITY: f64 = 0.1;
 /// How far pins and pegs may stand off the centres of their holes, which leave about this much
 /// room around them.
 const CLEARANCE: f64 = 0.25;
 /// Heights closer than this are one level.
 const LEVEL: f64 = 1e-3;
 /// Points of a cut closer than this belong together.
-const JOIN: f64 = 0.01;
+pub(crate) const JOIN: f64 = 0.01;
 
 /// Finds the placement of a model on a footprint, trying every quarter turn, or only
 /// `rotation` when it is given.
@@ -114,7 +114,7 @@ pub fn fit(
 }
 
 /// The 24 ways to set a box down, those that only turn it on the board first.
-fn quarter_turns() -> Vec<[f64; 3]> {
+pub(crate) fn quarter_turns() -> Vec<[f64; 3]> {
     [
         [0.0, 0.0],
         [90.0, 0.0],
@@ -129,25 +129,72 @@ fn quarter_turns() -> Vec<[f64; 3]> {
 }
 
 fn turn(t: &Triangle, rotation: [f64; 3]) -> Triangle {
-    let sin_cos = rotation.map(|d| {
-        // Exact for quarter turns, so that flat faces stay flat.
-        let (s, c) = d.to_radians().sin_cos();
-        let snap = |v: f64| {
-            if (v - v.round()).abs() < 1e-12 {
-                v.round()
-            } else {
-                v
-            }
-        };
-        (snap(s), snap(c))
-    });
-    t.map(|mut p| {
-        for (axis, (s, c)) in sin_cos.iter().enumerate() {
+    let turn = Turn::new(rotation);
+    t.map(|p| turn.apply(p))
+}
+
+/// A turn about X, then Y, then Z.
+#[derive(Clone, Copy)]
+pub(crate) struct Turn([(f64, f64); 3]);
+
+impl Turn {
+    /// From degrees. Exact for quarter turns, so that flat faces stay flat.
+    pub(crate) fn new(rotation: [f64; 3]) -> Self {
+        Self(rotation.map(|d| {
+            let (s, c) = d.to_radians().sin_cos();
+            let snap = |v: f64| {
+                if (v - v.round()).abs() < 1e-12 {
+                    v.round()
+                } else {
+                    v
+                }
+            };
+            (snap(s), snap(c))
+        }))
+    }
+
+    pub(crate) fn apply(&self, mut p: [f64; 3]) -> [f64; 3] {
+        for (axis, (s, c)) in self.0.iter().enumerate() {
             let (i, j) = ((axis + 1) % 3, (axis + 2) % 3);
             (p[i], p[j]) = (p[i] * c - p[j] * s, p[i] * s + p[j] * c);
         }
         p
-    })
+    }
+}
+
+/// How far what stands on each land, or in its hole, is from the land's centre, for a model
+/// already in place; `None` where nothing does. The model is cut just below the seating plane
+/// at height 0 for drilled lands, and within the coplanarity above `lowest` for the others.
+pub(crate) fn standing(
+    triangles: &[Triangle],
+    footprint: &Footprint,
+    lowest: f64,
+) -> Vec<Option<f64>> {
+    let mut out = vec![None; footprint.lands.len()];
+    let cuts = [
+        (-JOIN, true),
+        (lowest + JOIN, false),
+        (lowest + COPLANARITY / 2.0, false),
+        (lowest + COPLANARITY, false),
+    ];
+    for (z, drilled) in cuts {
+        let wanted = |i: usize| footprint.lands[i].drill.is_some() == drilled;
+        if !(0..out.len()).any(|i| wanted(i) && out[i].is_none()) {
+            continue;
+        }
+        let pieces = cut(triangles, z);
+        for (i, land) in footprint.lands.iter().enumerate() {
+            if !wanted(i) || out[i].is_some() {
+                continue;
+            }
+            let [lo, hi] = land.bounds();
+            out[i] = (pieces.iter().map(Piece::center))
+                .filter(|c| (0..2).all(|k| (lo[k]..=hi[k]).contains(&c[k])))
+                .map(|c| distance(c, land.center))
+                .min_by(f64::total_cmp);
+        }
+    }
+    out
 }
 
 /// A hole or a land a contact goes to.

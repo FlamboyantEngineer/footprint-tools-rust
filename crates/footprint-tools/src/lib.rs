@@ -14,11 +14,15 @@
 //! board: it calculates and styles nothing. Its `Spec`, `Land` and `Error` are its own and have
 //! nothing to do with the types of the same names here.
 //!
+//! [`component`] is the same for 3D models: exact solids from a dimensioned drawing, or existing
+//! ECAD models with their placement, both with their contacts named.
+//!
 //! Exports: STEP AP214 with exact planar B-rep faces and named, coloured solids
 //! ([`export::step`]), VRML for KiCad ([`export::wrl`]), binary glTF ([`export::glb`]) and STL
 //! ([`export::stl`]); [`ecad`] converts a footprint into an `ecad-model` board for the viewers
 //! and the KiCad and Altium writers.
 
+pub mod component;
 pub mod dim;
 pub mod drawing;
 pub mod ecad;
