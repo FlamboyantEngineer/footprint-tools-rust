@@ -417,6 +417,7 @@ pub fn generate_with(
                 == spec::MarkingDirection::Along,
         pitch: raw.pitch,
     };
+    model::check(&package)?;
     let notes = notes(spec, &family, raw.shortened);
     let present = pinmap::present(&raw, &pinmap).count();
     // The footprint outlines the largest body.

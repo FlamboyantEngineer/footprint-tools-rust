@@ -51,10 +51,12 @@ anything is made from it, and what is made before it is drawn. For `explicit`, s
   above 0.
 - **FP-VAL-4.7** `pins.exposed.chamfer` is less than the shorter side of the pad, of its land and of its
   metal at every pick.
+- **FP-VAL-4.8** Every gull-wing lead reaches at least 0.001 mm out of the body at the pick. A foot
+  longer than that room is [cut](MODELS.md#2-leads), not refused.
 
 ## Known gaps
 
 - Lands that overlap, and pads with the same number, are not reported.
 - A row that no family reads is checked for its size only, not for its order.
-- Whether dimensions suit each other (a pitch wider than the lead, a body inside the lead span) is not
-  checked.
+- Whether dimensions suit each other otherwise (a pitch wider than the lead, a foot longer than the
+  lead stands out) is not checked.
