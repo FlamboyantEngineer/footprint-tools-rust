@@ -35,7 +35,7 @@ fn land_path(l: &Land, grow: f64) -> String {
             )
         }
         LandShape::RoundRect(k) => {
-            let r = (k * w.min(h)).min(0.25);
+            let r = (crate::ecad::corner_radius(l, *k) + grow).max(0.0);
             format!(
                 "<rect x=\"{:.4}\" y=\"{:.4}\" width=\"{w:.4}\" height=\"{h:.4}\" rx=\"{r:.4}\"{rot}/>",
                 x - w / 2.0,
@@ -148,6 +148,16 @@ pub fn write(fp: &Footprint) -> String {
                 d / 2.0
             );
         }
+    }
+    // Unplated holes have no copper to show them: they get a rim.
+    for h in &fp.holes {
+        let _ = write!(
+            s,
+            "<circle cx=\"{:.4}\" cy=\"{:.4}\" r=\"{:.4}\" stroke=\"#9fb3c8\" stroke-width=\"0.03\"/>",
+            h.at[0],
+            -h.at[1],
+            h.diameter / 2.0
+        );
     }
     s.push_str("</g>");
     for d in &fp.draws {

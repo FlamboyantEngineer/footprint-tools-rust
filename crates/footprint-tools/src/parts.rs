@@ -1,6 +1,6 @@
 //! The parts of a 3D model, and colours for them.
 //!
-//! [`of_model`] lists the solids of a generated model and, with the `models` feature,
+//! [`of_model`] lists the solids of a generated model and, with the `step` feature,
 //! `of_supplied` those of a placed STEP file, with what a reader needs to tell them apart:
 //! where each one is on the footprint and which pads it belongs to. The ids are the keys of
 //! [`SuppliedModel::colors`](crate::spec::SuppliedModel::colors):
@@ -188,12 +188,12 @@ fn touches(part: &[Triangle], land: &Land) -> bool {
     })
 }
 
-#[cfg(feature = "models")]
+#[cfg(feature = "step")]
 pub(crate) use file::color_file;
-#[cfg(feature = "models")]
+#[cfg(feature = "step")]
 pub use file::of_supplied;
 
-#[cfg(feature = "models")]
+#[cfg(feature = "step")]
 mod file {
     use std::borrow::Cow;
     use std::collections::BTreeMap;

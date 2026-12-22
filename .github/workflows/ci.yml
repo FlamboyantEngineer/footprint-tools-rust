@@ -1,0 +1,78 @@
+name: CI
+
+on:
+  push:
+    branches: [main, dev]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      # The siblings use SHA-256 objects, which plain `git clone` handles; check out by hand
+      # rather than with actions/checkout.
+      - name: Check out this repository
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git clone "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" footprint-tools-rust
+          cd footprint-tools-rust
+          git fetch --depth 1 origin "${GITHUB_SHA}" || git fetch origin "${GITHUB_REF}"
+          git checkout --detach "${GITHUB_SHA}"
+      # The ecosystem crates come from sibling checkouts: the branch with the same name when
+      # there is one, then dev. Set SIBLING_REPO_TOKEN (read access) for those that are private.
+      - name: Check out the sibling repositories next to it
+        env:
+          BRANCH: ${{ github.head_ref || github.ref_name }}
+          TOKEN: ${{ secrets.SIBLING_REPO_TOKEN || github.token }}
+        run: |
+          for repo in pcb-viewer-rust rusty-components kicad-tools-rust altium-tools-rust; do
+            url="https://x-access-token:${TOKEN}@github.com/FlamboyantEngineer/${repo}.git"
+            git clone --depth 1 --branch "$BRANCH" "$url" "$repo" \
+              || git clone --depth 1 --branch dev "$url" "$repo"
+          done
+
+      # A fixed version, so that a new release cannot fail a change that did not touch it. Raise
+      # it on purpose, together with the sibling repositories.
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.1
+          components: clippy, rustfmt
+          targets: wasm32-unknown-unknown
+      - name: Install what the native previewer links
+        run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libgl1-mesa-dev libwayland-dev
+      - name: Format
+        working-directory: footprint-tools-rust
+        run: cargo fmt --all --check
+      # Each feature alone, as a caller of the library may take it, then everything together.
+      - name: Lint
+        working-directory: footprint-tools-rust
+        run: |
+          for features in "" pdf models step; do
+            cargo clippy --locked -p footprint-tools --all-targets --features "$features" -- -D warnings
+          done
+          cargo clippy --locked --workspace --all-features --all-targets -- -D warnings
+      # `step` brings `models` in, so its refusal of STEP files is tested without it.
+      - name: Test
+        working-directory: footprint-tools-rust
+        run: |
+          cargo test --locked --workspace --all-features
+          cargo test --locked -p footprint-tools --features models --test supplied
+      - name: Lint the web previewer
+        working-directory: footprint-tools-rust
+        env:
+          RUSTFLAGS: --cfg getrandom_backend="wasm_js"
+        run: cargo clippy --locked --target wasm32-unknown-unknown -p footprint-viewer --lib -- -D warnings
+      # The `rust-version` of the workspace.
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.95.0
+      - name: Check with the oldest supported Rust
+        working-directory: footprint-tools-rust
+        run: cargo +1.95.0 check --locked --workspace --all-features
