@@ -5,33 +5,11 @@
 //! fptool generate <spec.toml|spec.json> [options]
 //! fptool generate --jedec MS-012-AA [options]
 //! fptool extract <datasheet.pdf|table.txt> [--out spec.toml] [--page N] [--dump]
-//!   --out DIR          output directory (default: .)
-//!   --pick P           min, nom, max or all (default: all)
-//!   --format LIST      step,wrl,glb,stl,svg,json (default: all of them)
-//!   --set KEY=VALUE    marking parameter, repeatable (date_code=2451)
-//!   --kicad DIR        also write a KiCad library: DIR/LIB.pretty and DIR/LIB.3dshapes
-//!   --altium DIR       also write an Altium library: DIR/LIB.PcbLib with the nominal model
-//!                      embedded, min/nom/max STEP files in DIR/LIB.3dshapes
-//!   --model FILE       use this 3D model (STEP, VRML or STL) instead of generating one, turned
-//!                      and moved so that its contacts meet the footprint's holes or lands;
-//!                      a spec can name it as [model] file instead
-//!   --lib NAME         library name (default: footprint-tools)
-//!   --density D        IPC-7352 density level: A (most material), B (nominal, default), C (least)
-//!                      or all, for a footprint of each
-//!   --naming N         footprint names: ipc (default) or kicad
-//!   --pads C           lead pad corners: rounded (default) or square
-//!   --exposed-pads C   exposed pad corners: rounded (default) or square
-//!   --paste C          solder paste opening corners: rounded (default) or square
-//!   --exposed-pin1-corner yes|no   angled pin 1 corner on the exposed pad (default: no)
-//!   --silk-pin1-corner yes|no      angled pin 1 corner on the silkscreen (default: yes)
-//!   --markings D       markings on two-row packages: along the pin rows (default) or across
-//!   --vias V           exposed pad vias: package (those in the spec, default), always or never
-//!   --via-drill MM     via drill diameter
-//!   --via-diameter MM  via pad diameter
 //! ```
 //!
 //! Several spec files and `--jedec` ids can be given at once; the libraries then hold all of
 //! their footprints.
+//!
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -47,7 +25,7 @@ use footprint_tools::{Pick, Settings, Spec, generate_with, jedec};
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage:\n  fptool list\n  fptool generate <spec.toml|spec.json> | --jedec ID [--out DIR] [--pick min|nom|max|all] [--format step,wrl,glb,stl,svg,json] [--set KEY=VALUE]... [--kicad DIR] [--altium DIR] [--model FILE] [--lib NAME] [--density A|B|C|all] [--naming ipc|kicad] [--pads rounded|square] [--exposed-pads rounded|square] [--paste rounded|square] [--exposed-pin1-corner yes|no] [--silk-pin1-corner yes|no] [--markings along|across] [--vias package|always|never] [--via-drill MM] [--via-diameter MM]"
+        "usage:\n  fptool list\n  fptool generate <spec.toml|spec.json> | --jedec ID [--out DIR] [--pick min|nom|max|all] [--format step,wrl,glb,stl,svg,json] [--set KEY=VALUE]... [--kicad DIR] [--embed] [--altium DIR] [--model FILE] [--lib NAME] [--density A|B|C|all] [--naming ipc|kicad] [--pads rounded|square] [--exposed-pads rounded|square] [--paste rounded|square] [--exposed-pin1-corner yes|no] [--silk-pin1-corner yes|no] [--markings along|across] [--vias package|always|never] [--via-drill MM] [--via-diameter MM]"
     );
     ExitCode::from(2)
 }
@@ -172,6 +150,7 @@ fn run_generate(args: &[String]) -> Result<(), String> {
     let mut kicad: Option<PathBuf> = None;
     let mut altium: Option<PathBuf> = None;
     let mut lib = "footprint-tools".to_owned();
+    let mut embed = false;
     let mut settings = Settings::default();
     let mut densities = vec![Density::B];
     let mut it = args.iter();
@@ -200,6 +179,7 @@ fn run_generate(args: &[String]) -> Result<(), String> {
             }
             "--kicad" => kicad = Some(PathBuf::from(next()?)),
             "--altium" => altium = Some(PathBuf::from(next()?)),
+            "--embed" => embed = true,
             "--model" => model = Some(PathBuf::from(next()?)),
             "--lib" => lib = next()?,
             "--naming" => {
@@ -297,7 +277,7 @@ fn run_generate(args: &[String]) -> Result<(), String> {
     for job in &jobs {
         write_outputs(job, &values, &out, &picks, &formats)?;
         if let Some(dir) = &kicad {
-            write_kicad(job, &values, dir, &lib)?;
+            write_kicad(job, &values, dir, &lib, embed)?;
         }
     }
     if let Some(dir) = &altium {
@@ -503,6 +483,7 @@ fn write_kicad(
     values: &BTreeMap<String, String>,
     dir: &Path,
     lib: &str,
+    embed: bool,
 ) -> Result<(), String> {
     let pretty = dir.join(format!("{lib}.pretty"));
     let shapes = dir.join(format!("{lib}.3dshapes"));
@@ -515,6 +496,7 @@ fn write_kicad(
         let options = kicad_tools::write::FootprintOptions {
             tags: Vec::new(),
             model_paths: vec![format!("${{KIPRJMOD}}/{lib}.3dshapes/{file}")],
+            embed_models: embed,
         };
         let text = kicad_tools::write::footprint(&board, &options).map_err(|e| e.to_string())?;
         let p = pretty.join(format!("{}.kicad_mod", safe_name(&footprint.name)));
@@ -547,10 +529,15 @@ fn write_kicad(
         let wrl = shapes.join(format!("{name}{suffix}.wrl"));
         std::fs::write(&wrl, export::wrl::write(&g.model)).map_err(|e| e.to_string())?;
         if pick == Pick::Nom {
+            let data = if embed {
+                export::step::write(&g.model, &info).into_bytes()
+            } else {
+                Vec::new()
+            };
             let model = Model3d {
                 source: ModelSource::Embedded {
                     name: format!("{name}.step"),
-                    data: std::sync::Arc::from(&[][..]),
+                    data: data.into(),
                 },
                 format: ModelFormat::Step,
                 ..Model3d::from_path("x.step")

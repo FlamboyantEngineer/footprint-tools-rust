@@ -35,6 +35,9 @@ use crate::ipc::{Density, IpcOverrides};
 use crate::package::Side;
 use crate::solid::Rgba;
 
+/// How to write a [`Spec`], for people and agents that do so from a datasheet.
+pub const GUIDE: &str = include_str!("spec.md");
+
 /// A package specification.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -655,6 +658,25 @@ impl Default for Settings {
             vias: Vias::Package,
             via_drill: None,
             via_diameter: None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{Pick, Spec, generate};
+
+    #[test]
+    fn examples_of_the_guide_generate() {
+        let examples: Vec<&str> = super::GUIDE
+            .lines()
+            .filter(|l| l.starts_with("{\""))
+            .collect();
+        assert_eq!(examples.len(), 2);
+        for text in examples {
+            let spec = Spec::from_json(text).unwrap();
+            let made = generate(&spec, Pick::Nom, &std::collections::BTreeMap::new()).unwrap();
+            assert!(!made.footprint.lands.is_empty(), "{text}");
         }
     }
 }
