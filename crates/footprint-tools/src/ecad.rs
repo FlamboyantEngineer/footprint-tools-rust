@@ -2,11 +2,11 @@
 //! the form the KiCad and Altium writers and the viewers take.
 
 use ecad_model::board::{
-    Board, Component, Drill, Graphic, Model3d, ModelFormat, ModelSource, Pad, PadKind, PadShape,
-    TextRole,
+    Board, Component, Drill, Graphic, Model3d, ModelFormat, ModelSource, Pad, PadCopper, PadKind,
+    PadShape, TextRole,
 };
 use ecad_model::geometry::{
-    Contour, HAlign, Point, Polygon, Shape, Size, Stroke, Text, TextStyle, VAlign, mm,
+    BBox, Contour, HAlign, Point, Polygon, Shape, Size, Stroke, Text, TextStyle, VAlign, mm,
 };
 use ecad_model::layer::{Layer, LayerSpan, Side};
 
@@ -60,6 +60,9 @@ fn pad_shape(l: &Land) -> PadShape {
         },
     }
 }
+
+/// The designator of a part that is not on a board yet.
+const DESIGNATOR: &str = "REF**";
 
 const TOP: LayerSpan = LayerSpan {
     from: Layer::TOP_COPPER,
@@ -175,7 +178,7 @@ pub fn to_board(fp: &Footprint, models: Vec<Model3d>) -> Board {
         ..Board::default()
     };
     let mut component = Component {
-        designator: "REF**".into(),
+        designator: DESIGNATOR.into(),
         value: fp.name.clone(),
         footprint: fp.name.clone(),
         height: Some(mm(fp.height)),
@@ -276,7 +279,12 @@ pub fn to_board(fp: &Footprint, models: Vec<Model3d>) -> Board {
         board.texts.push(ecad_model::board::BoardText {
             layer: layer(f.layer),
             text: Text {
-                text: f.text.clone(),
+                // The variable is a form of the file: a board holds what it stands for, as the
+                // KiCad reader gives it, and the KiCad writer writes the variable again.
+                text: match f.role {
+                    FieldRole::FabReference => DESIGNATOR.to_owned(),
+                    FieldRole::Reference | FieldRole::Value => f.text.clone(),
+                },
                 position: pt(f.at),
                 rotation: 0.0,
                 style: TextStyle {
@@ -298,6 +306,25 @@ pub fn to_board(fp: &Footprint, models: Vec<Model3d>) -> Board {
     board
 }
 
+/// The box around a pad as it lies on the board: its copper or opening on every layer, its hole.
+pub(crate) fn pad_bounds(p: &Pad) -> BBox {
+    let mut b = BBox::EMPTY;
+    let base = PadCopper {
+        shape: p.shape.clone(),
+        size: p.size,
+        offset: Point::ZERO,
+    };
+    for copper in std::iter::once(&base).chain(p.layer_overrides.iter().map(|(_, c)| c)) {
+        for polygon in p.placed_polygons(copper, 0) {
+            b.union(&polygon.outline.bbox());
+        }
+    }
+    if let Some(drill) = &p.drill {
+        b.union(&drill.contour(p.position, p.rotation).bbox());
+    }
+    b
+}
+
 /// The footprint on a small two-layer board for previews: the board outline is the courtyard's
 /// extent (or the pads') grown by `margin_mm`, 1.6 mm thick.
 pub fn preview_board(fp: &Footprint, models: Vec<Model3d>, margin_mm: f64) -> Board {
@@ -306,7 +333,7 @@ pub fn preview_board(fp: &Footprint, models: Vec<Model3d>, margin_mm: f64) -> Bo
 
 /// A footprint as a library reader gives it, on a small board like that of [`preview_board`].
 pub fn mounted(mut board: Board, margin_mm: f64) -> Board {
-    let mut bbox = ecad_model::geometry::BBox::default();
+    let mut bbox = BBox::default();
     for g in &board.graphics {
         if g.layer == Layer::Courtyard(Side::Top) {
             bbox.union(&g.shape.bbox());
@@ -314,9 +341,7 @@ pub fn mounted(mut board: Board, margin_mm: f64) -> Board {
     }
     if bbox.is_empty() {
         for p in &board.pads {
-            let reach = p.size.width.max(p.size.height) / 2;
-            bbox.include(Point::new(p.position.x - reach, p.position.y - reach));
-            bbox.include(Point::new(p.position.x + reach, p.position.y + reach));
+            bbox.union(&pad_bounds(p));
         }
     }
     let m = mm(margin_mm);
