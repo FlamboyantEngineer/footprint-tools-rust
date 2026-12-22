@@ -313,9 +313,19 @@ pub fn marking_outline(m: &PlacedMarking, bold: bool) -> Vec<Vec<Vec<[f64; 2]>>>
     paths.stroke(style, false)
 }
 
-/// Adds the shells of `b` to `a` (a solid may hold several disjoint shells).
+/// Adds the shells of `b` to `a` (a solid may hold several disjoint shells). The sum is no
+/// longer one exact sphere or cylinder: STEP gets the faces.
 pub fn append(a: &mut Solid, b: Solid) {
     let base = a.vertices.len() as u32;
+    a.exact = None;
+    if !b.holes.is_empty() {
+        a.holes.resize(a.faces.len(), Vec::new());
+        a.holes.extend(b.holes.into_iter().map(|face| {
+            face.into_iter()
+                .map(|l| l.into_iter().map(|i| i + base).collect())
+                .collect()
+        }));
+    }
     a.vertices.extend(b.vertices);
     a.curves.extend(b.curves);
     a.faces.extend(
