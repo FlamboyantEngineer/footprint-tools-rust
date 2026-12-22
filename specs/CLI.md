@@ -7,6 +7,7 @@ The command line. Its source is one file,
 ```sh
 fptool list
 fptool generate <spec.toml|spec.json>... [--jedec ID]... [options]
+fptool find NAME [--out spec.toml]
 fptool parts <spec> | --jedec ID [--model FILE]
 fptool extract <datasheet.pdf|table.txt> [--out spec.toml] [--page N] [--dump]
 ```
@@ -87,6 +88,12 @@ fptool extract <datasheet.pdf|table.txt> [--out spec.toml] [--page N] [--dump]
   the rest, with the text of `--dump`, to standard error.
 - **FP-CLI-5.3** Every note stands in the draft as a comment, `# CHECK: ...`.
 - **FP-CLI-5.4** `--page N` reads one page only, counted from 1. `--dump` prints the text of the pages.
+
+## 6. `find`
+
+- **FP-CLI-6.1** `find NAME` prints every [package the name can mean](NAMES.md), the likeliest first,
+  with each dimension, whether it comes from the name, a standard or an assumption, and what to check.
+- **FP-CLI-6.2** `--out FILE` writes the first one as a TOML spec with every row filled in.
 
 ## Known gaps
 

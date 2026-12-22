@@ -28,6 +28,7 @@ a command line tool (`fptool`) and a previewer (`fpview`, also for the web).
 | --- | --- | --- |
 | Packages | Chips; SOIC, SOP, TSSOP, MSOP, SOT; QFP; QFN, SON, DFN; BGA; molded two-pin parts; anything else as custom pads | J-leads, MELF, castellations and generated connectors as families |
 | Built-in outlines | [56 JEDEC and EIA outlines](specs/OUTLINES.md) | |
+| Package names | [IPC names, common names and chip sizes](specs/NAMES.md), as a spec with every dimension to edit | |
 | Pins | Missing, joined, renamed and resized pins, free-form and mask-defined pads, exposed pads with paste windows and vias | Pin names and schematic symbols |
 | Lands | IPC-7352 levels A, B and C, kept clear of the exposed pad, or the datasheet's own | Clearance checks between other lands |
 | 3D | Leads, balls, body, pin 1 mark, text markings, resistance codes; or a supplied STEP, VRML or STL model | Logos; glTF or OBJ as input |
@@ -70,6 +71,7 @@ No feature is on by default. Specs, footprints, generated models and all exports
 
 ```sh
 fptool list                                                        # the built-in outlines
+fptool find QFN50P500X500X90-33N --out qfn.toml                     # a spec from a package name
 fptool generate --jedec MS-012-AA --out out                        # every format, min, nom and max
 fptool generate examples/specs/qfn-odd.toml --set date_code=2451 --out out
 fptool generate a.toml b.toml --jedec SOT-23 --kicad lib --altium lib   # libraries

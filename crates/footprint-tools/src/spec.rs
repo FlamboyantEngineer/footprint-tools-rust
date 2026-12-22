@@ -215,35 +215,65 @@ pub enum Family {
     },
 }
 
+/// A row of the dimension table that a family reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Row {
+    /// The symbol, as the family reads it.
+    pub symbol: &'static str,
+    /// What it measures, in a few plain words.
+    pub label: &'static str,
+    /// Whether the package cannot be made without it. Rows that stand in for each other, such
+    /// as the pitches of a grid, are not required alone.
+    pub required: bool,
+}
+
 impl Family {
-    /// The dimension symbols that a package of this family reads, needed and optional ones.
-    pub fn symbols(&self) -> &'static [&'static str] {
+    /// The rows of the dimension table that a package of this family reads, for a form: needed
+    /// ones first.
+    ///
+    /// ```
+    /// use footprint_tools::spec::Family;
+    ///
+    /// let rows = Family::NoLeadQuad { pins_x: 8, pins_y: 8 }.rows();
+    /// assert!(rows.iter().any(|r| r.symbol == "e" && r.required && r.label == "Pitch"));
+    /// assert!(rows.iter().any(|r| r.symbol == "D2" && !r.required));
+    /// ```
+    pub fn rows(&self) -> &'static [Row] {
+        crate::rows::of(self)
+    }
+
+    /// How many lead positions the family has, before the pin map.
+    pub fn positions(&self) -> usize {
         match self {
-            Family::Chip { .. } => &["L", "W", "T", "t"],
-            Family::MoldedFlat { .. } => &["L", "Lp", "b", "D", "E", "A", "A1", "A2", "c"],
-            Family::GullWingDual { .. } => &[
-                "e", "b", "L", "E", "E1", "D", "A", "A1", "A2", "c", "D2", "E2",
-            ],
-            Family::GullWingQuad { .. } => &[
-                "e", "b", "L", "E", "E1", "D", "D1", "A", "A1", "A2", "c", "D2", "E2",
-            ],
-            Family::NoLeadDual { .. } | Family::NoLeadQuad { .. } => {
-                &["e", "b", "L", "E", "D", "A", "A1", "A2", "A3", "D2", "E2"]
+            Family::Chip { .. } | Family::MoldedFlat { .. } => 2,
+            Family::GullWingDual { pins } | Family::NoLeadDual { pins } => *pins,
+            Family::GullWingQuad { pins_x, pins_y } | Family::NoLeadQuad { pins_x, pins_y } => {
+                pins_x.saturating_add(*pins_y).saturating_mul(2)
             }
-            Family::Bga { .. } => &["A", "A1", "b", "D", "E", "e", "eD", "eE"],
-            Family::Custom { .. } => &["E", "D", "A", "A1", "A2", "A3", "D2", "E2"],
+            Family::Bga { rows, cols } => rows.saturating_mul(*cols),
+            Family::Custom { .. } => 0,
         }
     }
 
-    /// Whether the part has a polarity or a pin 1. Only two-terminal resistors (`RES…`),
-    /// inductors (`IND…`), fuses (`FUS…`) and capacitors (`CAP…`) have none; the IPC prefix
-    /// of a polarized capacitor ends in `P`, as in `CAPMP`.
+    /// The dimension symbols that a package of this family reads, needed and optional ones.
+    pub fn symbols(&self) -> impl Iterator<Item = &'static str> + use<> {
+        self.rows().iter().map(|r| r.symbol)
+    }
+
+    /// Whether the part has a polarity or a pin 1. Only two-terminal resistors, ferrite beads,
+    /// thermistors, varistors, inductors, fuses, capacitors and non-polarized diodes have none,
+    /// by their IPC prefix (`RES…`, `BEAD…`, `THRM…`, `VAR…`, `IND…`, `FUS…`, `CAP…`, `DION…`).
+    /// A polarized capacitor has a second `P`: `CAPPC`, `CAPPM`, or `CAPMP`.
     pub fn polarized(&self) -> bool {
         let (Family::Chip { prefix } | Family::MoldedFlat { prefix }) = self else {
             return true;
         };
-        let plain = ["RES", "IND", "FUS"].iter().any(|p| prefix.starts_with(p))
-            || (prefix.starts_with("CAP") && (prefix == "CAP" || !prefix.ends_with('P')));
+        let plain = ["RES", "BEAD", "THRM", "VAR", "IND", "FUS", "DION"]
+            .iter()
+            .any(|p| prefix.starts_with(p))
+            || (prefix.starts_with("CAP")
+                && !prefix.starts_with("CAPP")
+                && (prefix == "CAP" || !prefix.ends_with('P')));
         !plain
     }
 }

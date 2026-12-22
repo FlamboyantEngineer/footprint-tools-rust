@@ -128,3 +128,22 @@ fn a_draft_on_standard_output_is_a_spec() {
     let written = std::fs::read_to_string(dir.join("draft.toml")).expect("the draft");
     assert_eq!(written, draft);
 }
+
+/// FP-CLI-6.1, 6.2: a package name gives a spec that generates.
+#[test]
+fn a_name_becomes_a_spec() {
+    let dir = folder("find");
+    let found = fptool(&dir, &["find", "SOIC-8", "--out", "a.toml"]);
+    assert!(found.status.success(), "{}", text(&found.stderr));
+    let listed = text(&found.stdout);
+    assert!(
+        listed.contains("MS-012-AA") && listed.contains("standard"),
+        "{listed}"
+    );
+    let made = fptool(&dir, &["generate", "a.toml", "--format", "svg"]);
+    assert!(made.status.success(), "{}", text(&made.stderr));
+    assert!(files(&dir).contains(&"SOIC127P600X175-8N.svg".to_owned()));
+    let unknown = fptool(&dir, &["find", "FOO-8"]);
+    assert_eq!(unknown.status.code(), Some(1));
+    assert!(text(&unknown.stderr).contains("not a kind of package"));
+}

@@ -56,8 +56,14 @@ pub fn kicad(spec: &Spec, family: &Family, d: &Dims, pkg: &Package, pins: usize)
             };
             let code = |v: f64| format!("{:02}", (v * 10.0).round() as i64);
             let metric = format!("{}{}", code(nom("L")), code(nom("W")));
-            match CHIPS.iter().find(|(m, _)| *m == metric) {
-                Some((_, imperial)) => format!("{class}_{imperial}_{metric}Metric"),
+            // The codes cut hundredths off: 2.00 x 1.25 mm is 2012, and 6.35 x 3.20 mm is 6332.
+            let near = |a: &str, v: f64| {
+                let a = a.parse::<f64>().unwrap_or_default() / 10.0;
+                (a - v).abs() < 0.06
+            };
+            let sized = |m: &str| near(&m[..2], nom("L")) && near(&m[2..], nom("W"));
+            match CHIPS.iter().find(|(m, _)| sized(m)) {
+                Some((metric, imperial)) => format!("{class}_{imperial}_{metric}Metric"),
                 None => format!("{class}_{metric}Metric"),
             }
         }

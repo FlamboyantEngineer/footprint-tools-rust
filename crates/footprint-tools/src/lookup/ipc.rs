@@ -1,0 +1,360 @@
+//! Names by the convention of IPC-7351 and IPC-7352: a prefix, then dimensions in hundredths of a
+//! millimetre, the pin count and the density level.
+
+use super::{Candidate, Named, complete, unknown};
+use crate::Error;
+use crate::ipc::Density;
+use crate::spec::Family;
+
+/// How the fields after a prefix are laid out.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Fields {
+    /// Length and width of a chip in tenths, `X`, height.
+    Chip,
+    /// Length or span and width of a molded part, `X`, height.
+    Molded,
+    /// Pitch, `P`, span, `X`, height, `-`, pins.
+    Rows,
+    /// Pitch, `P`, both spans, height, pins.
+    Quad,
+    /// Pitch, `P`, both body sizes, height, pins, exposed pad, on two sides.
+    Son,
+    /// The same on four sides.
+    Qfn,
+    /// Balls, `C`, pitch, `P`, columns, rows, `_`, sizes, height.
+    Balls,
+}
+
+/// The prefixes. One that starts with another comes first.
+const PREFIXES: &[(&str, Fields)] = &[
+    ("CAPMP", Fields::Molded),
+    ("CAPPM", Fields::Molded),
+    ("CAPM", Fields::Molded),
+    ("DIONM", Fields::Molded),
+    ("DIOM", Fields::Molded),
+    ("FUSM", Fields::Molded),
+    ("INDPM", Fields::Molded),
+    ("INDM", Fields::Molded),
+    ("LEDM", Fields::Molded),
+    ("RESM", Fields::Molded),
+    ("SODFL", Fields::Molded),
+    ("BEADC", Fields::Chip),
+    ("CAPPC", Fields::Chip),
+    ("CAPC", Fields::Chip),
+    ("DIONC", Fields::Chip),
+    ("DIOC", Fields::Chip),
+    ("FUSC", Fields::Chip),
+    ("INDC", Fields::Chip),
+    ("LEDC", Fields::Chip),
+    ("RESC", Fields::Chip),
+    ("THRMC", Fields::Chip),
+    ("VARC", Fields::Chip),
+    ("CQFP", Fields::Quad),
+    ("QFP", Fields::Quad),
+    ("QFN", Fields::Qfn),
+    ("SON", Fields::Son),
+    ("SOIC", Fields::Rows),
+    ("SOP", Fields::Rows),
+    ("SOT", Fields::Rows),
+    ("BGA", Fields::Balls),
+];
+
+/// Reads fields one after the other.
+struct Cursor<'a> {
+    rest: &'a str,
+}
+
+impl<'a> Cursor<'a> {
+    fn digits(&mut self) -> Option<&'a str> {
+        let end = (self.rest)
+            .find(|c: char| !c.is_ascii_digit())
+            .unwrap_or(self.rest.len());
+        let (digits, rest) = self.rest.split_at(end);
+        self.rest = rest;
+        (!digits.is_empty()).then_some(digits)
+    }
+
+    fn eat(&mut self, c: char) -> bool {
+        let rest = self.rest.strip_prefix(c);
+        self.rest = rest.unwrap_or(self.rest);
+        rest.is_some()
+    }
+
+    fn need(&mut self, c: char, what: &str) -> Result<(), Error> {
+        if self.eat(c) {
+            Ok(())
+        } else {
+            unknown(format!("{what} should be followed by {c:?}"))
+        }
+    }
+
+    /// A length in hundredths of a millimetre.
+    fn length(&mut self, what: &str) -> Result<f64, Error> {
+        match self.digits().map(str::parse::<u32>) {
+            Some(Ok(v)) if (1..100_000).contains(&v) => Ok(f64::from(v) / 100.0),
+            _ => unknown(format!("{what} is missing, in hundredths of a millimetre")),
+        }
+    }
+
+    fn count(&mut self, what: &str) -> Result<usize, Error> {
+        match self.digits().map(str::parse::<usize>) {
+            Some(Ok(v)) if (1..=4096).contains(&v) => Ok(v),
+            _ => unknown(format!("{what} is missing")),
+        }
+    }
+}
+
+/// The packages of an IPC name, or `None` when the text is not one.
+pub(super) fn read(text: &str) -> Option<Result<Vec<Candidate>, Error>> {
+    // A manufacturer's abbreviation may stand in front: `TI-QFN50P…`.
+    let starts = |t: &str| {
+        PREFIXES.iter().find_map(|(p, f)| {
+            let rest = t.strip_prefix(p)?;
+            let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+            // `SOIC8` and `QFN32` are not IPC names: those go on after the first number.
+            let field = rest.as_bytes().get(digits);
+            let ipc = match f {
+                Fields::Chip | Fields::Molded => digits > 0 && field.is_none_or(|c| *c == b'X'),
+                Fields::Balls => digits > 0 && matches!(field, Some(b'C' | b'N')),
+                _ => digits > 0 && matches!(field, Some(b'P')),
+            };
+            ipc.then(|| (p.to_string(), *f, rest.to_owned()))
+        })
+    };
+    let (prefix, fields, rest) =
+        starts(text).or_else(|| text.split_once('-').and_then(|(_, t)| starts(t)))?;
+    Some(parse(&prefix, fields, &rest).map(|n| complete(&n, |_| true)))
+}
+
+/// The length and width of a chip or molded part, written together. Four digits are tenths, and
+/// six or eight are hundredths.
+fn pair(digits: &str) -> Result<[f64; 2], Error> {
+    let scale = match digits.len() {
+        4 => 10.0,
+        6 | 8 => 100.0,
+        _ => return unknown(format!("{digits:?} is not a length and a width")),
+    };
+    let (a, b) = digits.split_at(digits.len() / 2);
+    let v = |s: &str| s.parse::<u32>().map_or(0.0, |v| f64::from(v) / scale);
+    if v(a) == 0.0 || v(b) == 0.0 {
+        return unknown(format!("{digits:?} is not a length and a width"));
+    }
+    Ok([v(a), v(b)])
+}
+
+fn parse(prefix: &str, fields: Fields, rest: &str) -> Result<Named, Error> {
+    // The density level is the last letter, unless digits follow it as in `L60`.
+    let (body, density) = match rest.char_indices().last() {
+        Some((i, c)) => match Density::ALL.into_iter().find(|d| d.suffix() == c) {
+            Some(d) => (&rest[..i], Some(d)),
+            None => (rest, None),
+        },
+        None => (rest, None),
+    };
+    let mut c = Cursor { rest: body };
+    let mut n = match fields {
+        Fields::Chip | Fields::Molded => {
+            let digits = c.digits().unwrap_or_default();
+            let [l, w] = pair(digits)?;
+            let mut n = Named::new(if fields == Fields::Chip {
+                Family::Chip {
+                    prefix: prefix.to_owned(),
+                }
+            } else {
+                Family::MoldedFlat {
+                    prefix: prefix.to_owned(),
+                }
+            });
+            let across = if fields == Fields::Chip { "W" } else { "E" };
+            n.given = vec![("L", l), (across, w)];
+            if c.eat('X') {
+                n.height = Some(c.length("the height")?);
+            }
+            n
+        }
+        Fields::Balls => balls(&mut c)?,
+        _ => rows(fields, &mut c)?,
+    };
+    n.density = density;
+    tail(&mut n, &mut c)?;
+    if !c.rest.is_empty() {
+        return unknown(format!("{:?} at its end means nothing", c.rest));
+    }
+    Ok(n)
+}
+
+fn rows(fields: Fields, c: &mut Cursor) -> Result<Named, Error> {
+    let pitch = c.length("the pitch")?;
+    c.need('P', "the pitch")?;
+    let x = c.length("the first size")?;
+    c.need('X', "the first size")?;
+    let mut sizes = vec![("e", pitch), ("E", x)];
+    if fields != Fields::Rows {
+        sizes.push(("D", c.length("the second size")?));
+        c.need('X', "the second size")?;
+    }
+    let height = c.length("the height")?;
+    c.need('-', "the height")?;
+    let mut pins = c.count("the pin count")?;
+    let mut notes = Vec::new();
+    if c.eat('_') {
+        let other = c.count("the count of positions")?;
+        notes.push(format!(
+            "{} of {} positions have no pin: list them in pins.missing",
+            pins.abs_diff(other),
+            pins.max(other)
+        ));
+        pins = pins.max(other);
+    }
+    // One pin more than the sides can share is the exposed pad.
+    let sides = if matches!(fields, Fields::Rows | Fields::Son) {
+        2
+    } else {
+        4
+    };
+    let few = fields == Fields::Rows && matches!(pins, 3 | 5);
+    let exposed = c.rest.contains('T') || (pins % sides == 1 && !few);
+    let leads = pins - usize::from(exposed);
+    let family = match fields {
+        Fields::Rows if few => Family::GullWingDual { pins: 6 },
+        _ if leads == 0 || leads % 2 != 0 => {
+            return unknown(format!("{leads} pins do not fill two equal sides"));
+        }
+        Fields::Rows => Family::GullWingDual { pins: leads },
+        Fields::Son => Family::NoLeadDual { pins: leads },
+        _ => {
+            let y = sizes.iter().find(|s| s.0 == "D").map_or(x, |s| s.1);
+            let [pins_x, pins_y] = share(leads, x, y);
+            if pins_x != pins_y {
+                notes.push(format!(
+                    "{pins_x} pins on the left and right and {pins_y} at the top and bottom are \
+                     a guess from the body"
+                ));
+            }
+            if fields == Fields::Quad {
+                Family::GullWingQuad { pins_x, pins_y }
+            } else {
+                Family::NoLeadQuad { pins_x, pins_y }
+            }
+        }
+    };
+    let mut n = Named::new(family);
+    n.pins = leads;
+    n.given = sizes;
+    n.height = Some(height);
+    n.exposed = exposed;
+    n.notes = notes;
+    if few {
+        n.notes.push(
+            "three or five leads: check which of the six positions are empty in pins.missing"
+                .into(),
+        );
+    }
+    Ok(n)
+}
+
+/// How `leads` pins share the sides of a body `x` by `y`: on the left and right, and at the top
+/// and bottom.
+pub(super) fn share(leads: usize, x: f64, y: f64) -> [usize; 2] {
+    let half = leads / 2;
+    if (x - y).abs() < 0.01 && half.is_multiple_of(2) {
+        return [half / 2; 2];
+    }
+    let side = (half as f64 * y / (x + y)).round() as usize;
+    let side = side.clamp(1, half.max(2) - 1);
+    [side, half - side]
+}
+
+fn balls(c: &mut Cursor) -> Result<Named, Error> {
+    let count = c.count("the ball count")?;
+    let hard = c.eat('N');
+    if !hard {
+        c.need('C', "the ball count")?;
+    }
+    let first = c.length("the pitch")?;
+    let second = if c.eat('X') {
+        Some(c.length("the second pitch")?)
+    } else {
+        None
+    };
+    c.need('P', "the pitch")?;
+    let cols = c.count("the count of columns")?;
+    c.need('X', "the count of columns")?;
+    let rows = c.count("the count of rows")?;
+    c.need('_', "the count of rows")?;
+    let x = c.length("the first size")?;
+    c.need('X', "the first size")?;
+    let y = c.length("the second size")?;
+    c.need('X', "the second size")?;
+    let height = c.length("the height")?;
+    let most = crate::validate::MAX_ROWS;
+    if rows > most || cols > most {
+        return unknown(format!("a grid has at most {most} rows and columns"));
+    }
+    if count > rows * cols {
+        return unknown(format!("{count} balls do not fit on {cols} x {rows}"));
+    }
+    let mut n = Named::new(Family::Bga { rows, cols });
+    n.given = vec![("E", x), ("D", y)];
+    match second {
+        Some(second) => n.given.extend([("eE", first), ("eD", second)]),
+        None => n.given.push(("e", first)),
+    }
+    n.height = Some(height);
+    if count < rows * cols {
+        n.notes.push(format!(
+            "{} of {} balls are left out: list them in pins.missing",
+            rows * cols - count,
+            rows * cols
+        ));
+    }
+    if hard {
+        n.notes
+            .push("the balls keep their shape: set footprint.ipc.non_collapsible_balls".into());
+    }
+    Ok(n)
+}
+
+/// What can follow the pin count: lead length and width, ball diameter and exposed pad. A two-pin
+/// part may have a count too.
+fn tail(n: &mut Named, c: &mut Cursor) -> Result<(), Error> {
+    if matches!(n.family, Family::Chip { .. } | Family::MoldedFlat { .. })
+        && c.eat('-')
+        && c.count("the pin count")? != 2
+    {
+        return unknown("such a part has two pins");
+    }
+    let mut set = |symbol: &'static str, v: f64| {
+        n.given.retain(|g| g.0 != symbol);
+        n.given.push((symbol, v));
+    };
+    if c.eat('L') {
+        let length = c.length("the lead length")?;
+        match n.family {
+            Family::Chip { .. } => set("t", length),
+            Family::MoldedFlat { .. } => set("Lp", length),
+            _ if c.eat('X') => {
+                set("L", length);
+                set("b", c.length("the lead width")?);
+            }
+            _ => n.notes.push(format!(
+                "the name gives a lead tolerance of {length} mm: check the row L"
+            )),
+        }
+    }
+    if c.eat('D') {
+        let ball = c.length("the ball diameter")?;
+        n.given.push(("b", ball));
+    }
+    if c.eat('T') {
+        let x = c.length("the exposed pad")?;
+        let y = if c.eat('X') {
+            c.length("the exposed pad")?
+        } else {
+            x
+        };
+        n.given.extend([("E2", x), ("D2", y)]);
+        n.exposed = true;
+    }
+    Ok(())
+}

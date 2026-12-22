@@ -49,6 +49,7 @@
 
 mod board;
 mod fit;
+mod generated;
 pub mod limits;
 mod region;
 
@@ -57,6 +58,8 @@ use std::fmt;
 use ecad_model::board::{Board, Drill, Hole, PadShape};
 use ecad_model::geometry::{Coord, Point, Point3, Polygon, Size};
 use ecad_model::layer::Side;
+
+pub use generated::from_generated;
 
 /// The version of the recommendation layout this module reads, see [`Revision::schema`].
 pub const SCHEMA: u16 = 1;
