@@ -75,7 +75,8 @@ fptool extract <datasheet.pdf|table.txt> [--out spec.toml] [--page N] [--dump]
 - **FP-CLI-3.2** The footprint refers to `${KIPRJMOD}/<lib>.3dshapes/<name>.step`. The library therefore
   works from the project's folder. A supplied model is copied there under its own file name.
   If two supplied models in one run would write different bytes to the same KiCad model file
-  (ignoring case), generation fails before writing anything. Identical models can share a file.
+  (ignoring case), generation fails before writing anything and names both. Identical models can share
+  a file.
 - **FP-CLI-3.3** `--altium DIR` writes `DIR/<lib>.PcbLib` with every footprint and its nominal STEP
   model inside, and the three STEP files into `DIR/<lib>.3dshapes/`.
 - **FP-CLI-3.4** An Altium library takes STEP models only. A supplied VRML or STL model is an error.
@@ -102,8 +103,11 @@ fptool extract <datasheet.pdf|table.txt> [--out spec.toml] [--page N] [--dump]
 
 - **FP-CLI-6.1** `find NAME` prints every [package the name can mean](NAMES.md), the likeliest first,
   with each dimension, whether it comes from the name, a standard or an assumption, and what to check.
-- **FP-CLI-6.2** `--out FILE` writes the first one as a TOML spec with every row filled in.
+- **FP-CLI-6.2** `--out FILE` writes the first one as a TOML spec with every row filled in, before the
+  list is printed. A name that is not understood leaves no file.
 
 ## Known gaps
 
 - Different supplied models of the same file name cannot go into one library in one run: it is refused.
+- Separate runs can overwrite an existing model file in the destination library, but for one that the
+  run reads (2.9).

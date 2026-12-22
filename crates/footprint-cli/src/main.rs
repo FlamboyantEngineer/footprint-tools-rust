@@ -109,26 +109,28 @@ fn run_find(args: &[String]) -> Result<(), String> {
         _ => return Err("give one name, and --out FILE for a spec".to_owned()),
     };
     let found = lookup::find(name).map_err(|e| e.to_string())?;
+    let mut plan = Plan::default();
     for c in &found {
         let standard = c.standard.as_deref().unwrap_or("not built in");
-        say(&format!("{} ({standard}): {}", c.name, c.description))?;
+        let line = format!("{} ({standard}): {}", c.name, c.description);
+        plan.lines.push(line);
         for (symbol, row) in &c.spec.dims.0 {
             let origin = match c.origins.get(symbol) {
                 Some(Origin::Name) => "name",
                 Some(Origin::Standard) => "standard",
                 _ => "assumed",
             };
-            say(&format!("  {symbol:<3} {:<24} {origin}", row.to_string()))?;
+            let line = format!("  {symbol:<3} {:<24} {origin}", row.to_string());
+            plan.lines.push(line);
         }
-        for note in &c.notes {
-            say(&format!("  {note}"))?;
-        }
+        plan.lines.extend(c.notes.iter().map(|n| format!("  {n}")));
     }
-    if let Some(out) = out {
-        let text = found[0].spec.to_toml().map_err(|e| e.to_string())?;
-        std::fs::write(out, text).map_err(|e| format!("{out}: {e}"))?;
+    if let (Some(out), Some(first)) = (out, found.first()) {
+        let text = first.spec.to_toml().map_err(|e| e.to_string())?;
+        plan.file(PathBuf::from(out), text.into_bytes());
     }
-    Ok(())
+    plan.check(&[])?;
+    plan.write()
 }
 
 /// Lists the parts of a spec's 3D model, to colour them.
@@ -461,6 +463,23 @@ fn run_generate(args: &[String]) -> Result<(), String> {
                 ));
             }
             jobs.push(job);
+        }
+    }
+    // Different specs can share a supplied model, including across densities.
+    // Check the final bytes after decompression and colouring. `Plan::check` would find this too,
+    // but could not say which two models they are.
+    if kicad.is_some() {
+        let mut files = BTreeMap::new();
+        for model in jobs.iter().filter_map(|job| job.supplied.as_ref()) {
+            if let Some(previous) = files.insert(model.file.to_lowercase(), model)
+                && previous.data != model.data
+            {
+                return Err(format!(
+                    "{} and {} would write different models to {} in the KiCad library: \
+                     give them different file names",
+                    previous.given, model.given, model.file
+                ));
+            }
         }
     }
     let mut plan = Plan::default();

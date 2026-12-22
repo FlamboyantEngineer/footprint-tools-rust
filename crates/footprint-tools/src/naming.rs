@@ -22,8 +22,8 @@ const CHIPS: &[(&str, &str, [f64; 2])] = &[
     ("9110", "3640", [9.1, 10.2]),
 ];
 
-/// How far the nominal size of a chip may be from that of its code: datasheets of one size round
-/// it differently (6.30 and 6.35 mm).
+/// How far a nominal size of a chip may be from its code or from the size that the code stands for:
+/// datasheets of one size round it differently (6.30 and 6.35 mm).
 const CHIP_TOLERANCE: f64 = 0.06;
 
 /// What a KiCad name starts with, by the IPC prefix.
@@ -134,20 +134,30 @@ pub fn kicad(spec: &Spec, family: &Family, d: &Dims, pkg: &Package, pins: usize)
             };
             let size = [nom("L"), nom("W")];
             let metric = format!("{}{}", code(size[0]), code(size[1]));
-            let near =
-                |of: &[f64; 2]| (0..2).all(|k| (size[k] - of[k]).abs() <= CHIP_TOLERANCE + 1e-9);
+            let near = |v: f64, of: f64| (v - of).abs() <= CHIP_TOLERANCE + 1e-9;
+            // The codes cut hundredths off: 2.00 x 1.25 mm is 2012, and 6.35 x 3.20 mm is 6332.
+            let sized = |metric: &str, of: &[f64; 2]| {
+                let codes = [&metric[..2], &metric[2..]];
+                (0..2).all(|k| {
+                    let code = codes[k].parse::<f64>().unwrap_or_default() / 10.0;
+                    near(size[k], code) || near(size[k], of[k])
+                })
+            };
             // The code of the outline, unless the spec gives the chip another size.
             let same = |id: &str| {
                 jedec::find(id).is_some_and(|o| {
                     let t = o.table();
-                    near(&["L", "W"].map(|k| t.get(k).map_or(0.0, |v| v.nominal())))
+                    ["L", "W"]
+                        .iter()
+                        .zip(size)
+                        .all(|(k, v)| t.get(k).is_some_and(|d| near(v, d.nominal())))
                 })
             };
             let own =
                 (outline.as_deref()).filter(|j| j.bytes().all(|c| c.is_ascii_digit()) && same(j));
             let known = CHIPS.iter().find(|(m, i, of)| match own {
                 Some(j) => *i == j,
-                None => *m == metric || near(of),
+                None => sized(m, of),
             });
             match (known, own) {
                 (Some((metric, imperial, _)), _) => format!("{class}_{imperial}_{metric}Metric"),
