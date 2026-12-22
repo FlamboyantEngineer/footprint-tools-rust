@@ -42,7 +42,7 @@ jobs:
       # it on purpose, together with the sibling repositories.
       - uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: 1.97.0
+          toolchain: 1.100.1
           components: clippy, rustfmt
           targets: wasm32-unknown-unknown
       - name: Install what the native previewer links
