@@ -2,7 +2,8 @@
 //! the form the KiCad and Altium writers and the viewers take.
 
 use ecad_model::board::{
-    Board, Component, Drill, Graphic, Model3d, Pad, PadKind, PadShape, TextRole,
+    Board, Component, Drill, Graphic, Model3d, ModelFormat, ModelSource, Pad, PadKind, PadShape,
+    TextRole,
 };
 use ecad_model::geometry::{
     Contour, HAlign, Point, Polygon, Shape, Size, Stroke, Text, TextStyle, VAlign, mm,
@@ -133,6 +134,25 @@ pub fn pads(l: &Land) -> Vec<Pad> {
 fn contour(points: &[[f64; 2]]) -> Contour {
     let pts: Vec<Point> = points.iter().copied().map(pt).collect();
     Contour::from_points(&pts)
+}
+
+/// The footprint with its 3D model inside as a STEP file, ready for a library writer.
+pub fn library_board(g: &crate::Generated) -> Board {
+    let info = crate::export::step::StepInfo {
+        name: g.footprint.name.clone(),
+        description: g.footprint.description.clone(),
+        timestamp: String::new(),
+    };
+    let step = crate::export::step::write(&g.model, &info);
+    let model = Model3d {
+        source: ModelSource::Embedded {
+            name: format!("{}.step", crate::export::safe_name(&g.footprint.name)),
+            data: step.into_bytes().into(),
+        },
+        format: ModelFormat::Step,
+        ..Model3d::from_path("")
+    };
+    to_board(&g.footprint, vec![model])
 }
 
 /// The footprint as a board with one component at the origin. `models` are attached to the

@@ -1,0 +1,30 @@
+A package spec is an object with these keys. Unknown keys are errors. Lengths are millimetres unless `units` is `inch` or `mil`.
+
+Orientation: top view, X right, Y up, package centre at the origin, pin 1 at the top left, numbers counter-clockwise. `E`/`E1`/`E2` run along X and `D`/`D1`/`D2` along Y. A drawing turned the other way swaps D and E; a bottom view is mirrored.
+
+- `jedec`: id of a built-in outline. It gives the family and every dimension; rows in `dims` win over it.
+- `family`: needed without `jedec`. One of
+  - `{"type":"chip","prefix":"RESC"}` (CAPC, INDC, FUSC): L W T t
+  - `{"type":"molded_flat","prefix":"SODFL"}` (DIOM, CAPMP): D E A L Lp b c
+  - `{"type":"gull_wing_dual","pins":8}` (SOIC, TSSOP, SOT-23): A A1 b c D E E1 e L
+  - `{"type":"gull_wing_quad","pins_x":16,"pins_y":16}` (QFP): A A1 b c D D1 E E1 e L
+  - `{"type":"no_lead_dual","pins":8}` (DFN, SON) and `{"type":"no_lead_quad","pins_x":8,"pins_y":8}` (QFN): A A1 A3 b D E e L, with D2 E2 for the exposed pad
+  - `{"type":"bga","rows":12,"cols":12}`: A A1 b D E e
+  - `{"type":"custom","prefix":"QFN50P"}`: every pad in `pins.extra`, body from A A1 A3 D E, with D2 E2 for the exposed pad
+- `dims`: the datasheet's table. A row is `[min, nom, max]`, `[min, max]`, a number (basic) or text such as `"0.50 BSC"`, `"0.20 REF"`, `"1.75 MAX"`.
+- `aliases`: `{"L":"Lp"}` when the datasheet uses another symbol for a row.
+- `source`: `{"document","page","revision","outline"}` of the package drawing.
+- `name`: footprint name. Leave it out for the IPC name. `description`: one line.
+- `pins`: `numbers` (all positions in order), `missing` (`["8","E5:H8"]`), `rename` (`{"9":"EP"}`), `merge` (`[{"pins":["5","6"],"number":"5","leads":"fused"}]`), `overrides` (`{"4":{"size":[x,y],"offset":[x,y]}}`), `extra` (more pads), `exposed`.
+- `pins.exposed`: `number`, `at`, `size`, `chamfer`, `paste_grid` (`[columns, rows]`), `paste_size`, `paste_pitch`, `paste_coverage`, `vias` (`{"drill","diameter","pitch"}` or `{"drill","diameter","positions":[[x,y]]}`), `omit`.
+- `pins.extra[]`: `number`, `at`, `size`, `rotation`, `shape` (rect, roundrect, oval, circle), `radius`, `drill` (plated hole), `no_paste`. A free-form pad gives `boxes` (`[[x0,y0,x1,y1]]`, joined) instead of `at` and `size`. `mask_defined` is the copper under the mask around a mask-defined opening, or `metal` its boxes. `terminals` (`[{"edge":"left","at":y,"width":[min,nom,max],"length":[min,nom,max]}]`) draws the metal of the 3D model.
+- `footprint`: `drawn` (`{"outer","inner","width"}`, the land pattern the datasheet recommends for a leaded family), `ipc` (`{"density":"A|B|C"}`), `tags`.
+- `markings`: `[{"name":"part","text":"{part}"}]` with `values` (`{"part":"TPS1689"}`): what is printed on the body.
+
+Lands follow IPC-7352 from the package dimensions. When the datasheet draws an example board layout, use its lands: `footprint.drawn`, or the `custom` family for pads of unequal shape.
+
+Example, a QFN-32 whose datasheet gives its own thickness and exposed pad:
+{"jedec":"QFN-32-5x5-0.5","dims":{"A":[0.8,0.85,0.9],"D2":[3.35,3.45,3.55],"E2":[3.35,3.45,3.55]},"pins":{"exposed":{"number":"33","chamfer":0.4,"paste_grid":[3,3]}},"values":{"part":"ACME42"},"markings":[{"name":"part","text":"{part}"}]}
+
+Example, two pads of a custom package:
+{"family":{"type":"custom","prefix":"QFN50P"},"dims":{"A":[1.3,1.4,1.5],"A1":[0,0.02,0.05],"A3":"0.2 REF","D":[4.9,5,5.1],"E":[5.9,6,6.1]},"pins":{"extra":[{"number":"1","at":[-2.875,0.5],"size":[0.65,0.25],"terminals":[{"edge":"left","at":0.5,"width":[0.2,0.25,0.3],"length":[0.35,0.45,0.55]}]},{"number":"2","boxes":[[-3.2,-0.6,-2.55,-0.35],[-2.8,-1.2,-2.55,-0.35]]}]}}
