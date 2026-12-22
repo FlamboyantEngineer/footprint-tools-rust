@@ -19,7 +19,8 @@ All writers return bytes or text and cannot fail. Heights are measured from the 
 
 - **FP-FILE-1.1** STEP: every closed shell is a `MANIFOLD_SOLID_BREP` with the name of its solid. Flat,
   cylindrical and spherical faces are exact, not faceted.
-- **FP-FILE-1.2** STEP: marking ink is a surface, not a solid. Colours are on the items.
+- **FP-FILE-1.2** STEP: marking ink is a surface, not a solid. Colours are on the items, with
+  their transparency when it is not zero.
 - **FP-FILE-1.3** STEP: `StepInfo` gives the product name, the description and the time stamp. An empty
   name becomes `package` and an empty time stamp 2000-01-01, so that output is reproducible.
   Characters outside ASCII become `_`.
@@ -36,6 +37,7 @@ All writers return bytes or text and cannot fail. Heights are measured from the 
 - **FP-FILE-2.1** The SVG shows copper, the mask opening (dashed), paste, holes, silkscreen,
   fabrication and courtyard, pad numbers and the footprint's name, at 60 pixels per millimetre.
 - **FP-FILE-2.2** A pad without a mask margin of its own is drawn with 0.05 mm.
+- **FP-FILE-2.3** Characters that XML forbids become U+FFFD in the drawing's text.
 - **FP-FILE-2.3** An exposed pad with an angled corner is drawn with its other corners rounded, as the
   libraries have it.
 
