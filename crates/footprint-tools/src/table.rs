@@ -784,10 +784,43 @@ fn family_hint(text: &str) -> Option<(&'static str, &'static str)> {
     let upper = text.to_ascii_uppercase();
     FAMILIES
         .iter()
-        .filter_map(|(k, f)| upper.find(k).map(|at| (at, k.len(), *k, *f)))
+        .filter_map(|(k, f)| {
+            upper
+                .match_indices(k)
+                .find(|(at, _)| is_family_word(text, *at, k))
+                .map(|(at, _)| (at, k.len(), *k, *f))
+        })
         // The first word on the page wins; at the same place the longer keyword.
         .min_by(|a, b| a.0.cmp(&b.0).then(b.1.cmp(&a.1)))
         .map(|(_, _, k, f)| (k, f))
+}
+
+/// Most letters before a keyword in a package name, as in `DHVQFN`.
+const MAX_PREFIX: usize = 3;
+
+/// Whether the keyword at `at` is a package name and not a part of another word: no letter follows
+/// it, and the few that precede it in its word are capitals as it is (`HTSSOP`, but not
+/// `Comparison`). None of those of a SON is a vowel but `U`, unlike in `REASON`.
+fn is_family_word(text: &str, at: usize, keyword: &str) -> bool {
+    let (Some(before), Some(word), Some(after)) = (
+        text.get(..at),
+        text.get(at..at + keyword.len()),
+        text.get(at + keyword.len()..),
+    ) else {
+        return false;
+    };
+    if after.starts_with(char::is_alphabetic) {
+        return false;
+    }
+    let prefix: Vec<char> = (before.chars().rev())
+        .take_while(|c| c.is_alphabetic())
+        .take(MAX_PREFIX + 1)
+        .collect();
+    prefix.is_empty()
+        || prefix.len() <= MAX_PREFIX
+            && prefix.iter().all(char::is_ascii_uppercase)
+            && !word.contains(|c: char| c.is_ascii_lowercase())
+            && !(keyword == "SON" && prefix.iter().any(|c| matches!(c, 'A' | 'E' | 'I' | 'O')))
 }
 
 /// A pin count from text such as `32-PIN`, `8 LEADS`, `QFN-32`, `SOIC8`, `64-BALL`.
@@ -860,6 +893,10 @@ pub fn extract(pages: &[Page]) -> Option<Extracted> {
     let all: String = pages.iter().map(Page::text).collect::<Vec<_>>().join("\n");
     let hint = family_hint(&text).or_else(|| family_hint(&all));
     best.family_hint = hint.map(|(k, _)| k.to_owned());
+    if let Some((k, _)) = hint {
+        best.notes
+            .push(format!("package family {k} read from the page text"));
+    }
     if best.pins_hint.is_none() {
         best.pins_hint = pins_from_text(&text, hint.map(|h| h.0))
             .or_else(|| pins_from_text(&all, hint.map(|h| h.0)));
@@ -910,6 +947,16 @@ pub fn draft_spec(found: &Extracted, document: &str) -> (Spec, Vec<String>) {
             spec.jedec = Some("SOT-23-5".to_owned());
             None
         }
+        (Some("sc70"), Some(3) | None) => {
+            spec.jedec = Some("SC-70".to_owned());
+            None
+        }
+        (Some("sc70"), Some(5)) => {
+            spec.jedec = Some("SC-70-5".to_owned());
+            None
+        }
+        // Two rows of positions: an odd count has some missing, and does not say which.
+        (Some("sot23" | "sc70" | "dual" | "noleaddual"), Some(n)) if n % 2 != 0 => None,
         (Some("sot23" | "sc70" | "dual"), Some(n)) => Some(Family::GullWingDual { pins: n }),
         (Some("noleaddual"), Some(n)) => Some(Family::NoLeadDual { pins: n }),
         (Some("quad"), Some(n)) => quad(n).map(|(x, y)| Family::GullWingQuad {

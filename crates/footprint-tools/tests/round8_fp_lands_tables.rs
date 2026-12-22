@@ -3,7 +3,8 @@
 use std::collections::BTreeMap;
 
 use footprint_tools::dim::Unit;
-use footprint_tools::table::{Extracted, Page, extract};
+use footprint_tools::spec::Family;
+use footprint_tools::table::{Extracted, Page, draft_spec, extract};
 use footprint_tools::{Dim, Pick, generate};
 
 const TABLE: &str = " DIM  MIN   NOM   MAX
@@ -32,7 +33,7 @@ fn captions_name_millimetres() {
         ));
         assert_eq!(found.unit, Unit::Mm, "{caption}: {:?}", found.notes);
         assert_eq!(found.table().get("e").unwrap().nominal(), 0.5, "{caption}");
-        let (spec, _) = footprint_tools::table::draft_spec(&found, "x");
+        let (spec, _) = draft_spec(&found, "x");
         let made = generate(&spec, Pick::Nom, &BTreeMap::new()).unwrap();
         assert_eq!(made.footprint.name, "QFN50P500X500X100-32N", "{caption}");
     }
@@ -187,5 +188,65 @@ fn text_of_two_units_or_with_a_decimal_comma_is_refused() {
         ("0.90 TYP", Dim::basic(0.9)),
     ] {
         assert_eq!(Dim::parse(text), Some(dim), "{text}");
+    }
+}
+
+const SMALL: &str = " MM  MIN   NOM   MAX
+ A   0.80  0.90  1.00
+ b   0.18  0.25  0.30
+ D   1.90  2.00  2.10
+ E   2.00  2.10  2.20
+ E1  1.20  1.25  1.30
+ e         0.65
+ L   0.30  0.40  0.50
+";
+
+#[test]
+fn a_family_keyword_is_a_word_of_its_own() {
+    let dual = Some(Family::GullWingDual { pins: 8 });
+    let son = Some(Family::NoLeadDual { pins: 8 });
+    for (title, family) in [
+        ("Comparison of the 8-lead TSSOP", &dual),
+        ("Johnson 8-lead TSSOP", &dual),
+        ("MASON 8-lead TSSOP", &dual),
+        ("REASON: 8-lead HTSSOP", &dual),
+        ("8-lead tssop", &dual),
+        ("8-lead WSON", &son),
+        ("8-lead X2SON", &son),
+        ("SON-8", &son),
+        ("Comparison of 8-lead parts", &None),
+    ] {
+        let found = read(&format!("{title}\n{SMALL}"));
+        let (spec, notes) = draft_spec(&found, "x");
+        assert_eq!(&spec.family, family, "{title}: {notes:?}");
+        if let Some(k) = &found.family_hint {
+            assert!(notes.iter().any(|n| n.contains(k.as_str())), "{notes:?}");
+        }
+    }
+}
+
+#[test]
+fn drafts_with_an_odd_pin_count() {
+    for (title, outline) in [
+        ("SC-70 3-LEAD", Some("SC-70")),
+        ("SC-70 5-LEAD", Some("SC-70-5")),
+        ("SOT-23 5-LEAD", Some("SOT-23-5")),
+        ("TSSOP 7-LEAD", None),
+        ("DFN 5-LEAD", None),
+    ] {
+        let (spec, notes) = draft_spec(&read(&format!("{title}\n{SMALL}")), "x");
+        assert_eq!(
+            (spec.jedec.as_deref(), &spec.family),
+            (outline, &None),
+            "{title}"
+        );
+        if outline.is_some() {
+            generate(&spec, Pick::Nom, &BTreeMap::new()).unwrap();
+        } else {
+            assert!(
+                notes.iter().any(|n| n.contains("family not decided")),
+                "{notes:?}"
+            );
+        }
     }
 }

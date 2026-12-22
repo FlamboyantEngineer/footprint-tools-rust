@@ -43,10 +43,13 @@ are read from `table::Page` values. These come from a PDF with the feature `pdf`
 ## 3. The draft from a table
 
 - **FP-PDF-3.1** The family comes from the first keyword on the page, else in the document: SOT-223,
-  SOT-23, SC-70, SOIC, SOP, SSOP, TSSOP, MSOP, QFP and QFN and SON with their variants, DFN, BGA.
+  SOT-23, SC-70, SOIC, SOP, SSOP, TSSOP, MSOP, QFP and QFN and SON with their variants, DFN, BGA. A
+  note names it. A keyword inside another word counts only at its end, after at most three capitals,
+  as in `HTSSOP`.
 - **FP-PDF-3.2** The pin count comes from the row `N`, or from text such as `32-PIN` or `QFN-32`, which
   is noted. More than 4096 pins, or 128 BGA rows or columns, is taken for a misreading.
-- **FP-PDF-3.3** SOT-223, and SOT-23 with 3 or 5 pins, become the built-in outline.
+- **FP-PDF-3.3** SOT-223, and SOT-23 and SC-70 with 3 or 5 pins, become the built-in outline. Any other
+  odd count of a two-row package leaves the family open.
 - **FP-PDF-3.4** A four-sided package gets the same number of pins on each side. A count that four does
   not divide leaves the family open.
 - **FP-PDF-3.5** The rows and columns of a BGA are derived from the pitch and the ball span or the body.
