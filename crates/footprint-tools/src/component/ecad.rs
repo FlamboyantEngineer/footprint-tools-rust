@@ -171,7 +171,7 @@ pub struct Part {
 pub enum Bound {
     /// A [`Binding`] says so.
     Caller,
-    /// It alone stands on that contact and on no other. Its role stays unknown.
+    /// It is over that contact and no other, perhaps with more parts. Its role stays unknown.
     Position,
 }
 
@@ -199,7 +199,7 @@ pub struct Diagnostics {
     pub matches: Vec<Match>,
     /// Ids of the contacts that nothing stands on.
     pub unmatched: Vec<String>,
-    /// Ids of the contacts that no single part is known to belong to.
+    /// Ids of the contacts that no part is known to belong to.
     pub unbound: Vec<String>,
     /// What contradicts the placement.
     pub conflicts: Vec<Conflict>,
