@@ -69,9 +69,22 @@ pub fn apply(
             )))
         }
     };
-    for m in &map.merge {
+    // Merge groups by their members.
+    let mut group_of: BTreeMap<&str, usize> = BTreeMap::new();
+    for (g, m) in map.merge.iter().enumerate() {
         for p in &m.pins {
             check(p, "pins.merge")?;
+            if group_of.insert(p, g).is_some_and(|other| other != g) {
+                return Err(Error::Invalid(format!(
+                    "position {p:?} is in two groups of pins.merge"
+                )));
+            }
+        }
+    }
+    for m in &map.missing {
+        let one = std::slice::from_ref(m);
+        if !ids.contains(m.as_str()) && !raw.slots.iter().any(|s| listed(one, &s.id)) {
+            check(m, "pins.missing")?;
         }
     }
     for k in map.rename.keys().chain(map.overrides.keys()) {
@@ -101,13 +114,6 @@ pub fn apply(
             continue;
         }
         slots.push(s);
-    }
-    // Merge groups, keyed by their first member.
-    let mut group_of: BTreeMap<&str, usize> = BTreeMap::new();
-    for (g, m) in map.merge.iter().enumerate() {
-        for p in &m.pins {
-            group_of.insert(p.as_str(), g);
-        }
     }
     let mut pins: Vec<Pin> = Vec::new();
     let mut done: HashSet<usize> = HashSet::new();
@@ -207,6 +213,10 @@ pub fn apply(
         if map.no_lead.contains(&p.id) {
             p.leads.clear();
         }
+        // Only now have the lands their final sizes.
+        for l in &mut p.lands {
+            l.shape = l.shape.clone().usual(l.size);
+        }
     }
     for c in &map.extra {
         pins.push(custom_pin(c, &raw.body, pick, thickness, settings)?);
@@ -216,6 +226,7 @@ pub fn apply(
         if raw.slots.is_empty() && map.exposed.number.is_none() {
             land.number = next_number(&map.extra);
         }
+        let mut lands = vec![land.clone()];
         if let Some(v) = vias(map.exposed.vias.as_ref(), settings)? {
             lands.extend(thermal_vias(&land, &v)?);
         }
@@ -231,17 +242,6 @@ pub fn apply(
     Ok(pins)
 }
 
-/// Gives a rectangular land a paste opening of its own when the corners asked for differ from
-/// the land's.
-fn own_paste(l: &mut Land, paste: Corners) {
-    let differs = matches!(
-        (&l.shape, paste),
-        (LandShape::Rect, Corners::Rounded) | (LandShape::RoundRect(_), Corners::Square)
-    );
-    if differs && l.paste.is_none() && l.drill.is_none() {
-        l.paste = Some(vec![Aperture {
-            center: [0.0, 0.0],
-            size,
 /// The number after those of a custom package's pads: one past the highest, or past their count
 /// when none is a number.
 fn next_number(pads: &[CustomPad]) -> String {
@@ -250,6 +250,18 @@ fn next_number(pads: &[CustomPad]) -> String {
     (last + 1).to_string()
 }
 
+/// Gives a rectangular land a paste opening of its own when the corners asked for differ from
+/// the land's.
+fn own_paste(l: &mut Land, paste: Corners) {
+    let differs = matches!(
+        (&l.shape, paste),
+        (LandShape::Rect, Corners::Rounded) | (LandShape::RoundRect(_), Corners::Square)
+    );
+    if differs && l.paste.is_none() && l.drill.is_none() {
+        let size = l.size.map(|v| v + 2.0 * l.paste_margin);
+        l.paste = Some(vec![Aperture {
+            center: [0.0, 0.0],
+            size,
             shape: corners(paste).usual(size),
         }]);
     }
@@ -389,6 +401,9 @@ fn custom_pin(
         land.mask_margin = Some(-m);
         land.paste_margin = -m;
     }
+    if c.radius.is_none() {
+        land.shape = land.shape.usual(land.size);
+    }
     let mut leads: Vec<Lead> = c
         .lead_height
         .map(|h| {
@@ -408,9 +423,6 @@ fn custom_pin(
             z1: thickness,
         })
     }));
-    if c.radius.is_none() {
-        land.shape = land.shape.usual(land.size);
-    }
     Ok(Pin {
         id: c.number.clone(),
         lands: vec![land],
