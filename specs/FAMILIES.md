@@ -29,12 +29,12 @@ rows with a label for a form.
 | `tab` | `prefix` (`TO`), `pins` | `e` `b` `L` `E` `E1` `D` `E2` `D2` [`L3` `A` `A1` `A2` `c`] |
 | `grid_array` | `prefix`, `rows`, `cols`, `staggered`, `square` | `A` `b` `D` `E` and `e`, or `eD` and `eE` [`A1`, and `L` for `PGA`] |
 | `axial` | `prefix` (`RESAD`), `vertical` | `b` `L`, `D` or `W` and `T` [`e` `A1`] |
-| `radial` | `prefix` (`CAPRD`) | `b` `e` `A`, `D` or `L` and `W` [`c` `A1`] |
+| `radial` | `prefix` (`CAPRD`), `pins` 2 to 4 | `b` `e` `A`, `D` or `L` and `W` [`c` `A1`], and for a round lamp [`D1` `A2` `L` `W`] |
 | `dual_in_line` | `prefix` (`DIP`), `pins` | `e` `eA` `b` `E1` `D` `A` [`A1` `A2` `b1` `c` `L`] |
 | `single_in_line` | `prefix` (`SIP`), `pins` | `e` `b` `D` `E1` `A` [`A1` `c` `Q` `e1` `L`] |
 | `flange` | `prefix` (`TO`), `pins`, `lying` | `e` `b` `D` `A` `H` [`H1` `P` `Q1` `Q` `L1` `e1` `c` `L`] |
 | `round_can` | `prefix` (`TO`), `pins` 2 to 16 | `D` `A` `b` `e` [`D1` `A1` `L`, with two pins `E` `Q` `P` `F`] |
-| `header` | `prefix` (`HDRV`), `rows` 1 to 8, `pins` | `e` `b` `A` [`e1` `D` `E` `A2` `F` `L1` `L`] |
+| `header` | `prefix` (`HDRV`), `rows` 1 to 8, `pins` | `e` `b` `A` [`e1` `D` `E` `A2` `A3` `F` `L1` `L`] |
 | `test_point` | `prefix` (`TPC`) | `b` `D` `A` [`c` `L`] |
 | `custom` | `prefix` (empty) | `E` `D` [`A` `A1` `A2` `A3` `D2` `E2`] |
 
@@ -126,7 +126,11 @@ except for `axial`, whose `L` is the body.
   pin 1. `JUMP` is a bare wire and reads `b` and `e` only.
 - **FP-FAM-8.2** `radial` is a cylinder with `D`. With `L` and `W` it is a box, or an oblong can for
   `XTAL`. A prefix ending in `RB` is a disc on edge, `D` by `W`. `CAPPRD` has a stripe at pin 2, the
-  negative lead.
+  negative lead. `LEDRD` is a round lamp on a flange of the diameter `D1`, by default 0.7 mm and 4 %
+  wider than the lens, or on a block of `L` by `W`. `A2` is how high the flange or block is. The
+  outline, the silkscreen and the courtyard go around it. `LEDRR` is a rectangular lamp. A lamp of
+  several colours has 3 or 4 `pins` in a row, bent in above the board to a body too narrow for them,
+  and `-3` or `-4` at the end of its name.
 - **FP-FAM-8.3** `dual_in_line` has rows `eA` apart, bent down beside the body or straight under one as
   wide as the row. `CDIP` and `DIPC` have upright sides, `DIPS` is a socket and `OSC` a metal can.
 - **FP-FAM-8.4** `single_in_line` has its pins along X, 1 on the left, behind the front of the body by
@@ -141,7 +145,11 @@ except for `axial`, whose `L` is the body.
   `E` long, screws `Q` apart with holes of `P`, and the pins off the middle by `F`.
 - **FP-FAM-8.7** `header` has square pins, numbered across the rows first, so that a two-row header
   has 1 and 2 at the top. `HDRRA` has its housing beside the last row, `F` from it, and mating ends of
-  the length `L1`.
+  the length `L1`. `HDRSV` and `HDRSRA` are sockets, upright and at a right angle, with an opening for
+  each pin. They are numbered as the header that goes into them, seen from the other side: pin 1 at
+  the top right, and the housing of `HDRSRA` on the left. The housing is `A2` high and ends at `A`, on
+  stacked spacers of about `A3` each, one pitch by default, where `A` leaves room for them. `L` is
+  the length of the pins below the board.
 - **FP-FAM-8.8** `test_point` is one lead under a round (`TPC`) or square (`TPR`) body.
 
 ## 9. Every form
@@ -159,5 +167,5 @@ except for `axial`, whose `L` is the body.
   centred, need `custom`.
 - The tab of a lying transistor gets no land. Add it with `pins.extra`.
 - Mounting holes with names of their own (`MTG…`) have no family. Use `footprint.holes`.
-- Connectors other than pin headers have no family. Use `custom` with a
+- Connectors other than pin headers and sockets have no family. Use `custom` with a
   [supplied model](SUPPLIED-MODELS.md).

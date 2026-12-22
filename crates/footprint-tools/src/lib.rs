@@ -388,7 +388,11 @@ pub fn generate_with(
         ..spec.footprint.ipc
     };
     let polarized = spec.polarized.unwrap_or_else(|| family.polarized());
+    let bands = resistor_bands(spec, &family, values)?;
+    let built_in = spec.jedec.as_ref().and_then(|id| jedec::find(id));
     let opts = family::Options {
+        bands: &bands,
+        form: spec.body.form.or(built_in.and_then(|o| o.form)),
         ipc: &ipc,
         drawn: spec.footprint.drawn.as_ref(),
         body: &spec.body,
@@ -532,8 +536,15 @@ pub fn generate_with(
     };
     let mut markings = spec.markings.clone();
     let mut code = None;
+    if has_bands(&family) && spec.body.bands.is_none() {
+        for (key, value) in USUAL_VALUES {
+            all_values
+                .entry(key.into())
+                .or_insert_with(|| value.to_owned());
+        }
+    }
     if let Some(small) = resistor_size(&family, &dims) {
-        for (key, value) in [("resistance", "10k"), ("tolerance", "1")] {
+        for (key, value) in USUAL_VALUES {
             all_values
                 .entry(key.into())
                 .or_insert_with(|| value.to_owned());
@@ -576,6 +587,64 @@ fn resistor_size(family: &spec::Family, dims: &family::Dims) -> Option<bool> {
     (prefix.starts_with("RES") && length > 1.45).then_some(length < 1.8)
 }
 
+/// What a resistor is marked with when the values do not say.
+const USUAL_VALUES: [(&str, &str); 2] = [("resistance", "10k"), ("tolerance", "1")];
+
+/// Whether the part is a resistor with colour bands: a round one with a lead or cap at each end.
+fn has_bands(family: &spec::Family) -> bool {
+    matches!(family, spec::Family::Axial { prefix, .. } | spec::Family::Melf { prefix }
+        if prefix.starts_with("RES") && !prefix.starts_with("RESAR"))
+}
+
+/// The colour bands of a resistor: those of the spec, or those of the values `resistance`,
+/// `tolerance` and `tempco`.
+fn resistor_bands(
+    spec: &Spec,
+    family: &spec::Family,
+    values: &BTreeMap<String, String>,
+) -> Result<Vec<solid::Rgba>, Error> {
+    if let Some(own) = &spec.body.bands {
+        // The validation has read them.
+        return Ok(own.iter().filter_map(spec::Color::rgba).collect());
+    }
+    if !has_bands(family) {
+        return Ok(Vec::new());
+    }
+    let get = |k: &str| {
+        let usual = USUAL_VALUES.iter().find(|v| v.0 == k).map_or("", |v| v.1);
+        let given = values.get(k).or_else(|| spec.values.get(k));
+        given.map_or(usual, |v| v.trim())
+    };
+    let text = get("resistance");
+    if text.is_empty() {
+        return Ok(Vec::new());
+    }
+    let ohms = resistance::parse(text)
+        .ok_or_else(|| Error::Invalid(format!("{text:?} is not a resistance")))?;
+    let tempco = match get("tempco") {
+        "" => None,
+        t => Some(t.parse::<f64>().map_err(|_| {
+            Error::Invalid(format!("{t:?} is not a temperature coefficient in ppm/K"))
+        })?),
+    };
+    let percent = percent(get("tolerance"))?;
+    resistance::bands(ohms, percent, tempco).ok_or_else(|| {
+        Error::Invalid(format!(
+            "no color bands exist for {text} at {percent} %: list them in body.bands, or leave \
+             that empty for none"
+        ))
+    })
+}
+
+fn percent(tolerance: &str) -> Result<f64, Error> {
+    tolerance
+        .trim_start_matches('±')
+        .trim_end_matches('%')
+        .trim()
+        .parse::<f64>()
+        .map_err(|_| Error::Invalid(format!("{tolerance:?} is not a tolerance in percent")))
+}
+
 /// The code printed for the values `resistance` and `tolerance`; `None` when the resistance
 /// is left empty.
 fn resistance_code(
@@ -589,13 +658,7 @@ fn resistance_code(
     }
     let ohms = resistance::parse(text)
         .ok_or_else(|| Error::Invalid(format!("{text:?} is not a resistance")))?;
-    let tolerance = get("tolerance");
-    let percent = tolerance
-        .trim_start_matches('±')
-        .trim_end_matches('%')
-        .trim()
-        .parse::<f64>()
-        .map_err(|_| Error::Invalid(format!("{tolerance:?} is not a tolerance in percent")))?;
+    let percent = percent(get("tolerance"))?;
     resistance::code(ohms, percent, small)
         .map(Some)
         .ok_or_else(|| Error::Invalid(format!("no resistor code exists for {text}")))
@@ -613,11 +676,15 @@ fn palette(spec: &Spec, family: &spec::Family) -> model::Palette {
         spec::Family::ChipCarrier { prefix, .. } if prefix.starts_with("LCC") => {
             model::colors::WHITE
         }
+        spec::Family::Header { .. } => model::colors::HOUSING,
         _ => model::colors::MOLD,
     };
     model::Palette {
         body: c(&spec.body.color).unwrap_or(body_default),
-        lead: c(&spec.body.lead_color).unwrap_or(model::colors::TIN),
+        lead: c(&spec.body.lead_color).unwrap_or(match family {
+            spec::Family::Header { .. } => model::colors::GOLD,
+            _ => model::colors::TIN,
+        }),
         mark: c(&spec.body.marking_color).unwrap_or(model::colors::MARK),
     }
 }

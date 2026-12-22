@@ -339,12 +339,16 @@ pub enum Family {
     /// Through-hole part with two parallel leads below its body (capacitors, crystals, LEDs).
     ///
     /// Symbols: `D` diameter of a round body or `L` by `W` of another, `A` height, `b` lead
-    /// diameter, `e` lead spacing, `A1` standoff.
+    /// diameter, `e` lead spacing, `A1` standoff. A round lamp stands on a flange of the diameter
+    /// `D1`, or on a block of `L` by `W`, as high as `A2`.
     Radial {
         /// IPC name prefix: `CAPRD` and `CAPPRD` round, `CAPRR` rectangular, `CAPRB` disc,
         /// `XTALR` crystal, `LEDRD`, `INDRD`, …
         #[serde(default = "default_radial_prefix")]
         prefix: String,
+        /// Leads in a row: 2, or 3 or 4 for lamps of several colours.
+        #[serde(default = "two")]
+        pins: usize,
     },
     /// Dual in-line package, or its socket, or an oscillator can with the same pins.
     ///
@@ -465,8 +469,7 @@ impl Family {
             | Family::MoldedFlat { .. }
             | Family::Melf { .. }
             | Family::Can { .. }
-            | Family::Axial { .. }
-            | Family::Radial { .. } => 2,
+            | Family::Axial { .. } => 2,
             Family::CornerConcave { .. } => 4,
             Family::TestPoint { .. } => 1,
             Family::Tab { pins, .. } => pins.saturating_add(1),
@@ -481,6 +484,7 @@ impl Family {
                 if *staggered { all.div_ceil(2) } else { all }
             }
             Family::Dfn { pins, .. }
+            | Family::Radial { pins, .. }
             | Family::ChipArray { pins, .. }
             | Family::SmallOutline { pins, .. }
             | Family::DualInLine { pins, .. }
@@ -556,7 +560,7 @@ impl Family {
             | Family::Tab { prefix, .. }
             | Family::GridArray { prefix, .. }
             | Family::Axial { prefix, .. }
-            | Family::Radial { prefix }
+            | Family::Radial { prefix, .. }
             | Family::DualInLine { prefix, .. }
             | Family::SingleInLine { prefix, .. }
             | Family::Flange { prefix, .. }
@@ -622,6 +626,10 @@ fn default_transistor_prefix() -> String {
 
 fn default_axial_prefix() -> String {
     "RESAD".into()
+}
+
+fn two() -> usize {
+    2
 }
 
 fn default_radial_prefix() -> String {
@@ -859,8 +867,16 @@ pub struct ViaGrid {
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct BodyOptions {
-    /// Body colour (sRGB, `[r, g, b]` or `[r, g, b, a]` in `[0, 1]`, or `#rrggbb`).
+    /// Body colour (sRGB, `[r, g, b]` or `[r, g, b, a]` in `[0, 1]`, `#rrggbb` or a name).
     pub color: Option<Color>,
+    /// Form of the body of an axial, MELF or radial part, when it is not the usual one.
+    pub form: Option<Form>,
+    /// How clear the lens of a lamp is, unless the colour has an alpha of its own. Diffused when
+    /// absent.
+    pub finish: Option<Finish>,
+    /// Colour bands of an axial or MELF resistor, up to 6, instead of those of its resistance;
+    /// empty for none.
+    pub bands: Option<Vec<Color>>,
     /// Lead colour.
     pub lead_color: Option<Color>,
     /// Marking colour.
@@ -876,19 +892,68 @@ pub struct BodyOptions {
     pub parting: Option<f64>,
 }
 
+/// The form of a round body.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Form {
+    /// Axial: domed ends that are thicker than the waist, as lacquered resistors have.
+    DogBone,
+    /// Axial or MELF: a cylinder with rounded edges, as moulded and cemented parts are.
+    Cylinder,
+    /// Axial or MELF: clear glass around the studs and the chip of a diode.
+    Glass,
+    /// Axial: an electrolytic capacitor, rolled in near one end.
+    Can,
+    /// Lamp with a round lens: a dome.
+    Dome,
+    /// Lamp with a round lens: flat on top.
+    FlatTop,
+    /// Rectangular lamp with a lens on its front.
+    SideView,
+}
+
+impl Form {
+    /// The forms a body of a family can have.
+    pub fn of(family: &Family) -> &'static [Form] {
+        match family {
+            Family::Axial { prefix, .. } if !prefix.starts_with("JUMP") => {
+                &[Form::DogBone, Form::Cylinder, Form::Glass, Form::Can]
+            }
+            Family::Melf { .. } => &[Form::Cylinder, Form::Glass],
+            Family::Radial { prefix, .. } if prefix.starts_with("LEDRR") => &[Form::SideView],
+            Family::Radial { prefix, .. } if prefix.starts_with("LED") => {
+                &[Form::Dome, Form::FlatTop]
+            }
+            _ => &[],
+        }
+    }
+}
+
+/// How clear the lens of a lamp is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Finish {
+    /// Shows the metal inside; water-clear without a colour.
+    Clear,
+    /// Milky.
+    Diffused,
+    /// Not see-through.
+    Opaque,
+}
+
 /// A colour in a spec.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum Color {
     /// `[r, g, b]` or `[r, g, b, a]`.
     Components(Vec<f32>),
-    /// `#rrggbb`.
+    /// `#rrggbb`, or a name: those of the resistor colour code, `amber` and `clear`.
     Hex(String),
 }
 
 impl Color {
     /// The colour as RGBA, or `None` when it does not read: a component outside 0 to 1, or a text
-    /// that is not six hexadecimal digits, with or without one `#` in front.
+    /// that is neither a name nor six hexadecimal digits, with or without one `#` in front.
     pub fn rgba(&self) -> Option<Rgba> {
         match self {
             Color::Components(c) if !c.iter().all(|v| (0.0..=1.0).contains(v)) => None,
@@ -896,6 +961,9 @@ impl Color {
             Color::Components(c) if c.len() == 4 => Some([c[0], c[1], c[2], c[3]]),
             Color::Components(_) => None,
             Color::Hex(h) => {
+                if let Some(c) = crate::resistance::named_color(h) {
+                    return Some(c);
+                }
                 let h = h.strip_prefix('#').unwrap_or(h);
                 // A number may have a sign, which a colour has not.
                 if h.len() != 6 || !h.bytes().all(|c| c.is_ascii_hexdigit()) {

@@ -147,7 +147,7 @@ pub struct ViewerApp {
     /// Fit the views to the next footprint: another one was chosen.
     refit: bool,
     /// Layers over the 2D view that start hidden: kind, label, shown.
-    extra_layers: [(LayerKind, &'static str, bool); 3],
+    extra_layers: [(LayerKind, &'static str, bool); 4],
     show_editor: bool,
     /// Files read in the background (dropped files on the web).
     inbox: Inbox,
@@ -188,6 +188,7 @@ impl ViewerApp {
                 (LayerKind::SolderMask, "Solder mask", false),
                 (LayerKind::SolderPaste, "Solder paste", false),
                 (LayerKind::Fabrication, "Fabrication", false),
+                (LayerKind::Courtyard, "Courtyard", true),
             ],
             show_editor: false,
             inbox: Arc::default(),
@@ -195,6 +196,8 @@ impl ViewerApp {
         let initial = initial.unwrap_or(EXAMPLES[0].0);
         if let Some((title, text)) = EXAMPLES.iter().find(|(t, _)| *t == initial) {
             app.load(title, text.to_string());
+        } else if initial.contains('=') {
+            app.load("Linked spec", initial.to_owned());
         } else {
             app.load(EXAMPLES[0].0, EXAMPLES[0].1.to_string());
             initial.clone_into(&mut app.wanted);
@@ -780,7 +783,7 @@ impl eframe::App for ViewerApp {
 }
 
 /// Starts the previewer in the page's `<canvas id="footprint-viewer">`. A `?spec=` query names
-/// the first spec (an example title or a JEDEC id).
+/// the first spec (an example title or a package name) or is one, in TOML.
 ///
 /// # Panics
 ///

@@ -21,7 +21,8 @@ Main tests: [`tests/settings.rs`](../crates/footprint-tools/tests/settings.rs),
   top left, whether ball A1 is there or not. The angled corners of 1.1 and 1.3 are at the corner of
   the body where pin 1 is.
 - **FP-ART-1.5** A part without polarity has no dot and no angled corner on any layer.
-- **FP-ART-1.6** The courtyard is a rectangle around the lands, holes, the largest body and the dot,
+- **FP-ART-1.6** Every generated footprint has a courtyard, on the courtyard layer of the KiCad and
+  Altium libraries too. It is a rectangle around the lands, holes, the largest body and the dot,
   larger by the [courtyard excess](LANDS.md#2-fillet-goals) on every side and rounded outward to
   0.01 mm. Its line is 0.05 mm wide.
 - **FP-ART-1.7** Three texts are placed: `REF**` on the silkscreen 0.6 mm above the courtyard, the
@@ -63,7 +64,7 @@ Main tests: [`tests/settings.rs`](../crates/footprint-tools/tests/settings.rs),
   | Axial | prefix, `V` if standing, hole spacing, `W` lead, `L` body, `D` or `T` `H` | `RESAD1270W60L630D250B` |
   | Radial | prefix, spacing, `W`, `D` or `L` `T`, `H` | `CAPPRD350W60D800H1250B` |
   | DIP, SIP | prefix, row spacing or depth, `W`, `P` pitch, `L`, `H`, `Q` pins | `DIP762W46P254L927H533Q8B` |
-  | Header | prefix, count, `W`, `P` pitch, `_` rows `X` pins `_` length `X` width `X` height | `HDRV10W64P254_2X5_1270X508X838B` |
+  | Header, socket | prefix, count, `W`, `P` pitch, `_` rows `X` pins `_` length `X` width `X` height | `HDRV10W64P254_2X5_1270X508X838B` |
   | Transistors on wires | `TO`, pitch or pin circle, `P`, body sizes, height, `-` pins | `TO508P910X660-3B` |
   | Wire jumper, test point | `JUMP` spacing `W`; `TPC` or `TPR` `W` `D` or `L` `H` | `TPCW60D250H500B` |
   | Custom | prefix or `PKG`, `E`, `D`, height | `TO252655X610X239-3N` |

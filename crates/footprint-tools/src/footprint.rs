@@ -374,7 +374,13 @@ fn curved_silk(body: &Body, out: [f64; 2], width: f64, lands: &[Land], keep: f64
                 [radius * c, radius * s]
             })
             .collect(),
-        Outline::Ring(ring) => crate::plan::grow(ring, out),
+        // Its corners would stand out further than its sides.
+        Outline::Ring(ring) => (crate::plan::grow(ring, out).iter())
+            .map(|p| {
+                let most = [radius, body.y / 2.0 + out];
+                [0, 1].map(|k| p[k].clamp(-most[k], most[k]))
+            })
+            .collect(),
     };
     let ring: Vec<[f64; 2]> = (ring.iter())
         .map(|p| [mid[0] + p[0], mid[1] + p[1]])

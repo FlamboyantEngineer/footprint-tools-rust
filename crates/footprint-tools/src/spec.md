@@ -18,10 +18,10 @@ Orientation: top view, X right, Y up, package centre at the origin, pin 1 at the
   - `{"type":"chip_carrier","prefix":"PLCC","pins_x":7,"pins_y":7}` (LCC, CQFP): e b E E1 E2 D D1 D2 A; LCC: e b L E D A
   - `{"type":"tab","prefix":"TO","pins":3}` (DPAK, D2PAK, SOT-89; leads left, tab right): e b c L E E1 D A, E2 D2 metal of the tab, L3 beyond the body
   - `{"type":"grid_array","prefix":"LGA","rows":8,"cols":8}` (CGA, BGAS, PGA; `staggered`, `square`): A A1 b D E e
-  - `{"type":"axial","prefix":"RESAD"}` (DIOAD, CAPPAD, JUMP; `vertical`): b L D, e hole spacing; `{"type":"radial","prefix":"CAPPRD"}` (CAPRD, CAPRB disc, CAPRR box, LEDRD, XTALR): b e A, D or L W
+  - `{"type":"axial","prefix":"RESAD"}` (DIOAD, CAPPAD, JUMP; `vertical`): b L D, e hole spacing; `{"type":"radial","prefix":"CAPPRD"}` (CAPRD, CAPRB disc, CAPRR box, LEDRD and LEDRR lamps, `pins` 3 or 4 for several colors, XTALR): b e A, D or L W
   - `{"type":"dual_in_line","prefix":"DIP","pins":8}`: e eA b b1 c E1 D A A1 L; `{"type":"single_in_line","prefix":"SIP","pins":8}` (ZIP, TO for TO-92): e b c D E1 A A1 Q
   - `{"type":"flange","prefix":"TO","pins":3}` (TO-220, TO-247; `lying`): e b c D A H H1 P Q Q1 L1; `{"type":"round_can","prefix":"TO","pins":8}` (TO-39, TO-99, TO-3): D D1 A b e
-  - `{"type":"header","prefix":"HDRV","rows":2,"pins":5}` (HDRRA right angle): e b A D E A2; `{"type":"test_point","prefix":"TPC"}`: b D A
+  - `{"type":"header","prefix":"HDRV","rows":2,"pins":5}` (HDRRA right angle; HDRSV and HDRSRA sockets): e b A D E A2, L below the board, for a socket on spacers A2 its housing and A3 one spacer; `{"type":"test_point","prefix":"TPC"}`: b D A
   - `{"type":"custom","prefix":"QFN50P"}`: every pad in `pins.extra`, body from A A1 A3 D E, with D2 E2 for the exposed pad
 - `dims`: the datasheet's table. A row is `[min, nom, max]`, `[min, max]`, a number (basic) or text such as `"0.50 BSC"`, `"0.20 REF"`, `"1.75 MAX"`.
 - `aliases`: `{"L":"Lp"}` when the datasheet uses another symbol for a row.
@@ -34,6 +34,7 @@ Orientation: top view, X right, Y up, package centre at the origin, pin 1 at the
 - `footprint.through`: holes of a through-hole family: `hole` and `pad` diameters, `solder` (`flow` or `paste`) and `board` thickness. Without it they follow the lead.
 - `footprint.holes`: `[{"at":[x,y],"diameter":d}]`, unplated holes for pegs and screws.
 - `model`: `file` (a supplied STEP, VRML or STL model to use instead of the generated one), `rotation` (`[x,y,z]` degrees) and `offset` (`[x,y,z]`), both found by the contacts when left out, and `colors` (`{"body":"#2c2c30","pin_*":"#c4c6ca"}`): part ids to `#rrggbb`. A key ending in `*` is for every id that starts that way, and the longest key wins. The ids are the solids of a generated model, or those the part list gives for a supplied STEP file. Match the listed parts to a photo by their boxes and pads: parts with pads are metal contacts, the largest one is the housing.
+- `body`: `color`, `lead_color`, `marking_color` (`#rrggbb` or a name such as `red`), `form` (axial: dog_bone, cylinder, glass, can; lamps: dome, flat_top, side_view), `finish` of a lamp (clear, diffused, opaque), `bands` (`["red","violet","gold"]`; without it a resistor gets those of the values `resistance`, `tolerance` and `tempco`, and `[]` is none).
 - `markings`: `[{"name":"part","text":"{part}"}]` with `values` (`{"part":"TPS1689"}`): what is printed on the body.
 
 Lands follow IPC-7352 from the package dimensions. When the datasheet draws an example board layout, use its lands: `footprint.drawn`, or the `custom` family for pads of unequal shape.

@@ -2,7 +2,7 @@
 
 use super::{Outline, bsc, max, n, outline, r, tol};
 use crate::dim::Dim;
-use crate::spec::Family;
+use crate::spec::{Family, Form};
 
 type Names = &'static [&'static str];
 
@@ -800,6 +800,7 @@ fn radial() -> Vec<Outline> {
                 "Common use (typical)",
                 format!("Radial electrolytic capacitor, {d} mm can, {e} mm lead spacing"),
                 Family::Radial {
+                    pins: 2,
                     prefix: "CAPPRD".into(),
                 },
                 vec![
@@ -812,31 +813,7 @@ fn radial() -> Vec<Outline> {
             .typical(&["*"]),
         );
     }
-    for (id, names, d, a, e) in [
-        ("LED-3MM", &["LED_D3.0MM", "T-1"] as Names, 3.0, 5.3, 2.54),
-        ("LED-5MM", &["LED_D5.0MM", "T-1-3/4"], 5.0, 8.6, 2.54),
-    ] {
-        out.push(
-            outline(
-                id,
-                "Common use (typical)",
-                format!("Round lamp, {d} mm"),
-                Family::Radial {
-                    prefix: "LEDRD".into(),
-                },
-                vec![
-                    ("A", max(a + 1.5)),
-                    ("A1", bsc(1.5)),
-                    ("b", tol(0.50, 0.05)),
-                    ("c", tol(0.50, 0.05)),
-                    ("D", tol(d, 0.20)),
-                    ("e", bsc(e)),
-                ],
-            )
-            .names(names)
-            .typical(&["*"]),
-        );
-    }
+    out.extend(lamps());
     for (id, names, l, w, a) in [
         (
             "HC-49-U",
@@ -859,6 +836,7 @@ fn radial() -> Vec<Outline> {
                 "IEC 60122-3 (typical)",
                 format!("{id} crystal, {a} mm high"),
                 Family::Radial {
+                    pins: 2,
                     prefix: "XTALR".into(),
                 },
                 vec![
@@ -894,4 +872,142 @@ fn radial() -> Vec<Outline> {
         .typical(&["*"]),
     );
     out
+}
+
+/// Lamps with a round or a rectangular lens.
+fn lamps() -> Vec<Outline> {
+    let lamp = |id: &'static str, what: &str, round: bool, pins, rows: Vec<(&'static str, Dim)>| {
+        let mut all = vec![
+            ("A1", bsc(1.5)),
+            ("b", tol(0.50, 0.05)),
+            ("c", tol(0.50, 0.05)),
+            ("e", bsc(2.54)),
+        ];
+        all.extend(rows);
+        let prefix = if round { "LEDRD" } else { "LEDRR" }.into();
+        let family = Family::Radial { prefix, pins };
+        outline(id, "Common use (typical)", what, family, all).typical(&["*"])
+    };
+    // Lens and flange diameters, and the height above the leads' shoulders.
+    let domed = |d: f64, flange: f64, high: f64| {
+        vec![
+            ("A", max(high + 1.5)),
+            ("D", tol(d, 0.20)),
+            ("D1", tol(flange, 0.20)),
+        ]
+    };
+    let block = |d: f64, x: f64, y: f64, low: f64, high: f64| {
+        vec![
+            ("A", max(high + 1.5)),
+            ("A2", tol(low, 0.20)),
+            ("D", tol(d, 0.20)),
+            ("L", tol(x, 0.20)),
+            ("W", tol(y, 0.20)),
+        ]
+    };
+    let boxed = |x: f64, y: f64, high: f64| {
+        vec![
+            ("A", max(high + 1.5)),
+            ("L", tol(x, 0.20)),
+            ("W", tol(y, 0.20)),
+        ]
+    };
+    vec![
+        lamp(
+            "LED-1.8MM",
+            "Round lamp, 1.8 mm, on a block",
+            true,
+            2,
+            block(1.8, 3.3, 2.4, 1.6, 3.4),
+        )
+        .names(&["LED_D1.8MM", "LED_D1.8MM_W3.3MM_H2.4MM", "T-3/4"]),
+        lamp(
+            "LED-2MM-TOWER",
+            "Tower lamp, 2 mm, flat on top",
+            true,
+            2,
+            block(2.0, 4.0, 2.8, 1.6, 5.0),
+        )
+        .names(&["LED_D2.0MM_W4.0MM_H2.8MM_FLATTOP"])
+        .form(Form::FlatTop),
+        lamp("LED-3MM", "Round lamp, 3 mm", true, 2, domed(3.0, 3.8, 5.3))
+            .names(&["LED_D3.0MM", "T-1"]),
+        lamp(
+            "LED-3MM-FLAT",
+            "Round lamp, 3 mm, flat on top",
+            true,
+            2,
+            domed(3.0, 3.8, 4.8),
+        )
+        .names(&["LED_D3.0MM_FLATTOP"])
+        .form(Form::FlatTop),
+        lamp(
+            "LED-3MM-3",
+            "Round lamp of two colors, 3 mm, three leads",
+            true,
+            3,
+            domed(3.0, 3.8, 5.3),
+        )
+        .names(&["LED_D3.0MM-3"]),
+        lamp("LED-5MM", "Round lamp, 5 mm", true, 2, domed(5.0, 5.8, 8.6))
+            .names(&["LED_D5.0MM", "T-1-3/4"]),
+        lamp(
+            "LED-5MM-FLAT",
+            "Round lamp, 5 mm, flat on top",
+            true,
+            2,
+            domed(5.0, 5.8, 7.0),
+        )
+        .names(&["LED_D5.0MM_FLATTOP"])
+        .form(Form::FlatTop),
+        lamp(
+            "LED-5MM-3",
+            "Round lamp of two colors, 5 mm, three leads",
+            true,
+            3,
+            domed(5.0, 5.8, 8.6),
+        )
+        .names(&["LED_D5.0MM-3"]),
+        lamp(
+            "LED-5MM-4",
+            "Round lamp of three colors, 5 mm, four leads",
+            true,
+            4,
+            domed(5.0, 5.8, 8.6),
+        )
+        .names(&["LED_D5.0MM-4_RGB_WIDE_PINS", "LED_D5.0MM-4_RGB"]),
+        lamp(
+            "LED-8MM",
+            "Round lamp, 8 mm",
+            true,
+            2,
+            domed(8.0, 9.0, 11.0),
+        )
+        .names(&["LED_D8.0MM"]),
+        lamp(
+            "LED-10MM",
+            "Round lamp, 10 mm",
+            true,
+            2,
+            domed(10.0, 11.0, 13.5),
+        )
+        .names(&["LED_D10.0MM"]),
+        lamp(
+            "LED-RECT-5X2",
+            "Rectangular lamp, 5 x 2 mm",
+            false,
+            2,
+            boxed(5.0, 2.0, 7.1),
+        )
+        .names(&["LED_RECTANGULAR_W5.0MM_H2.0MM"]),
+        lamp(
+            "LED-SIDE-4.5X1.6",
+            "Side-viewing lamp, 4.5 x 1.6 mm",
+            false,
+            2,
+            boxed(4.5, 1.6, 5.7),
+        )
+        .names(&["LED_SIDEEMITTER_RECTANGULAR_W4.5MM_H1.6MM"])
+        .form(Form::SideView),
+    ]
 }

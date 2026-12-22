@@ -14,7 +14,7 @@ mod through;
 use std::sync::OnceLock;
 
 use crate::dim::{Dim, Table};
-use crate::spec::{Family, PadOverride, PinMap};
+use crate::spec::{Family, Form, PadOverride, PinMap};
 
 /// A built-in outline.
 #[derive(Debug, Clone)]
@@ -37,6 +37,8 @@ pub struct Outline {
     typical: &'static [&'static str],
     /// The id of another outline that it is a form of, whose names it goes by too.
     other: Option<&'static str>,
+    /// The form of its body, when it is not the usual one of its family.
+    pub(crate) form: Option<Form>,
     /// The body carries a pin 1 mark. Three leads, or a tab, tell the orientation without.
     pub pin1_mark: bool,
 }
@@ -64,6 +66,11 @@ impl Outline {
 
     fn typical(mut self, rows: &'static [&'static str]) -> Self {
         self.typical = rows;
+        self
+    }
+
+    fn form(mut self, form: Form) -> Self {
+        self.form = Some(form);
         self
     }
 
@@ -149,6 +156,7 @@ fn outline(
         typical: &[],
         other: None,
         pin1_mark: true,
+        form: None,
     }
 }
 

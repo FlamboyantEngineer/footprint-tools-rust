@@ -278,10 +278,22 @@ fn through(f: &mut Filler, family: &Family) {
             f.put("e", Dim::basic(0.55 * d));
             f.put("A", Dim::max_only(0.7 * d));
         }
-        Family::Header { .. } => {
+        Family::Header { prefix, rows, .. } => {
             let e = f.get("e").unwrap_or(2.54);
             f.put("e", Dim::basic(e));
-            f.put("A", Dim::max_only(3.4 * e));
+            let high = if prefix.starts_with("HDRS") {
+                3.35
+            } else {
+                3.4
+            };
+            f.put(
+                "A",
+                Dim::max_only(if prefix.starts_with("HDRSRA") {
+                    *rows as f64 * e
+                } else {
+                    high * e
+                }),
+            );
         }
         Family::Radial { .. } => {
             f.put("e", Dim::basic(5.0));

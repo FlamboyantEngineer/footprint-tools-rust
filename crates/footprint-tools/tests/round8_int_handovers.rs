@@ -140,7 +140,7 @@ fn a_colour_of_the_body_or_the_ink_that_does_not_read_is_refused() {
         "[0.1, 0.2, 0.3, 5.0]",
         "[nan, 0, 0]",
         "[0, 0]",
-        "'red'",
+        "'reddish'",
         "''",
         "'#+f0000'",
         "'##ff0000'",

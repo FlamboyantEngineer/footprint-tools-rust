@@ -1,0 +1,569 @@
+//! Bodies of revolution: resistors with thicker ends, glass diodes, wound capacitors and lamps.
+//!
+//! No standard gives these shapes. Their proportions are measured on photographs and drawings of
+//! common parts.
+
+use super::forms::{block, part, rod};
+use crate::model::colors;
+use crate::package::{Part, Section, Shape, Skin};
+use crate::solid::{Material, Rgba, Turn};
+use crate::spec::Form;
+
+/// How far bands and stripes stand out of what they are printed on.
+const INK: f64 = 0.01;
+
+/// The outline of a solid of revolution.
+#[derive(Clone)]
+struct Profile {
+    from: [f64; 2],
+    line: Vec<Turn>,
+}
+
+impl Profile {
+    fn new(from: [f64; 2]) -> Self {
+        Profile {
+            from,
+            line: Vec::new(),
+        }
+    }
+
+    fn at(&self) -> [f64; 2] {
+        self.line.last().map_or(self.from, |t| t.end())
+    }
+
+    fn to(mut self, along: f64, radius: f64) -> Self {
+        self.line.push(Turn::Line([along, radius]));
+        self
+    }
+
+    fn arc(mut self, end: [f64; 2], center: [f64; 2]) -> Self {
+        self.line.push(Turn::Arc(end, center));
+        self
+    }
+
+    /// Two equal arcs, tangent to the axis at both ends, to a radius that is `down` smaller
+    /// (larger when negative) and `run` further on.
+    fn step(self, down: f64, run: f64) -> Self {
+        let [s, r] = self.at();
+        let bend = (run * run + down * down) / (4.0 * down.abs());
+        let k = down.signum();
+        self.arc([s + run / 2.0, r - down / 2.0], [s, r - k * bend])
+            .arc([s + run, r - down], [s + run, r - down + k * bend])
+    }
+
+    /// Follows the outline so far back again, as the other half of a body `length` long.
+    fn mirrored(mut self, length: f64) -> Self {
+        let turn = |p: [f64; 2]| [length - p[0], p[1]];
+        let ends: Vec<[f64; 2]> = std::iter::once(self.from)
+            .chain(self.line.iter().map(|t| t.end()))
+            .collect();
+        let half = self.line.clone();
+        self.line.push(Turn::Line(turn(self.at())));
+        for (i, t) in half.iter().enumerate().rev() {
+            self.line.push(match *t {
+                Turn::Line(_) => Turn::Line(turn(ends[i])),
+                Turn::Arc(_, c) => Turn::Arc(turn(ends[i]), turn(c)),
+            });
+        }
+        self
+    }
+
+    fn shape(self, on: Axis) -> Shape {
+        Shape::Turned {
+            base: on.base,
+            axis: on.along,
+            from: self.from,
+            outline: self.line,
+            skin: None,
+        }
+    }
+}
+
+/// Where a body of revolution begins and which way it goes.
+#[derive(Clone, Copy)]
+pub(super) struct Axis {
+    pub base: [f64; 3],
+    pub along: [f64; 3],
+}
+
+impl Axis {
+    /// Lying along X about the origin, `length` long at the height `z`.
+    pub fn lying(length: f64, z: f64) -> Self {
+        Axis {
+            base: [-length / 2.0, 0.0, z],
+            along: [1.0, 0.0, 0.0],
+        }
+    }
+
+    pub fn standing(at: [f64; 2], z: f64) -> Self {
+        Axis {
+            base: [at[0], at[1], z],
+            along: [0.0, 0.0, 1.0],
+        }
+    }
+}
+
+/// A cylinder with its edges rounded to `radius`.
+fn rounded(length: f64, diameter: f64, radius: f64) -> Profile {
+    let r = diameter / 2.0;
+    let k = radius.min(0.45 * r).min(0.45 * length);
+    Profile::new([0.0, r - k])
+        .arc([k, r], [k, r - k])
+        .mirrored(length)
+}
+
+/// A round band from one place along the axis to another.
+fn band(name: &'static str, color: Rgba, on: Axis, [from, to]: [f64; 2], diameter: f64) -> Part {
+    let r = diameter / 2.0 + INK;
+    let shape = Profile::new([from, r]).to(to, r).shape(on);
+    part(name, Some(color), Material::Marking, shape)
+}
+
+/// The body of an axial part, with the colour bands of a resistor or the cathode band.
+pub(super) fn axial(
+    form: Form,
+    color: Option<Rgba>,
+    bands: &[Rgba],
+    polar: bool,
+    [l, d]: [f64; 2],
+    on: Axis,
+) -> Vec<Part> {
+    match form {
+        Form::DogBone => dog_bone(color, bands, [l, d], on),
+        Form::Glass => glass(color, [l, d], on, l),
+        Form::Can => {
+            let sleeve = can(l, d, 0.0).shape(on);
+            // The metal shows inside the edge of the sleeve.
+            let r = 0.40 * d;
+            let lid = Profile::new([l - 0.01, r]).to(l + 0.005, r).shape(on);
+            vec![
+                part(
+                    "body",
+                    color.or(Some(colors::SLEEVE)),
+                    Material::Body,
+                    sleeve,
+                ),
+                part("top", Some(colors::CAN), Material::Metal, lid),
+            ]
+        }
+        _ => {
+            let shape = rounded(l, d, 0.1 * d).shape(on);
+            let mut parts = vec![part("body", color, Material::Body, shape)];
+            if polar {
+                let place = [0.10 * l, 0.24 * l];
+                parts.push(band("polarity_band", colors::MARK, on, place, d));
+            }
+            let place = |k: usize| {
+                let pitch = 0.8 * l / bands.len() as f64;
+                let middle = 0.1 * l + (k as f64 + 0.5) * pitch;
+                [middle - 0.3 * pitch, middle + 0.3 * pitch]
+            };
+            for (k, c) in bands.iter().enumerate() {
+                parts.push(band(BANDS[k], *c, on, place(k), d));
+            }
+            parts
+        }
+    }
+}
+
+/// Names of the colour bands, in reading order.
+pub(crate) const BANDS: [&str; 6] = ["band_1", "band_2", "band_3", "band_4", "band_5", "band_6"];
+
+/// A resistor whose lacquer follows the metal caps pressed on the ends of its rod: ends domed,
+/// thicker over 30 % of the length each. The caps add a quarter of a millimetre all around, less
+/// on the smallest sizes, so that the waist is 80 % as thick as the ends of a body of 2.5 mm and
+/// 89 % of one of 4.5 mm.
+fn dog_bone(color: Option<Rgba>, bands: &[Rgba], [l, d]: [f64; 2], on: Axis) -> Vec<Part> {
+    let r = d / 2.0;
+    let down = (0.1 * d).min(0.25);
+    // The end: a flat around the lead, a large ball and a rounded edge.
+    let (flat, ball, edge) = (0.12 * d, 0.6 * d, 0.24 * d);
+    let middle = (ball * ball - flat * flat).sqrt();
+    let back = ((ball - edge).powi(2) - (r - edge).powi(2)).sqrt();
+    let k = ball / (ball - edge);
+    let crown = middle - back;
+    let run = (0.2 * d).min(0.1 * l);
+    let shoulder = (0.3 * l - run).max(crown);
+    // A body too short for a waist has none.
+    let waisted = shoulder + run < 0.42 * l;
+    let start = Profile::new([0.0, flat])
+        .arc([middle - k * back, k * (r - edge)], [middle, 0.0])
+        .arc([crown, r], [crown, r - edge]);
+    let half = if waisted {
+        start.to(shoulder, r).step(down, run)
+    } else {
+        start
+    };
+    let shape = half.mirrored(l).shape(on);
+    let mut parts = vec![part("body", color, Material::Body, shape)];
+    let n = bands.len();
+    let last = n.saturating_sub(1);
+    let inner = if waisted {
+        [shoulder + run, l - shoulder - run]
+    } else {
+        [crown, l - crown]
+    };
+    for (i, c) in bands.iter().enumerate() {
+        // The first and the last lie on the thick ends, the others between them.
+        let end = waisted && n > 1 && (i == 0 || i == last);
+        let (room, at, thick) = if end {
+            let at = f64::midpoint(crown, shoulder);
+            let at = if i == 0 { at } else { l - at };
+            (shoulder - crown, at, d)
+        } else {
+            let (count, k) = if waisted && n > 1 {
+                (n - 2, i - 1)
+            } else {
+                (n, i)
+            };
+            let pitch = (inner[1] - inner[0]) / count as f64;
+            let at = inner[0] + (k as f64 + 0.5) * pitch;
+            (pitch, at, if waisted { d - 2.0 * down } else { d })
+        };
+        let half = (0.035 * l).min(if end { 0.5 } else { 0.32 } * room);
+        parts.push(band(BANDS[i], *c, on, [at - half, at + half], thick));
+    }
+    parts
+}
+
+/// A diode in clear glass: two studs that hold the chip between them, and a black band around the
+/// cathode's end. `inside` is the length that the studs have between the leads or caps.
+pub(super) fn glass(tint: Option<Rgba>, [l, d]: [f64; 2], on: Axis, inside: f64) -> Vec<Part> {
+    let shape = if inside < l - 1e-9 {
+        rounded(l, d, 0.0)
+    } else {
+        rounded(l, d, 0.3 * d)
+    };
+    let color = tint.map_or(colors::GLASS, |c| see_through(c, colors::GLASS[3]));
+    let mut parts = vec![part("body", Some(color), Material::Body, shape.shape(on))];
+    let bar = |from: f64, to: f64, thick: f64| {
+        let r = thick / 2.0;
+        Profile::new([from, r]).to(to, r).shape(on)
+    };
+    let (edge, gap) = (0.12 * l, 0.025 * l);
+    let half = l / 2.0;
+    let stud = |name, from, to| {
+        let shape = bar(from, to, 0.62 * d);
+        part(name, Some(colors::STUD), Material::Metal, shape)
+    };
+    parts.push(stud("stud_1", edge, half - gap));
+    parts.push(stud("stud_2", half + gap, l - edge));
+    let chip = bar(half - gap, half + gap, 0.36 * d);
+    parts.push(part("chip", Some(colors::MOLD), Material::Body, chip));
+    let place = [0.10 * l, 0.28 * l];
+    parts.push(band("polarity_band", colors::MOLD, on, place, d));
+    parts
+}
+
+/// How far the leads or caps of a glass diode reach into it.
+pub(super) fn stud_from(length: f64) -> f64 {
+    0.5 * length - 0.13 * length
+}
+
+/// The colour with this alpha, unless it has one of its own.
+pub(super) fn see_through(c: Rgba, alpha: f32) -> Rgba {
+    [c[0], c[1], c[2], if c[3] < 1.0 { c[3] } else { alpha }]
+}
+
+/// The outline of a wound capacitor: its can is rolled in around the seal, near the leads, and
+/// the edge of the sleeve stands `lip` above the metal of the other end.
+fn can(height: f64, diameter: f64, lip: f64) -> Profile {
+    let r = diameter / 2.0;
+    let (foot, crown) = (0.05 * diameter, 0.13 * diameter);
+    let (down, run) = (0.045 * diameter, 0.126 * diameter);
+    let mut p = Profile::new([0.0, r - foot]).arc([foot, r], [foot, r - foot]);
+    if crown + 2.0 * run < 0.6 * height {
+        p = p.to(crown, r).step(down, run).step(-down, run);
+    }
+    let edge = (0.08 * diameter).min(0.2 * height);
+    p = p
+        .to(height - edge, r)
+        .arc([height, r - edge], [height - edge, r - edge]);
+    if lip > 0.0 {
+        p = p
+            .to(height, 0.4 * diameter)
+            .to(height - lip, 0.4 * diameter);
+    }
+    p
+}
+
+/// The can of a surface-mount capacitor, bare metal.
+pub(super) fn bare_can(at: [f64; 2], [z0, z1]: [f64; 2], diameter: f64) -> Shape {
+    can(z1 - z0, diameter, 0.0).shape(Axis::standing(at, z0))
+}
+
+/// A standing capacitor: the sleeve, the metal top with the score lines of its vent, and the
+/// stripe with minus signs along the side of the negative lead.
+pub(super) fn wound(color: Option<Rgba>, [z0, z1]: [f64; 2], d: f64) -> Vec<Part> {
+    let on = Axis::standing([0.0; 2], z0);
+    let (h, r) = (z1 - z0, d / 2.0);
+    let lip = (0.02 * d).min(0.2 * h);
+    let sleeve = can(h, d, lip);
+    let mut parts = vec![part(
+        "body",
+        color.or(Some(colors::SLEEVE)),
+        Material::Body,
+        sleeve.clone().shape(on),
+    )];
+    let top = h - 0.5 * lip;
+    let lid = Profile::new([h - lip, 0.4 * d]).to(top, 0.4 * d);
+    parts.push(part(
+        "top",
+        Some(colors::CAN),
+        Material::Metal,
+        lid.shape(on),
+    ));
+    if d > 6.0 {
+        let vent = Shape::Prism {
+            ring: star(0.33 * d, 0.025 * d),
+            z0: z0 + top,
+            z1: z0 + top + 0.005,
+        };
+        parts.push(part("vent", Some(colors::SCORE), Material::Metal, vent));
+    }
+    let skin = |from: [f64; 2], outline: Vec<Turn>, half: f64, layer: [f64; 2]| Shape::Turned {
+        base: on.base,
+        axis: on.along,
+        from,
+        outline,
+        skin: Some(Skin {
+            zero: [1.0, 0.0, 0.0],
+            angles: [-half, half],
+            layer,
+        }),
+    };
+    // From the first rounding to the last.
+    let [first, middle @ .., _, _, _] = &sleeve.line[..] else {
+        return parts;
+    };
+    let side = skin(first.end(), middle.to_vec(), STRIPE, [INK, 0.05]);
+    let ink = Some(colors::STRIPE);
+    parts.push(part("polarity_stripe", ink, Material::Marking, side));
+    let straight = [
+        middle
+            .iter()
+            .rev()
+            .nth(1)
+            .map_or(first.end()[0], |t| t.end()[0]),
+        middle.last().map_or(h, |t| t.end()[0]),
+    ];
+    let count = (((straight[1] - straight[0]) / (0.36 * d)) as usize).clamp(1, MINUS.len());
+    let pitch = (straight[1] - straight[0]) / count as f64;
+    for (k, name) in MINUS.iter().enumerate().take(count) {
+        let at = straight[0] + (k as f64 + 0.5) * pitch;
+        let half = (0.1 * d).min(0.3 * pitch);
+        let line = vec![Turn::Line([at + half, r])];
+        let shape = skin([at - half, r], line, 0.07, [2.0 * INK, 0.5 * INK]);
+        let ink = Some(colors::SLEEVE);
+        parts.push(part(name, ink, Material::Marking, shape));
+    }
+    parts
+}
+
+/// Half the angle of the stripe, on corners of the facets of the sleeve under it.
+const STRIPE: f64 = 3.0 * std::f64::consts::PI / 16.0;
+
+const MINUS: [&str; 6] = [
+    "minus_1", "minus_2", "minus_3", "minus_4", "minus_5", "minus_6",
+];
+
+/// Three arms from the origin, `long` and `wide`.
+fn star(long: f64, wide: f64) -> Vec<[f64; 2]> {
+    let mut ring = Vec::with_capacity(9);
+    let polar = |r: f64, a: f64| [r * a.cos(), r * a.sin()];
+    for k in 0..3 {
+        let a = std::f64::consts::TAU * f64::from(k) / 3.0;
+        let [x, y] = polar(long, a);
+        let [u, v] = polar(wide / 2.0, a + std::f64::consts::FRAC_PI_2);
+        ring.push([x - u, y - v]);
+        ring.push([x + u, y + v]);
+        ring.push(polar(wide / 3f64.sqrt(), a + std::f64::consts::FRAC_PI_3));
+    }
+    ring
+}
+
+/// A round body on its foot with a rounded top.
+pub(super) fn standing_round([z0, z1]: [f64; 2], d: f64) -> Shape {
+    rounded(z1 - z0, d, 0.06 * d).shape(Axis::standing([0.0; 2], z0))
+}
+
+/// A coated disc on edge, facing along Y, and its coating down to where the leads leave it.
+pub(super) fn disc(z: f64, d: f64, thick: f64) -> Shape {
+    rounded(thick, d, 0.42 * thick).shape(Axis {
+        base: [0.0, -thick / 2.0, z],
+        along: [0.0, 1.0, 0.0],
+    })
+}
+
+/// A box with its four upright edges rounded.
+pub(super) fn rounded_box([x, y]: [f64; 2], z: [f64; 2], radius: f64) -> Shape {
+    let mut ring = Vec::new();
+    let r = radius.min(0.4 * x.min(y));
+    for (q, c) in [[1.0, 1.0], [-1.0, 1.0], [-1.0, -1.0], [1.0, -1.0]]
+        .iter()
+        .enumerate()
+    {
+        for k in 0..=4 {
+            let a = (q as f64 + f64::from(k) / 4.0) * std::f64::consts::FRAC_PI_2;
+            ring.push([
+                c[0] * (x / 2.0 - r) + r * a.cos(),
+                c[1] * (y / 2.0 - r) + r * a.sin(),
+            ]);
+        }
+    }
+    Shape::Prism {
+        ring,
+        z0: z[0],
+        z1: z[1],
+    }
+}
+
+/// What a lamp stands on, under its round lens.
+#[derive(Clone, Copy)]
+pub(super) enum Foot {
+    /// A flange of this diameter with a flat beside pin 1.
+    Flange(f64),
+    /// A block.
+    Block([f64; 2]),
+}
+
+/// The outline of a flange in plan: a circle cut off at `flat` on the left.
+pub(super) fn flange(diameter: f64, flat: f64) -> Vec<[f64; 2]> {
+    let r = diameter / 2.0;
+    let open = (flat / r).clamp(-1.0, 1.0).acos();
+    let start = std::f64::consts::PI + open;
+    let turn = std::f64::consts::TAU - 2.0 * open;
+    (0..=28)
+        .map(|k| (start + turn * f64::from(k) / 28.0).sin_cos())
+        .map(|(s, c)| [r * c, r * s])
+        .collect()
+}
+
+/// A round lamp: its foot, `low` high, and the lens above it.
+pub(super) fn lamp(
+    form: Form,
+    color: Rgba,
+    [z0, z1]: [f64; 2],
+    d: f64,
+    foot: Foot,
+    low: f64,
+) -> Vec<Part> {
+    let (h, r) = (z1 - z0, d / 2.0);
+    let on = Axis::standing([0.0; 2], z0);
+    let lens = Profile::new([low, r]);
+    let lens = if form == Form::FlatTop {
+        let k = 0.06 * d;
+        lens.to(h - k, r).arc([h, r - k], [h - k, r - k])
+    } else {
+        // A dome that is a half ball, or flatter where the lens is low.
+        let rise = r.min(0.9 * (h - low));
+        let ball = (r * r + rise * rise) / (2.0 * rise);
+        lens.to(h - rise, r).arc([h, 0.0], [h - ball, 0.0])
+    };
+    let ring = match foot {
+        Foot::Flange(wide) => flange(wide, r + 0.02),
+        Foot::Block([x, y]) => crate::plan::rect([-x / 2.0, -y / 2.0, x / 2.0, y / 2.0]),
+    };
+    let color = Some(color);
+    let mut parts = vec![part("body", color, Material::Body, lens.shape(on))];
+    if low > 0.0 {
+        let shape = Shape::Prism {
+            ring,
+            z0,
+            z1: z0 + low,
+        };
+        parts.push(part("flange", color, Material::Body, shape));
+    }
+    parts
+}
+
+/// The lens on the front of a lamp that shines sideways, `d` across, on the face at `y`.
+pub(super) fn side_lens(color: Rgba, y: f64, z: f64, d: f64) -> (Part, f64) {
+    let (r, foot, rise) = (d / 2.0, 0.04 * d, 0.3 * d);
+    let ball = (r * r + rise * rise) / (2.0 * rise);
+    let on = Axis {
+        base: [0.0, y, z],
+        along: [0.0, -1.0, 0.0],
+    };
+    let shape = Profile::new([0.0, r])
+        .to(foot, r)
+        .arc([foot + rise, 0.0], [foot + rise - ball, 0.0])
+        .shape(on);
+    (
+        part("lens", Some(color), Material::Body, shape),
+        foot + rise,
+    )
+}
+
+/// The metal inside a clear lamp: the anvil with the chip on it on the lead of pin 1, and a post on
+/// each other lead. `leads` are their places along X and `width` their size.
+pub(super) fn lead_frame(
+    leads: &[f64],
+    width: f64,
+    [low, high]: [f64; 2],
+    reach: f64,
+) -> Vec<Part> {
+    let w = width / 2.0;
+    let mut parts = Vec::new();
+    let plate = |name, ring| {
+        let shape = Shape::Plate {
+            ring,
+            holes: Vec::new(),
+            from: -w,
+            to: w,
+            standing: true,
+        };
+        part(name, Some(colors::TIN), Material::Metal, shape)
+    };
+    let knee = low + 0.35 * (high - low);
+    for (i, x) in leads.iter().enumerate().take(FRAME.len()) {
+        let ring = if i == 0 && leads.len() == 2 {
+            vec![
+                [x - w, low],
+                [x + w, low],
+                [x + w, knee],
+                [0.1 * reach, high - 0.25 * reach],
+                [0.1 * reach, high],
+                [-0.6 * reach, high],
+                [x - w, knee],
+            ]
+        } else if leads.len() == 2 {
+            vec![
+                [x - w, low],
+                [x + w, low],
+                [x + w, high],
+                [0.3 * reach, high],
+                [0.3 * reach, high - 0.2 * reach],
+                [x - w, high - 0.3 * reach],
+            ]
+        } else {
+            crate::plan::rect([x - w, low, x + w, high])
+        };
+        parts.push(plate(FRAME[i], ring));
+    }
+    if leads.len() == 2 {
+        let s = 0.12 * reach;
+        let at = -0.25 * reach;
+        let chip = block([at - s, -s.min(w), high], [at + s, s.min(w), high + s]);
+        parts.push(part("chip", Some(colors::CHIP), Material::Body, chip));
+    }
+    parts
+}
+
+const FRAME: [&str; 4] = ["frame_1", "frame_2", "frame_3", "frame_4"];
+
+/// A lead straight up from the board at `x`, drawn in below a body whose lead leaves it at `to`.
+pub(super) fn drawn_in(x: f64, to: f64, z: [f64; 3], section: Section) -> Shape {
+    let [down, body, enter] = z;
+    let line = if (x - to).abs() < 1e-6 {
+        vec![[0.0, down], [0.0, enter]]
+    } else {
+        vec![
+            [0.0, down],
+            [0.0, 0.05],
+            [x - to, 0.05 + (0.25 * (x - to).abs()).min(0.7 * body)],
+            [x - to, enter],
+        ]
+    };
+    rod([x, 0.0], [-1.0, 0.0], &line, section)
+}

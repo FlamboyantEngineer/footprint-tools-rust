@@ -1,15 +1,16 @@
 //! Through-hole families.
 
 use super::forms::{PARTS, bar, bent, block, body, part, rod};
+use super::rounds::{self, Axis, Foot};
 use super::surface::stadium;
 use super::{Dims, Options, Raw, Slot, along_positions, corners, hundredths, land_shape};
 use crate::Error;
 use crate::dim::{Dim, Pick};
 use crate::ipc::{self, Density};
 use crate::model::colors;
-use crate::package::{Body, Land, LandShape, Lead, Outline, Seat, Section, Shape};
-use crate::solid::Material;
-use crate::spec::{MountingHole, Solder};
+use crate::package::{Body, Land, LandShape, Lead, Outline, Part, Seat, Section, Shape};
+use crate::solid::{Material, Rgba};
+use crate::spec::{Finish, Form, MountingHole, Solder};
 
 /// Copper between two pads of a row at the least.
 const PAD_GAP: f64 = 0.2;
@@ -17,6 +18,8 @@ const PAD_GAP: f64 = 0.2;
 const LEAST_RING: f64 = 0.15;
 /// Step of the drills.
 const DRILL_STEP: f64 = 0.05;
+/// Diodes thinner than this are in glass unless the spec says otherwise (DO-34, DO-35, SOD-80).
+pub(super) const GLASS_BELOW: f64 = 2.1;
 /// Grid of the holes for leads that are bent to them.
 const BEND_GRID: f64 = 2.54;
 
@@ -259,13 +262,28 @@ pub(super) fn axial(
     let z0 = d
         .or("A1", Dim::basic(if vertical { 1.0 } else { 0.0 }))
         .pick(pick);
-    let lacquer = if prefix.starts_with("DIO") || prefix.starts_with("CAPPA") {
-        colors::MOLD
-    } else {
-        colors::LACQUER
-    };
+    let polar = prefix.starts_with("DIO");
+    let color = o.color().or(match (prefix, o.bands.len()) {
+        (p, _) if p.starts_with("DIO") || p.starts_with("CAPP") => None,
+        (p, _) if p.starts_with("IND") => Some([0.30, 0.45, 0.28, 1.0]),
+        (_, 0) => Some(colors::LACQUER),
+        (_, 1..=4) => Some(colors::CARBON_FILM),
+        _ => Some(colors::METAL_FILM),
+    });
+    let form = o.form.unwrap_or(match prefix {
+        p if p.starts_with("DIO") && w.nominal() < GLASS_BELOW => Form::Glass,
+        p if p.starts_with("CAPP") => Form::Can,
+        p if p.starts_with("RES") || p.starts_with("IND") => Form::DogBone,
+        _ => Form::Cylinder,
+    });
+    let round_body = |on: Axis| rounds::axial(form, color, o.bands, polar, [lp, wp], on);
     let half = s / 2.0;
-    let band = prefix.starts_with("DIO") && is_round;
+    // The leads end in the studs of a glass body, and just inside another.
+    let into = if is_round && form == Form::Glass {
+        rounds::stud_from(lp)
+    } else {
+        lp / 2.0 - 0.05
+    };
     let (mut body, leads) = if vertical {
         if s <= wp / 2.0 {
             return invalid(format!(
@@ -274,31 +292,29 @@ pub(super) fn axial(
         }
         let top = z0 + lp;
         let over = top + (1.2 * wire).max(0.8);
-        let one = vec![bar([-half, 0.0, down], [-half, 0.0, z0], wire)];
+        let one = vec![bar(
+            [-half, 0.0, down],
+            [-half, 0.0, z0 + lp / 2.0 - into],
+            wire,
+        )];
         let line = bent(
-            &[[-half, top], [-half, over], [half, over], [half, down]],
+            &[
+                [-half, z0 + lp / 2.0 + into],
+                [-half, over],
+                [half, over],
+                [half, down],
+            ],
             1.5 * wire,
         );
         let two = vec![rod([0.0; 2], [1.0, 0.0], &line, round)];
-        let shape = if is_round {
-            bar([-half, 0.0, z0], [-half, 0.0, top], wp)
+        let parts = if is_round {
+            round_body(Axis::standing([-half, 0.0], z0))
         } else {
-            block(
+            super::forms::body(block(
                 [-half - tp / 2.0, -wp / 2.0, z0],
                 [-half + tp / 2.0, wp / 2.0, top],
-            )
+            ))
         };
-        let mut parts = super::forms::body(shape);
-        if band {
-            let at = |z: f64| [-half, 0.0, z];
-            let shape = bar(at(z0 + 0.1 * lp), at(z0 + 0.25 * lp), wp + 0.02);
-            parts.push(part(
-                "polarity_band",
-                Some(colors::MARK),
-                Material::Marking,
-                shape,
-            ));
-        }
         let size = if is_round { [wp, wp] } else { [tp, wp] };
         let body = Body {
             at: [-half, 0.0],
@@ -330,34 +346,26 @@ pub(super) fn axial(
             .min(0.9 * (half - lp / 2.0))
             .min(0.9 * z.max(0.1));
         let leads = [-1.0, 1.0].map(|k| {
-            let line = bent(&[[lp / 2.0 - 0.05, z], [half, z], [half, down]], turn);
+            let line = bent(&[[into, z], [half, z], [half, down]], turn);
             let shape = rod([0.0; 2], [k, 0.0], &line, round);
             pin.lead([k * half, 0.0], pick, false, vec![shape])
         });
-        let shape = if is_round {
-            bar([-lp / 2.0, 0.0, z], [lp / 2.0, 0.0, z], wp)
+        let parts = if is_round {
+            round_body(Axis::lying(lp, z))
         } else {
-            block([-lp / 2.0, -wp / 2.0, z0], [lp / 2.0, wp / 2.0, z0 + tp])
+            super::forms::body(block(
+                [-lp / 2.0, -wp / 2.0, z0],
+                [lp / 2.0, wp / 2.0, z0 + tp],
+            ))
         };
-        let mut parts = super::forms::body(shape);
-        if band {
-            let from = -0.4 * lp;
-            let shape = bar([from, 0.0, z], [from + 0.14 * lp, 0.0, z], wp + 0.02);
-            parts.push(part(
-                "polarity_band",
-                Some(colors::MARK),
-                Material::Marking,
-                shape,
-            ));
-        }
         let body = Body {
             parts,
             ..Body::new([lp, wp], z0, z0 + tp, PARTS)
         };
         (body, leads)
     };
-    if let Some(p) = body.parts.first_mut() {
-        p.color = o.body.color.is_none().then_some(lacquer);
+    if let Some(p) = body.parts.first_mut().filter(|_| !is_round) {
+        p.color = color.or(Some(colors::MOLD));
     }
     let stand = if vertical { "V" } else { "" };
     let size = if is_round {
@@ -377,7 +385,40 @@ pub(super) fn axial(
     })
 }
 
-pub(super) fn radial(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Raw, Error> {
+/// The colour of a lamp: what the spec says, and how clear it is.
+fn lamp_color(o: &Options) -> Rgba {
+    let alpha = match o.body.finish {
+        Some(Finish::Clear) => 0.45,
+        Some(Finish::Diffused) | None => colors::LENS[3],
+        Some(Finish::Opaque) => return o.color().unwrap_or(colors::LENS),
+    };
+    match (o.color(), o.body.finish) {
+        (Some(c), _) => rounds::see_through(c, alpha),
+        (None, Some(Finish::Clear)) => colors::CLEAR,
+        (None, _) => colors::LENS,
+    }
+}
+
+/// What a round lamp stands on when the drawing does not say: a flange as wide as is usual.
+fn lamp_foot(d: &Dims, pick: Pick, dia: f64) -> Foot {
+    let pick = |v: Dim| v.pick(pick);
+    match (d.get("L"), d.get("W"), d.get("D1")) {
+        (Some(l), Some(w), _) => Foot::Block([pick(l), pick(w)]),
+        (_, _, Some(f)) => Foot::Flange(pick(f).max(dia)),
+        _ => Foot::Flange(dia + 0.7 + 0.04 * dia),
+    }
+}
+
+pub(super) fn radial(
+    d: &Dims,
+    pick: Pick,
+    o: &Options,
+    prefix: &str,
+    pins: usize,
+) -> Result<Raw, Error> {
+    if !(2..=4).contains(&pins) {
+        return invalid(format!("a radial part has 2 to 4 leads, not {pins}"));
+    }
     let (b, e, a) = (d.need("b")?, d.need("e")?, d.need("A")?);
     let s = e.nominal();
     let pin = Pin::of(b, d.get("c"));
@@ -398,48 +439,98 @@ pub(super) fn radial(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<
     if top <= z0 {
         return invalid("the height A is not above the standoff A1");
     }
+    let mut size = [lp, wp];
     let mut enter = z0 + 0.05;
     let mut look = Outline::Rect;
-    let mut parts = Vec::new();
+    let mut reach = None;
+    // The leads leave the body where they go through the board, unless it is too narrow there.
+    let mut within = f64::INFINITY;
+    let places: Vec<f64> = (0..pins)
+        .map(|k| (k as f64 - (pins as f64 - 1.0) / 2.0) * s)
+        .collect();
+    let lamp = prefix.starts_with("LED");
+    let color = o.color();
+    let section = pin.section(pick);
+    let thick = match section {
+        Section::Round(d) => d,
+        Section::Flat { width, .. } => width,
+    };
+    let mut parts;
     if disc {
         // A coated disc on edge, as high as it is long or as the height leaves room for.
         let dia = lp.min(top - z0);
         let z = top - dia / 2.0;
         enter = z;
-        parts = body(bar([0.0, -wp / 2.0, z], [0.0, wp / 2.0, z], dia));
-        parts[0].color = Some(colors::CERAMIC);
+        let color = color.or(Some(colors::CERAMIC));
+        parts = body(rounds::disc(z, dia, wp));
+        // The coating runs down the leads.
+        for (name, x) in ["coating_1", "coating_2", "coating_3", "coating_4"]
+            .into_iter()
+            .zip(&places)
+        {
+            let shape = bar([*x, 0.0, z0], [*x, 0.0, z], (1.7 * thick).min(0.95 * wp));
+            parts.push(part(name, color, Material::Body, shape));
+        }
+        parts[0].color = color;
+    } else if round.is_some() && lamp {
+        let shade = lamp_color(o);
+        let foot = lamp_foot(d, pick, lp);
+        let high = top - z0;
+        let low = match (d.get("A2"), foot) {
+            (Some(v), _) => v.pick(pick),
+            (None, Foot::Flange(wide)) if wide <= lp + 1e-6 => 0.0,
+            (None, Foot::Flange(_)) => (0.2 * lp).max(1.0),
+            (None, Foot::Block(_)) => 0.5 * high,
+        }
+        .min(0.6 * high);
+        let form = o.form.unwrap_or(Form::Dome);
+        parts = rounds::lamp(form, shade, [z0, top], lp, foot, low);
+        within = match foot {
+            Foot::Flange(wide) => {
+                let ring = rounds::flange(wide, lp / 2.0 + 0.02);
+                look = if wide > lp + 0.05 {
+                    Outline::Ring(ring)
+                } else {
+                    Outline::Circle
+                };
+                size = [wide.max(lp); 2];
+                0.48 * wide
+            }
+            Foot::Block([x, y]) => {
+                size = [x.max(lp), y.max(lp)];
+                0.48 * x
+            }
+        } - thick / 2.0;
+        if shade[3] < 1.0 {
+            // The metal starts in the foot, and ends under the top of the lens or the block.
+            let block = matches!(foot, Foot::Block(_));
+            let room = if block {
+                within
+            } else {
+                0.42 * lp - thick / 2.0
+            };
+            let k = (room / places[pins - 1]).min(1.0);
+            let at: Vec<f64> = places.iter().map(|x| x * k).collect();
+            let under = if form == Form::Dome {
+                lp / 2.0
+            } else {
+                0.3 * high
+            };
+            let up = if block {
+                z0 + 0.85 * low
+            } else {
+                (top - under).max(z0 + 0.5 * high)
+            };
+            enter = z0 + (0.5 * low).max(0.05);
+            let from = z0 + (0.25 * low).max(0.05);
+            parts.extend(rounds::lead_frame(&at, thick, [from, up], 0.5 * lp));
+        }
     } else if round.is_some() {
         look = Outline::Circle;
-        let polar = prefix.starts_with("CAPP");
-        let led = (prefix.starts_with("LED") && o.body.color.is_none()).then_some(colors::LENS);
-        let rim = top - (0.03 * (top - z0)).min(0.3);
-        parts = body(bar([0.0, 0.0, z0], [0.0, 0.0, rim], lp));
-        parts[0].color = if polar { Some(colors::SLEEVE) } else { led };
-        parts.push(part(
-            "top",
-            if polar { Some(colors::CAN) } else { led },
-            if polar {
-                Material::Metal
-            } else {
-                Material::Body
-            },
-            bar([0.0, 0.0, rim], [0.0, 0.0, top], 0.86 * lp),
-        ));
-        if polar {
-            // The stripe beside the negative lead.
-            let r = lp / 2.0 + 0.01;
-            let mut ring: Vec<[f64; 2]> = (-4..=4)
-                .map(|k| (f64::from(k) * 6.0).to_radians().sin_cos())
-                .map(|(s, c)| [r * c, r * s])
-                .collect();
-            ring.push([0.8 * r, 0.3 * r]);
-            ring.push([0.8 * r, -0.3 * r]);
-            parts.push(part(
-                "polarity_stripe",
-                Some(colors::MARK),
-                Material::Marking,
-                Shape::Prism { ring, z0, z1: rim },
-            ));
+        if prefix.starts_with("CAPP") {
+            parts = rounds::wound(color, [z0, top], lp);
+        } else {
+            parts = body(rounds::standing_round([z0, top], lp));
         }
     } else if prefix.starts_with("XTAL") {
         parts = body(Shape::Prism {
@@ -447,37 +538,61 @@ pub(super) fn radial(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<
             z0,
             z1: top,
         });
-        parts[0].color = Some(colors::CAN);
+        parts[0].color = color.or(Some(colors::CAN));
         parts[0].material = Material::Metal;
     } else {
-        parts.extend(body(block(
-            [-lp / 2.0, -wp / 2.0, z0],
-            [lp / 2.0, wp / 2.0, top],
-        )));
+        parts = body(rounds::rounded_box(size, [z0, top], 0.08 * wp));
+        if lamp {
+            let shade = lamp_color(o);
+            parts[0].color = Some(shade);
+            if o.form == Some(Form::SideView) {
+                let across = (0.75 * lp).min(0.75 * (top - z0));
+                let z = top - 0.55 * across.max(0.5 * (top - z0));
+                let (lens, out) = rounds::side_lens(shade, -wp / 2.0, z, across);
+                parts.push(lens);
+                reach = Some([[-across / 2.0, -wp / 2.0 - out], [across / 2.0, wp / 2.0]]);
+            }
+            within = 0.45 * lp - thick / 2.0;
+            if shade[3] < 1.0 {
+                let high = z0 + 0.6 * (top - z0);
+                let reach = 0.5 * lp.min(top - z0);
+                parts.extend(rounds::lead_frame(&places, thick, [enter, high], reach));
+            }
+        } else if prefix.starts_with("CAP") {
+            parts[0].color = color.or(Some(colors::FILM));
+        }
     }
-    if o.body.color.is_some() {
-        parts[0].color = None;
-    }
-    let leads = [-1.0, 1.0].map(|k| {
-        let x = k * s / 2.0;
-        let line = [[0.0, down], [0.0, enter]];
-        let shape = rod([x, 0.0], [0.0, -1.0], &line, pin.section(pick));
-        pin.lead([x, 0.0], pick, false, vec![shape])
-    });
+    let k = match places[pins - 1] {
+        far if z0 >= 1.0 && far > within + 0.1 => within / far,
+        _ => 1.0,
+    };
+    let mut notes = Vec::new();
+    let hole = plated(o, pin, [s, f64::INFINITY], &mut notes);
+    let slots = (places.iter().enumerate())
+        .map(|(i, x)| {
+            let id = (i + 1).to_string();
+            let shape = rounds::drawn_in(*x, k * x, [down, z0, enter], section);
+            Slot {
+                land: hole.land(&id, [*x, 0.0], i == 0, o),
+                lead: Some(pin.lead([*x, 0.0], pick, false, vec![shape])),
+                id,
+            }
+        })
+        .collect();
     let body = Body {
         parts,
         outline: look,
-        ..Body::new([lp, wp], z0, top, PARTS)
+        reach,
+        ..Body::new(size, z0, top, PARTS)
     };
-    let mut notes = Vec::new();
-    let slots = two(o, pin, s, leads, &mut notes);
     let size = if round.is_some() {
         format!("D{}", hundredths(l.nominal()))
     } else {
         format!("L{}T{}", hundredths(l.nominal()), hundredths(w.nominal()))
     };
+    let count = if pins > 2 { "-{n}" } else { "" };
     let stem = format!(
-        "{prefix}{}W{}{size}H{}{{f}}",
+        "{prefix}{}W{}{size}H{}{count}{{f}}",
         hundredths(s),
         hundredths(b.nominal()),
         hundredths(a.maximum())
@@ -1130,10 +1245,15 @@ pub(super) fn header(
     let (e, b, a) = (d.need("e")?.nominal(), d.need("b")?, d.need("A")?);
     let across = d.get("e1").map_or(e, |v| v.nominal());
     let long = d.or("D", Dim::basic(pins as f64 * e));
-    let right = prefix.starts_with("HDRRA");
+    let socket = prefix.starts_with("HDRS");
+    let right = prefix.starts_with("HDRRA") || prefix.starts_with("HDRSRA");
     let wide = d.or(
         "E",
-        Dim::basic(if right { e } else { rows as f64 * across }),
+        Dim::basic(match (right, socket) {
+            (true, true) => SOCKET_HEIGHT * e,
+            (true, false) => e,
+            _ => rows as f64 * across,
+        }),
     );
     let pin = Pin::Square(b);
     let down = -below(d, pick);
@@ -1145,31 +1265,44 @@ pub(super) fn header(
     let last = (rows as f64 - 1.0) / 2.0 * across;
     // A right-angle header has its housing beside the rows, with the ends of the pins past it.
     let near = last + d.or("F", Dim::basic(0.6 * e)).nominal();
-    let far = near + wide.nominal() + d.or("L1", Dim::basic(6.0)).nominal();
-    let housing = if right {
+    let far = if socket {
+        near + 0.3 * wide.nominal()
+    } else {
+        near + wide.nominal() + d.or("L1", Dim::basic(6.0)).nominal()
+    };
+    // The housing of a socket is at the top, on spacers where the part is higher.
+    let own = d.get("A2").map_or(top, |v| v.pick(pick)).min(top);
+    let base = if socket && !right { top - own } else { 0.0 };
+    let housing = if right || socket {
         top
     } else {
         (d.or("A2", Dim::basic(e)).pick(pick)).min(top)
     };
     let mut slots = Vec::new();
+    // A socket is numbered as the header that goes into it, seen from the other side.
+    let way = if socket { -1.0 } else { 1.0 };
     for along in along_positions(pins, e) {
         for r in 0..rows {
             let id = (slots.len() + 1).to_string();
-            let at = [r as f64 * across - last, -along];
+            let from = r as f64 * across - last;
+            let at = [way * from, -along];
             let shape = if right {
                 // The row next to the housing has the lowest pins.
                 let layer = (rows - 1 - r) as f64;
                 let z = (housing / rows as f64) * (layer + 0.5);
                 let line = bent(
-                    &[[0.0, down], [0.0, z], [far - at[0], z]],
+                    &[[0.0, down], [0.0, z], [far - from, z]],
                     0.8 * b.pick(pick),
                 );
-                rod(at, [1.0, 0.0], &line, pin.section(pick))
+                rod(at, [way, 0.0], &line, pin.section(pick))
             } else {
                 rod(
                     at,
                     [1.0, 0.0],
-                    &[[0.0, down], [0.0, top]],
+                    &[
+                        [0.0, down],
+                        [0.0, if socket { base + 0.15 * own } else { top }],
+                    ],
                     pin.section(pick),
                 )
             };
@@ -1180,16 +1313,46 @@ pub(super) fn header(
             });
         }
     }
-    let mut package = boxed(x, y, 0.0, housing);
+    let mut package = boxed(x, y, base, housing);
+    if socket {
+        let (z0, z1) = (base, housing);
+        let openings = if right {
+            let layer = |r: usize| (housing / rows as f64) * (r as f64 + 0.5);
+            along_positions(pins, e)
+                .flat_map(|a| (0..rows).map(move |r| [-a, layer(r)]))
+                .collect()
+        } else {
+            along_positions(pins, e)
+                .flat_map(|a| (0..rows).map(move |r| [r as f64 * across - last, -a]))
+                .collect()
+        };
+        let deep = if right { x } else { own };
+        package.parts = body(Shape::Socket {
+            min: [-x / 2.0, -y / 2.0, z0],
+            max: [x / 2.0, y / 2.0, z1],
+            front: right.then_some(way),
+            openings,
+            wide: [0.6 * e.min(across), 1.35 * b.nominal()],
+            deep: [0.2 * e, 0.8 * deep],
+        });
+        package
+            .parts
+            .extend(spacers(d, [x, y], base, [rows, pins], [across, e])?);
+        package.z0 = 0.0;
+    }
     if right {
-        package.at = [near + x / 2.0, 0.0];
+        package.at = [way * (near + x / 2.0), 0.0];
         let at = package.at;
         for p in &mut package.parts {
             p.shape.shift(at);
         }
         let half = (pins as f64 - 1.0) / 2.0 * e + b.maximum() / 2.0;
         let start = -last - b.maximum() / 2.0;
-        package.reach = Some([[start, -half], [far, half]]);
+        package.reach = Some(if socket {
+            [[-far, -half], [-start, half]]
+        } else {
+            [[start, -half], [far, half]]
+        });
     } else {
         package.z1 = top;
     }
@@ -1210,6 +1373,72 @@ pub(super) fn header(
         notes,
         ..Raw::new(slots, package, courtyard(o), stem)
     })
+}
+
+/// Height of the housing of a socket, in pitches.
+const SOCKET_HEIGHT: f64 = 3.35;
+
+/// The spacers stacked under the housing of a socket, up to the height `under`: each as high as `A3`
+/// or a pitch, with a notch between neighbouring pins on both long sides.
+fn spacers(
+    d: &Dims,
+    [x, y]: [f64; 2],
+    under: f64,
+    [rows, pins]: [usize; 2],
+    [across, e]: [f64; 2],
+) -> Result<Vec<Part>, Error> {
+    const NAMES: [&str; 8] = [
+        "spacer_1", "spacer_2", "spacer_3", "spacer_4", "spacer_5", "spacer_6", "spacer_7",
+        "spacer_8",
+    ];
+    if under < 0.05 {
+        return Ok(Vec::new());
+    }
+    let each = d.or("A3", Dim::basic(e)).nominal();
+    let count = (under / each).round().max(1.0);
+    if count > NAMES.len() as f64 {
+        return invalid(format!(
+            "spacers of {each} mm under a housing {under:.2} mm high: at most {} fit",
+            NAMES.len()
+        ));
+    }
+    let (hx, hy) = (0.46 * x, 0.49 * y);
+    let notch = (0.22 * across).min(0.5 * hx / rows as f64);
+    let half = 0.2 * e;
+    let gaps: Vec<f64> = (1..pins)
+        .map(|k| (k as f64 - pins as f64 / 2.0) * e)
+        .collect();
+    let mut ring = vec![[-hx, -hy], [hx, -hy]];
+    for g in &gaps {
+        ring.extend([
+            [hx, g - half],
+            [hx - notch, g - half],
+            [hx - notch, g + half],
+            [hx, g + half],
+        ]);
+    }
+    ring.extend([[hx, hy], [-hx, hy]]);
+    for g in gaps.iter().rev() {
+        ring.extend([
+            [-hx, g + half],
+            [-hx + notch, g + half],
+            [-hx + notch, g - half],
+            [-hx, g - half],
+        ]);
+    }
+    let step = under / count;
+    // A fine groove shows where one ends and the next begins.
+    let seam = 0.05 * step;
+    Ok((NAMES.iter().take(count as usize).enumerate())
+        .map(|(k, name)| {
+            let shape = Shape::Prism {
+                ring: ring.clone(),
+                z0: k as f64 * step,
+                z1: (k + 1) as f64 * step - seam,
+            };
+            part(name, None, Material::Body, shape)
+        })
+        .collect())
 }
 
 pub(super) fn test_point(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Raw, Error> {

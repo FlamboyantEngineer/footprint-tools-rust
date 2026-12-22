@@ -18,7 +18,7 @@ every outline at every pick, and [`tests/density.rs`](../crates/footprint-tools/
 
 ## 2. The outlines
 
-There are 482. `fptool list` prints them all with their sizes. An id is the standard's variation where
+There are 493. `fptool list` prints them all with their sizes. An id is the standard's variation where
 that is how the package is known, and otherwise its common name.
 
 | Ids | Family | Standard |
@@ -47,7 +47,7 @@ that is how the package is known, and otherwise its common name.
 | `TO-126-3`, `TO-218-3`, `TO-220-2`, `-3`, `-5`, `TO-247-2`, `-3`, `TO-251-3`, `TO-262-3`, `TO-264-3`, `TO-3P-3`, each also with `-LYING` | `flange` | JEDEC TO-218 to TO-264, JEITA SC-65 |
 | `TO-3`, `TO-5-3`, `TO-8-3`, `TO-18-3`, `TO-39-3`, `TO-46-3`, `TO-72-4`, `TO-78-8`, `TO-99-8`, `TO-100-10` | `round_can` | JEDEC TO-204 to TO-206, TO-233, MO-002, MO-006 |
 | `DO-34`, `DO-35`, `DO-41`, `DO-15`, `DO-201AD`, `P600`; `DIN0204` to `DIN0922` | `axial` | JEDEC DO-204, DO-201; DIN 44061 |
-| `CAP-RADIAL-4x7` to `-22x40`, `LED-3MM`, `LED-5MM`, `HC-49-U`, `HC-49-US` | `radial` | typical |
+| `CAP-RADIAL-4x7` to `-22x40`, `LED-1.8MM` to `LED-10MM`, `LED-RECT-5X2`, `LED-SIDE-4.5X1.6`, `HC-49-U`, `HC-49-US` | `radial` | typical |
 
 - **FP-OUT-2.1** Chip heights are those of thick-film resistors. A capacitor or inductor gives its own
   `T` and prefix.

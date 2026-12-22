@@ -499,8 +499,8 @@ fn patches(s: &Solid, faces: &[usize]) -> (Vec<Patch>, HashMap<(u32, u32), usize
                 }
             }
         }
-        // Around the patch. A surface that closes on itself has no single outline: a straight
-        // cylinder becomes two halves, and any other keeps its facets.
+        // Around the patch. A surface that closes on itself has no single outline: a surface
+        // of revolution becomes two halves, and any other keeps its facets.
         let curved = |face, outline| Patch {
             face,
             curve: Some(s.curves[curve]),
@@ -539,11 +539,27 @@ fn around(mut next: HashMap<u32, u32>) -> Option<Vec<u32>> {
     (next.is_empty() && v == start).then_some(outline)
 }
 
-/// The two halves of a cylinder that is closed around and cut square at both ends, each as one
+/// The two halves of a surface of revolution that is closed around and cut square, each as one
 /// of its facets and an outline.
 fn halves(s: &Solid, group: &[usize], c: Curve) -> Option<[(usize, Vec<u32>); 2]> {
-    let CurveShape::Cylinder(axis) = c.shape else {
+    let axis = match c.shape {
+        CurveShape::Cylinder(axis) | CurveShape::Torus { axis, .. } => axis,
+        // Part of a solid of revolution, whose other surfaces know the axis.
+        CurveShape::Sphere => s.curves.iter().find_map(|c| match c.shape {
+            CurveShape::Cylinder(axis) | CurveShape::Torus { axis, .. } => Some(axis),
+            CurveShape::Sphere => None,
+        })?,
+    };
+    // A whole ball has no border to write.
+    let sides: HashSet<(u32, u32)> = (group.iter().map(|&f| &s.faces[f]))
+        .flat_map(|l| (0..l.len()).map(|k| (l[k], l[(k + 1) % l.len()])))
+        .collect();
+    if sides.iter().all(|(a, b)| sides.contains(&(*b, *a))) {
         return None;
+    }
+    let away = |p: [f64; 3]| {
+        let d = sub(p, c.center);
+        sub(d, scale(axis, dot(d, axis)))
     };
     let along = |v: u32| dot(sub(s.vertices[v as usize], c.center), axis);
     let ends: Vec<f64> = (group.iter().flat_map(|&f| &s.faces[f]))
@@ -551,14 +567,15 @@ fn halves(s: &Solid, group: &[usize], c: Curve) -> Option<[(usize, Vec<u32>); 2]
         .collect();
     let lo = ends.iter().copied().fold(f64::INFINITY, f64::min);
     let hi = ends.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-    if (ends.iter()).any(|e| (e - lo).abs() > 1e-6 && (e - hi).abs() > 1e-6) {
+    let straight = matches!(c.shape, CurveShape::Cylinder(_));
+    if straight && (ends.iter()).any(|e| (e - lo).abs() > 1e-6 && (e - hi).abs() > 1e-6) {
         return None;
     }
     // From facet to facet around the axis.
     let turn = |f: usize| {
         let middle = (s.faces[f].iter()).fold([0.0; 3], |m, &v| add(m, s.vertices[v as usize]));
-        let r = c.radial(scale(middle, 1.0 / s.faces[f].len() as f64));
-        let first = c.radial(s.vertices[s.faces[group[0]][0] as usize]);
+        let r = away(scale(middle, 1.0 / s.faces[f].len() as f64));
+        let first = away(s.vertices[s.faces[group[0]][0] as usize]);
         dot(cross(first, r), axis).atan2(dot(first, r))
     };
     let mut sorted: Vec<(f64, usize)> = group.iter().map(|&f| (turn(f), f)).collect();
@@ -606,11 +623,32 @@ fn runs(l: &[u32], own: usize, all: &[Patch], left: &HashMap<(u32, u32), usize>)
     out
 }
 
+/// The circle through the first, the middle and the last of a run of vertices on one.
+fn circle_through(w: &mut Writer, run: &[[f64; 3]]) -> Option<usize> {
+    let (p, m, q) = (run[0], *run.get(run.len() / 2)?, *run.last()?);
+    let (a, b) = (sub(m, p), sub(q, p));
+    let n = cross(a, b);
+    let size = dot(n, n);
+    if run.len() < 3 || size < 1e-18 {
+        return None;
+    }
+    // From the first point to the middle of the circle around the triangle.
+    let to = scale(
+        add(scale(cross(n, a), dot(b, b)), scale(cross(b, n), dot(a, a))),
+        0.5 / size,
+    );
+    let ax = frame(w, add(p, to), normalize(n), normalize(scale(to, -1.0)));
+    Some(w.add(&format!("CIRCLE('',#{ax},{})", real(dot(to, to).sqrt()))))
+}
+
 /// The line or circle through a run of vertices on the border of `curves`.
 fn edge_geometry(w: &mut Writer, run: &[[f64; 3]], curves: impl Iterator<Item = Curve>) -> usize {
     let d = sub(run[run.len() - 1], run[0]);
     for c in curves {
         let CurveShape::Cylinder(axis) = c.shape else {
+            if let Some(circle) = circle_through(w, run) {
+                return circle;
+            }
             continue;
         };
         if dot(d, axis).abs() > 1e-6 {
@@ -642,11 +680,26 @@ fn surface(w: &mut Writer, s: &Solid, p: &Patch) -> (usize, bool) {
     };
     // The seam goes on the far side, and a sphere's poles beside the patch.
     let mean = p.loops[0].iter().fold([0.0; 3], |m, v| {
-        add(m, normalize(c.radial(s.vertices[*v as usize])))
+        let r = c.radial(s.vertices[*v as usize]);
+        // The seam of a torus is on the far side of its axis.
+        let r = match c.shape {
+            CurveShape::Torus { axis, .. } => {
+                let d = sub(s.vertices[*v as usize], c.center);
+                sub(d, scale(axis, dot(d, axis)))
+            }
+            _ => r,
+        };
+        add(m, normalize(r))
     });
     let back = scale(normalize(mean), -1.0);
     let (axis, kind) = match c.shape {
         CurveShape::Cylinder(axis) => (axis, "CYLINDRICAL_SURFACE"),
+        CurveShape::Torus { axis, major } => {
+            let ax = frame(w, c.center, axis, back);
+            let (major, minor) = (real(major), real(c.radius));
+            let id = w.add(&format!("TOROIDAL_SURFACE('',#{ax},{major},{minor})"));
+            return (id, !c.concave);
+        }
         CurveShape::Sphere => {
             let least = (0..3)
                 .min_by(|a, b| back[*a].abs().total_cmp(&back[*b].abs()))

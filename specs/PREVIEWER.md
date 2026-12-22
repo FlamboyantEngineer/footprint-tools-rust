@@ -14,7 +14,7 @@ Main tests: the tests of
   `footprint_viewer.js` and `footprint_viewer_bg.wasm`. It needs a web server and WebGL 2, and nothing
   from the network.
 - **FP-VIEW-1.3** On the web, `?spec=` names the example or the package: `index.html?spec=MS-012-AA`,
-  `?spec=SOJ127P1118X376-32N`.
+  `?spec=SOJ127P1118X376-32N`. A text with an equals sign is a spec in TOML.
 - **FP-VIEW-1.4** `scripts\demo-web.cmd` builds and serves the web version on Windows.
 
 ## 2. The panel
@@ -34,8 +34,8 @@ Main tests: the tests of
 
 ## 3. The views
 
-- **FP-VIEW-3.1** The 2D view shows copper, holes and silkscreen. Solder mask, solder paste and
-  fabrication can be turned on. The courtyard is not drawn.
+- **FP-VIEW-3.1** The 2D view shows copper, holes, silkscreen and the courtyard, which can be turned
+  off. Solder mask, solder paste and fabrication can be turned on.
 - **FP-VIEW-3.2** The 3D view has the package on a small board, 1 mm larger than the courtyard. Board,
   footprint and package can be hidden. The projection is perspective or orthographic.
 - **FP-VIEW-3.3** Another package fits both views again. Another setting or pick keeps them.

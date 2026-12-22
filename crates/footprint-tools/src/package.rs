@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::solid::{Material, Rgba};
+use crate::solid::{Material, Rgba, Turn};
 
 /// Side of the body a lead leaves from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -340,6 +340,45 @@ pub enum Shape {
         /// Upright, facing along Y.
         standing: bool,
     },
+    /// A box with square openings for the pins of a header.
+    Socket {
+        /// Lowest corner.
+        min: [f64; 3],
+        /// Highest corner.
+        max: [f64; 3],
+        /// The openings are in the face towards +X, or -X when negative, rather than in the top.
+        front: Option<f64>,
+        /// Their places: in plan, or in Y and Z.
+        openings: Vec<[f64; 2]>,
+        /// Their size at the face and further in.
+        wide: [f64; 2],
+        /// How deep they narrow, and end.
+        deep: [f64; 2],
+    },
+    /// A solid of revolution, or a skin over part of one.
+    Turned {
+        /// A point of its axis, where distances along it start.
+        base: [f64; 3],
+        /// Unit vector along its axis.
+        axis: [f64; 3],
+        /// Where its outline starts: distance along the axis and from it.
+        from: [f64; 2],
+        /// The outline from there, as [`Solid::turned`](crate::solid::Solid::turned) reads it.
+        outline: Vec<Turn>,
+        /// Only a skin over it.
+        skin: Option<Skin>,
+    },
+}
+
+/// A piece of the surface of a [`Shape::Turned`], such as a stripe along a can.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Skin {
+    /// Unit vector square to the axis that the angles count from.
+    pub zero: [f64; 3],
+    /// First and last angle, radians.
+    pub angles: [f64; 2],
+    /// How far it stands out of the surface and reaches into it.
+    pub layer: [f64; 2],
 }
 
 /// A named piece of a body.
@@ -453,6 +492,28 @@ impl Shape {
                 for p in path {
                     *p = [p[0] + by[0], p[1] + by[1], p[2]];
                 }
+            }
+            Shape::Socket {
+                min,
+                max,
+                front,
+                openings,
+                ..
+            } => {
+                for k in 0..2 {
+                    min[k] += by[k];
+                    max[k] += by[k];
+                }
+                for p in openings {
+                    *p = if front.is_some() {
+                        [p[0] + by[1], p[1]]
+                    } else {
+                        [p[0] + by[0], p[1] + by[1]]
+                    };
+                }
+            }
+            Shape::Turned { base, .. } => {
+                *base = [base[0] + by[0], base[1] + by[1], base[2]];
             }
             Shape::Plate {
                 ring,
