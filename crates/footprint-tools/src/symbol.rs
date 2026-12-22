@@ -244,10 +244,13 @@ pub fn build(spec: &SymbolSpec) -> Result<Symbol, Error> {
     } else {
         placed(spec, &mut warnings)?
     };
-    // Long numbers, such as those of grid arrays, need a longer pin.
+    // Long numbers, such as those of grid arrays, need a longer pin, and so do two digits
+    // beside an inversion bubble.
     let widest = spec.pins.iter().flat_map(|p| &p.numbers);
     let widest = widest.map(|n| n.chars().count()).max().unwrap_or(1);
-    let length = if widest > 2 { 2 * GRID } else { GRID };
+    let bubbles = spec.pins.iter().any(|p| p.inverted);
+    let long = widest > if bubbles { 1 } else { 2 };
+    let length = if long { 2 * GRID } else { GRID };
 
     let name = spec.library_name();
     let or = |a: &str, b: &str| if a.trim().is_empty() { b } else { a }.trim().to_owned();
