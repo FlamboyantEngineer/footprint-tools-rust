@@ -12,7 +12,10 @@ are read from `table::Page` values. These come from a PDF with the feature `pdf`
 - **FP-PDF-1.1** `pdf::pages` gives the upright words of every page with their positions, and the
   coloured lines. Rotated text and gray or black lines are left out.
 - **FP-PDF-1.2** Words are joined from characters whose distance is within an estimated advance.
-- **FP-PDF-1.3** Bytes that are not a readable PDF are `Error::Parse`.
+- **FP-PDF-1.3** Bytes that are not a readable PDF are `Error::Parse`. So is a document that draws more
+  than 100,000 forms (named pieces of drawing, counted each time they are drawn, inside others too) or
+  200 MB of their contents, or that holds more than 20 million characters and coloured line segments:
+  a file of a few kilobytes can repeat itself without end.
 - **FP-PDF-1.4** `Page::from_text` reads pasted text. Character columns stand in for positions, so the
   columns of the table must line up. `|` separates words.
 
