@@ -71,8 +71,8 @@ pub struct PinSpec {
     pub numbers: Vec<String>,
     /// The name, with `~{…}` around text that has an overbar.
     pub name: String,
-    /// What the pin does electrically.
-    #[serde(default)]
+    /// What the pin does electrically. A spec has to say it for every pin, because rule checks
+    /// rely on it.
     pub kind: PinKind,
     /// Pins of one group stay together, with a gap to the next group.
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -83,7 +83,8 @@ pub struct PinSpec {
     /// The unit a pin without a layout belongs to, from 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unit: Option<u32>,
-    /// Drawn with an inversion bubble. Leave it off when the name has an overbar.
+    /// Drawn with an inversion bubble. An active-low pin has this or an overbar on its name,
+    /// or both when the datasheet draws both.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub inverted: bool,
     /// Drawn with a clock wedge.
@@ -237,7 +238,7 @@ pub fn build(spec: &SymbolSpec) -> Result<Symbol, Error> {
             }
         }
     }
-    let mut warnings = Vec::new();
+    let mut warnings = check_pins(spec);
     let units = if spec.units.is_empty() {
         by_function(spec)?
     } else {
@@ -319,6 +320,68 @@ pub fn build(spec: &SymbolSpec) -> Result<Symbol, Error> {
         }
     }
     Ok(Symbol { symbol, warnings })
+}
+
+/// Pins whose type or inversion does not go with their name.
+fn check_pins(spec: &SymbolSpec) -> Vec<String> {
+    let mut out = Vec::new();
+    for p in &spec.pins {
+        let name = plain(&p.name);
+        let pin = format!("pin {} ({name})", p.numbers.join(", "));
+        let supply = matches!(
+            p.kind,
+            PinKind::PowerInput | PinKind::PowerOutput | PinKind::Passive
+        );
+        if (is_ground(&p.name) || is_supply(&name)) && !supply {
+            out.push(format!("{pin} looks like a supply but is not a power pin"));
+        }
+        let unconnected = matches!(name.to_ascii_uppercase().as_str(), "NC" | "N/C" | "N.C.");
+        if unconnected && p.kind != PinKind::NoConnect {
+            out.push(format!(
+                "{pin} is not of the type no_connect; keep it so only if it has to be wired"
+            ));
+        }
+        let marked = p.inverted || p.name.contains("~{");
+        if !marked && is_active_low(&name, spec) {
+            out.push(format!(
+                "{pin} looks active low but has neither an overbar nor an inversion bubble"
+            ));
+        }
+    }
+    let pins = &spec.pins;
+    if pins.len() > 3
+        && matches!(spec.reference.trim(), "" | "U" | "IC")
+        && pins.iter().all(|p| p.kind == PinKind::Passive)
+    {
+        out.push("every pin is passive; rule checks need the types of the pin table".into());
+    }
+    out
+}
+
+/// Whether a name is that of a supply rail: `VDD`, `AVCC`, `VBAT`, `V+`.
+fn is_supply(name: &str) -> bool {
+    let n = name.to_ascii_uppercase();
+    let rail = n.trim_end_matches(|c: char| c.is_ascii_digit() || c == '_');
+    let rail = rail.strip_prefix(['A', 'D', 'P']).unwrap_or(rail);
+    matches!(rail, "VCC" | "VDD" | "VBAT" | "VCCIO" | "VDDIO") || n == "V+"
+}
+
+/// Whether datasheets write active-low signals like this: `WP#`, `/CS`, `nRESET`, `RST_N`.
+fn is_active_low(name: &str, spec: &SymbolSpec) -> bool {
+    if name.ends_with('#') || name.starts_with(['/', '~']) {
+        return true;
+    }
+    if let Some(base) = name.strip_suffix("_N").or_else(|| name.strip_suffix("_n")) {
+        // The other half of a differential pair is no inversion.
+        return !spec.pins.iter().any(|p| {
+            let other = plain(&p.name);
+            other.eq_ignore_ascii_case(&format!("{base}_P"))
+        });
+    }
+    let mut chars = name.chars();
+    chars.next() == Some('n')
+        && chars.clone().count() > 1
+        && chars.all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
 }
 
 /// Whether a name is that of a ground.
@@ -778,6 +841,49 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn pin_types_and_inversion_go_with_the_names() {
+        let warnings = |pins: Vec<PinSpec>| {
+            let spec = SymbolSpec { pins, ..part() };
+            build(&spec).unwrap().warnings
+        };
+        let good = |name: &str, kind| {
+            let w = warnings(vec![pin("1", name, kind)]);
+            assert!(w.is_empty(), "{name}: {w:?}");
+        };
+        for name in ["~{CS}", "EN/UVLO", "nm", "IN_N1", "NRST_IN", "VREF", "DVDT"] {
+            good(name, PinKind::Input);
+        }
+        good("AVDD_1", PinKind::PowerInput);
+        good("PGND", PinKind::Passive);
+        let bad = |name: &str, kind, what: &str| {
+            let w = warnings(vec![pin("1", name, kind)]);
+            assert!(w.len() == 1 && w[0].contains(what), "{name}: {w:?}");
+        };
+        for name in ["WP#", "/CS", "nRESET", "RST_N"] {
+            bad(name, PinKind::Input, "active low");
+        }
+        bad("GND", PinKind::Input, "power pin");
+        bad("DVDD", PinKind::Bidirectional, "power pin");
+        bad("NC", PinKind::Passive, "no_connect");
+        // A bubble marks it too, and a differential pair has nothing to mark.
+        let bubble = PinSpec {
+            inverted: true,
+            ..pin("1", "WP#", PinKind::Input)
+        };
+        let made = build(&SymbolSpec {
+            pins: vec![bubble],
+            ..part()
+        })
+        .unwrap();
+        assert!(made.warnings.is_empty(), "{:?}", made.warnings);
+        assert_eq!(made.symbol.pins[0].decoration, PinDecoration::Inverted);
+        let pair = ["D_P", "D_N"].map(|n| pin(n, n, PinKind::Bidirectional));
+        assert_eq!(warnings(pair.into()), Vec::<String>::new());
+        let missing = r#"{"name":"A","pins":[{"numbers":["1"],"name":"IN"}]}"#;
+        assert!(SymbolSpec::from_json(missing).is_err(), "no type");
     }
 
     #[test]

@@ -1,5 +1,6 @@
 # TI TPS1689, an electronic fuse. The layout follows the application circuit of the datasheet
-# (section 8, figure 8-1); pins 17 and 21 are not drawn there.
+# (section 8, figure 8-1); pins 17 and 21 are not drawn there. The types follow its pin table
+# (table 5-1), with open drain where the description says so.
 name = "TPS1689"
 description = "eFuse, 9-80 V, 20 A, PMBus telemetry and blackbox, LQFN-CLIP-23"
 datasheet = "https://www.ti.com/lit/gpn/tps1689"
@@ -18,7 +19,7 @@ bottom = ["GND", "ILIM", "DVDT"]
 [[pins]]
 numbers = ["1"]
 name = "ILIM"
-kind = "passive"
+kind = "output"
 [[pins]]
 numbers = ["2"]
 name = "IMON"
@@ -30,7 +31,7 @@ kind = "output"
 [[pins]]
 numbers = ["4"]
 name = "DVDT"
-kind = "passive"
+kind = "output"
 [[pins]]
 numbers = ["5"]
 name = "GND"
@@ -95,3 +96,4 @@ kind = "bidirectional"
 numbers = ["21"]
 name = "WP#"
 kind = "input"
+inverted = true
