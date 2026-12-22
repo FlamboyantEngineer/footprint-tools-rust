@@ -147,6 +147,14 @@ fn counts(family: &Family, pins: &PinMap) -> Result<(), Error> {
     Ok(())
 }
 
+/// Every number of an edit is possible.
+pub(crate) fn edit(edit: &crate::edit::FootprintEdit) -> Result<(), Error> {
+    match Value::try_from(edit) {
+        Ok(v) => numbers(&v, &mut String::new()),
+        Err(e) => invalid(e.to_string()),
+    }
+}
+
 /// Every number under `v` is finite and of a possible size. `path` is where `v` is.
 fn numbers(v: &Value, path: &mut String) -> Result<(), Error> {
     let end = path.len();
