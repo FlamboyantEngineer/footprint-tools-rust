@@ -425,6 +425,8 @@ mod file {
     use crate::Error;
     use crate::spec::{Color, SuppliedModel};
 
+    type Colors = BTreeMap<String, Color>;
+
     /// STEP files take the `step` feature: says so instead of calling the file broken.
     #[cfg(not(feature = "step"))]
     fn no_step(name: &str) -> Error {
@@ -434,12 +436,7 @@ mod file {
     }
 
     #[cfg(not(feature = "step"))]
-    fn color_file(
-        name: &str,
-        _: ModelFormat,
-        _: &[u8],
-        _: &BTreeMap<String, Color>,
-    ) -> Result<Vec<u8>, Error> {
+    fn color_file(name: &str, _: ModelFormat, _: &[u8], _: &Colors) -> Result<Vec<u8>, Error> {
         Err(no_step(name))
     }
     #[cfg(feature = "step")]
@@ -490,8 +487,8 @@ mod file {
         format: ModelFormat,
         bytes: Arc<[u8]>,
         triangles: Option<Vec<Triangle>>,
-        /// The last colours and the file with them.
-        colored: Option<(BTreeMap<String, Color>, Arc<[u8]>)>,
+        /// The file with the last colours, and those.
+        colored: Option<(Colors, Arc<[u8]>)>,
     }
 
     impl ModelFile {
