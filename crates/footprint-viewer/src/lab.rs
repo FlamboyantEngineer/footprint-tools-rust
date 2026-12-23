@@ -6,14 +6,8 @@ use footprint_tools::{Error, lookup};
 
 /// The chip sizes, and arrays of them.
 const RESISTORS: &[&str] = &["0*", "1*", "2*", "3*", "4X*", "8X*"];
-const CHIP_LEDS: &[&str] = &["LED-0201", "LED-0402", "LED-0603", "LED-0805", "LED-1206"];
-const CHIP_LEDS_OF_FOUR: &[&str] = &[
-    "LED-0404-4",
-    "LED-0603-4",
-    "LED-0606-4",
-    "LED-0805-4",
-    "LED-1210-4",
-];
+/// Chip LEDs, of two and of four terminals.
+const CHIP_LEDS: &[&str] = &["LED-0*", "LED-1206", "LED-1210-4"];
 
 /// What the list has for a type of package.
 #[derive(Debug, Clone, Copy)]
@@ -33,207 +27,22 @@ pub(crate) enum Kind {
 }
 use Kind::{Chips, More, One, Outlines};
 
-/// The types of packages by group: at least one for every family, form and name prefix.
-pub(crate) const KINDS: &[(&str, &[(&str, Kind)])] = &[
+/// A type of package: its name, more words to find it by, and what the list has for it.
+pub(crate) type Type = (&'static str, &'static str, Kind);
+
+/// The types of packages by group, each with more words to find it by: at least one for every
+/// family, form and name prefix. Parts with a look of their own are grouped by part, and packages
+/// that hold anything by package; what mounts on the surface comes first.
+pub(crate) const KINDS: &[(&str, &[Type])] = &[
     (
-        "Chips",
+        "Resistors",
         &[
-            ("Resistor", Outlines(RESISTORS)),
+            ("Chip", "resistor array thermistor", Outlines(RESISTORS)),
+            ("MELF", "cylindrical", Outlines(&["MM*"])),
+            ("Molded", "", One("RESM5025X250N")),
             (
-                "Capacitor",
-                Chips("C", &[("Array 4X0603-FLAT", "CAPCAF80P160X320X60-8N")]),
-            ),
-            ("Inductor and ferrite bead", Chips("L", &[])),
-            ("Varistor", Chips("VAR", &[])),
-            ("Fuse", Outlines(&["FUSE-*"])),
-        ],
-    ),
-    (
-        "SMT LEDs",
-        &[
-            ("Chip", Outlines(CHIP_LEDS)),
-            ("Chip, 4 terminals", Outlines(CHIP_LEDS_OF_FOUR)),
-            ("Chip, concave terminals", One("LEDSC180X120X60-2N")),
-            ("Chip, flat terminals", One("LEDSF180X120X60-2N")),
-            ("3528, PLCC", Outlines(&["LED-3528-*"])),
-            (
-                "5050, 3535 and 2020",
-                Outlines(&["LED-5050-*", "LED-3535-*", "LED-2020-*"]),
-            ),
-            (
-                "2835, 3014, 3030 and 5730",
-                Outlines(&["LED-2835", "LED-3014", "LED-3030", "LED-5730"]),
-            ),
-            ("Molded", One("LEDM3528X190N")),
-            ("DFN", One("LEDDFN2012X60N")),
-        ],
-    ),
-    (
-        "SMT Diodes",
-        &[
-            ("Chip", Outlines(&["DIODE-*"])),
-            ("SMA, SMB, SMC", Outlines(&["SMA", "SMB", "SMC"])),
-            ("SMP", Outlines(&["SMP", "MICROSMP"])),
-            ("SOD, flat leads", Outlines(&["SOD-*", "SMF"])),
-            ("SOD, flat leads, any size", One("SODFL2512X100N")),
-            ("SOD, gull wings", Outlines(&["SOD-123", "SOD-323"])),
-            ("MELF", Outlines(&["DO-213A*", "MICROMELF"])),
-            ("DFN", Outlines(&["DFN1006-2", "DFN0603-2"])),
-            ("DFN, any size", One("DIODFN140X90X50-2N")),
-            ("Bridge rectifier, chip", Outlines(&["BRIDGE-*"])),
-            (
-                "Bridge rectifier, gull wings",
-                Outlines(&["TO-269AA", "ABS", "DFS"]),
-            ),
-        ],
-    ),
-    (
-        "Round and molded two-lead parts",
-        &[
-            ("Resistor MELF", Outlines(&["MM*"])),
-            ("Tantalum capacitor", Outlines(&["EIA-*"])),
-            ("Aluminium electrolytic", Outlines(&["CAPAE-*"])),
-            ("Molded capacitor", One("CAPM3216X180N")),
-            ("Molded capacitor, polarized", One("CAPPM3216X180N")),
-            ("Molded inductor", One("INDM3225X220N")),
-            ("Molded inductor, wire wound", One("INDPM3225X220N")),
-            ("Molded resistor", One("RESM5025X250N")),
-            ("Molded fuse", One("FUSM5025X250N")),
-        ],
-    ),
-    (
-        "Power inductors",
-        &[
-            ("Molded", Outlines(&["INDUCTOR-MOLDED-*"])),
-            ("Shielded, standard", Outlines(&["INDUCTOR-SHIELDED-*"])),
-            ("Shielded, tower", Outlines(&["INDUCTOR-TOWER-*"])),
-            ("Shielded, corner", Outlines(&["INDUCTOR-CORNER-*"])),
-            ("Shielded, base", Outlines(&["INDUCTOR-BASE-*"])),
-        ],
-    ),
-    (
-        "Small terminals under the body",
-        &[
-            ("Transistor DFN", Outlines(&["DFN1006-3"])),
-            ("Transistor DFN, any size", One("TRXDFN120X80X50-3N")),
-            ("Capacitor DFN", One("CAPDFN2012X60N")),
-        ],
-    ),
-    (
-        "Crystals and oscillators",
-        &[
-            ("Crystal, four terminals", Outlines(&["XTAL-*"])),
-            ("Oscillator", Outlines(&["OSC-*"])),
-            ("Oscillator DIP", Outlines(&["OSC-DIP-*"])),
-            ("Crystal HC-49", Outlines(&["HC-49-*"])),
-            ("Crystal DFN, any size", One("XTALDFN200X120X60N")),
-            ("Oscillator, any size", One("OSCDFN300P600X400X130-4N")),
-            ("Oscillator, corner concave", One("OSCCC600X400X130N")),
-            ("Oscillator, side concave", One("OSCSC254P500X700X180-4N")),
-            ("Crystal, side concave", One("XTALSC320X250X80N")),
-            ("Oscillator, J-leads", One("OSCJ508P900X1400X470-4N")),
-            ("Oscillator, L-leads", One("OSCL508P900X1400X470-4N")),
-            ("Crystal, bent leads", One("XTAL900X450X430N")),
-        ],
-    ),
-    (
-        "SOIC, SOP and SOT",
-        &[
-            (
-                "SOIC, SOP and HSOP",
-                Outlines(&[
-                    "SOP-4*", "LSOP-4", "MS-012-*", "MS-013-*", "MO-119-*", "MO-155-*", "HSOP-*",
-                ]),
-            ),
-            (
-                "SSOP, HSSOP and PowerSSO",
-                Outlines(&["MO-150-*", "MO-118-*", "HSSOP-*", "PowerSSO-*"]),
-            ),
-            ("QSOP", Outlines(&["MO-137-*"])),
-            (
-                "TSSOP and HTSSOP",
-                Outlines(&["TSSOP-*", "MO-153-*", "HTSSOP-*"]),
-            ),
-            ("TVSOP", Outlines(&["MO-194-*"])),
-            ("MSOP", Outlines(&["MSOP-*"])),
-            ("TSOP I", Outlines(&["MO-142-*"])),
-            ("TSOP II", Outlines(&["TSOP-II-*"])),
-            (
-                "SOT-23",
-                Outlines(&["SOT-23*", "TSOT-23-*", "SOT-26-*", "SOT-346"]),
-            ),
-            ("SC-70", Outlines(&["SC-70*"])),
-            (
-                "SOT-143 and SOT-343",
-                Outlines(&["SOT-143", "SOT-343", "SC-82AA"]),
-            ),
-            ("SOT-223", Outlines(&["SOT-223*"])),
-            ("SOT-416 and SOT-523", Outlines(&["SOT-416", "SOT-523"])),
-            (
-                "SOT, flat leads",
-                Outlines(&["SOT-5*", "SOT-6*", "SOT-7*", "SOT-9*"]),
-            ),
-            ("HDSOP: DDPAK, QDPAK, TOLT", Outlines(&["HDSOP-*"])),
-            ("SMDIP", Outlines(&["SMDIP-*"])),
-            ("SOJ", Outlines(&["MS-023-*", "MS-027-*"])),
-            ("SOL, leads bent in", One("SOL127P900X380-26N")),
-            ("Ceramic flat pack", One("CFP127P1000X240-14N")),
-            ("DIP with butt leads", One("DIPB254P900X500-8N")),
-        ],
-    ),
-    (
-        "Power packages with a tab",
-        &[
-            ("SOT-89", Outlines(&["SOT-89*"])),
-            ("DPAK", Outlines(&["TO-252-*"])),
-            ("D2PAK", Outlines(&["TO-263-*"])),
-            ("D3PAK", Outlines(&["TO-268-*"])),
-            ("TO-277A", Outlines(&["TO-277A"])),
-            ("LFPAK", Outlines(&["LFPAK-*"])),
-            ("TOLL", Outlines(&["TOLL"])),
-            ("Tab, any size", One("TO240P1050X240-3N")),
-        ],
-    ),
-    (
-        "QFP, QFN and chip carriers",
-        &[
-            ("LQFP", Outlines(&["LQFP-*"])),
-            ("TQFP", Outlines(&["TQFP-*"])),
-            ("PQFP", Outlines(&["PQFP-*"])),
-            (
-                "Ceramic QFP",
-                One(
-                    "[family]\ntype = \"chip_carrier\"\nprefix = \"CQFP\"\npins_x = 16\npins_y = 16\n\n[dims]\ne = 0.8\nb = [0.3, 0.45]\nL = [0.45, 0.75]\nE = 17.2\nE1 = 14\nD = 17.2\nD1 = 14\nA = 2.45\nA1 = 0.2\nc = 0.15\n",
-                ),
-            ),
-            ("QFN", Outlines(&["QFN-*"])),
-            ("QFN, MO-241", Outlines(&["MO-241-*"])),
-            ("DFN", Outlines(&["DFN-*", "MO-240-*"])),
-            ("PLCC", Outlines(&["MS-018-*", "MS-016-*"])),
-            ("PLCC, any size", One("PLCC127P1500X1500X440-36N")),
-            ("PLCC, pin 1 at the side", One("PLCCS127P1700X1700X440-36N")),
-            ("LCC", Outlines(&["LCC-*"])),
-            ("LCC, pin 1 at the side", One("LCCS65P820X820X220-40N")),
-        ],
-    ),
-    (
-        "Grid arrays",
-        &[
-            ("BGA", Outlines(&["BGA-*"])),
-            ("BGA, collapsing balls", One("BGA100C80P10X10_900X900X120N")),
-            ("BGA, staggered", One("BGAS50C80P10X10_900X900X120N")),
-            ("Land grid, round", One("LGA64C80P8X8_700X700X90N")),
-            ("Land grid, square", One("LGA64S80P8X8_700X700X90N")),
-            ("Column grid", One("CGA64C127P8X8_1100X1100X500N")),
-            ("Pillar grid", One("PCGA64S127P8X8_1100X1100X500N")),
-            ("Pin grid", One("PGA100P254C10R10L2700X2700H450B")),
-        ],
-    ),
-    (
-        "Axial parts",
-        &[
-            (
-                "Resistor with bands",
+                "Axial",
+                "resistor with bands",
                 More(
                     &["DIN0*"],
                     &[
@@ -246,184 +55,599 @@ pub(crate) const KINDS: &[(&str, &[(&str, Kind)])] = &[
                 ),
             ),
             (
-                "Glass diode",
+                "Axial, rectangular",
+                "cement",
                 More(
-                    &["DO-34", "DO-35"],
-                    &[(
-                        "DO-41, glass",
-                        "jedec = \"DO-41\"\n\n[body]\nform = \"glass\"\n",
-                    )],
+                    &[],
+                    &[
+                        ("Lying, 6.4 x 2.4 mm", "RESAR900W55L640T240H240B"),
+                        ("Standing, 6.4 x 2.4 mm", "RESARV300W55L640T240H240B"),
+                    ],
                 ),
             ),
             (
-                "Diode",
-                Outlines(&["DO-41", "DO-15", "DO-201*", "A-405", "P600"]),
+                "SIP array",
+                "resistor network",
+                Outlines(&["RESISTOR-SIP-*"]),
             ),
-            ("Resistor, rectangular", One("RESAR900W55L640T240H240B")),
-            (
-                "Resistor, rectangular, standing",
-                One("RESARV300W55L640T240H240B"),
-            ),
-            ("Diode, standing", One("DIOADV300W55L640D240B")),
-            ("Electrolytic capacitor", One("CAPPAD1500W70L1000D450B")),
-            ("Inductor", One("INDAD1200W60L900D350B")),
-            ("Fuse", One("FUSAD1000W60L700D280B")),
-            ("Wire jumper", One("JUMP762W60B")),
+            ("Wire jumper", "zero ohm link", One("JUMP762W60B")),
         ],
     ),
     (
-        "Radial capacitors and other two-lead parts",
+        "Capacitors",
         &[
-            ("Electrolytic capacitor", Outlines(&["CAP-RADIAL-*"])),
-            ("Film capacitor", Outlines(&["CAP-FILM-*"])),
-            ("Disc capacitor", One("CAPRB500W50L620T300H900B")),
-            ("Varistor", One("VARRB500W60L700T400H1000B")),
-            ("Resettable fuse", One("FUSRB500W50L750T310H1200B")),
-            ("Inductor", One("INDRD500W60D800H1000B")),
+            (
+                "Chip",
+                "ceramic MLCC",
+                Chips("C", &[("Array 4X0603-FLAT", "CAPCAF80P160X320X60-8N")]),
+            ),
+            (
+                "Molded",
+                "tantalum polymer",
+                More(
+                    &["EIA-*"],
+                    &[
+                        ("3.2 x 1.6 mm, no polarity", "CAPM3216X180N"),
+                        ("3.2 x 1.6 mm, polarized", "CAPPM3216X180N"),
+                    ],
+                ),
+            ),
+            ("DFN", "", One("CAPDFN2012X60N")),
+            (
+                "Electrolytic, SMT",
+                "aluminum aluminium can polymer",
+                Outlines(&["CAPAE-*"]),
+            ),
+            (
+                "Electrolytic, radial",
+                "aluminum aluminium can polymer",
+                Outlines(&["CAP-RADIAL-*"]),
+            ),
+            (
+                "Electrolytic, axial",
+                "aluminum aluminium can",
+                One("CAPPAD1500W70L1000D450B"),
+            ),
+            ("Film", "box", Outlines(&["CAP-FILM-*"])),
+            ("Disc", "ceramic radial", One("CAPRB500W50L620T300H900B")),
         ],
     ),
     (
-        "Through-hole LEDs",
+        "Inductors",
+        &[
+            ("Chip", "ferrite bead", Chips("L", &[])),
+            (
+                "Molded",
+                "power",
+                More(
+                    &["INDUCTOR-MOLDED-*"],
+                    &[
+                        ("3.2 x 2.5 mm", "INDM3225X220N"),
+                        ("3.2 x 2.5 mm, wire wound", "INDPM3225X220N"),
+                    ],
+                ),
+            ),
+            (
+                "Shielded, standard",
+                "power square",
+                Outlines(&["INDUCTOR-SHIELDED-*"]),
+            ),
+            ("Shielded, tower", "power", Outlines(&["INDUCTOR-TOWER-*"])),
+            (
+                "Shielded, corner",
+                "power",
+                Outlines(&["INDUCTOR-CORNER-*"]),
+            ),
+            ("Shielded, base", "power", Outlines(&["INDUCTOR-BASE-*"])),
+            ("Axial", "", One("INDAD1200W60L900D350B")),
+            ("Radial", "", One("INDRD500W60D800H1000B")),
+        ],
+    ),
+    (
+        "Fuses and varistors",
+        &[
+            ("Fuse, chip", "", Outlines(&["FUSE-*"])),
+            ("Fuse, molded", "", One("FUSM5025X250N")),
+            ("Fuse, axial", "", One("FUSAD1000W60L700D280B")),
+            (
+                "Fuse, disc",
+                "resettable radial PTC",
+                One("FUSRB500W50L750T310H1200B"),
+            ),
+            ("Varistor, chip", "", Chips("VAR", &[])),
+            (
+                "Varistor, disc",
+                "radial MOV",
+                One("VARRB500W60L700T400H1000B"),
+            ),
+        ],
+    ),
+    (
+        "Diodes",
+        &[
+            ("Chip", "", Outlines(&["DIODE-*"])),
+            ("MELF", "cylindrical", Outlines(&["DO-213A*", "MICROMELF"])),
+            (
+                "SMA, SMB and SMC",
+                "DO-214",
+                Outlines(&["SMA", "SMB", "SMC"]),
+            ),
+            ("SMP", "", Outlines(&["SMP", "MICROSMP"])),
+            ("SOD, gull wings", "", Outlines(&["SOD-123", "SOD-323"])),
+            (
+                "SOD, flat leads",
+                "",
+                More(&["SOD-*", "SMF"], &[("2.5 x 1.2 mm", "SODFL2512X100N")]),
+            ),
+            (
+                "DFN",
+                "",
+                More(
+                    &["DFN1006-2", "DFN0603-2"],
+                    &[("1.4 x 0.9 mm", "DIODFN140X90X50-2N")],
+                ),
+            ),
+            (
+                "Axial",
+                "glass",
+                More(
+                    &[
+                        "DO-34", "DO-35", "DO-41", "DO-15", "DO-201*", "A-405", "P600",
+                    ],
+                    &[
+                        (
+                            "DO-41, glass",
+                            "jedec = \"DO-41\"\n\n[body]\nform = \"glass\"\n",
+                        ),
+                        ("Standing, 6.4 x 2.4 mm", "DIOADV300W55L640D240B"),
+                    ],
+                ),
+            ),
+            ("Bridge, chip", "rectifier", Outlines(&["BRIDGE-*"])),
+            (
+                "Bridge, gull wings",
+                "rectifier",
+                Outlines(&["TO-269AA", "ABS", "DFS"]),
+            ),
+            (
+                "Bridge, in line",
+                "rectifier",
+                Outlines(&["GB*", "KBP", "KBL", "KBU"]),
+            ),
+            ("Bridge, round", "rectifier", Outlines(&["WOB*"])),
+            ("Bridge, square", "rectifier", Outlines(&["KBPC*", "BR-*"])),
+        ],
+    ),
+    (
+        "LEDs",
         &[
             (
-                "Round",
+                "Chip",
+                "SMT",
+                More(
+                    CHIP_LEDS,
+                    &[
+                        ("Concave terminals, 1.8 x 1.2 mm", "LEDSC180X120X60-2N"),
+                        ("Flat terminals, 1.8 x 1.2 mm", "LEDSF180X120X60-2N"),
+                    ],
+                ),
+            ),
+            (
+                "PLCC",
+                "SMT gull wings",
+                More(
+                    &["LED-3528-*", "LED-5050-*", "LED-3535-*"],
+                    &[("3.5 x 2.8 mm, molded", "LEDM3528X190N")],
+                ),
+            ),
+            (
+                "Flat leads",
+                "SMT",
+                Outlines(&["LED-2020-*", "LED-2835", "LED-3014", "LED-3030", "LED-5730"]),
+            ),
+            ("DFN", "SMT", One("LEDDFN2012X60N")),
+            (
+                "Through-hole, round",
+                "lamp",
                 Outlines(&["LED-1.8MM", "LED-3MM*", "LED-5MM*", "LED-8MM", "LED-10MM"]),
             ),
             (
-                "Tower, rectangular, side view",
+                "Through-hole, rectangular and tower",
+                "lamp side view",
                 Outlines(&["LED-2MM-TOWER", "LED-RECT-*", "LED-SIDE-*"]),
             ),
-            ("Four leads in a square", Outlines(&["LED-SUPERFLUX-*"])),
             (
-                "5 mm, water clear",
-                One("jedec = \"LED-5MM\"\n\n[body]\nfinish = \"clear\"\n"),
+                "Through-hole, four leads",
+                "lamp square superflux",
+                Outlines(&["LED-SUPERFLUX-*"]),
+            ),
+        ],
+    ),
+    (
+        "Crystals and oscillators",
+        &[
+            (
+                "Crystal, SMT",
+                "DFN",
+                More(
+                    &["XTAL-*"],
+                    &[
+                        ("2 x 1.2 mm", "XTALDFN200X120X60N"),
+                        ("3.2 x 2.5 mm, side concave", "XTALSC320X250X80N"),
+                    ],
+                ),
             ),
             (
-                "5 mm, green",
-                One("jedec = \"LED-5MM\"\n\n[body]\ncolor = \"green\"\n"),
+                "Crystal, HC-49",
+                "",
+                More(
+                    &["HC-49-*"],
+                    &[("9 x 4.5 mm, bent leads", "XTAL900X450X430N")],
+                ),
+            ),
+            (
+                "Oscillator, SMT",
+                "DFN",
+                More(
+                    &["OSC-*"],
+                    &[
+                        ("6 x 4 mm", "OSCDFN300P600X400X130-4N"),
+                        ("6 x 4 mm, corner concave", "OSCCC600X400X130N"),
+                        ("5 x 7 mm, side concave", "OSCSC254P500X700X180-4N"),
+                    ],
+                ),
+            ),
+            (
+                "Oscillator, J-leads and L-leads",
+                "",
+                More(
+                    &[],
+                    &[
+                        ("J-leads, 9 x 14 mm", "OSCJ508P900X1400X470-4N"),
+                        ("L-leads, 9 x 14 mm", "OSCL508P900X1400X470-4N"),
+                    ],
+                ),
+            ),
+            (
+                "Oscillator, DIP",
+                "through-hole can",
+                Outlines(&["OSC-DIP-*"]),
+            ),
+        ],
+    ),
+    (
+        "SOIC, SOP and SOT",
+        &[
+            (
+                "SOT-23",
+                "TSOT SOT-26",
+                Outlines(&["SOT-23*", "TSOT-23-*", "SOT-26-*", "SOT-346"]),
+            ),
+            ("SC-70", "SOT-323 SOT-353 SOT-363", Outlines(&["SC-70*"])),
+            (
+                "SOT-143 and SOT-343",
+                "",
+                Outlines(&["SOT-143", "SOT-343", "SC-82AA"]),
+            ),
+            ("SOT-416 and SOT-523", "", Outlines(&["SOT-416", "SOT-523"])),
+            (
+                "SOT, flat leads",
+                "",
+                Outlines(&["SOT-5*", "SOT-6*", "SOT-7*", "SOT-9*"]),
+            ),
+            ("SOT-89", "", Outlines(&["SOT-89*"])),
+            ("SOT-223", "", Outlines(&["SOT-223*"])),
+            (
+                "SOIC, SOP and HSOP",
+                "",
+                Outlines(&[
+                    "SOP-4*", "LSOP-4", "MS-012-*", "MS-013-*", "MO-119-*", "MO-155-*", "HSOP-*",
+                ]),
+            ),
+            (
+                "SSOP, HSSOP and PowerSSO",
+                "",
+                Outlines(&["MO-150-*", "MO-118-*", "HSSOP-*", "PowerSSO-*"]),
+            ),
+            ("QSOP", "", Outlines(&["MO-137-*"])),
+            (
+                "TSSOP, HTSSOP and TVSOP",
+                "",
+                Outlines(&["TSSOP-*", "MO-153-*", "HTSSOP-*", "MO-194-*"]),
+            ),
+            ("MSOP", "", Outlines(&["MSOP-*"])),
+            (
+                "TSOP",
+                "TSOP I TSOP II",
+                Outlines(&["MO-142-*", "TSOP-II-*"]),
+            ),
+            (
+                "SOJ and SOL",
+                "J-leads",
+                More(
+                    &["MS-023-*", "MS-027-*"],
+                    &[("SOL-26, leads bent in", "SOL127P900X380-26N")],
+                ),
+            ),
+            ("Ceramic flat pack", "CFP", One("CFP127P1000X240-14N")),
+        ],
+    ),
+    (
+        "Power packages, SMT",
+        &[
+            ("DPAK", "TO-252", Outlines(&["TO-252-*"])),
+            (
+                "D2PAK",
+                "TO-263",
+                More(
+                    &["TO-263-*"],
+                    &[("Three leads, 2.4 mm pitch", "TO240P1050X240-3N")],
+                ),
+            ),
+            ("D3PAK", "TO-268", Outlines(&["TO-268-*"])),
+            ("TO-277", "SMPC", Outlines(&["TO-277A"])),
+            ("LFPAK", "", Outlines(&["LFPAK-*"])),
+            ("TOLL", "", Outlines(&["TOLL"])),
+            (
+                "DDPAK, QDPAK and TOLT",
+                "HDSOP top side cooling",
+                Outlines(&["HDSOP-*"]),
+            ),
+        ],
+    ),
+    (
+        "QFP, QFN and DFN",
+        &[
+            ("LQFP", "", Outlines(&["LQFP-*"])),
+            ("TQFP", "", Outlines(&["TQFP-*"])),
+            ("PQFP", "", Outlines(&["PQFP-*"])),
+            (
+                "Ceramic QFP",
+                "CQFP",
+                One(
+                    "[family]\ntype = \"chip_carrier\"\nprefix = \"CQFP\"\npins_x = 16\npins_y = 16\n\n[dims]\ne = 0.8\nb = [0.3, 0.45]\nL = [0.45, 0.75]\nE = 17.2\nE1 = 14\nD = 17.2\nD1 = 14\nA = 2.45\nA1 = 0.2\nc = 0.15\n",
+                ),
+            ),
+            ("QFN", "DHVQFN MO-241", Outlines(&["QFN-*", "MO-241-*"])),
+            (
+                "DFN",
+                "SON transistor",
+                More(
+                    &["DFN-*", "MO-240-*", "DFN1006-3"],
+                    &[("Transistor, 1.2 x 0.8 mm", "TRXDFN120X80X50-3N")],
+                ),
+            ),
+            (
+                "PLCC",
+                "chip carrier J-leads",
+                More(
+                    &["MS-018-*", "MS-016-*"],
+                    &[
+                        ("PLCC-36", "PLCC127P1500X1500X440-36N"),
+                        ("PLCC-36, pin 1 at the side", "PLCCS127P1700X1700X440-36N"),
+                    ],
+                ),
+            ),
+            (
+                "LCC",
+                "leadless chip carrier",
+                More(
+                    &["LCC-*"],
+                    &[("LCC-40, pin 1 at the side", "LCCS65P820X820X220-40N")],
+                ),
+            ),
+        ],
+    ),
+    (
+        "Grid arrays",
+        &[
+            (
+                "BGA",
+                "ball",
+                More(
+                    &["BGA-*"],
+                    &[("BGA-50, staggered", "BGAS50C80P10X10_900X900X120N")],
+                ),
+            ),
+            (
+                "LGA",
+                "land",
+                More(
+                    &[],
+                    &[
+                        ("LGA-64, round lands", "LGA64C80P8X8_700X700X90N"),
+                        ("LGA-64, square lands", "LGA64S80P8X8_700X700X90N"),
+                    ],
+                ),
+            ),
+            (
+                "CGA",
+                "column pillar",
+                More(
+                    &[],
+                    &[
+                        ("CGA-64, columns", "CGA64C127P8X8_1100X1100X500N"),
+                        ("CGA-64, pillars", "PCGA64S127P8X8_1100X1100X500N"),
+                    ],
+                ),
+            ),
+            (
+                "PGA",
+                "pin through-hole",
+                One("PGA100P254C10R10L2700X2700H450B"),
             ),
         ],
     ),
     (
         "DIP, SIP and ZIP",
         &[
-            ("DIP", Outlines(&["DIP-*"])),
-            ("Ceramic DIP", Outlines(&["CDIP-*"])),
-            ("Side-brazed DIP", One("DIPC762W48P254L1100H500Q8B")),
-            ("DIP socket", One("DIPS762W48P254L1100H500Q8B")),
-            ("SIP", Outlines(&["SIP-*"])),
-            ("Resistor array SIP", Outlines(&["RESISTOR-SIP-*"])),
-            ("ZIP", One("ZIP300W48P127L2100H900Q16B")),
+            ("DIP", "", Outlines(&["DIP-*"])),
+            (
+                "DIP, SMT leads",
+                "SMDIP gull wings",
+                More(&["SMDIP-*"], &[("DIP-8, butt leads", "DIPB254P900X500-8N")]),
+            ),
+            (
+                "Ceramic DIP",
+                "CDIP",
+                More(
+                    &["CDIP-*"],
+                    &[("DIP-8, side-brazed", "DIPC762W48P254L1100H500Q8B")],
+                ),
+            ),
+            ("DIP socket", "", One("DIPS762W48P254L1100H500Q8B")),
+            ("SIP", "", Outlines(&["SIP-*"])),
+            ("ZIP", "", One("ZIP300W48P127L2100H900Q16B")),
         ],
     ),
     (
-        "Through-hole transistors",
+        "TO packages, through-hole",
         &[
-            ("TO-92", Outlines(&["TO-92*"])),
-            ("TO-126", Outlines(&["TO-126-*"])),
-            ("TO-220", Outlines(&["TO-220-*"])),
-            ("TO-220F, full plastic", Outlines(&["TO-220F-*"])),
-            ("TO-247", Outlines(&["TO-247-*"])),
-            ("TO-264", Outlines(&["TO-264-*"])),
-            ("TO-218 and TO-3P", Outlines(&["TO-218-*", "TO-3P*"])),
-            ("TO-251, IPAK", Outlines(&["TO-251-*"])),
-            ("TO-262, I2PAK", Outlines(&["TO-262-*"])),
+            ("TO-92", "", Outlines(&["TO-92*"])),
+            ("TO-126", "", Outlines(&["TO-126-*"])),
+            ("TO-220", "", Outlines(&["TO-220-*"])),
+            ("TO-220F", "full plastic", Outlines(&["TO-220F-*"])),
+            ("TO-218 and TO-3P", "", Outlines(&["TO-218-*", "TO-3P*"])),
+            ("TO-247", "", Outlines(&["TO-247-*"])),
+            ("TO-264", "", Outlines(&["TO-264-*"])),
             (
-                "TO-3 and other cans with a flange",
-                Outlines(&["TO-3", "TO-38-*"]),
+                "TO-251 and TO-262",
+                "IPAK I2PAK",
+                Outlines(&["TO-251-*", "TO-262-*"]),
             ),
             (
-                "TO-18 and other small cans",
-                Outlines(&["TO-18-*", "TO-46-*", "TO-52-*", "TO-72-*", "TO-17-*"]),
+                "Small metal can",
+                "TO-18 TO-46 TO-72",
+                More(
+                    &["TO-18-*", "TO-46-*", "TO-52-*", "TO-72-*", "TO-17-*"],
+                    &[
+                        (
+                            "TO-18-3, glass window",
+                            "jedec = \"TO-18-3\"\n\n[body]\nform = \"window\"\n",
+                        ),
+                        (
+                            "TO-46-3, lens",
+                            "jedec = \"TO-46-3\"\n\n[body]\nform = \"lens\"\n",
+                        ),
+                    ],
+                ),
             ),
             (
-                "TO-39 and TO-5",
-                Outlines(&["TO-39-*", "TO-5-*", "TO-11-*", "TO-8-*"]),
+                "Medium metal can",
+                "TO-5 TO-39 TO-99",
+                Outlines(&[
+                    "TO-39-*", "TO-5-*", "TO-11-*", "TO-8-*", "TO-99-*", "TO-75-*", "TO-78-*",
+                    "TO-100-*",
+                ]),
             ),
-            (
-                "TO-99, TO-100 and other many-lead cans",
-                Outlines(&["TO-99-*", "TO-75-*", "TO-78-*", "TO-100-*"]),
-            ),
-            (
-                "TO-18, glass window",
-                One("jedec = \"TO-18-3\"\n\n[body]\nform = \"window\"\n"),
-            ),
-            (
-                "TO-46, lens",
-                One("jedec = \"TO-46-3\"\n\n[body]\nform = \"lens\"\n"),
-            ),
-        ],
-    ),
-    (
-        "Through-hole bridge rectifiers",
-        &[
-            ("In line", Outlines(&["GB*", "KBP", "KBL", "KBU"])),
-            ("Round", Outlines(&["WOB*"])),
-            ("Square", Outlines(&["KBPC*", "BR-*"])),
+            ("Flanged metal can", "TO-3", Outlines(&["TO-3", "TO-38-*"])),
         ],
     ),
     (
         "Pin headers and sockets",
         &[
-            ("Header, one row", One("PinHeader_1x06_P2.54mm_Vertical")),
-            ("Header, two rows", One("PinHeader_2x05_P2.54mm_Vertical")),
+            (
+                "Header",
+                "",
+                More(
+                    &[],
+                    &[
+                        ("1 x 6, 2.54 mm", "PinHeader_1x06_P2.54mm_Vertical"),
+                        ("2 x 5, 2.54 mm", "PinHeader_2x05_P2.54mm_Vertical"),
+                        ("2 x 5, 2.00 mm", "PinHeader_2x05_P2.00mm_Vertical"),
+                        ("2 x 5, 1.27 mm", "PinHeader_2x05_P1.27mm_Vertical"),
+                    ],
+                ),
+            ),
             (
                 "Header, right angle",
-                One("PinHeader_1x06_P2.54mm_Horizontal"),
+                "",
+                More(
+                    &[],
+                    &[
+                        ("1 x 6, 2.54 mm", "PinHeader_1x06_P2.54mm_Horizontal"),
+                        ("2 x 5, 2.54 mm", "PinHeader_2x05_P2.54mm_Horizontal"),
+                    ],
+                ),
             ),
             (
-                "Header, right angle, two rows",
-                One("PinHeader_2x05_P2.54mm_Horizontal"),
+                "Header, SMT",
+                "",
+                More(
+                    &[],
+                    &[
+                        (
+                            "1 x 6, 2.54 mm",
+                            "PinHeader_1x06_P2.54mm_Vertical_SMD_Pin1Left",
+                        ),
+                        ("2 x 5, 2.54 mm", "PinHeader_2x05_P2.54mm_Vertical_SMD"),
+                        ("2 x 5, 1.27 mm", "PinHeader_2x05_P1.27mm_Vertical_SMD"),
+                    ],
+                ),
             ),
-            ("Header, 2 mm", One("PinHeader_2x05_P2.00mm_Vertical")),
-            ("Header, 1.27 mm", One("PinHeader_2x05_P1.27mm_Vertical")),
-            ("Shrouded header", One("IDC-Header_2x05_P2.54mm_Vertical")),
+            (
+                "Shrouded header",
+                "box IDC",
+                More(
+                    &[],
+                    &[
+                        ("2 x 5, 2.54 mm", "IDC-Header_2x05_P2.54mm_Vertical"),
+                        ("2 x 5, 2.00 mm", "BoxHeader_2x05_P2.00mm_Vertical"),
+                        ("2 x 5, 1.27 mm", "BoxHeader_2x05_P1.27mm_Vertical"),
+                    ],
+                ),
+            ),
             (
                 "Shrouded header, right angle",
+                "box IDC",
                 One("IDC-Header_2x05_P2.54mm_Horizontal"),
             ),
             (
-                "Shrouded header, 2 mm",
-                One("BoxHeader_2x05_P2.00mm_Vertical"),
-            ),
-            (
-                "Shrouded header, 1.27 mm",
-                One("BoxHeader_2x05_P1.27mm_Vertical"),
-            ),
-            (
-                "Shrouded header SMT",
+                "Shrouded header, SMT",
+                "box IDC",
                 One("BoxHeader_2x05_P1.27mm_Vertical_SMD"),
             ),
-            ("Header SMT", One("PinHeader_2x05_P2.54mm_Vertical_SMD")),
             (
-                "Header SMT, 1.27 mm",
-                One("PinHeader_2x05_P1.27mm_Vertical_SMD"),
+                "Socket",
+                "female",
+                More(
+                    &[],
+                    &[
+                        ("1 x 6, 2.54 mm", "PinSocket_1x06_P2.54mm_Vertical"),
+                        ("2 x 5, 2.54 mm", "PinSocket_2x05_P2.54mm_Vertical"),
+                        ("2 x 5, 2.00 mm", "PinSocket_2x05_P2.00mm_Vertical"),
+                        ("2 x 5, 1.27 mm", "PinSocket_2x05_P1.27mm_Vertical"),
+                    ],
+                ),
             ),
-            (
-                "Header SMT, one row",
-                One("PinHeader_1x06_P2.54mm_Vertical_SMD_Pin1Left"),
-            ),
-            ("Socket, 2 mm", One("PinSocket_2x05_P2.00mm_Vertical")),
-            ("Socket, 1.27 mm", One("PinSocket_2x05_P1.27mm_Vertical")),
-            ("Socket SMT", One("PinSocket_2x05_P2.54mm_Vertical_SMD")),
-            ("Socket, one row", One("PinSocket_1x06_P2.54mm_Vertical")),
-            ("Socket, two rows", One("PinSocket_2x05_P2.54mm_Vertical")),
             (
                 "Socket, right angle",
-                One("PinSocket_1x06_P2.54mm_Horizontal"),
+                "female",
+                More(
+                    &[],
+                    &[
+                        ("1 x 6, 2.54 mm", "PinSocket_1x06_P2.54mm_Horizontal"),
+                        ("2 x 5, 2.54 mm", "PinSocket_2x05_P2.54mm_Horizontal"),
+                    ],
+                ),
             ),
             (
-                "Socket, right angle, two rows",
-                One("PinSocket_2x05_P2.54mm_Horizontal"),
+                "Socket, SMT",
+                "female",
+                One("PinSocket_2x05_P2.54mm_Vertical_SMD"),
             ),
         ],
     ),
     (
         "Test points",
-        &[
-            ("Round", One("TPCW60D250H500B")),
-            ("Square", One("TPRW60L250H500B")),
-        ],
+        &[(
+            "Test point",
+            "",
+            More(
+                &[],
+                &[("Round", "TPCW60D250H500B"), ("Square", "TPRW60L250H500B")],
+            ),
+        )],
     ),
 ];
 
@@ -441,6 +665,25 @@ pub(crate) struct Package {
     pub title: String,
     pub what: String,
     pub about: String,
+    /// The ids of the outlines that this one stands for: the same package under another name, and
+    /// those that differ in how they are mounted.
+    pub also: Vec<String>,
+}
+
+impl Package {
+    fn new(title: impl Into<String>, what: impl Into<String>) -> Self {
+        Self {
+            title: title.into(),
+            what: what.into(),
+            about: String::new(),
+            also: Vec::new(),
+        }
+    }
+
+    /// Whether it opens this, or stands for it.
+    pub fn is(&self, what: &str) -> bool {
+        self.what == what || self.also.iter().any(|id| id == what)
+    }
 }
 
 /// The packages of each type, in the order of [`KINDS`].
@@ -457,36 +700,43 @@ pub(crate) fn packages() -> Vec<Vec<Vec<Package>>> {
         (id.is_none(), id)
     });
     let built_in = |g: usize, k: usize| {
-        let own = listed.iter().filter(move |l| l.kind == Some((g, k)));
-        own.map(|l| Package {
-            title: title(&l.outline),
-            what: l.outline.id.clone(),
-            about: l.outline.description.clone(),
-        })
+        let own = listed.iter().filter(|l| l.kind == Some((g, k)));
+        let own: Vec<&Outline> = own.map(|l| &l.outline).collect();
+        let mut shown: Vec<(&Outline, Package)> = Vec::new();
+        for o in own {
+            let lies = matches!(o.family(), Family::Flange { lying: true, .. });
+            let same = shown.iter_mut().find(|(first, _)| {
+                if lies {
+                    first.id == upright(&o.id)
+                } else {
+                    first.is_same_package(o)
+                }
+            });
+            if let Some((_, package)) = same {
+                if !lies {
+                    package.title = format!("{}, {}", package.title, title(o));
+                }
+                package.about = format!("{} {}", package.about, o.description);
+                package.also.push(o.id.clone());
+            } else {
+                let mut package = Package::new(title(o), &o.id);
+                package.about.clone_from(&o.description);
+                shown.push((o, package));
+            }
+        }
+        shown.into_iter().map(|(_, package)| package)
     };
     let others = |more: &'static [(&'static str, &'static str)]| {
-        more.iter().map(|(title, what)| Package {
-            title: (*title).to_owned(),
-            what: (*what).to_owned(),
-            about: String::new(),
-        })
+        more.iter().map(|(title, what)| Package::new(*title, *what))
     };
     let of_kind = |g: usize, k: usize, kind: Kind| -> Vec<Package> {
         match kind {
-            One(what) => vec![Package {
-                title: String::new(),
-                what: what.to_owned(),
-                about: String::new(),
-            }],
+            One(what) => vec![Package::new("", what)],
             Outlines(_) => built_in(g, k).collect(),
             More(_, more) => built_in(g, k).chain(others(more)).collect(),
             Chips(letter, more) => (listed.iter())
                 .filter(|l| is_chip(&l.outline))
-                .map(|l| Package {
-                    title: title(&l.outline),
-                    what: format!("{letter}{}", l.outline.id),
-                    about: String::new(),
-                })
+                .map(|l| Package::new(title(&l.outline), format!("{letter}{}", l.outline.id)))
                 .chain(others(more))
                 .collect(),
         }
@@ -495,7 +745,7 @@ pub(crate) fn packages() -> Vec<Vec<Vec<Package>>> {
     groups
         .map(|(g, (_, kinds))| {
             let kinds = kinds.iter().enumerate();
-            kinds.map(|(k, (_, kind))| of_kind(g, k, *kind)).collect()
+            kinds.map(|(k, (.., kind))| of_kind(g, k, *kind)).collect()
         })
         .collect()
 }
@@ -509,7 +759,7 @@ fn is_chip(o: &Outline) -> bool {
 fn closest(o: &Outline) -> Option<(usize, usize)> {
     let mut best: Option<(usize, (usize, usize))> = None;
     for (g, (_, kinds)) in KINDS.iter().enumerate() {
-        for (k, (_, kind)) in kinds.iter().enumerate() {
+        for (k, (.., kind)) in kinds.iter().enumerate() {
             let (Outlines(patterns) | More(patterns, _)) = kind else {
                 continue;
             };
@@ -527,19 +777,70 @@ fn closest(o: &Outline) -> Option<(usize, usize)> {
     best.map(|(_, at)| at)
 }
 
-/// The id, with the size or the usual name where it does not say it: `0603 (1608 metric)`,
-/// `SOIC-8, MS-012-AA`.
+/// The id of the outline that stands, of one that may lie.
+pub(crate) fn upright(id: &str) -> &str {
+    let lies = MOUNTS.iter().find_map(|(_, end)| {
+        let ends = !end.is_empty();
+        id.strip_suffix(end).filter(|_| ends)
+    });
+    lies.unwrap_or(id)
+}
+
+/// How a package with a flange is mounted, and how the id of its outline then ends.
+pub(crate) const MOUNTS: [(Mount, &str); 3] = [
+    (Mount::Upright, ""),
+    (Mount::Lying, "-LYING"),
+    (Mount::FaceDown, "-FACE-DOWN"),
+];
+
+/// How a package with a flange is mounted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Mount {
+    /// On its leads.
+    Upright,
+    /// On its flange, its leads bent.
+    Lying,
+    /// The same, on its face.
+    FaceDown,
+}
+
+/// What the row of an outline says. Ids that are common names stay, with what a standard calls
+/// them (`SOIC-8, MS-012-AA`); the others give way to the size (`0603 (1608 metric)`,
+/// `5.9 x 6.2 mm, 3.3 mm high`).
 fn title(o: &Outline) -> String {
-    let first = o.description.split(',').next().unwrap_or_default();
+    let (first, rest) = (o.description.split_once(", ")).unwrap_or((&o.description, ""));
     let named = ["Diode ", "Bridge ", "LED ", "Fuse "];
+    let id = o.id.as_str();
+    let after = |starts: &[&str]| starts.iter().find_map(|s| id.strip_prefix(s));
     if let Some(sizes) = first.strip_prefix("Chip ") {
         sizes.to_owned()
     } else if named.iter().any(|n| first.starts_with(n)) {
         first.to_owned()
-    } else if o.id.starts_with("MS-") || o.id.starts_with("MO-") {
-        format!("{first}, {}", o.id)
+    } else if after(&["MS-", "MO-"]).is_some() {
+        format!("{first}, {id}")
+    } else if let Some(own) = after(&["RESISTOR-", "OSC-DIP"]) {
+        // `SIP-8` and `DIP-14`.
+        if own.starts_with('-') {
+            format!("DIP{own}")
+        } else {
+            own.to_owned()
+        }
+    } else if after(&["INDUCTOR-", "XTAL-", "OSC-"]).is_some() {
+        rest.to_owned()
+    } else if let Some(size) = after(&["CAPAE-", "CAP-RADIAL-", "CAP-FILM-"]) {
+        let (size, leads) = match size.strip_suffix("-4") {
+            Some(size) => (size, ", four leads"),
+            None => (size, ""),
+        };
+        format!("{} mm{leads}", size.replace('x', " x "))
+    } else if let Some(lens) = after(&["LED-SUPERFLUX-"]) {
+        format!("{} mm lens", lens.trim_end_matches("MM"))
+    } else if first.starts_with("Round lamp") {
+        rest.to_owned()
+    } else if first.ends_with(" lamp") {
+        o.description.replacen(" lamp", "", 1)
     } else {
-        o.id.clone()
+        after(&["LED-"]).unwrap_or(id).to_owned()
     }
 }
 
@@ -625,5 +926,50 @@ mod tests {
             }
         }
         assert_eq!(wrong, [""; 0]);
+    }
+
+    /// FP-VIEW-5.1: each outline is in one row, by itself or behind the one it is a copy or a
+    /// lying form of, and no two rows of a type read the same.
+    #[test]
+    fn every_outline_has_one_row() {
+        let mut rows = BTreeMap::new();
+        for ((group, kinds), types) in KINDS.iter().zip(packages()) {
+            for ((kind, ..), packages) in kinds.iter().zip(types) {
+                assert!(!packages.is_empty(), "{group}, {kind} is empty");
+                let titles: BTreeSet<_> = packages.iter().map(|p| p.title.clone()).collect();
+                assert_eq!(titles.len(), packages.len(), "{group}, {kind}: {titles:?}");
+                for p in packages {
+                    for id in std::iter::once(p.what).chain(p.also) {
+                        *rows.entry(id).or_insert(0) += 1;
+                    }
+                }
+            }
+        }
+        for o in jedec::all() {
+            assert_eq!(rows.get(&o.id), Some(&1), "{}", o.id);
+        }
+    }
+
+    /// FP-VIEW-5.1: what the rows say.
+    #[test]
+    fn rows_read_as_sizes_and_names() {
+        let all: Vec<Package> = packages().into_iter().flatten().flatten().collect();
+        for (id, title) in [
+            ("0603", "0603 (1608 metric)"),
+            ("MS-012-AA", "SOIC-8, MS-012-AA"),
+            ("INDUCTOR-SHIELDED-6033", "5.9 x 6.2 mm, 3.3 mm high"),
+            ("CAPAE-6.3x5.8", "6.3 x 5.8 mm"),
+            ("CAP-FILM-41.5x20x39.5-4", "41.5 x 20 x 39.5 mm, four leads"),
+            ("LED-3528-4", "3528-4"),
+            ("LED-5MM-FLAT", "5 mm, flat on top"),
+            ("LED-RECT-5X2", "Rectangular, 5 x 2 mm"),
+            ("RESISTOR-SIP-8", "SIP-8"),
+            ("OSC-DIP-14", "DIP-14"),
+            ("TO-39-3", "TO-5-3, TO-11-3, TO-39-3"),
+            ("TO-220-3-FACE-DOWN", "TO-220-3"),
+        ] {
+            let row = all.iter().find(|p| p.is(id)).expect("a row");
+            assert_eq!(row.title, title, "{id}");
+        }
     }
 }

@@ -1081,10 +1081,16 @@ mod tests {
             assert!(seen.insert(next.clone()), "{next} is there twice");
         }
         for o in footprint_tools::jedec::all() {
-            assert!(seen.contains(&o.id), "{} is not listed", o.id);
+            app.list.opened(&o.id);
+            let row = app.list.open.clone().expect("a row");
+            assert!(seen.contains(&row), "{} is not listed", o.id);
         }
         for (title, _) in EXAMPLES {
             assert!(seen.contains(*title), "{title}");
+        }
+        for (words, what) in [("tantalum", "EIA-1608-10"), ("to-11-3", "TO-5-3")] {
+            app.list.filter = words.into();
+            assert_eq!(app.list.items().first().map(String::as_str), Some(what));
         }
         app.list.filter = "pinsocket RIGHT".into();
         let first = app.list.step(1).expect("a socket");
@@ -1104,6 +1110,13 @@ mod tests {
         h.run_steps(4);
         name(h.state());
         h
+    }
+
+    /// Clicks one of several with the label, counted from the top.
+    fn click_nth(h: &mut Harness<'_, ViewerApp>, label: &str, n: usize) {
+        let found = h.get_all_by_label(label).nth(n);
+        found.expect("so many with the label").click();
+        h.run_steps(4);
     }
 
     fn click(h: &mut Harness<'_, ViewerApp>, label: &str) {
@@ -1364,14 +1377,33 @@ mod tests {
         h.get_by_label("Nothing is printed on this package.");
     }
 
+    /// FP-VIEW-2.12: a transistor is turned in the panel, and stays the same row of the list.
+    #[test]
+    fn a_package_with_a_flange_is_turned() {
+        let mut h = window([1500.0, 2400.0], "TO-220-3");
+        let upright = name(h.state()).to_owned();
+        for (choice, id) in [
+            ("Lying", "TO-220-3-LYING"),
+            ("Face down", "TO-220-3-FACE-DOWN"),
+            ("Upright", "TO-220-3"),
+        ] {
+            click(&mut h, choice);
+            h.run_steps(8);
+            let text = &h.state().spec_text;
+            assert!(text.contains(&format!("\"{id}\"")), "{text}");
+            assert_eq!(name(h.state()) == upright, choice == "Upright");
+            assert_eq!(h.state().list.open.as_deref(), Some("TO-220-3"));
+        }
+    }
+
     /// FP-VIEW-5.2 to 5.4: a package chosen in the dock, the next ones, and a name with Enter.
     #[test]
     fn packages_are_chosen_in_the_dock() {
         let mut h = window([1500.0, 950.0], "0603");
         // The type of the open package is unfolded; a click folds it, and unfolds another.
-        click(&mut h, "Resistor");
+        click_nth(&mut h, "Chip", 0);
         assert!(h.query_by_label("0805 (2012 metric)").is_none());
-        click(&mut h, "Inductor and ferrite bead");
+        click_nth(&mut h, "Chip", 2);
         click(&mut h, "0805 (2012 metric)");
         let first = h.state().list.open.clone().expect("a package");
         assert!(name(h.state()).starts_with("INDC"), "{first}");
@@ -1418,14 +1450,14 @@ mod tests {
     #[test]
     fn docks_are_drawers_on_a_phone() {
         let mut h = window([390.0, 780.0], "0603");
-        assert!(h.query_by_label("Capacitor").is_none());
+        assert!(h.query_by_label("Capacitors").is_none());
         click(&mut h, "Packages");
-        click(&mut h, "Resistor");
-        click(&mut h, "Capacitor");
+        click_nth(&mut h, "Chip", 0);
+        click_nth(&mut h, "Chip", 1);
         click(&mut h, "0805 (2012 metric)");
         h.run_steps(4);
         assert!(name(h.state()).starts_with("CAPC"), "{}", name(h.state()));
-        assert!(h.query_by_label("Capacitor").is_none());
+        assert!(h.query_by_label("Capacitors").is_none());
         click(&mut h, "Properties");
         assert!(h.query_by_label("Greatest").is_some());
     }

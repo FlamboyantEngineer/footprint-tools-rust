@@ -39,6 +39,8 @@ struct Group {
 #[derive(Debug, Clone)]
 struct Type {
     title: &'static str,
+    /// More words that find it.
+    words: &'static str,
     /// Whether it is a package itself instead of having outlines.
     single: bool,
     packages: Vec<Package>,
@@ -69,8 +71,9 @@ impl List {
             .map(|((title, kinds), packages)| Group {
                 title,
                 kinds: (kinds.iter().zip(packages))
-                    .map(|((title, kind), packages)| Type {
+                    .map(|((title, words, kind), packages)| Type {
                         title,
+                        words,
                         single: matches!(kind, lab::Kind::One(_)),
                         packages,
                     })
@@ -79,11 +82,13 @@ impl List {
             .collect();
         let example = |(title, _): &(&'static str, &str)| Type {
             title,
+            words: "",
             single: true,
             packages: vec![Package {
                 title: (*title).to_owned(),
                 what: (*title).to_owned(),
                 about: String::new(),
+                also: Vec::new(),
             }],
         };
         all.push(Group {
@@ -110,9 +115,10 @@ impl List {
         }
         for group in &mut groups {
             for kind in &mut group.kinds {
-                let place = format!("{} {}", group.title, kind.title).to_lowercase();
+                let place = format!("{} {} {}", group.title, kind.title, kind.words).to_lowercase();
                 kind.packages.retain(|p| {
-                    let own = format!("{} {} {}", p.title, p.what, p.about).to_lowercase();
+                    let also = p.also.join(" ");
+                    let own = format!("{} {} {also} {}", p.title, p.what, p.about).to_lowercase();
                     words.iter().all(|w| place.contains(w) || own.contains(w))
                 });
             }
@@ -144,11 +150,14 @@ impl List {
 
     /// Takes `what` as the open package and brings it into view.
     pub fn opened(&mut self, what: &str) {
-        self.open = Some(what.to_owned());
+        // The row that stands for it, where it has none of its own.
+        let rows = (self.all.iter().flat_map(|g| &g.kinds)).flat_map(|k| &k.packages);
+        let row = rows.into_iter().find(|p| p.is(what));
+        self.open = Some(row.map_or(what, |p| &p.what).to_owned());
         self.follow = true;
         for group in &self.all {
             for kind in &group.kinds {
-                if kind.packages.iter().any(|p| p.what == what) {
+                if kind.packages.iter().any(|p| p.is(what)) {
                     self.unfolded.insert(group.id());
                     self.unfolded.insert(group.id_of(kind));
                 }

@@ -5,10 +5,11 @@ use std::collections::BTreeMap;
 use eframe::egui;
 use footprint_tools::dim::{Dim, Qualifier};
 use footprint_tools::spec::{Color, Face, Family, Finish, Form, Marking};
-use footprint_tools::{Spec, Table};
+use footprint_tools::{Spec, Table, jedec};
 use rusty_components::{Button, Input, PropertyRow, PropertySection, Size, ToggleButton};
 
 use crate::fields::{choice, color, count, number};
+use crate::lab::{self, Mount};
 
 /// The parameters of a spec that reads.
 #[derive(Default)]
@@ -57,6 +58,59 @@ const SPACERS: i64 = 8;
 
 /// The room between the fields of a dimension.
 const GAP: f32 = 4.0;
+
+/// How a package with a flange is mounted. A built-in outline gives way to the one that is mounted
+/// so, whose leads may be longer; other packages are turned as they are.
+fn mounting(
+    ui: &mut egui::Ui,
+    spec: &Spec,
+    [lying, face_down]: [bool; 2],
+    changed: &mut Option<Spec>,
+) {
+    let now = match (lying, face_down) {
+        (false, _) => Mount::Upright,
+        (true, false) => Mount::Lying,
+        (true, true) => Mount::FaceDown,
+    };
+    let mut next = now;
+    let all = [
+        (Mount::Upright, "Upright"),
+        (Mount::Lying, "Lying"),
+        (Mount::FaceDown, "Face down"),
+    ];
+    let row = PropertyRow::new("Mounting").keywords(["vertical", "horizontal", "tab"]);
+    choice(ui, row, &mut next, now, &all);
+    if next != now {
+        *changed = Some(mounted(spec, next));
+    }
+}
+
+/// The spec of the same package, mounted like this.
+fn mounted(spec: &Spec, mount: Mount) -> Spec {
+    let mut s = spec.clone();
+    let turned = spec.jedec.as_deref().and_then(|id| {
+        let end = lab::MOUNTS.iter().find(|(m, _)| *m == mount)?.1;
+        jedec::find(&format!("{}{end}", lab::upright(id)))
+    });
+    if let Some(outline) = &turned {
+        s.jedec = Some(outline.id.clone());
+    }
+    let family = match &turned {
+        // Only where the spec has its own, such as another number of leads.
+        Some(_) => spec.family.clone(),
+        None => spec.resolved().ok().map(|r| r.0),
+    };
+    s.family = family.map(|family| match family {
+        Family::Flange { prefix, pins, .. } => Family::Flange {
+            prefix,
+            pins,
+            lying: mount != Mount::Upright,
+            face_down: mount == Mount::FaceDown,
+        },
+        other => other,
+    });
+    s
+}
 
 /// A field, which is empty or a number.
 fn read(text: &str) -> Result<Option<f64>, &'static str> {
@@ -262,6 +316,15 @@ impl Params {
         let mut next = fields.clone();
         let section = PropertySection::new("Type").meta(name.as_str().unwrap_or_default());
         section.show(ui, |ui| {
+            if let Family::Flange {
+                lying, face_down, ..
+            } = family
+            {
+                for field in ["lying", "face_down"] {
+                    fields.remove(field);
+                }
+                mounting(ui, spec, [*lying, *face_down], changed);
+            }
             for (name, value) in &fields {
                 let label = match name.as_str() {
                     "pins_x" => "Pins, left and right".to_owned(),
@@ -299,7 +362,10 @@ impl Params {
                 }
             }
         });
-        if next == fields {
+        if fields
+            .iter()
+            .all(|(name, value)| next.get(name) == Some(value))
+        {
             return;
         }
         next.insert("type".to_owned(), name);
