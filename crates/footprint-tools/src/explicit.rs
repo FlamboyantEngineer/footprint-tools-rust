@@ -418,7 +418,7 @@ pub struct Error {
     pub detail: String,
 }
 
-// slop-ok: `component` has an error of the same form, with its own rules and subjects
+// anti-slop: allow(copied-block) -- `component` has an error of the same form, with its own rules and subjects
 impl Error {
     fn new(rule: Rule, subject: Subject, detail: impl Into<String>) -> Self {
         Self {
