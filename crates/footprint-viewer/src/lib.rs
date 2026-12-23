@@ -733,7 +733,7 @@ impl ViewerApp {
                 (Projection::Perspective, "Perspective"),
                 (Projection::Parallel, "Orthographic"),
             ];
-            let mode = SegmentedChoice::new(&mut v.camera.projection, modes);
+            let mode = SegmentedChoice::new(&mut v.camera.projection, modes).label("Projection");
             ui.add(mode.size(Size::Sm).equal(false));
             for (shown, label, about) in [
                 (
