@@ -101,6 +101,7 @@ pub mod lookup;
 pub mod model;
 mod naming;
 pub mod package;
+pub mod panel;
 pub mod parts;
 #[cfg(feature = "pdf")]
 pub mod pdf;
@@ -419,8 +420,12 @@ pub fn generate_with(
         polarized,
     };
     let mut raw = family::generate(&family, &dims, pick, &opts)?;
-    if matches!(family, spec::Family::Tab { .. }) {
-        family::cut_leads(&mut raw, &pinmap);
+    match family {
+        spec::Family::Tab { .. } => family::cut_leads(&mut raw, &pinmap),
+        spec::Family::Header { .. } | spec::Family::DualInLine { .. } => {
+            family::block_openings(&mut raw, &pinmap);
+        }
+        _ => {}
     }
     // Bottom terminals are inside the body, as those of a no-lead family are.
     let terminal = (dims.get("A3").map_or(0.2, |a3| a3.pick(pick))).min(raw.body.z1 * 0.9);
@@ -576,6 +581,9 @@ pub fn generate_with(
             });
         }
     }
+    if let Some(m) = markings.iter().find(|m| !package.body.takes(m.face)) {
+        return Err(Error::Invalid(cannot_mark(&package.body, m)));
+    }
     let mut fields = all_values.clone();
     fields.extend(code.map(|c| ("resistance_code".into(), c)));
     let mut model = model::build(&package, &pin1, &markings, &fields, palette);
@@ -593,6 +601,22 @@ pub fn generate_with(
         polarized,
         notes,
     })
+}
+
+/// Why a line of markings has no place on this body.
+fn cannot_mark(body: &package::Body, line: &spec::Marking) -> String {
+    let sides: Vec<&str> = body.panels().iter().map(|p| p.face.name()).collect();
+    match line.face {
+        _ if sides.is_empty() => {
+            "this package has no surface for markings: remove them from the spec".into()
+        }
+        Some(face) => format!(
+            "a marking is on the {} of the body, which takes markings on: {}",
+            face.name(),
+            sides.join(", ")
+        ),
+        None => String::new(),
+    }
 }
 
 /// Whether a chip resistor is a small one (0603), or `None` for other parts and for
@@ -723,6 +747,7 @@ fn palette(spec: &Spec, family: &spec::Family) -> model::Palette {
             }
             _ => model::colors::TIN,
         }),
+        ink: c(&spec.body.marking_color),
         mark: c(&spec.body.marking_color).unwrap_or(match family {
             spec::Family::MoldedFlat { prefix } if prefix.starts_with("CAPM") => {
                 model::colors::DARK_MARK

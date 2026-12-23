@@ -9,8 +9,9 @@ use crate::dim::{Dim, Pick};
 use crate::ipc::{self, Density};
 use crate::model::colors;
 use crate::package::{Body, Land, LandShape, Lead, Outline, Part, PlateAxis, Seat, Section, Shape};
+use crate::panel::Panel;
 use crate::solid::{Material, Rgba};
-use crate::spec::{Finish, Form, MountingHole, Solder};
+use crate::spec::{Face, Finish, Form, MountingHole, Solder};
 
 /// Copper between two pads of a row at the least.
 const PAD_GAP: f64 = 0.2;
@@ -237,6 +238,7 @@ pub(super) fn axial(
         parts[0].material = Material::Metal;
         let body = Body {
             parts,
+            panels: Some(Vec::new()),
             ..Body::new([s, wire], 0.0, z + wire / 2.0, PARTS)
         };
         let stem = format!("{prefix}{}W{width}{{f}}", hundredths(s));
@@ -281,6 +283,7 @@ pub(super) fn axial(
         p if p.starts_with("RES") || p.starts_with("IND") => Form::DogBone,
         _ => Form::Cylinder,
     });
+    let (print, radius) = rounds::printable(form, polar, [lp, wp]);
     let round_body = |on: Axis| rounds::axial(form, color, o.bands, polar, [lp, wp], on);
     let half = s / 2.0;
     // The leads end in the studs of a glass body, and just inside another.
@@ -321,7 +324,14 @@ pub(super) fn axial(
             ))
         };
         let size = if is_round { [wp, wp] } else { [tp, wp] };
+        let at = [-half, 0.0];
+        let panels = if is_round {
+            Panel::around(at, radius, print.map(|z| z0 + z))
+        } else {
+            Panel::sides(at, size, [z0, top])
+        };
         let body = Body {
+            panels: Some(panels.to_vec()),
             at: [-half, 0.0],
             parts,
             outline: if is_round {
@@ -363,8 +373,11 @@ pub(super) fn axial(
                 [lp / 2.0, wp / 2.0, z0 + tp],
             ))
         };
+        let panels =
+            is_round.then(|| Panel::along(radius, z, print.map(|x| x - lp / 2.0)).to_vec());
         let body = Body {
             parts,
+            panels: panels.or_else(|| Some(boxed(lp, wp, z0, z0 + tp).panels_first(Face::Top))),
             ..Body::new([lp, wp], z0, z0 + tp, PARTS)
         };
         (body, leads)
@@ -476,6 +489,8 @@ pub(super) fn radial(
         Section::Flat { width, .. } => width,
     };
     let mut parts;
+    let mut panels = Vec::new();
+    let flat_top = |d: f64, z: f64| Panel::flat(Face::Top, [0.0, 0.0, z], [0.75 * d, 0.5 * d]);
     if disc {
         // A coated disc on edge, as high as it is long or as the height leaves room for.
         let dia = lp.min(top - z0);
@@ -500,6 +515,15 @@ pub(super) fn radial(
             parts.push(part(name, color, Material::Body, shape));
         }
         parts[0].color = color;
+        let flat = (0.68 * dia).min(0.72 * (dia - 0.84 * wp)).max(0.1);
+        let sides = Panel::sides([0.0; 2], [dia, wp], [z - flat / 2.0, z + flat / 2.0]);
+        let faces = sides
+            .into_iter()
+            .filter(|p| matches!(p.face, Face::Front | Face::Back));
+        panels.extend(faces.map(|p| Panel {
+            size: [flat; 2],
+            ..p
+        }));
     } else if round.is_some() && lamp {
         let shade = lamp_color(o);
         let foot = lamp_foot(d, pick, lp);
@@ -571,14 +595,27 @@ pub(super) fn radial(
         look = Outline::Circle;
         if prefix.starts_with("CAPP") {
             parts = rounds::wound(color, [z0, top], lp);
+            // Not over the stripe at the negative lead.
+            let print = rounds::sleeve(top - z0, lp).map(|z| z0 + z);
+            let sides = Panel::around([0.0; 2], lp / 2.0, print);
+            panels.extend(sides.into_iter().filter(|p| p.face != Face::Right));
+            let lid = top - 0.5 * rounds::lip(top - z0, lp);
+            panels.push(flat_top(0.8 * lp, lid));
         } else if prefix.starts_with("IND") {
-            parts = body(rounds::drum([z0, top], lp));
+            let (shape, waist, radius) = rounds::drum([z0, top], lp);
+            parts = body(shape);
+            panels.push(flat_top(lp, top));
+            panels.extend(Panel::around([0.0; 2], radius, waist));
         } else {
             parts = body(rounds::standing_round([z0, top], lp));
+            let edge = (0.1 * lp).min(0.2 * (top - z0));
+            panels.extend(Panel::around([0.0; 2], lp / 2.0, [z0 + edge, top - edge]));
+            panels.push(flat_top(lp, top));
         }
     } else if prefix.starts_with("XTAL") {
         let color = color.unwrap_or(colors::CAN);
         parts = super::surface::crystal_can([lp, wp], [z0, top], color).into();
+        panels = super::surface::crystal_panels([lp, wp], [z0, top]);
     } else {
         parts = body(rounds::rounded_box(size, [z0, top], 0.08 * wp));
         if lamp {
@@ -597,9 +634,12 @@ pub(super) fn radial(
                 let reach = 0.5 * lp.min(top - z0);
                 parts.extend(rounds::lead_frame(&places, thick, [enter, high], reach));
             }
-        } else if prefix.starts_with("CAP") {
-            let color = color.or(Some(colors::FILM));
-            parts = rounds::cased(color, size, [z0, top]);
+        } else {
+            panels = boxed(lp, wp, z0, top).panels_first(Face::Front);
+            if prefix.starts_with("CAP") {
+                let color = color.or(Some(colors::FILM));
+                parts = rounds::cased(color, size, [z0, top]);
+            }
         }
     }
     let k = match places[pins - 1] {
@@ -630,6 +670,7 @@ pub(super) fn radial(
         .collect();
     let body = Body {
         parts,
+        panels: Some(panels),
         outline: look,
         reach,
         ..Body::new(size, z0, top, PARTS)
@@ -650,6 +691,21 @@ pub(super) fn radial(
         notes,
         ..Raw::new(slots, body, courtyard(o), stem)
     })
+}
+
+impl Body {
+    /// The top and the sides of a box, `first` among them first.
+    pub(super) fn panels_first(&self, first: Face) -> Vec<Panel> {
+        let top = Panel::flat(
+            Face::Top,
+            [self.at[0], self.at[1], self.z1],
+            [self.x, self.y],
+        );
+        let sides = Panel::sides(self.at, [self.x, self.y], [self.z0, self.z1]);
+        let mut all: Vec<Panel> = std::iter::once(top).chain(sides).collect();
+        all.sort_by_key(|p| p.face != first);
+        all
+    }
 }
 
 /// The middle of a pin 1 mark in a corner of a box: left of its middle, and `up` or down of it.
@@ -683,8 +739,9 @@ fn open_frame(body: &mut Body, [row, e]: [f64; 2], count: usize) {
             min: [sides[0].min(sides[1]), -hy, body.z0],
             max: [sides[0].max(sides[1]), hy, body.z1],
             front: None,
+            // In the order of the pins, which run down the left rail and up the other.
             openings: along_positions(count, e)
-                .map(|y| [k * row / 2.0, y])
+                .map(|y| [k * row / 2.0, k * y])
                 .collect(),
             wide: [0.6 * e, 0.3 * e],
             deep: [0.2 * e, deep],
@@ -707,6 +764,8 @@ fn open_frame(body: &mut Body, [row, e]: [f64; 2], count: usize) {
         parts.push(part(name, None, Material::Body, shape));
     }
     body.parts = parts;
+    let sides = body.panels_first(Face::Right).into_iter();
+    body.panels = Some(sides.filter(|p| p.face != Face::Top).collect());
     // On the rail, between its end and the first opening.
     body.mark = Some([-(row / 2.0 + inner) / 2.0, hy - 0.2 * e]);
 }
@@ -911,9 +970,20 @@ pub(super) fn single_in_line(
             z0,
             z1: top,
         });
+        // The flat of its front, as wide as its first two points or its ends are apart.
+        let low = ring.iter().filter(|p| p[1] < 1e-6 - y / 2.0);
+        let half = low.fold(0.0_f64, |m, p| m.max(p[0].abs()));
+        let middle = f64::midpoint(z0, top);
+        let front = [package.at[0], package.at[1] - y / 2.0, middle];
+        package.panels = Some(vec![Panel::flat(
+            Face::Front,
+            front,
+            [2.0 * half, top - z0],
+        )]);
         package.outline = Outline::Ring(ring);
     } else {
         package.mark = Some(in_corner(package.at, [x, y], -1.0));
+        package.panels = Some(package.panels_first(Face::Front));
     }
     let at = package.at;
     for p in &mut package.parts {
@@ -1080,8 +1150,12 @@ fn rhombic(d: &Dims, pick: Pick, o: &Options, prefix: &str, e: Dim) -> Result<Ra
             bar(at(rim), at(top), can.min(wide)),
         ),
     ];
+    let can = can.min(wide);
+    let mut panels = vec![Panel::flat(Face::Top, at(top), [0.75 * can, 0.5 * can])];
+    panels.extend(Panel::around([0.0; 2], can / 2.0, [rim, top]));
     let package = Body {
         parts,
+        panels: Some(panels),
         outline: Outline::Ring(ring),
         ..Body::new([long, wide], z0, top, PARTS)
     };
@@ -1105,6 +1179,17 @@ fn rhombic(d: &Dims, pick: Pick, o: &Options, prefix: &str, e: Dim) -> Result<Ra
     })
 }
 
+/// The heights of the rim of a metal can and of the top of its side, `cap` in radius.
+fn can_side(form: Option<Form>, [z0, top]: [f64; 2], cap: f64) -> [f64; 2] {
+    let rim = z0 + (0.08 * (top - z0)).min(0.6);
+    // A lens is a part of a ball that rises out of the opening.
+    let rise = match form {
+        Some(Form::Lens) => (0.6 * 0.78 * cap).min(0.4 * (top - rim)),
+        _ => 0.0,
+    };
+    [rim, top - rise]
+}
+
 /// A metal can of the outer radii `r` of its flange and `cap` of its cap, with the tab that points
 /// at the first pin, and how far that reaches. The form gives it a glass window or lens on top.
 fn metal_can(
@@ -1112,17 +1197,11 @@ fn metal_can(
     [z0, top]: [f64; 2],
     [r, cap]: [f64; 2],
 ) -> (Vec<Part>, [[f64; 2]; 2]) {
-    let rim = z0 + (0.08 * (top - z0)).min(0.6);
+    let [rim, shoulder] = can_side(form, [z0, top], cap);
     let metal = |name, shape| part(name, Some(colors::CAN), Material::Metal, shape);
     let glass = |shape| part("window", Some(colors::GLASS), Material::Body, shape);
     let upright = |from: f64, to: f64, r: f64| bar([0.0, 0.0, from], [0.0, 0.0, to], 2.0 * r);
-    // A lens is a part of a ball that rises out of the opening.
-    let open = 0.78 * cap;
-    let rise = match form {
-        Some(Form::Lens) => (0.6 * open).min(0.4 * (top - rim)),
-        _ => 0.0,
-    };
-    let shoulder = top - rise;
+    let (open, rise) = (0.78 * cap, top - shoulder);
     let mut parts = vec![
         metal("flange", upright(z0, rim, r)),
         metal("body", upright(rim, shoulder, cap)),
@@ -1188,10 +1267,19 @@ pub(super) fn round_can(
     let mut holes = Vec::new();
     let mut package = Body::new([2.0 * r; 2], z0, top, PARTS);
     package.outline = Outline::Circle;
+    let mut panels = Vec::new();
     if prefix.starts_with("TO") {
         let (parts, reach) = metal_can(o.form, [z0, top], [r, upper.pick(pick) / 2.0]);
         package.parts = parts;
         package.reach = Some(reach);
+        let cap = upper.pick(pick) / 2.0;
+        let sides = Panel::around([0.0; 2], cap, can_side(o.form, [z0, top], cap));
+        // Glass in the top leaves the side.
+        if o.form.is_none() {
+            let size = [1.5 * cap, cap];
+            panels.push(Panel::flat(Face::Top, [0.0, 0.0, top], size));
+        }
+        panels.extend(sides);
     } else if let Some(side) = d.get("E").map(|v| v.pick(pick)) {
         // A square bridge rectifier: the corner at the positive pin is cut, and a screw can hold
         // it down.
@@ -1200,6 +1288,11 @@ pub(super) fn round_can(
         package.pin1_chamfer = cut;
         package.mark = Some([-0.62 * x, 0.62 * x]);
         let screw = d.get("P");
+        // Below the screw.
+        let free = x - screw.map_or(-x, |p| p.pick(pick) / 2.0);
+        panels = package.panels_first(Face::Top);
+        panels[0].center[1] = free / 2.0 - x;
+        panels[0].size[1] = free;
         package.parts = body(Shape::Plate {
             ring: vec![[-x, -x], [x, -x], [x, x], [cut - x, x], [-x, x - cut]],
             holes: screw
@@ -1218,7 +1311,11 @@ pub(super) fn round_can(
         // Moulded plastic, as round bridge rectifiers are.
         package.parts = body(rounds::standing_round([z0, top], 2.0 * r));
         package.mark = Some([-0.5 * r, 0.5 * r]);
+        panels.push(Panel::flat(Face::Top, [0.0, 0.0, top], [1.4 * r, 0.8 * r]));
+        let edge = (0.12 * r).min(0.2 * (top - z0));
+        panels.extend(Panel::around([0.0; 2], r, [z0 + edge, top - edge]));
     }
+    package.panels = Some(panels);
     let stem = format!(
         "{prefix}{}P{}X{}-{{n}}{{f}}",
         hundredths(circle),

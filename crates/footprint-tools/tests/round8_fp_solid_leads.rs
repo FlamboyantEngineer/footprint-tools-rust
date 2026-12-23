@@ -93,11 +93,14 @@ fn check(what: &str, g: &Generated) {
 #[test]
 fn every_outline_is_sound_at_every_pick() {
     for o in jedec::all() {
+        // Lamps take no text.
+        let lines = if o.id.starts_with("LED") {
+            ""
+        } else {
+            "[[markings]]\ntext = \"AB8%\"\n[[markings]]\ntext = \"1234\""
+        };
         for pick in PICKS {
-            let text = format!(
-                "jedec = \"{}\"\npolarized = true\n[[markings]]\ntext = \"AB8%\"\n[[markings]]\ntext = \"1234\"",
-                o.id
-            );
+            let text = format!("jedec = \"{}\"\npolarized = true\n{lines}", o.id);
             check(&format!("{} {pick:?}", o.id), &make(&text, pick));
         }
     }

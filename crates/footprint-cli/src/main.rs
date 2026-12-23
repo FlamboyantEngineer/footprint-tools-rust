@@ -861,7 +861,7 @@ fn outputs(
             "holes": g.footprint.holes,
             "markings": g.model.markings.iter().map(|m| serde_json::json!({
                 "name": m.name, "template": m.template, "text": m.text, "parameters": m.parameters,
-                "at": m.at, "height": m.height, "rotation": m.rotation })).collect::<Vec<_>>(),
+                "face": m.face, "at": m.at, "height": m.height, "rotation": m.rotation })).collect::<Vec<_>>(),
             "solids": g.model.solids.iter().map(|s| s.name.clone()).collect::<Vec<_>>(),
             "values": g.values,
             "notes": g.notes,

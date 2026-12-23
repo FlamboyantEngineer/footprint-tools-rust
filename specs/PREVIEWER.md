@@ -42,6 +42,11 @@ views between them. The docks and their widgets are those of rusty-components.
   The counts, switches and prefix of the family and the form, lens, colors and bands of the body are
   rows as well. A change is written to the spec, whose comments are then gone, and the views follow
   as in 2.6. The third button of the bar opens the package again with the usual values and settings.
+- **FP-VIEW-2.9** "Pins" of a header or socket has a button for each pin. It removes the pin with its pad
+  (`pins.missing`), or puts it back. A header made shorter forgets the removed pins it no longer has.
+- **FP-VIEW-2.10** "Markings" has the lines of text on the body, one field more than there are lines, up
+  to four. An emptied last line is gone. "Side" offers the sides of the body that take text, and "Text
+  color" replaces the usual color. A package that takes no text says so.
 
 ## 3. The views
 

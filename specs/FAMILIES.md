@@ -173,7 +173,7 @@ except for `axial`: its `L` is the length of the body, and its leads are 3.3 mm 
   `body.lead_color` says otherwise. They are numbered across the rows first, so that a two-row header
   has 1 and 2 at the top. `HDRRA` has its housing beside the last row, `F` from it, and mating ends of
   the length `L1`. `HDRSV` and `HDRSRA` are sockets, upright and at a right angle, with an opening for
-  each pin. They are numbered as the header that goes into them, seen from the other side: pin 1 at
+  each pin; `pins.missing` takes out any pin of a header, and closes its opening. They are numbered as the header that goes into them, seen from the other side: pin 1 at
   the top right, and the housing of `HDRSRA` on the left. The housing is `A2` high and ends at `A`, on
   stacked spacers of about `A3` each, one pitch by default, where `A` leaves room for them. `L` is
   the length of the pins below the board.

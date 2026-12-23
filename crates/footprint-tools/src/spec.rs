@@ -1053,7 +1053,7 @@ impl Default for Pin1Mark {
     }
 }
 
-/// One marking line on the body top.
+/// One marking line on the body.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Marking {
@@ -1074,6 +1074,25 @@ pub struct Marking {
     pub bold: bool,
     /// Colour override.
     pub color: Option<Color>,
+    /// The side of the body that it is on; the one that such parts are usually printed on when
+    /// absent. A place `at` on another side than the top is measured from the middle of the side.
+    pub face: Option<Face>,
+}
+
+/// A side of a body.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Face {
+    /// Seen from above.
+    Top,
+    /// Towards -Y.
+    Front,
+    /// Towards +Y.
+    Back,
+    /// Towards -X.
+    Left,
+    /// Towards +X.
+    Right,
 }
 
 /// Footprint options.

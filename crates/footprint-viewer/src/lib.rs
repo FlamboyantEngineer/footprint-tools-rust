@@ -383,6 +383,13 @@ impl ViewerApp {
         };
         self.params.made = [color("body"), color(&first_lead(&g))];
         let b = &g.package.body;
+        let printed = g
+            .model
+            .solids
+            .iter()
+            .find(|s| s.name.starts_with("marking_"));
+        self.params.ink = printed.map_or([0xD1; 3], |s| params::bytes(s.color));
+        self.params.faces = b.panels().iter().map(|p| p.face).collect();
         self.status = Ok(Shown {
             name: g.footprint.name.clone(),
             ipc_name: g.package.ipc_name.clone(),
@@ -1096,6 +1103,64 @@ mod tests {
         assert_eq!(h.state().pick, Pick::Nom);
         assert_eq!(h.state().settings, Settings::default());
         assert_eq!(h.state().spec_text, text);
+    }
+
+    /// FP-VIEW-2.9: a pin of a header is removed with its pad and put back; a header made shorter
+    /// forgets the pins that it no longer has.
+    #[test]
+    fn pins_of_a_header_are_removed() {
+        let mut h = window([1500.0, 2400.0], "PinSocket_2x05_P2.54mm_Vertical");
+        let pin = |h: &mut Harness<'_, ViewerApp>, n: &str| {
+            h.get_by_role_and_label(egui::accesskit::Role::Button, n)
+                .click();
+            h.run_steps(4);
+        };
+        let pads = |h: &Harness<'_, ViewerApp>| h.state().status.as_ref().map(|s| s.pads).ok();
+        assert_eq!(pads(&h), Some(10));
+        pin(&mut h, "4");
+        pin(&mut h, "10");
+        assert_eq!(pads(&h), Some(8));
+        pin(&mut h, "4");
+        assert_eq!(pads(&h), Some(9));
+        pin(&mut h, "10");
+        assert_eq!(pads(&h), Some(10));
+        pin(&mut h, "10");
+        click(&mut h, "Decrease Pins");
+        assert_eq!(pads(&h), Some(8));
+    }
+
+    /// FP-VIEW-2.10: text typed for a can is printed, on the side of the can that is chosen.
+    #[test]
+    fn markings_are_typed() {
+        let mut h = window([1500.0, 2400.0], "CAPAE-6.3x5.8");
+        let markings = |h: &Harness<'_, ViewerApp>| {
+            let spec = Spec::from_toml(&h.state().spec_text).expect("a spec");
+            spec.markings.into_iter().map(|m| (m.text, m.face))
+        };
+        for (line, typed) in [("Line 1", "47"), ("Line 2", "16V")] {
+            h.get_by_role_and_label(egui::accesskit::Role::TextInput, line)
+                .click();
+            h.run_steps(2);
+            h.event(egui::Event::Text(typed.into()));
+            h.run_steps(4);
+        }
+        click(&mut h, "Front");
+        name(h.state());
+        let front = Some(footprint_tools::spec::Face::Front);
+        let lines: Vec<_> = markings(&h).collect();
+        assert_eq!(lines, [("47".into(), front), ("16V".into(), front)]);
+        for line in ["Line 2", "Line 1"] {
+            h.get_by_role_and_label(egui::accesskit::Role::TextInput, line)
+                .click();
+            h.run_steps(2);
+            h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+            h.key_press(egui::Key::Backspace);
+            h.run_steps(4);
+        }
+        assert_eq!(markings(&h).count(), 0);
+        assert!(h.state_mut().open_listed("LED-5MM"));
+        h.run_steps(4);
+        h.get_by_label("Nothing is printed on this package.");
     }
 
     /// FP-VIEW-5.2 to 5.4: a package chosen in the dock, the next ones, and a name with Enter.

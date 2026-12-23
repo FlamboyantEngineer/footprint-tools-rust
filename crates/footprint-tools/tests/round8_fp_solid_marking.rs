@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 
 use footprint_tools::package::BodyKind;
+use footprint_tools::spec::Face;
 use footprint_tools::{Generated, Pick, Spec, generate, jedec};
 
 fn make(text: &str) -> Generated {
@@ -99,9 +100,18 @@ fn the_dot_lies_on_the_flat_top_under_the_ink() {
     bodies.push("jedec = 'SOT-23-6'\nbody = { pin1_chamfer = 0.7 }".into());
     bodies.push("polarized = true\nfamily = { type = 'chip', prefix = 'LEDC' }\ndims = { L = 0.25, W = 0.125, T = 0.1, t = 0.05 }".into());
     for text in bodies {
-        let g = make(&format!(
-            "{text}\npin1 = {{ kind = 'dot' }}\nmarkings = [{{ text = 'MMMM' }}, {{ text = 'MMMM' }}]"
-        ));
+        let dotted = format!("{text}\npin1 = {{ kind = 'dot' }}");
+        let plain = make(&dotted);
+        // Lamps take no text, and that of round and standing parts is not in the plane of the dot.
+        let printed = (plain.package.body.panels().first())
+            .is_some_and(|p| p.face == Face::Top && p.round.is_none());
+        let g = if printed {
+            make(&format!(
+                "{dotted}\nmarkings = [{{ text = 'MMMM' }}, {{ text = 'MMMM' }}]"
+            ))
+        } else {
+            plain
+        };
         let b = &g.package.body;
         let rim = match b.kind {
             BodyKind::Molded { draft, .. } => draft,
@@ -119,8 +129,10 @@ fn the_dot_lies_on_the_flat_top_under_the_ink() {
                 "{text}: {lo:?} {hi:?}"
             );
         }
-        let ink = g.model.solids.iter().find(|s| s.sheet).expect("ink");
-        assert!(ink.bounds().0[2] > hi[2] + 1e-3, "{text}");
+        if printed {
+            let ink = g.model.solids.iter().find(|s| s.sheet).expect("ink");
+            assert!(ink.bounds().0[2] > hi[2] + 1e-3, "{text}");
+        }
     }
     // A diameter and a centre of the spec stay as they are.
     let g = make("jedec = '0603'\npin1 = { kind = 'dot', diameter = 0.4, at = [0.1, 0.2] }");

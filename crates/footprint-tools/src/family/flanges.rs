@@ -7,8 +7,9 @@ use crate::Error;
 use crate::dim::{Dim, Pick};
 use crate::model::colors;
 use crate::package::{Body, PlateAxis, Section, Shape};
+use crate::panel::Panel;
 use crate::solid::Material;
-use crate::spec::{Form, MountingHole};
+use crate::spec::{Face, Form, MountingHole};
 
 /// How such a part is mounted.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -153,6 +154,34 @@ impl Case {
 
     fn holes(&self) -> Vec<([f64; 2], f64)> {
         self.hole.map(|(s, p)| ([0.0, s], p)).into_iter().collect()
+    }
+
+    /// The place for markings: the plastic next to the leads as far as the hole or the slope to the
+    /// tab, or the metal of one that lies on its face.
+    fn panel(&self, f: Frame) -> Panel {
+        let face_down = f.mount == Mount::Lying { face_down: true };
+        let plastic = self.length - self.bare;
+        let mut end = match self.form {
+            _ if face_down => self.length,
+            Form::OpenTab => plastic - (0.14 * plastic).min(1.3),
+            _ => plastic,
+        };
+        if let Some((s, p)) = self.hole {
+            end = end.min(s - p / 2.0);
+        }
+        let middle = f.start + end / 2.0;
+        let size = [self.width, end];
+        match f.mount {
+            Mount::Standing => {
+                let face = f.back - self.thickness;
+                Panel::flat(Face::Front, [0.0, face, middle], size)
+            }
+            // The metal stands a little out of the plastic.
+            Mount::Lying { .. } => {
+                let up = if face_down { 0.01 } else { 0.0 };
+                Panel::flat(Face::Top, [0.0, middle, self.thickness + up], size)
+            }
+        }
     }
 
     fn parts(&self, f: Frame, o: &Options) -> Vec<crate::package::Part> {
@@ -333,11 +362,13 @@ pub(super) fn flange(
     });
     let parts = case.parts(frame, o);
     let (start, long, t) = (frame.start, case.length, case.thickness);
+    let panels = Some(vec![case.panel(frame)]);
     let package = if lying {
         let plastic = long - case.bare;
         Body {
             at: [0.0, start + long / 2.0],
             parts,
+            panels,
             mark: Some([-0.38 * case.width, start + 0.12 * plastic]),
             ..Body::new([case.width, long], 0.0, t, PARTS)
         }
@@ -345,6 +376,7 @@ pub(super) fn flange(
         Body {
             at: [0.0, frame.back - t / 2.0],
             parts,
+            panels,
             ..Body::new([case.width, t], start, start + long, PARTS)
         }
     };
