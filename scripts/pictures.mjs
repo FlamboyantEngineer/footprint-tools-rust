@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 // Makes the pictures of the README in docs/images from the tools' own output:
 //
-//   cargo build --release -p fptool && scripts/build-web.sh && node scripts/pictures.mjs
+//   scripts/build-web.sh && python3 scripts/package.py --pictures
 //
 // Needs Node 20 or later and Playwright with Chromium. The previewer is drawn in software, so no
 // graphics card is needed.
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
@@ -16,7 +16,8 @@ import { fileURLToPath } from 'node:url';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const web = join(root, 'dist/web');
 const images = join(root, 'docs/images');
-const fptool = join(root, 'target/release', process.platform === 'win32' ? 'fptool.exe' : 'fptool');
+if (!process.env.FOOTPRINT_RELEASE_DIR) throw Error('Run python scripts/package.py --pictures');
+const fptool = join(process.env.FOOTPRINT_RELEASE_DIR, process.platform === 'win32' ? 'fptool.exe' : 'fptool');
 
 // Playwright from this repository, or installed globally.
 const require = createRequire(import.meta.url);
@@ -83,12 +84,16 @@ async function picture(name, width, html) {
 /** The footprint drawing and the report that fptool writes for some arguments. */
 function generate(...args) {
   const out = mkdtempSync(join(tmpdir(), 'fp-pictures-'));
-  execFileSync(fptool, ['generate', ...args, '--pick', 'nom', '--format', 'svg,json', '--out', out], {
-    cwd: root,
-  });
-  const files = readdirSync(out).sort();
-  const read = (end) => files.filter((f) => f.endsWith(end)).map((f) => readFileSync(join(out, f), 'utf8'));
-  return { svg: read('.svg'), json: read('.json').map((t) => JSON.parse(t)[0]) };
+  try {
+    execFileSync(fptool, ['generate', ...args, '--pick', 'nom', '--format', 'svg,json', '--out', out], {
+      cwd: root,
+    });
+    const files = readdirSync(out).sort();
+    const read = (end) => files.filter((f) => f.endsWith(end)).map((f) => readFileSync(join(out, f), 'utf8'));
+    return { svg: read('.svg'), json: read('.json').map((t) => JSON.parse(t)[0]) };
+  } finally {
+    rmSync(out, { recursive: true, force: true });
+  }
 }
 
 /** An SVG drawing at `scale` pixels per millimetre, without the empty strip below it. */

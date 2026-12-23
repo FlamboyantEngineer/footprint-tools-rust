@@ -1,14 +1,13 @@
 //! What a run may write, and calls that go wrong.
 
-use std::path::{Path, PathBuf};
+mod fixture;
+
+use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
 /// A new empty folder of one test.
-fn folder(name: &str) -> PathBuf {
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("round8-{name}"));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("a folder");
-    dir
+fn folder(name: &str) -> fixture::Folder {
+    fixture::folder(&format!("round8-{name}"))
 }
 
 fn fptool(dir: &Path, args: &[&str]) -> Output {

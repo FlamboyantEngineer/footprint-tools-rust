@@ -1,1 +1,5 @@
-@cd /d "%~dp0.." && rustup target add wasm32-unknown-unknown && (for /f "tokens=2 delims=@" %%v in ('cargo pkgid wasm-bindgen') do cargo install wasm-bindgen-cli --version %%v) && set "RUSTFLAGS=--cfg getrandom_backend="wasm_js"" && cargo build --profile web --target wasm32-unknown-unknown -p footprint-viewer --lib && wasm-bindgen --target web --no-typescript --out-dir dist\web --out-name footprint_viewer target\wasm32-unknown-unknown\web\footprint_viewer.wasm && copy /y crates\footprint-viewer\web\index.html dist\web\ && start "" http://localhost:8000 && python -m http.server 8000 -d dist\web
+@echo off
+cd /d "%~dp0.." || exit /b 1
+python -B scripts\package.py %* || exit /b 1
+start "" http://localhost:8000
+python -m http.server 8000 -d dist\web
