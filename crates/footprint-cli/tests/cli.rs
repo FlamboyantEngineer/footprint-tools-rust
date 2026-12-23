@@ -1,15 +1,10 @@
 //! The command line as a user runs it.
 
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+mod fixture;
 
-/// A new empty folder of one test.
-fn folder(name: &str) -> PathBuf {
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("a folder");
-    dir
-}
+use fixture::folder;
+use std::path::Path;
+use std::process::{Command, Output};
 
 fn fptool(dir: &Path, args: &[&str]) -> Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_fptool"));
