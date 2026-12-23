@@ -1,9 +1,11 @@
 //! Chips whose terminals run through half holes in their sides, and ceramic with recesses between
 //! its terminals.
 
-use super::forms::Place;
-use crate::package::{Lead, Shape, Side};
+use super::forms::{PARTS, Place, block, body};
+use crate::package::{Body, Lead, Shape, Side};
+use crate::panel::Panel;
 use crate::solid::signed_area;
+use crate::spec::Face;
 
 /// Thickness of the metal of a terminal, mm.
 pub(super) const METAL: f64 = 0.02;
@@ -80,6 +82,37 @@ pub(super) fn outline([x, y]: [f64; 2], bites: &[Bite]) -> Vec<[f64; 2]> {
     ring
 }
 
+/// The corners of a body from its first, counter-clockwise from the lower left.
+const CORNERS: [[f64; 2]; 4] = [[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]];
+
+/// A quarter of a circle about a corner, on the body's side, clockwise.
+fn quarter(
+    [hx, hy]: [f64; 2],
+    corner: usize,
+    radius: f64,
+) -> impl DoubleEndedIterator<Item = [f64; 2]> {
+    let [sx, sy] = CORNERS[corner % 4];
+    let first = (corner as f64 + 1.0) * std::f64::consts::FRAC_PI_2;
+    (0..=QUARTER).map(move |k| {
+        let (s, c) = (first - k as f64 / QUARTER as f64 * std::f64::consts::FRAC_PI_2).sin_cos();
+        [sx * hx + radius * c, sy * hy + radius * s]
+    })
+}
+
+/// The outline of a body with a round notch in every corner.
+pub(super) fn notched(half: [f64; 2], radius: f64) -> Vec<[f64; 2]> {
+    (0..4).flat_map(|c| quarter(half, c, radius)).collect()
+}
+
+/// The metal that lines those notches, in the order of the pins: from the top left.
+pub(super) fn corners(half: [f64; 2], radius: f64) -> [Vec<[f64; 2]>; 4] {
+    [3, 0, 1, 2].map(|c| {
+        let mut ring: Vec<[f64; 2]> = quarter(half, c, radius - METAL).collect();
+        ring.extend(quarter(half, c, radius).rev());
+        ring
+    })
+}
+
 /// The terminal of a chip `high` high whose edge is `edge` from its middle: metal `length` long under
 /// it and on top of it, joined by the lining of its half hole.
 pub(super) fn terminal(place: Place, [edge, length]: [f64; 2], radius: f64, high: f64) -> Lead {
@@ -116,4 +149,46 @@ pub(super) fn terminal(place: Place, [edge, length]: [f64; 2], radius: f64, high
     };
     let shapes = vec![level(0.0), lining, level(high - METAL)];
     place.lead(edge - length, edge, shapes)
+}
+
+/// The terminal at an end of a chip: metal over all of the end, `edge` from its middle and `wide[1]`
+/// wide, and on `length` of the top and the underside, there only `wide[0]` wide.
+pub(super) fn plated_end(side: Side, [edge, length]: [f64; 2], wide: [f64; 2], high: f64) -> Lead {
+    let place = Place {
+        side,
+        along: 0.0,
+        width: wide[0],
+    };
+    let out = side.out()[0];
+    let [flat, all] = wide.map(|w| w / 2.0);
+    let slab = |from: f64, half: f64, z: [f64; 2]| {
+        let (a, b) = (out * from, out * edge);
+        block([a.min(b), -half, z[0]], [a.max(b), half, z[1]])
+    };
+    let shapes = vec![
+        slab(edge - length, flat, [0.0, METAL]),
+        slab(edge - METAL, all, [METAL, high - METAL]),
+        slab(edge - length, flat, [high - METAL, high]),
+    ];
+    place.lead(edge - length, edge, shapes)
+}
+
+/// The body between two of those ends, whose terminals are `length` long.
+pub(super) fn plated([l, w, high]: [f64; 3], length: f64, polarized: bool) -> Body {
+    let (x, y, top) = (l / 2.0 - METAL, w / 2.0, high - METAL);
+    let free = l - 2.0 * length;
+    let mut b = Body {
+        parts: body(block([-x, -y, METAL], [x, y, top])),
+        ..Body::new([l, w], METAL, top, PARTS)
+    };
+    let mut from = -free / 2.0;
+    if polarized {
+        let band = [from + 0.05 * free, from + 0.2 * free];
+        b.band = Some(band);
+        from = band[1];
+    }
+    let middle = [f64::midpoint(from, free / 2.0), 0.0, top];
+    let size = [free / 2.0 - from, w];
+    b.panels = Some(vec![Panel::flat(Face::Top, middle, size)]);
+    b
 }

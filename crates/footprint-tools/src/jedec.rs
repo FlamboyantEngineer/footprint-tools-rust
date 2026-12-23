@@ -750,8 +750,11 @@ fn outlines() -> Vec<Outline> {
 pub fn find(id: &str) -> Option<Outline> {
     let want = id.trim().to_ascii_uppercase();
     let all = built_in();
-    if let Some(o) = all.iter().find(|o| o.id.to_ascii_uppercase() == want) {
-        return Some(o.clone());
+    // An array is convex unless its name says otherwise.
+    for id in [&want, &format!("{want}-CONVEX")] {
+        if let Some(o) = all.iter().find(|o| o.id.eq_ignore_ascii_case(id)) {
+            return Some(o.clone());
+        }
     }
     let metric = want.strip_suffix('M')?;
     let chip = all.iter().find(|o| {

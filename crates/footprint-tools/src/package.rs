@@ -365,6 +365,15 @@ pub enum Shape {
         /// Radius of its edges.
         radius: f64,
     },
+    /// A plan polygon extruded between two heights, with the edge around its top rounded.
+    Can {
+        /// Outline, counter-clockwise. Its round corners have at least the radius of the edge.
+        ring: Vec<[f64; 2]>,
+        /// Bottom and top.
+        z: [f64; 2],
+        /// Radius of the edge.
+        radius: f64,
+    },
     /// A plan polygon extruded between two heights, with a hole of any outline through it.
     Frame {
         /// Outline, counter-clockwise.
@@ -519,7 +528,7 @@ impl Shape {
     /// Moves the shape in plan.
     pub(crate) fn shift(&mut self, by: [f64; 2]) {
         match self {
-            Shape::Prism { ring, .. } => {
+            Shape::Prism { ring, .. } | Shape::Can { ring, .. } => {
                 for p in ring {
                     *p = [p[0] + by[0], p[1] + by[1]];
                 }

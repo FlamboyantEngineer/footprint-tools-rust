@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use footprint_tools::footprint::Footprint;
 use footprint_tools::footprint::{Draw, Layer};
 use footprint_tools::package::LandShape;
-use footprint_tools::spec::{Corners, MarkingDirection, Naming, Silkscreen, Vias};
+use footprint_tools::spec::{Corners, Family, MarkingDirection, Naming, Silkscreen, Vias};
 use footprint_tools::{Generated, Pick, Settings, Spec, generate_with};
 
 fn spec(text: &str) -> Spec {
@@ -368,7 +368,12 @@ fn the_silkscreen_has_three_places() {
 
         let body = &under.package.body;
         let half = [body.x / 2.0, body.y / 2.0];
-        for p in silk(&under.footprint).iter().flatten() {
+        let [first, _] = under.footprint.lands[0].bounds();
+        let corner = matches!(o.family(), Family::Dfn { .. } | Family::NoLeadDual { .. });
+        // The lines at the land of pin 1 of a DFN are a mark, which stays in sight.
+        let marks = |[a, b]: &[[f64; 2]; 2]| corner && a[0].min(b[0]) < first[0];
+        let lines = silk(&under.footprint);
+        for p in lines.iter().filter(|l| !marks(l)).flatten() {
             for k in 0..2 {
                 let out = (p[k] - body.at[k]).abs() + pen / 2.0;
                 assert!(out < half[k] + 1e-9, "{name}: {p:?} is in sight");

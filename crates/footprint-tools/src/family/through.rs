@@ -497,6 +497,8 @@ pub(super) fn radial(
     let mut enter = z0 + 0.05;
     let mut look = Outline::Rect;
     let mut reach = None;
+    // Where the middle of its bounds is along X.
+    let mut middle = 0.0;
     // The leads leave the body where they go through the board, unless it is too narrow there.
     let mut within = f64::INFINITY;
     // Four leads can stand in a square, two on either side.
@@ -577,13 +579,21 @@ pub(super) fn radial(
         }
         within = match foot {
             Foot::Flange(wide) => {
-                let ring = rounds::flange(wide, lp / 2.0 + 0.02);
-                look = if wide > lp + 0.05 {
-                    Outline::Ring(ring)
-                } else {
-                    Outline::Circle
-                };
                 size = [wide.max(lp); 2];
+                if wide > lp + 0.05 {
+                    // The bounds end at the flat, so their middle is beside that of the lens.
+                    let flat = lp / 2.0 + 0.02;
+                    let mut ring = rounds::flange(wide, flat);
+                    let cut = (wide / 2.0 - flat).max(0.0);
+                    middle = cut / 2.0;
+                    size[0] -= cut;
+                    for p in &mut ring {
+                        p[0] -= middle;
+                    }
+                    look = Outline::Ring(ring);
+                } else {
+                    look = Outline::Circle;
+                }
                 0.48 * wide
             }
             Foot::Block([x, y]) => {
@@ -700,6 +710,7 @@ pub(super) fn radial(
         parts,
         panels: Some(panels),
         outline: look,
+        at: [middle, 0.0],
         reach,
         ..Body::new(size, z0, top, PARTS)
     };
@@ -798,6 +809,33 @@ fn open_frame(body: &mut Body, [row, e]: [f64; 2], count: usize) {
     body.mark = Some([-(row / 2.0 + inner) / 2.0, hy - 0.2 * e]);
 }
 
+/// Makes a box the metal case of an oscillator: a can with rounded edges on a plate that stands out
+/// around it. Its corners are round but for that at pin 1.
+fn metal_case(b: &mut Body, o: &Options) {
+    let color = o.body.color.is_none().then_some(colors::CAN);
+    let small = b.x.min(b.y);
+    let (rim, high) = (0.045 * small, b.z1 - b.z0);
+    let plate = b.z0 + 0.12 * high;
+    let ring = |inset: f64| {
+        let (hx, hy) = (b.x / 2.0 - inset, b.y / 2.0 - inset);
+        let r = 0.12 * small - inset;
+        plan::round(&plan::rect([-hx, -hy, hx, hy]), &[r, r, r, 0.45 * r])
+    };
+    // No more than the sharper corner has.
+    let radius = 0.45 * (0.12 * small - rim);
+    let metal = |name, ring, z, radius| {
+        let shape = Shape::Can { ring, z, radius };
+        part(name, color, Material::Metal, shape)
+    };
+    let parts = vec![
+        metal("body", ring(rim), [plate, b.z1], radius),
+        metal("plate", ring(0.0), [b.z0, plate], 0.4 * (plate - b.z0)),
+    ];
+    b.parts = parts;
+    let flat = [b.x, b.y].map(|v| v - 2.0 * (rim + radius));
+    b.panels = Some(vec![Panel::flat(Face::Top, [0.0, 0.0, b.z1], flat)]);
+}
+
 pub(super) fn dual_in_line(
     d: &Dims,
     pick: Pick,
@@ -829,9 +867,8 @@ pub(super) fn dual_in_line(
     let (x, y) = (bx.pick(pick), by.pick(pick));
     let mut package = if can || socket {
         let mut b = boxed(x, y, z0, a.pick(pick));
-        if can && o.body.color.is_none() {
-            b.parts[0].color = Some(colors::CAN);
-            b.parts[0].material = Material::Metal;
+        if can {
+            metal_case(&mut b, o);
         }
         b.mark = Some(in_corner([0.0; 2], [x, y], 1.0));
         if socket {

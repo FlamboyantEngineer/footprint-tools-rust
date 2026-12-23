@@ -37,6 +37,13 @@ const CHIP: &[Row] = &[
     need("W", "Width"),
     need("T", "Height"),
     need("t", "Length of the end terminals"),
+    may("b", "Width of the terminals on top and under it"),
+];
+const CHIP_LAMP: &[Row] = &[
+    need("L", "Length"),
+    need("W", "Width"),
+    need("T", "Height"),
+    need("t", "Length of the end terminals"),
 ];
 const MOLDED_FLAT: &[Row] = &[
     need("L", "Span from lead tip to lead tip"),
@@ -202,6 +209,18 @@ const CERAMIC_2: &[Row] = &[
     need("L", "Terminal length, from the edge inward"),
     need("b", "Terminal width"),
     HALF_HOLE,
+    A1,
+];
+/// The same with a middle that stands higher than the ends.
+const CHIP_BOARD: &[Row] = &[
+    need("E", "Body size along X"),
+    need("D", "Body size along Y"),
+    need("A", "Overall height"),
+    need("L", "Terminal length, from the edge inward"),
+    need("b", "Terminal width"),
+    HALF_HOLE,
+    may("E1", "Length of a raised middle along X"),
+    may("A3", "Height of the ends beside it"),
     A1,
 ];
 const CHIP_ARRAY: &[Row] = &[
@@ -599,6 +618,7 @@ const TEST_POINT: &[Row] = &[
 
 pub(crate) fn of(family: &Family) -> &'static [Row] {
     match family {
+        Family::Chip { prefix } if prefix.starts_with("LED") => CHIP_LAMP,
         Family::Chip { .. } => CHIP,
         Family::MoldedFlat { .. } => MOLDED_FLAT,
         Family::GullWingDual { pins: 2 } => DIODE,
@@ -613,6 +633,7 @@ pub(crate) fn of(family: &Family) -> &'static [Row] {
         Family::Dfn { pins: 3, .. } => DFN_3,
         Family::Dfn { pins: 4, .. } => DFN_4,
         Family::Dfn { .. } => DFN,
+        Family::ChipArray { pins: 2, prefix } if prefix.starts_with("DIO") => CHIP_BOARD,
         Family::ChipArray { pins: 2, .. } | Family::CornerConcave { .. } => CERAMIC_2,
         Family::ChipArray { .. } => CHIP_ARRAY,
         Family::SmallOutline { prefix, .. } => match prefix.as_str() {

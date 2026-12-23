@@ -1,5 +1,5 @@
 //! Outlines of chips that are more than a block with two end caps, or made in fewer sizes than
-//! resistors: diodes, bridge rectifiers, LEDs, fuses and tantalum capacitors.
+//! resistors: diodes, bridge rectifiers, LEDs and fuses.
 
 use super::{Names, Outline, bsc, outline, tol};
 use crate::spec::Family;
@@ -12,7 +12,6 @@ pub(super) fn all() -> Vec<Outline> {
     out.extend(leds());
     out.extend(leds_of_four());
     out.extend(fuses());
-    out.extend(tantalum());
     out
 }
 
@@ -28,7 +27,7 @@ fn array(prefix: &str, pins: usize) -> Family {
 /// of the half holes.
 fn diodes() -> Vec<Outline> {
     type Size = (&'static str, [(f64, f64); 5], f64, Names);
-    let sizes: [Size; 8] = [
+    let sizes: [Size; 5] = [
         (
             "DIODE-0603",
             [(1.6, 0.1), (0.9, 0.1), (0.6, 0.1), (0.35, 0.05), (0.7, 0.1)],
@@ -59,30 +58,6 @@ fn diodes() -> Vec<Outline> {
             0.50,
             &[],
         ),
-        (
-            "DIODE-SMA",
-            [
-                (4.5, 0.1),
-                (2.2, 0.1),
-                (0.96, 0.15),
-                (0.95, 0.2),
-                (1.9, 0.2),
-            ],
-            0.50,
-            &[],
-        ),
-        (
-            "DIODE-SMB",
-            [(5.2, 0.1), (3.6, 0.1), (1.2, 0.15), (1.15, 0.1), (3.0, 0.1)],
-            0.70,
-            &[],
-        ),
-        (
-            "DIODE-SMC",
-            [(8.0, 0.1), (5.0, 0.1), (1.1, 0.15), (1.95, 0.1), (3.9, 0.1)],
-            0.80,
-            &[],
-        ),
     ];
     (sizes.into_iter())
         .map(|(id, [l, w, a, t, b], hole, names)| {
@@ -90,7 +65,7 @@ fn diodes() -> Vec<Outline> {
             outline(
                 id,
                 COMMON,
-                format!("Chip diode of size {size}, {} x {} mm", l.0, w.0),
+                format!("Diode {size}, {} x {} mm", l.0, w.0),
                 array("DIOSC", 2),
                 vec![
                     ("E", tol(l.0, l.1)),
@@ -123,7 +98,7 @@ fn bridges() -> Vec<Outline> {
         outline(
             id,
             COMMON,
-            format!("Chip bridge rectifier, {x} x {y} mm, {e} mm pitch"),
+            format!("Bridge rectifier {x} x {y} mm, {e} mm pitch"),
             array(prefix, 4),
             vec![
                 ("E", tol(x, 0.15)),
@@ -154,7 +129,7 @@ fn leds() -> Vec<Outline> {
         outline(
             format!("LED-{size}"),
             COMMON,
-            format!("Chip LED {size} ({metric} metric)"),
+            format!("LED {size} ({metric} metric)"),
             Family::Chip {
                 prefix: "LEDC".into(),
             },
@@ -185,7 +160,7 @@ fn leds_of_four() -> Vec<Outline> {
         outline(
             format!("LED-{size}-4"),
             COMMON,
-            format!("Chip LED {size} of several colors, four terminals, {l} x {w} mm"),
+            format!("LED {size} 4 terminals, {l} x {w} mm"),
             array("LEDCAV", 4),
             vec![
                 ("E", tol(l, 0.10)),
@@ -281,7 +256,7 @@ fn fuses() -> Vec<Outline> {
             outline(
                 id,
                 COMMON,
-                format!("Chip fuse, {what}, {l} x {w} mm"),
+                format!("Fuse {} {what}, {l} x {w} mm", size_of(id)),
                 Family::Chip {
                     prefix: "FUSC".into(),
                 },
@@ -306,7 +281,7 @@ fn fuses() -> Vec<Outline> {
             outline(
                 id,
                 COMMON,
-                format!("Chip fuse, wire in laminate, {l} x {w} mm"),
+                format!("Fuse {} wire in laminate, {l} x {w} mm", size_of(id)),
                 array("FUSSC", 2),
                 vec![
                     ("E", tol(l, 0.15)),
@@ -324,34 +299,7 @@ fn fuses() -> Vec<Outline> {
     out
 }
 
-/// Tantalum capacitors in the sizes of chips: length, width, height, terminal length.
-fn tantalum() -> Vec<Outline> {
-    [
-        ("0201", "0603", [0.6, 0.3, 0.3, 0.15]),
-        ("0402", "1005", [1.0, 0.5, 0.5, 0.25]),
-        ("0603", "1608", [1.6, 0.85, 0.85, 0.45]),
-        ("0805", "2012", [2.0, 1.35, 1.35, 0.55]),
-        ("1206", "3216", [3.2, 1.6, 1.6, 0.60]),
-        ("1210", "3528", [3.5, 2.8, 1.5, 0.65]),
-    ]
-    .into_iter()
-    .map(|(size, metric, [l, w, high, t])| {
-        let near = if l < 1.2 { 0.05 } else { 0.15 };
-        outline(
-            format!("TANTALUM-{size}"),
-            COMMON,
-            format!("Tantalum chip capacitor {size} ({metric} metric)"),
-            Family::Chip {
-                prefix: "CAPPC".into(),
-            },
-            vec![
-                ("L", tol(l, near)),
-                ("W", tol(w, near)),
-                ("T", tol(high, near)),
-                ("t", tol(t, (0.2 * t).min(0.1))),
-            ],
-        )
-        .typical(&["*"])
-    })
-    .collect()
+/// The chip size in an id such as `FUSE-0603-FILM`.
+fn size_of(id: &str) -> &str {
+    id.split('-').nth(1).unwrap_or(id)
 }

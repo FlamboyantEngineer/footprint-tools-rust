@@ -85,9 +85,7 @@ pub mod colors {
     /// Enamelled copper wire.
     pub const COPPER: Rgba = [0.60, 0.30, 0.14, 1.0];
     /// Ferrite, as in the cores and the shields of inductors.
-    pub const FERRITE: Rgba = [0.17, 0.17, 0.18, 1.0];
-    /// The same, ground flat.
-    pub const GROUND_FERRITE: Rgba = [0.56, 0.56, 0.58, 1.0];
+    pub const FERRITE: Rgba = [0.33, 0.33, 0.34, 1.0];
     /// Pressed metal powder.
     pub const POWDER: Rgba = [0.40, 0.38, 0.37, 1.0];
     /// Pin 1 dimple.
@@ -547,7 +545,10 @@ fn shape_solid(name: &str, color: Rgba, material: Material, shape: &Shape) -> So
         }
         Shape::Cushion { ring, y, radius } => {
             let z = [-y[1], -y[0]];
-            Solid::cushion(name, color, material, ring, z, *radius).upright()
+            Solid::cushion(name, color, material, ring, z, *radius, false).upright()
+        }
+        Shape::Can { ring, z, radius } => {
+            Solid::cushion(name, color, material, ring, *z, *radius, true)
         }
         Shape::Socket {
             min,

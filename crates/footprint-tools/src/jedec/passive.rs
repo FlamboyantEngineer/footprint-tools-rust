@@ -257,53 +257,52 @@ fn electrolytic() -> Vec<Outline> {
     out
 }
 
-/// Chip arrays: how many parts of which chip size stand beside each other.
-/// Chip arrays, with recesses between their terminals or half holes in them.
+/// Chip arrays, how many parts of which chip size stand beside each other, with recesses between their terminals or half holes in them.
 fn arrays() -> Vec<Outline> {
     type Size = (&'static str, usize, [f64; 6], &'static [&'static str]);
     // Across the rows, along them, pitch, terminal width and length, height.
     let sizes: [Size; 11] = [
         (
-            "2X0402",
+            "2X0402-CONVEX",
             4,
             [1.00, 1.00, 0.50, 0.30, 0.20, 0.35],
-            &["ARRAY-2X0402", "R_ARRAY_CONVEX_2X0402"],
+            &["2X0402", "ARRAY-2X0402", "R_ARRAY_CONVEX_2X0402"],
         ),
         (
-            "4X0402",
+            "4X0402-CONVEX",
             8,
             [1.00, 2.00, 0.50, 0.30, 0.20, 0.45],
-            &["ARRAY-4X0402", "R_ARRAY_CONVEX_4X0402"],
+            &["4X0402", "ARRAY-4X0402", "R_ARRAY_CONVEX_4X0402"],
         ),
         (
-            "8X0402",
+            "8X0402-CONVEX",
             16,
             [1.60, 4.00, 0.50, 0.30, 0.30, 0.45],
-            &["ARRAY-8X0402", "R_ARRAY_CONVEX_8X0402"],
+            &["8X0402", "ARRAY-8X0402", "R_ARRAY_CONVEX_8X0402"],
         ),
         (
-            "2X0603",
+            "2X0603-CONVEX",
             4,
             [1.60, 1.60, 0.80, 0.50, 0.30, 0.50],
-            &["ARRAY-2X0603", "R_ARRAY_CONVEX_2X0603"],
+            &["2X0603", "ARRAY-2X0603", "R_ARRAY_CONVEX_2X0603"],
         ),
         (
-            "4X0603",
+            "4X0603-CONVEX",
             8,
             [1.60, 3.20, 0.80, 0.50, 0.30, 0.50],
-            &["ARRAY-4X0603", "R_ARRAY_CONVEX_4X0603"],
+            &["4X0603", "ARRAY-4X0603", "R_ARRAY_CONVEX_4X0603"],
         ),
         (
-            "4X0805",
+            "4X0805-CONVEX",
             8,
             [2.00, 5.08, 1.27, 0.80, 0.40, 0.55],
-            &["ARRAY-4X0805", "R_ARRAY_CONVEX_4X0805"],
+            &["4X0805", "ARRAY-4X0805", "R_ARRAY_CONVEX_4X0805"],
         ),
         (
-            "4X1206",
+            "4X1206-CONVEX",
             8,
             [3.20, 5.08, 1.27, 0.80, 0.50, 0.55],
-            &["ARRAY-4X1206", "R_ARRAY_CONVEX_4X1206"],
+            &["4X1206", "ARRAY-4X1206", "R_ARRAY_CONVEX_4X1206"],
         ),
         (
             "2X0402-CONCAVE",
@@ -332,11 +331,12 @@ fn arrays() -> Vec<Outline> {
     ];
     (sizes.into_iter())
         .map(|(id, pins, [x, y, e, b, l, height], names)| {
-            let (size, prefix, kind) = match id.strip_suffix("-CONCAVE") {
-                Some(size) => (size, "RESCAV", "concave"),
+            let (size, kind) = id.split_once('-').unwrap_or((id, "CONVEX"));
+            let prefix = match (kind, size) {
+                ("CONCAVE", _) => "RESCAV",
                 // Its corner terminals are wider.
-                None if id == "4X0603" => (id, "RESCAXS", "convex"),
-                None => (id, "RESCAXE", "convex"),
+                (_, "4X0603") => "RESCAXS",
+                _ => "RESCAXE",
             };
             let mut rows = vec![
                 ("A", max(height)),
@@ -353,8 +353,9 @@ fn arrays() -> Vec<Outline> {
                 id,
                 "Common use (typical)",
                 format!(
-                    "Resistor array {}, {kind}, {x} x {y} mm",
-                    size.to_lowercase()
+                    "Resistor array {}, {}, {x} x {y} mm",
+                    size.to_lowercase(),
+                    kind.to_lowercase()
                 ),
                 Family::ChipArray {
                     prefix: prefix.into(),

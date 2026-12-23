@@ -4,7 +4,8 @@ use footprint_tools::jedec::{self, Outline};
 use footprint_tools::spec::Family;
 use footprint_tools::{Error, lookup};
 
-const CHIP_SIZES: &[&str] = &["0*", "1*", "2*", "3*"];
+/// The chip sizes, and arrays of them.
+const RESISTORS: &[&str] = &["0*", "1*", "2*", "3*", "4X*", "8X*"];
 const CHIP_LEDS: &[&str] = &["LED-0201", "LED-0402", "LED-0603", "LED-0805", "LED-1206"];
 const CHIP_LEDS_OF_FOUR: &[&str] = &[
     "LED-0404-4",
@@ -22,8 +23,8 @@ pub(crate) enum Kind {
     /// The built-in outlines with these ids, or whose ids start with what is before a `*`. One
     /// that fits several goes to the closest.
     Outlines(&'static [&'static str]),
-    /// Every chip size, for a part with this letter in names.
-    Chips(&'static str),
+    /// Every chip size, for a part with this letter in names, and more packages with their titles.
+    Chips(&'static str, &'static [(&'static str, &'static str)]),
 }
 use Kind::{Chips, One, Outlines};
 
@@ -32,62 +33,67 @@ pub(crate) const KINDS: &[(&str, &[(&str, Kind)])] = &[
     (
         "Chips",
         &[
-            ("Resistor", Outlines(CHIP_SIZES)),
-            ("Capacitor", Chips("C")),
-            ("Capacitor, polarized", Outlines(&["TANTALUM-*"])),
-            ("Inductor and ferrite bead", Chips("L")),
-            ("Varistor", Chips("VAR")),
-            ("Diode", Outlines(&["DIODE-*"])),
-            ("Bridge rectifier", Outlines(&["BRIDGE-*"])),
+            ("Resistor", Outlines(RESISTORS)),
             (
-                "Fuse, film",
-                Outlines(&["FUSE-0402-*", "FUSE-0603-*", "FUSE-1206-*"]),
+                "Capacitor",
+                Chips("C", &[("Array 4X0603-FLAT", "CAPCAF80P160X320X60-8N")]),
             ),
-            (
-                "Fuse, wire",
-                Outlines(&["FUSE-1206-LAMINATE", "FUSE-2*", "FUSE-3*"]),
-            ),
-            ("LED", Outlines(CHIP_LEDS)),
-            ("LED, four terminals", Outlines(CHIP_LEDS_OF_FOUR)),
+            ("Inductor and ferrite bead", Chips("L", &[])),
+            ("Varistor", Chips("VAR", &[])),
+            ("Fuse", Outlines(&["FUSE-*"])),
         ],
     ),
     (
-        "Chip arrays and chips with side terminals",
+        "SMT LEDs",
         &[
-            ("Resistor array, convex", Outlines(&["2X0*", "4X*", "8X*"])),
+            ("Chip", Outlines(CHIP_LEDS)),
+            ("Chip, 4 terminals", Outlines(CHIP_LEDS_OF_FOUR)),
+            ("Chip, concave terminals", One("LEDSC180X120X60-2N")),
+            ("Chip, flat terminals", One("LEDSF180X120X60-2N")),
+            ("3528, PLCC", Outlines(&["LED-3528-*"])),
             (
-                "Resistor array, concave",
-                Outlines(&[
-                    "2X0402-CONCAVE",
-                    "4X0402-CONCAVE",
-                    "2X0603-CONCAVE",
-                    "4X0603-CONCAVE",
-                ]),
+                "5050, 3535 and 2020",
+                Outlines(&["LED-5050-*", "LED-3535-*", "LED-2020-*"]),
             ),
-            ("Array, flat", One("CAPCAF70P180X280X60-8N")),
-            ("LED, side concave", One("LEDSC180X120X60-2N")),
-            ("LED, side flat", One("LEDSF180X120X60-2N")),
+            (
+                "2835, 3014, 3030 and 5730",
+                Outlines(&["LED-2835", "LED-3014", "LED-3030", "LED-5730"]),
+            ),
+            ("Molded", One("LEDM3528X190N")),
+            ("DFN", One("LEDDFN2012X60N")),
+        ],
+    ),
+    (
+        "SMT Diodes",
+        &[
+            ("Chip", Outlines(&["DIODE-*"])),
+            ("SMA, SMB, SMC", Outlines(&["SMA", "SMB", "SMC"])),
+            ("SMP", Outlines(&["SMP", "MICROSMP"])),
+            ("SOD, flat leads", Outlines(&["SOD-*", "SMF"])),
+            ("SOD, flat leads, any size", One("SODFL2512X100N")),
+            ("SOD, gull wings", Outlines(&["SOD-123", "SOD-323"])),
+            ("MELF", Outlines(&["DO-213A*", "MICROMELF"])),
+            ("DFN", Outlines(&["DFN1006-2", "DFN0603-2"])),
+            ("DFN, any size", One("DIODFN140X90X50-2N")),
+            ("Bridge rectifier, chip", Outlines(&["BRIDGE-*"])),
+            (
+                "Bridge rectifier, gull wings",
+                Outlines(&["TO-269AA", "ABS", "DFS"]),
+            ),
         ],
     ),
     (
         "Round and molded two-lead parts",
         &[
             ("Resistor MELF", Outlines(&["MM*"])),
-            ("Diode MELF", Outlines(&["DO-213A*", "MICROMELF"])),
             ("Tantalum capacitor", Outlines(&["EIA-*"])),
             ("Aluminium electrolytic", Outlines(&["CAPAE-*"])),
-            ("Diode SMA, SMB, SMC", Outlines(&["SMA", "SMB", "SMC"])),
-            ("SOD, flat leads", Outlines(&["SOD-*", "SMF"])),
-            ("SOD, gull wings", Outlines(&["SOD-123", "SOD-323"])),
-            ("SMP, wide cathode", Outlines(&["SMP", "MICROSMP"])),
             ("Molded capacitor", One("CAPM3216X180N")),
             ("Molded capacitor, polarized", One("CAPPM3216X180N")),
-            ("Molded inductor, any size", One("INDM3225X220N")),
-            ("Molded inductor, precision", One("INDPM3225X220N")),
+            ("Molded inductor", One("INDM3225X220N")),
+            ("Molded inductor, wire wound", One("INDPM3225X220N")),
             ("Molded resistor", One("RESM5025X250N")),
             ("Molded fuse", One("FUSM5025X250N")),
-            ("Molded LED", One("LEDM3528X190N")),
-            ("SOD with flat leads, any size", One("SODFL2512X100N")),
         ],
     ),
     (
@@ -103,12 +109,9 @@ pub(crate) const KINDS: &[(&str, &[(&str, Kind)])] = &[
     (
         "Small terminals under the body",
         &[
-            ("Diode DFN", Outlines(&["DFN1006-2", "DFN0603-2"])),
             ("Transistor DFN", Outlines(&["DFN1006-3"])),
-            ("Diode DFN, any size", One("DIODFN140X90X50-2N")),
             ("Transistor DFN, any size", One("TRXDFN120X80X50-3N")),
             ("Capacitor DFN", One("CAPDFN2012X60N")),
-            ("LED DFN", One("LEDDFN2012X60N")),
         ],
     ),
     (
@@ -132,12 +135,18 @@ pub(crate) const KINDS: &[(&str, &[(&str, Kind)])] = &[
         "SOIC, SOP and SOT",
         &[
             (
-                "SOIC",
-                Outlines(&["MS-012-*", "MS-013-*", "MO-119-*", "MO-155-*"]),
+                "SOIC and HSOP",
+                Outlines(&["MS-012-*", "MS-013-*", "MO-119-*", "MO-155-*", "HSOP-*"]),
             ),
-            ("SSOP", Outlines(&["MO-150-*", "MO-118-*"])),
+            (
+                "SSOP, HSSOP and PowerSSO",
+                Outlines(&["MO-150-*", "MO-118-*", "HSSOP-*", "PowerSSO-*"]),
+            ),
             ("QSOP", Outlines(&["MO-137-*"])),
-            ("TSSOP", Outlines(&["TSSOP-*", "MO-153-*"])),
+            (
+                "TSSOP and HTSSOP",
+                Outlines(&["TSSOP-*", "MO-153-*", "HTSSOP-*"]),
+            ),
             ("TVSOP", Outlines(&["MO-194-*"])),
             ("MSOP", Outlines(&["MSOP-*"])),
             ("TSOP I", Outlines(&["MO-142-*"])),
@@ -157,23 +166,13 @@ pub(crate) const KINDS: &[(&str, &[(&str, Kind)])] = &[
                 "SOT, flat leads",
                 Outlines(&["SOT-5*", "SOT-6*", "SOT-7*", "SOT-9*"]),
             ),
-            ("Optocoupler SOP", Outlines(&["SOP-4*", "LSOP-4"])),
-            ("Optocoupler SMDIP", Outlines(&["SMDIP-*"])),
-            ("Bridge rectifier", Outlines(&["TO-269AA", "ABS", "DFS"])),
+            ("HDSOP: DDPAK, QDPAK, TOLT", Outlines(&["HDSOP-*"])),
+            ("SOP with 4 leads", Outlines(&["SOP-4*", "LSOP-4"])),
+            ("SMDIP", Outlines(&["SMDIP-*"])),
             ("SOJ", Outlines(&["MS-023-*", "MS-027-*"])),
             ("SOL, leads bent in", One("SOL127P900X380-26N")),
             ("Ceramic flat pack", One("CFP127P1000X240-14N")),
             ("DIP with butt leads", One("DIPB254P900X500-8N")),
-        ],
-    ),
-    (
-        "SOP with a heat sink",
-        &[
-            ("HSOP and PowerSO", Outlines(&["HSOP-*"])),
-            ("HSSOP", Outlines(&["HSSOP-*"])),
-            ("PowerSSO", Outlines(&["PowerSSO-*"])),
-            ("HTSSOP, metal on top", Outlines(&["HTSSOP-*"])),
-            ("HDSOP: DDPAK, QDPAK, TOLT", Outlines(&["HDSOP-*"])),
         ],
     ),
     (
@@ -202,7 +201,7 @@ pub(crate) const KINDS: &[(&str, &[(&str, Kind)])] = &[
                 ),
             ),
             ("QFN", Outlines(&["QFN-*"])),
-            ("QFN, for logic", Outlines(&["MO-241-*"])),
+            ("QFN, MO-241", Outlines(&["MO-241-*"])),
             ("DFN", Outlines(&["DFN-*", "MO-240-*"])),
             ("PLCC", Outlines(&["MS-018-*", "MS-016-*"])),
             ("PLCC, any size", One("PLCC127P1500X1500X440-36N")),
@@ -296,28 +295,6 @@ pub(crate) const KINDS: &[(&str, &[(&str, Kind)])] = &[
         ],
     ),
     (
-        "LEDs on the board",
-        &[
-            ("3528, PLCC", Outlines(&["LED-3528-*"])),
-            (
-                "RGB, with or without a driver",
-                Outlines(&["LED-5050-*", "LED-3535-*", "LED-2020-*"]),
-            ),
-            (
-                "For lighting",
-                Outlines(&["LED-2835", "LED-3014", "LED-3030", "LED-5730"]),
-            ),
-            (
-                "2835, white light",
-                One("jedec = \"LED-2835\"\n\n[body]\ncolor = \"yellow\"\n"),
-            ),
-            (
-                "3528, red",
-                One("jedec = \"LED-3528-2\"\n\n[body]\ncolor = \"red\"\n"),
-            ),
-        ],
-    ),
-    (
         "DIP, SIP and ZIP",
         &[
             ("DIP", Outlines(&["DIP-*"])),
@@ -330,7 +307,7 @@ pub(crate) const KINDS: &[(&str, &[(&str, Kind)])] = &[
         ],
     ),
     (
-        "Transistor packages through the board",
+        "Through-hole transistors",
         &[
             ("TO-92", Outlines(&["TO-92*"])),
             ("TO-126", Outlines(&["TO-126-*"])),
@@ -368,7 +345,7 @@ pub(crate) const KINDS: &[(&str, &[(&str, Kind)])] = &[
         ],
     ),
     (
-        "Bridge rectifiers through the board",
+        "Through-hole bridge rectifiers",
         &[
             ("In line", Outlines(&["GB*", "KBP", "KBL", "KBU"])),
             ("Round", Outlines(&["WOB*"])),
@@ -458,12 +435,17 @@ pub(crate) struct Package {
 
 /// The packages of each type, in the order of [`KINDS`].
 pub(crate) fn packages() -> Vec<Vec<Vec<Package>>> {
-    let listed: Vec<Listed> = (jedec::all().into_iter())
+    let mut listed: Vec<Listed> = (jedec::all().into_iter())
         .map(|outline| Listed {
             kind: closest(&outline),
             outline,
         })
         .collect();
+    // Chip sizes by their code, from 008004 up, before the arrays of them.
+    listed.sort_by_cached_key(|l| {
+        let id = is_chip(&l.outline).then(|| l.outline.id.clone());
+        (id.is_none(), id)
+    });
     let of_kind = |g: usize, k: usize, kind: Kind| -> Vec<Package> {
         match kind {
             One(what) => vec![Package {
@@ -479,13 +461,18 @@ pub(crate) fn packages() -> Vec<Vec<Vec<Package>>> {
                     about: l.outline.description.clone(),
                 })
                 .collect(),
-            Chips(letter) => (listed.iter())
+            Chips(letter, more) => (listed.iter())
                 .filter(|l| is_chip(&l.outline))
                 .map(|l| Package {
                     title: title(&l.outline),
                     what: format!("{letter}{}", l.outline.id),
                     about: String::new(),
                 })
+                .chain(more.iter().map(|(title, what)| Package {
+                    title: (*title).to_owned(),
+                    what: (*what).to_owned(),
+                    about: String::new(),
+                }))
                 .collect(),
         }
     };
@@ -527,8 +514,11 @@ fn closest(o: &Outline) -> Option<(usize, usize)> {
 /// `SOIC-8, MS-012-AA`.
 fn title(o: &Outline) -> String {
     let first = o.description.split(',').next().unwrap_or_default();
+    let named = ["Diode ", "Bridge ", "LED ", "Fuse "];
     if let Some(sizes) = first.strip_prefix("Chip ") {
         sizes.to_owned()
+    } else if named.iter().any(|n| first.starts_with(n)) {
+        first.to_owned()
     } else if o.id.starts_with("MS-") || o.id.starts_with("MO-") {
         format!("{first}, {}", o.id)
     } else {
@@ -592,9 +582,11 @@ mod tests {
             }
         }
         // Other names of types that are there: beads and thermistors look like inductors and
-        // resistors, parts without polarity like those with it, and diodes with end caps like
+        // resistors, parts with a polarity like those without, and diodes with end caps like
         // other chips.
-        let same = ["BEADC", "THRMC", "THRMRB", "DIOC", "DIONC", "DIONM"];
+        let same = [
+            "BEADC", "THRMC", "THRMRB", "DIOC", "DIONC", "DIONM", "CAPPC",
+        ];
         for group in lookup::prefixes() {
             let listed = |p: &&str| {
                 // The sizes follow the prefix, those of test points with a letter.

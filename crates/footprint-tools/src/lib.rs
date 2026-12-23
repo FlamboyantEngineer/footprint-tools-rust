@@ -526,8 +526,14 @@ pub fn generate_with(
         silk_clearance: spec.footprint.silk_clearance.unwrap_or(0.2),
         pin1_corner: settings.silk_pin1_corner,
         polarized,
-        // The corner alone tells the first pin of a header.
-        dot: !matches!(family, spec::Family::Header { .. }),
+        mark: match family {
+            // The corner of the outline alone tells the first pin.
+            spec::Family::Header { .. } => footprint::Pin1Silk::Bare,
+            spec::Family::Dfn { .. } | spec::Family::NoLeadDual { .. } => {
+                footprint::Pin1Silk::Corner
+            }
+            _ => footprint::Pin1Silk::Dot,
+        },
     };
     let holes = &[spec.footprint.holes.as_slice(), &largest.holes].concat();
     if let Some(h) = (holes.iter()).find(|h| !h.diameter.is_finite() || h.diameter <= 0.0) {
@@ -545,10 +551,23 @@ pub fn generate_with(
         &largest.body,
         draw,
     );
-    // The end caps of a chip stand higher than its body.
+    // The terminals of a chip can stand higher than its body.
     for slot in &largest.slots {
-        if let Some(package::Lead::EndCap { max, .. }) = &slot.lead {
-            fp.height = fp.height.max(max[2]);
+        match &slot.lead {
+            Some(package::Lead::EndCap { max, .. }) => fp.height = fp.height.max(max[2]),
+            Some(package::Lead::Formed { shapes, .. })
+                if matches!(
+                    family,
+                    spec::Family::Chip { .. } | spec::Family::ChipArray { .. }
+                ) =>
+            {
+                for shape in shapes {
+                    if let package::Shape::Prism { z1, .. } = shape {
+                        fp.height = fp.height.max(*z1);
+                    }
+                }
+            }
+            _ => {}
         }
     }
     let mut all_values = spec.values.clone();
@@ -726,7 +745,6 @@ fn resistance_code(
 
 fn palette(spec: &Spec, family: &spec::Family, own: Option<&jedec::Outline>) -> model::Palette {
     let c = |o: &Option<spec::Color>| o.as_ref().and_then(spec::Color::rgba);
-    let form = spec.body.form.or(own.and_then(|o| o.form));
     let own = own.and_then(|o| o.color);
     let own = own.and_then(|text| spec::Color::Hex(text.to_owned()).rgba());
     let body_default = own.unwrap_or(match family {
@@ -785,11 +803,10 @@ fn palette(spec: &Spec, family: &spec::Family, own: Option<&jedec::Outline>) -> 
             {
                 model::colors::DARK_MARK
             }
-            // Printed in black on the gray of pressed powder and ground ferrite.
+            // Printed in black on the gray of pressed powder.
             spec::Family::MoldedFlat { prefix } if prefix.starts_with("IND") => {
                 model::colors::RESISTOR
             }
-            spec::Family::Can { .. } if form == Some(spec::Form::Tower) => model::colors::RESISTOR,
             _ => model::colors::MARK,
         }),
     }

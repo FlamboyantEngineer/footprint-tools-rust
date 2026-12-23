@@ -12,7 +12,7 @@ rows with a label for a form.
 
 | `type` | Fields | Rows |
 | --- | --- | --- |
-| `chip` | `prefix` (`RESC`) | `L` `W` `T` `t` |
+| `chip` | `prefix` (`RESC`) | `L` `W` `T` `t` [`b`] |
 | `molded_flat` | `prefix` (`SODFL`) | `L` `Lp` `b` `D` `E` [`L1` `A` `A1` `A2` `c`] |
 | `gull_wing_dual` | `pins` | `e` `b` `L` `E` `E1` `D` [`A` `A1` `A2` `c` `D2` `E2` `D3` `E3`] |
 | `gull_wing_quad` | `pins_x`, `pins_y` | the same, and `D1` |
@@ -22,7 +22,7 @@ rows with a label for a form.
 | `melf` | `prefix` (`RESMELF`) | `L` `D` `t` |
 | `can` | `prefix` (`CAPAE`) | `E` `D` `A` `L` `Lp` `b` [`D1` `A1` `c`] |
 | `dfn` | `prefix` (`DIODFN`), `pins` 2 to 4 | `E` `D` `L` `b` `e`, with 3 or 4 terminals `e1`, with 3 `b1` [`L1` `A` `A1` `A2`] |
-| `chip_array` | `prefix`, `pins` | `e` `E` `D` `A` `L` `b` [`b1` `A1`] |
+| `chip_array` | `prefix`, `pins` | `e` `E` `D` `A` `L` `b` [`b1` `R` `E1` `A3` `A1`] |
 | `corner_concave` | `prefix` (`OSCCC`) | `E` `D` `A` `L` `b` [`A1`] |
 | `small_outline` | `prefix`, `pins` | `e` `b` `E` `E1` `D`, and `L` unless J-leads or butt leads [`E2` `A` `A1` `A2` `c`, and for `LED…` `L1` `D1` or `D3` `E3`] |
 | `chip_carrier` | `prefix` (`PLCC`), `pins_x`, `pins_y` | J-leads: `e` `b` `E` `E1` `D` `D1` [`E2` `D2` `A` `A1` `A2` `c`]; `LCC`: `e` `b` `L` `E` `D` [`L1` `A` `A1` `A2`]; `CQFP`: as `gull_wing_quad` |
@@ -70,6 +70,8 @@ rows with a label for a form.
   most 0.36 mm, is the substrate. From 18.5 mm up it is seen all around the mold cap, 5 % of the
   shorter side wide.
 - **FP-FAM-2.7** A chip is a ceramic bar between two metal end caps of the length `t`, `T` high.
+  With `b` the terminals are `b` wide on top and under it, and thin metal covers all of the ends;
+  the lands are for `b`.
 - **FP-FAM-2.8** Defaults of missing rows: `c` 0.15 to 0.25 mm (gull wing) or 0.10 to 0.20 mm (molded
   flat); `A1` 0 to 0.10 mm (gull wing), 0 / 0.02 / 0.05 mm (no-lead) or 0; `A3` 0.2 mm.
 - **FP-FAM-2.9** `D3` and `E3` together put metal in the top of a molded body, as of a package that is
@@ -94,22 +96,27 @@ rows with a label for a form.
 - **FP-FAM-7.1** `melf` is a cylinder between two metal caps of the length `t`. A `DIOMELF` has a band at
   pin 1, the cathode.
 - **FP-FAM-7.2** `can` stands on a base with two flat leads under it. `CAPAE` is a round can of the
-  diameter `D1`, with the corners of the base cut at pin 1, the positive lead, and a dark half moon at
-  the other. The other corners of the base stand up around the can. `XTAL` is an oblong can on a flange.
-  `INDS` is a shielded inductor, see 7.13.
-- **FP-FAM-7.3** `dfn` has its terminals wholly under the body, `e` apart along X from centre to centre
-  and `e1` along Y. Numbers run counter-clockwise from the top left. With three, the single terminal
-  is 3, on the right, and `L1` by `b1`. `XTAL` and `OSC` are dark ceramic under a metal lid with a
-  golden seam and have gold terminals, here, in 7.4 with concave ones and in 7.5, as `LCC` in 7.7.
-- **FP-FAM-7.4** `chip_array` has concave terminals up the sides of a ceramic body. They are flat end
-  caps when the prefix ends in `CAF`, `SF`, `CAXE` or `CAXS`. `b1` is the width of those in the
-  corners, which grow towards the end of the body. With two terminals `e` is not read. Terminals that
-  reach past the end of the body are an error. `RES` has a black glaze between its terminals.
-  A concave terminal is metal under and over the body with a plated half hole between, of the radius
-  `R` or by default a share of its width. Convex terminals (`CAX`) are the parts of the end that stand
-  between round recesses. Diodes, bridges and LEDs on a small board are of this family too: `DIOCAV`,
-  `DIOCAF`, `LEDCAV` and `LEDCAF`. A diode is black with a light band across it at the cathode, an LED
-  has its chip under clear resin.
+  diameter `D1`, with the corners of the base cut at pin 1, the positive lead, and a dark half moon
+  at the other. The other corners of the base stand up around the can. `XTAL` is an oblong can with
+  a rounded top edge, on a flange and a plastic base whose corners stand up. `INDS` is a shielded
+  inductor, see 7.13.
+- **FP-FAM-7.3** `dfn` has its terminals wholly under the body, `e` apart along X from centre to
+  centre and `e1` along Y. Numbers run counter-clockwise from the top left. With three, the single
+  terminal is 3, on the right, and `L1` by `b1`. `XTAL` and `OSC` are dark ceramic under a metal lid
+  with a golden seam and have gold terminals. The lid has rounded corners and a rounded top edge,
+  and in this family the ceramic has a round notch lined with gold in every corner. That look is
+  theirs here, in 7.4 with concave ones and in 7.5, as `LCC` in 7.7.
+- **FP-FAM-7.4** `chip_array` has concave terminals up the sides of a ceramic body. They are flat
+  end caps when the prefix ends in `CAF`, `SF`, `CAXE` or `CAXS`. `b1` is the width of those in the
+  corners, which grow towards the end of the body. With two terminals `e` is not read. Terminals
+  that reach past the end of the body are an error. `RES` has a black glaze between its terminals. A
+  concave terminal is metal under and over the body with a plated half hole between, of the radius
+  `R` or by default a share of its width. Convex terminals (`CAX`) are the parts of the end that
+  stand between round recesses. Diodes, bridges and LEDs on a small board are of this family too:
+  `DIOCAV`, `DIOCAF`, `LEDCAV` and `LEDCAF`. One with two terminals can have a middle of the length
+  `E1` that stands above its ends, which are `A3` high, by default 0.45 of `A`. The terminals are on
+  the ends. A diode is black with a light band across it at the cathode, an LED has its chip under
+  clear resin.
 - **FP-FAM-7.5** `corner_concave` has a terminal in every corner, `L` along X and `b` along Y.
 - **FP-FAM-7.6** `small_outline` has J-leads (`SOJ`, `OSCJ`), flat leads (`SOTFL`), leads bent under the
   body (`SOL`, `OSCL`), leads that stand on their ends (`DIPB`), or gull wings (`CFP`). `LEDSOL` and
@@ -136,13 +143,14 @@ rows with a label for a form.
   cut, or that at `body.cut_corner`, 1 to 4 counter-clockwise from there. `LEDC` is a chip on a thin
   board under a resin lens, with a green stripe at the cathode.
 
-- **FP-FAM-7.13** The power inductors have two terminals bent under them, `A` high. A `molded_flat` with
-  the prefix `IND` is a block of pressed metal powder. A `can` with the prefix `INDS` has a shield, in
-  the shape that `body.form` names: `shielded` (the default) is a square frame with rounded corners
-  around a round core, with a gap between them; `tower` is a core with a flange at the top and the
-  bottom, the winding between them and metal on its ends; `corner` is a shield with cut corners and
-  the terminals bent over it; `base` is a round shield on a square base with the wires soldered to its
-  terminals. Another form for either, or one of these for another family, is an error.
+- **FP-FAM-7.13** The power inductors have two terminals bent under them, `A` high. A `molded_flat`
+  with the prefix `IND` is a block of pressed metal powder. A `can` with the prefix `INDS` has a
+  shield, in the shape that `body.form` names: `shielded` (the default) is a square frame with
+  rounded corners around a round core, with a gap between them; `tower` is a round core that widens
+  into a plate at the top and the bottom, with metal on its ends and two wires that leave the core
+  on one side and go down to the terminals; `corner` is a shield with cut corners and the terminals
+  bent over it; `base` is a round shield on a square base with the wires soldered to its terminals.
+  Another form for either, or one of these for another family, is an error.
 
 ## 8. Through-hole forms
 
@@ -164,7 +172,8 @@ is `L2` for `axial` and `radial`, whose `L` is the length of the body.
   four `pins`, `e1` puts them in a square: 1 and 2 on the left, 3 and 4 on the right, `e1` apart.
 - **FP-FAM-8.3** `dual_in_line` has rows `eA` apart, bent down beside the body or straight under one as
   wide as the row. `CDIP` and `DIPC` have upright sides, `DIPS` is a socket, an open
-  frame with a contact for each pin, and `OSC` a metal can.
+  frame with a contact for each pin, and `OSC` a metal can with rounded edges on a plate, whose corner
+  at pin 1 is sharper than the others.
 - **FP-FAM-8.4** `single_in_line` has its pins along X, 1 on the left, behind the front of the body by
   `Q`, half its depth by default. `e1` sets every second pin back, as in a `ZIP`. `e2` is the pitch
   where the pins leave the body, when they are bent apart to `e` below it. `TO` is the half-round body

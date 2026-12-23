@@ -1044,8 +1044,11 @@ fn chip(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Raw, Error> {
     let w = d.need("W")?;
     let t = d.need("T")?;
     let band = d.need("t")?;
-    let ipc = Ipc::chip(&w, &t, o.ipc);
-    let mut pair = o.lands(&ipc, &l, &band, &w, false);
+    // Terminals that are narrower than the chip where they lie on it.
+    let narrow = d.get("b");
+    let across = narrow.unwrap_or(w);
+    let ipc = Ipc::chip(&across, &t, o.ipc);
+    let mut pair = o.lands(&ipc, &l, &band, &across, false);
     let mut notes = Vec::new();
     if o.drawn.is_none() && pair.g < LandPair::LEAST_GAP {
         pair.g = LandPair::LEAST_GAP;
@@ -1086,16 +1089,23 @@ fn chip(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Raw, Error> {
                 shape.clone(),
                 o.paste_margin,
             ),
-            lead: Some(Lead::EndCap {
-                side,
-                radius,
-                min: [x0, -wp / 2.0, 0.0],
-                max: [x1, wp / 2.0, if lamp { lamps::chip_base(tp) } else { tp }],
+            lead: Some(match narrow {
+                Some(b) => {
+                    castellated::plated_end(side, [lp / 2.0, bp], [b.pick(pick).min(wp), wp], tp)
+                }
+                None => Lead::EndCap {
+                    side,
+                    radius,
+                    min: [x0, -wp / 2.0, 0.0],
+                    max: [x1, wp / 2.0, if lamp { lamps::chip_base(tp) } else { tp }],
+                },
             }),
         });
     }
     let body = if lamp {
         lamps::chip([lp, wp, tp], bp, o)
+    } else if narrow.is_some() {
+        castellated::plated([lp, wp, tp], bp, o.polarized)
     } else {
         // The plating has no thickness: body and terminals are one bar, cut in three.
         let mut body = Body::new(

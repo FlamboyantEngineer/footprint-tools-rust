@@ -88,10 +88,11 @@ views between them. The docks and their widgets are those of rusty-components.
 
 ## 5. The packages
 
-- **FP-VIEW-5.1** "Packages" in the dock on the left has every type of package that can be made, by group:
-  at least one for each family and each form of [name](NAMES.md). A type unfolds the
-  [built-in outlines](OUTLINES.md) that it has, each of which is below one type; the chip sizes are below
-  every type of chip that has no outlines of its own. A type without outlines is one package with its usual sizes. The examples follow.
+- **FP-VIEW-5.1** "Packages" in the dock on the left has every type of package that can be made, by
+  group: at least one for each family and each form of [name](NAMES.md). A type unfolds the
+  [built-in outlines](OUTLINES.md) that it has, each of which is below one type; the chip sizes are
+  below every type of chip that has none of its own, and arrays are below the type of their parts. A
+  type without outlines is one package with its usual sizes. The examples follow.
 - **FP-VIEW-5.2** The arrows in the bar over the views, or the up and down arrow keys, open the packages
   one after the other. The settings and the pick stay.
 - **FP-VIEW-5.3** The filter keeps the packages that have all of its words in their title, name,

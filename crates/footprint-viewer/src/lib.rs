@@ -1071,8 +1071,8 @@ mod tests {
         let mut app = ViewerApp::open(None);
         assert_eq!(app.list.open.as_deref(), Some(FIRST));
         let first = app.list.items().into_iter().take(3).collect::<Vec<_>>();
-        assert_eq!(first, ["01005", "0201", "0402"]);
-        assert_eq!(app.list.step(-1).as_deref(), Some("0402"));
+        assert_eq!(first, ["008004", "01005", "0201"]);
+        assert_eq!(app.list.step(-1).as_deref(), Some("0508"));
         app.list.opened(&first[0]);
         assert_eq!(app.list.step(-1), None);
         let mut seen = BTreeSet::from([first[0].clone()]);
@@ -1347,7 +1347,7 @@ mod tests {
         h.key_press(egui::Key::ArrowDown);
         h.run_steps(4);
         assert!(
-            name(h.state()).starts_with("INDC3216"),
+            name(h.state()).starts_with("INDC2038"),
             "{}",
             name(h.state())
         );
@@ -1358,7 +1358,7 @@ mod tests {
         h.run_steps(2);
         for (typed, opened) in [
             ("SOIC127P600X175-8N", "SOIC127P600X175-8N"),
-            ("tantalum", "CAPPC"),
+            ("tantalum", "CAPMP"),
         ] {
             h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
             h.event(egui::Event::Text(typed.into()));

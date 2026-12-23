@@ -1,13 +1,13 @@
 //! Surface-mount power inductors: a wound core with a magnetic shield, or molded in metal powder.
 
-use super::forms::{PARTS, Place, bar, bent, part};
+use super::forms::{PARTS, Place, bar, bent, part, rod};
 use super::rounds;
 use super::surface::land_of;
 use super::{Dims, Ipc, LeadFamily, Options, Raw, Slot, hundredths};
 use crate::Error;
 use crate::dim::{Dim, Pick};
 use crate::model::{self, colors};
-use crate::package::{Body, BodyKind, Lead, Part, Shape, Side};
+use crate::package::{Body, BodyKind, Lead, Part, Section, Shape, Side};
 use crate::panel::Panel;
 use crate::plan;
 use crate::solid::{Material, signed_area};
@@ -42,7 +42,7 @@ pub(super) fn shielded(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Resul
     let small = x.min(y);
     let metal = d.or("c", Dim::range(0.1, 0.2)).pick(pick).min(0.1 * top);
     let share = match form {
-        Form::Tower => 0.8,
+        Form::Tower => 0.66,
         Form::Corner => 0.68,
         Form::Base => 0.7,
         _ => 0.76,
@@ -158,25 +158,26 @@ fn flange(s: &Sizes) -> [f64; 2] {
     [s.low + 0.2 * high, s.top - 0.2 * high]
 }
 
-/// Two flanges with the winding between them, in resin with metal powder.
+/// Two flanges on a core that widens into them, all of one ferrite. The wire is under the resin
+/// around the core, and its ends come out on one side, down to the terminals.
 fn tower(s: &Sizes) -> Vec<Part> {
     let (hx, hy) = (s.x / 2.0, s.y / 2.0);
-    // Narrower at the ends, where the terminals are.
-    let (wide, step) = (0.7 * hx, 0.92 * hy);
-    let corner = 0.16 * hx;
+    // Narrower at the ends, where the terminals are, by as much as the wire takes.
+    let (wide, step) = (0.74 * hx, 0.88 * hy);
+    let corner = 0.12 * hx;
     let ring = [
         [-wide, -hy],
         [wide, -hy],
-        [wide + 0.06 * hx, -step],
+        [wide + 0.04 * hx, -step],
         [hx, -step],
         [hx, step],
-        [wide + 0.06 * hx, step],
+        [wide + 0.04 * hx, step],
         [wide, hy],
         [-wide, hy],
-        [-wide - 0.06 * hx, step],
+        [-wide - 0.04 * hx, step],
         [-hx, step],
         [-hx, -step],
-        [-wide - 0.06 * hx, -step],
+        [-wide - 0.04 * hx, -step],
     ];
     let radii: Vec<f64> = (ring.iter())
         .map(|p| if p[0].abs() >= hx { corner } else { 0.0 })
@@ -188,27 +189,27 @@ fn tower(s: &Sizes) -> Vec<Part> {
         z0: z[0],
         z1: z[1],
     };
+    // As round as the flanges have room for.
+    let r = s.core / 2.0;
+    let fillet = (0.94 * hx.min(step) - r).min(0.45 * (high - low)).max(0.0);
     let mut parts = vec![
         // The metal of the terminals covers its ends.
         ferrite("base", level([s.low, low], inside(&ring, s.metal))),
-        part(
-            "winding",
-            Some(colors::MOLD),
-            Material::Body,
-            rounds::bare_disc([0.0; 2], [low - 0.01, high + 0.01], s.core),
-        ),
-        part(
-            "body",
-            Some(colors::GROUND_FERRITE),
-            Material::Body,
-            level([high, s.top], ring),
-        ),
+        ferrite("core", rounds::waist([low, high], r, fillet)),
+        ferrite("body", level([high, s.top], ring)),
     ];
-    // The ends of the wire on the terminals.
-    let wire = (0.05 * s.y).clamp(0.05, 0.4).min(0.5 * (high - low));
+    let wire = (0.045 * s.y).clamp(0.05, 0.4).min(0.5 * (high - low));
     for (name, side) in [("wire_1", -1.0), ("wire_2", 1.0)] {
-        let (y, z) = (side * 0.3 * s.y, low + wire / 2.0);
-        let shape = bar([side * 0.2 * s.x, y, z], [side * (hx - wire), y, z], wire);
+        // From the core over the lower flange and down beside it to the end of the terminal.
+        let (from, to) = (
+            [side * 0.5 * r, -0.8 * r],
+            [side * 0.88 * hx, -(step + 0.55 * wire)],
+        );
+        let run = [to[0] - from[0], to[1] - from[1]];
+        let long = run[0].hypot(run[1]);
+        let over = low + 0.55 * wire;
+        let line = bent(&[[0.0, over], [long, over], [long, s.metal]], wire);
+        let shape = rod(from, run.map(|v| v / long), &line, Section::Round(wire));
         parts.push(part(name, Some(colors::COPPER), Material::Metal, shape));
     }
     parts

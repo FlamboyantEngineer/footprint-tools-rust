@@ -521,7 +521,8 @@ impl Solid {
     }
 
     /// An outline, counter-clockwise, between two heights, its edges rounded to `radius` all around
-    /// at both. A corner of the outline that is an arc has to be of that radius or more.
+    /// at both, or only at the top as those of a drawn `can`. A corner of the outline that is an arc
+    /// has to be of that radius or more.
     pub fn cushion(
         name: &str,
         color: Rgba,
@@ -529,10 +530,11 @@ impl Solid {
         ring: &[[f64; 2]],
         [z0, z1]: [f64; 2],
         radius: f64,
+        can: bool,
     ) -> Self {
         const UP: P3 = [0.0, 0.0, 1.0];
         const STEPS: usize = 3;
-        let r = radius.min((z1 - z0) / 2.0);
+        let r = radius.min((z1 - z0) / if can { 1.0 } else { 2.0 });
         let arcs = crate::plan::arcs(ring);
         // The points of an arc move along its radius, to stay on the surface.
         let mitred = crate::plan::grow(ring, -1.0);
@@ -561,9 +563,12 @@ impl Solid {
                 (at(r * (1.0 - a.sin())), r * (1.0 - a.cos()))
             })
             .collect();
-        let mut sections: Vec<(&[[f64; 2]], f64)> = (quarter.iter())
-            .map(|(s, up)| (s.as_slice(), z0 + up))
-            .collect();
+        let mut sections: Vec<(&[[f64; 2]], f64)> = if can {
+            vec![(ring, z0)]
+        } else {
+            let low = quarter.iter();
+            low.map(|(s, up)| (s.as_slice(), z0 + up)).collect()
+        };
         sections.extend((quarter.iter().rev()).map(|(s, up)| (s.as_slice(), z1 - up)));
         let mut s = Self::loft(name, color, material, &sections);
         let mut curve = |shape, center, radius, concave| {
@@ -575,7 +580,8 @@ impl Solid {
             });
         };
         let inner = at(r);
-        for z in [z0 + r, z1 - r] {
+        let rounded = [z0 + r, z1 - r];
+        for z in rounded.into_iter().skip(usize::from(can)) {
             for a in &arcs {
                 let center = [a.center[0], a.center[1], z];
                 let major = if a.concave {

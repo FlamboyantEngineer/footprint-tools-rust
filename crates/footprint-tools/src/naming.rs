@@ -184,9 +184,8 @@ pub fn kicad(spec: &Spec, family: &Family, d: &Dims, pkg: &Package, pins: usize)
             };
             let own =
                 (outline.as_deref()).filter(|j| j.bytes().all(|c| c.is_ascii_digit()) && same(j));
-            // Fuses and tantalum chips of one size differ in their terminals and lands.
-            let other = (outline.as_deref())
-                .filter(|j| (j.starts_with("FUSE-") || j.starts_with("TANTALUM-")) && same(j));
+            // Fuses of one size differ in their terminals and lands.
+            let other = (outline.as_deref()).filter(|j| j.starts_with("FUSE-") && same(j));
             if let Some(id) = other {
                 return format!("{class}_{}", id.trim_start_matches("FUSE-"));
             }
@@ -296,7 +295,7 @@ pub fn kicad(spec: &Spec, family: &Family, d: &Dims, pkg: &Package, pins: usize)
                         None => format!("{}_{id}", class_of(prefix)),
                     };
                 }
-                let size = id.trim_end_matches("-CONCAVE");
+                let size = id.split_once('-').map_or(id.as_str(), |(size, _)| size);
                 return format!("{class}_{}", size.to_lowercase());
             }
             full(&class, nom("E"), nom("D"), pkg.pitch)

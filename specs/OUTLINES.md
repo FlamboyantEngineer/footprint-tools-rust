@@ -18,16 +18,16 @@ every outline at every pick, and [`tests/density.rs`](../crates/footprint-tools/
 
 ## 2. The outlines
 
-There are 789. `fptool list` prints them all with their sizes. An id is the standard's variation where
+There are 780. `fptool list` prints them all with their sizes. An id is the standard's variation where
 that is how the package is known, and otherwise its common name.
 
 | Ids | Family | Standard |
 | --- | --- | --- |
 | `008004`, `01005`, `0201` to `3640`, and wide ones such as `0612` | `chip`, prefix `RESC` | EIA-198, IEC 60115-8 |
-| `2X0402` to `4X1206` (convex arrays), and with `-CONCAVE` | `chip_array` | typical |
+| `2X0402-CONVEX` to `4X1206-CONVEX` (arrays; also without the ending), and with `-CONCAVE` | `chip_array` | typical |
 | `RESISTOR-SIP-4` to `-14` (dipped arrays) | `single_in_line` | datasheets |
 | `DIODE-…`, `BRIDGE-…`, `LED-0201` to `LED-1206`, `LED-0404-4` to `LED-1210-4` | `chip_array`, and `chip` for those LEDs with two caps | datasheets |
-| `FUSE-…`, `TANTALUM-…` | `chip` | datasheets |
+| `FUSE-…` | `chip` | datasheets |
 | `INDUCTOR-MOLDED-…`, `-SHIELDED-…`, `-TOWER-…`, `-CORNER-…`, `-BASE-…` | `molded_flat`, `can` | datasheets; terminals of the corner form typical |
 | `MMU0102`, `MMA0204`, `MMB0207`; `DO-213AA`, `DO-213AB`, `MICROMELF` | `melf` | EN 140401-803; JEDEC DO-213 |
 | `EIA-1608-10` to `EIA-7361-38` (tantalum) | `molded_flat`, prefix `CAPMP` | EIA-535BAAC |

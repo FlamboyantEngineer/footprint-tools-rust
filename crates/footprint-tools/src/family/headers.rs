@@ -306,11 +306,11 @@ pub(super) fn header(
     let kind = Kind::of(prefix);
     if kind.on_board && rows > 2 {
         return invalid(format!(
-            "the leads of a header on the board come out of 1 or 2 rows, not {rows}"
+            "the leads of an SMT header come out of 1 or 2 rows, not {rows}"
         ));
     }
     if kind.on_board && kind.right_angle {
-        return invalid("a header on the board has upright pins");
+        return invalid("an SMT header has upright pins");
     }
     let spacers = usize::from(o.body.spacers.unwrap_or(0));
     if spacers > 0 && (kind.on_board || kind.right_angle || kind.shrouded) {

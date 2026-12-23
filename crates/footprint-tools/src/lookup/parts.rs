@@ -200,7 +200,7 @@ fn header(kind: &str, count: &str, s: &Sizes, words: &[&str]) -> Result<Named, E
     let on_board = words.contains(&"SMD");
     let right = words.contains(&"HORIZONTAL");
     if on_board && (right || rows > 2) {
-        return unknown("a header on the board is upright, with 1 or 2 rows");
+        return unknown("an SMT header is upright, with 1 or 2 rows");
     }
     let prefix = format!(
         "{}HDR{kind}{}{}",

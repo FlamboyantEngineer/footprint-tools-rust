@@ -1,8 +1,9 @@
 //! Chip arrays, chips on a board of their own, dipped arrays, power inductors, and the bends and
 //! spacers of headers (specs FP-FAM-7, FP-FAM-8 and FP-BODY-2).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
+use footprint_tools::footprint::{Draw, Layer};
 use footprint_tools::package::Lead;
 use footprint_tools::solid::Solid;
 use footprint_tools::{Generated, Pick, Spec, generate, jedec};
@@ -33,7 +34,8 @@ fn hollows(s: &Solid) -> usize {
 #[test]
 fn arrays_are_concave_or_convex() {
     for (id, pins) in [("2X0603", 4), ("4X0603", 8), ("4X0402", 8)] {
-        let convex = outline(id);
+        let convex = outline(&format!("{id}-CONVEX"));
+        assert_eq!(convex, outline(id));
         // One recess fewer than terminals on a side.
         assert_eq!(hollows(body(&convex)), pins - 2, "{id}");
         let concave = outline(&format!("{id}-CONCAVE"));
@@ -72,6 +74,107 @@ fn chip_diodes_show_their_cathode() {
         let across = hi[1] - lo[1];
         let whole = across > 0.8 * g.package.body.y;
         assert_eq!(whole, id.starts_with("DIODE-"), "{id}: {across}");
+    }
+}
+
+/// FP-FAM-7.4: the middle of a chip diode can stand above its ends, which carry the terminals.
+#[test]
+fn a_chip_diode_can_have_a_raised_middle() {
+    let text = |more: &str| format!("jedec = 'DIODE-1206'\n[dims]\n{more}");
+    let g = make(&text("E1 = 1.7\nA3 = 0.4"));
+    let (lo, hi) = solids(&g, "middle")[0].bounds();
+    assert!((hi[0] - lo[0] - 1.7).abs() < 1e-6 && (lo[2] - body(&g).bounds().1[2]).abs() < 1e-6);
+    let pins = solids(&g, "pin_1");
+    let top = pins.iter().map(|s| s.bounds().1[2]).fold(0.0, f64::max);
+    assert!((top - 0.4).abs() < 1e-6, "{top}");
+    assert!(hi[2] > top + 0.1);
+    let plain = make("jedec = 'DIODE-1206'");
+    assert_eq!(g.footprint.lands, plain.footprint.lands);
+    assert!((g.footprint.height - hi[2]).abs() < 0.2);
+
+    for (more, why) in [
+        ("E1 = 3.1", "is longer than"),
+        ("E1 = 1.7\nA3 = 5.0", "are not lower than"),
+    ] {
+        let e = Spec::from_toml(&text(more))
+            .and_then(|s| generate(&s, Pick::Nom, &BTreeMap::new()))
+            .expect_err(more);
+        assert!(e.to_string().contains(why), "{e}");
+    }
+}
+
+/// FP-FAM-2.7: terminals that are narrower than the chip have lands of their width, and metal over
+/// all of the end.
+#[test]
+fn the_terminals_of_a_chip_can_be_narrower_than_it() {
+    let plain = outline("FUSE-0603-FILM");
+    let g = make("jedec = 'FUSE-0603-FILM'\n[dims]\nb = 0.5");
+    assert!(g.footprint.lands[0].size[1] < plain.footprint.lands[0].size[1] - 0.2);
+    let wide: Vec<f64> = (solids(&g, "pin_1").iter())
+        .map(|s| s.bounds().1[1] - s.bounds().0[1])
+        .collect();
+    let narrow = wide.iter().filter(|w| (**w - 0.5).abs() < 1e-6).count();
+    let whole = (wide.iter()).filter(|w| (**w - g.package.body.y).abs() < 1e-6);
+    assert_eq!((narrow, whole.count()), (2, 1), "{wide:?}");
+    assert!((g.footprint.height - plain.footprint.height).abs() < 0.03);
+    assert!(g.model.solids.iter().all(Solid::is_closed));
+}
+
+/// FP-FAM-7.2, 7.3 and 8.3: cans have rounded edges, and the ceramic of a crystal or an oscillator a
+/// round notch in every corner.
+#[test]
+fn crystals_and_oscillators_are_rounded() {
+    for id in ["XTAL-3225-4", "OSC-7050-4"] {
+        let g = outline(id);
+        assert_eq!(hollows(body(&g)), 4, "{id}");
+        for corner in ["corner_1", "corner_2", "corner_3", "corner_4"] {
+            assert_eq!(solids(&g, corner).len(), 1, "{id} {corner}");
+        }
+    }
+    for id in ["HC-49-US", "HC-49-SMD", "OSC-DIP-8", "OSC-DIP-14"] {
+        let g = outline(id);
+        // Its top is smaller than it is lower down, by the rounded edge.
+        let can = body(&g);
+        let high = can.bounds().1[2];
+        let wide = |keep: &dyn Fn(f64) -> bool| {
+            (can.vertices.iter().filter(|v| keep(v[2])))
+                .map(|v| v[0].abs())
+                .fold(0.0, f64::max)
+        };
+        let (top, all) = (wide(&|z| z > high - 1e-6), wide(&|_| true));
+        assert!(top < all - 0.2, "{id}: {top} {all}");
+    }
+}
+
+/// FP-ART-1.4: a DFN has lines around the corner of pin 1's land, and neither a dot nor an angled
+/// corner.
+#[test]
+fn a_dfn_has_a_corner_line_at_pin_1() {
+    for id in ["DFN-8-3x3-0.65", "XTAL-3225-4", "DFN1006-3"] {
+        let g = outline(id);
+        let [lo, hi] = g.footprint.lands[0].bounds();
+        let mut near = 0;
+        for d in &g.footprint.draws {
+            match d {
+                Draw::Circle {
+                    layer: Layer::Silk, ..
+                } => panic!("{id}: a dot"),
+                Draw::Line {
+                    layer: Layer::Silk,
+                    a,
+                    b,
+                    ..
+                } => {
+                    let straight = (a[0] - b[0]).abs() < 1e-9 || (a[1] - b[1]).abs() < 1e-9;
+                    assert!(straight, "{id}: an angled corner");
+                    let corner =
+                        |p: &[f64; 2]| (p[0] - lo[0]).abs() < 0.35 && (p[1] - hi[1]).abs() < 0.35;
+                    near += usize::from(corner(a) || corner(b));
+                }
+                _ => {}
+            }
+        }
+        assert!(near >= 2, "{id}: {near}");
     }
 }
 
@@ -131,6 +234,17 @@ fn inductors_have_their_forms() {
             other => panic!("{other}"),
         };
         assert_eq!(shown, expected, "{id}");
+        // All ferrite has one color.
+        let ferrite = ["body", "core", "shield"]
+            .iter()
+            .flat_map(|n| solids(&g, n));
+        let colors: BTreeSet<_> = ferrite.map(|s| s.color.map(f32::to_bits)).collect();
+        assert_eq!(colors.len(), 1, "{id}");
+        for wire in solids(&g, "wire_1").into_iter().chain(solids(&g, "wire_2")) {
+            // Both leave the core on one side, and end at the height of the terminals.
+            let (lo, hi) = wire.bounds();
+            assert!(hi[1] < 0.0 && lo[2] < 0.2, "{id}: {lo:?} {hi:?}");
+        }
         assert!(g.model.solids.iter().all(Solid::is_closed), "{id}");
     }
     assert!(count >= 25, "{count}");

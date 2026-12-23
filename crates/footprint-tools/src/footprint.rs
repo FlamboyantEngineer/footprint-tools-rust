@@ -130,8 +130,19 @@ pub struct DrawOptions<'a> {
     pub pin1_corner: bool,
     /// Mark pin 1: without it the drawings are symmetric.
     pub polarized: bool,
-    /// Mark it on the silkscreen with a dot too, not only with the corner.
-    pub dot: bool,
+    /// What marks it on the silkscreen besides the corner.
+    pub mark: Pin1Silk,
+}
+
+/// What marks pin 1 on the silkscreen, besides the angled corner of the outline.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pin1Silk {
+    /// Nothing.
+    Bare,
+    /// A dot beside its land.
+    Dot,
+    /// Two lines around the outer corner of its land.
+    Corner,
 }
 
 impl Default for DrawOptions<'_> {
@@ -142,7 +153,7 @@ impl Default for DrawOptions<'_> {
             silk_clearance: 0.2,
             pin1_corner: true,
             polarized: true,
-            dot: true,
+            mark: Pin1Silk::Dot,
         }
     }
 }
@@ -213,7 +224,7 @@ pub fn build(
         },
     });
 
-    // What the courtyard goes around, but for the pin 1 mark.
+    // What the courtyard goes around. Marks of pin 1 can be outside of it.
     let ex = pkg.courtyard_excess;
     let [mut lo, mut hi] = body_max.envelope();
     if let Some(b) = bbox(&lands) {
@@ -249,7 +260,9 @@ pub fn build(
     // The angled pin 1 corner: as large as the fabrication outline's, or as the lands leave
     // room for.
     let square = drawn.shape.is_none();
-    let leg = if opt.pin1_corner && opt.polarized && square {
+    // Lines around the land are its corner already, unless a box goes around everything.
+    let cornered = opt.polarized && opt.mark == Pin1Silk::Corner && !boxed;
+    let leg = if opt.pin1_corner && opt.polarized && square && !cornered {
         pin1_leg(place([-sx, sy]), ch, &lands, keep)
     } else {
         0.0
@@ -265,7 +278,14 @@ pub fn build(
         ([-sx, -sy], left),
     ];
     // The box is clear of them already.
-    let cutting = if boxed { &[] } else { lands.as_slice() };
+    let mut around = if boxed { Vec::new() } else { lands.clone() };
+    if let (true, Some(land)) = (cornered, first) {
+        // The outline keeps clear of the lines around that land, too.
+        let mut wide = land.clone();
+        wide.size = wide.size.map(|s| s + 2.0 * keep);
+        around.push(wide);
+    }
+    let cutting = around.as_slice();
     for (a, b) in sides.into_iter().filter(|_| square) {
         for (p, q) in clip_segment(place(a), place(b), cutting, keep) {
             // A stub that joins the angled corner is part of it, however short.
@@ -278,6 +298,18 @@ pub fn build(
     }
     if let Some(ring) = drawn.shape {
         draws.extend(curved_silk(&ring, mid, w, &lands, keep));
+    }
+    if cornered {
+        for (a, b) in land_corner(first, &lands, mirror, keep) {
+            for (p, q) in clip_segment(a, b, &lands, keep) {
+                draws.push(Draw::Line {
+                    layer: Layer::Silk,
+                    a: p,
+                    b: q,
+                    width: w,
+                });
+            }
+        }
     }
     // Pin 1 mark: a dot beyond the toe of pin 1's land, or past the body corner when pin 1
     // has no row land or something is in the way there.
@@ -340,8 +372,7 @@ pub fn build(
         };
         [x, y]
     });
-    let dotted = opt.polarized && opt.dot;
-    if dotted {
+    if opt.polarized && opt.mark == Pin1Silk::Dot {
         draws.push(Draw::Circle {
             layer: Layer::Silk,
             center: dot,
@@ -351,13 +382,7 @@ pub fn build(
         });
     }
 
-    // Courtyard: lands, body and the pin 1 mark, plus the excess, on a 0.01 mm grid.
-    if dotted {
-        for k in 0..2 {
-            lo[k] = lo[k].min(dot[k] - dot_r);
-            hi[k] = hi[k].max(dot[k] + dot_r);
-        }
-    }
+    // Courtyard: lands and body, plus the excess, on a 0.01 mm grid.
     let cy = [
         [round_out(lo[0] - ex, 0.01), round_out(lo[1] - ex, 0.01)],
         [round_out(hi[0] + ex, 0.01), round_out(hi[1] + ex, 0.01)],
@@ -607,6 +632,33 @@ fn pin1_leg([x, y]: [f64; 2], most: f64, lands: &[Land], keep: f64) -> f64 {
         leg -= 0.05;
     }
     0.0
+}
+
+/// The two lines around the outer corner of the land of pin 1, or of all lands when it has none, from
+/// the middle of its sides: `keep` away from it, on the side of the body where pin 1 is.
+fn land_corner(
+    first: Option<&Land>,
+    lands: &[Land],
+    mirror: [f64; 2],
+    keep: f64,
+) -> Vec<([f64; 2], [f64; 2])> {
+    let Some([lo, hi]) = first.map(Land::bounds).or_else(|| bbox(lands)) else {
+        return Vec::new();
+    };
+    // Not less than the clearance once it is rounded.
+    let keep = keep + 1e-6;
+    let x = if mirror[0] > 0.0 {
+        lo[0] - keep
+    } else {
+        hi[0] + keep
+    };
+    let y = if mirror[1] > 0.0 {
+        hi[1] + keep
+    } else {
+        lo[1] - keep
+    };
+    let middle = [0, 1].map(|k| f64::midpoint(lo[k], hi[k]));
+    vec![([x, middle[1]], [x, y]), ([x, y], [middle[0], y])]
 }
 
 /// Whether two points are the same place.

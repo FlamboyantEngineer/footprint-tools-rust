@@ -15,6 +15,7 @@ use crate::ipc::{Ipc, LandPair, LeadFamily};
 use crate::model::colors;
 use crate::package::{Body, BodyKind, Land, LandShape, Lead, Part, Seat, Shape, Side};
 use crate::panel::Panel;
+use crate::plan;
 use crate::solid::{Material, Rgba};
 use crate::spec::{Face, Form};
 
@@ -169,6 +170,11 @@ pub(super) fn can(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Raw
     let panels;
     if crystal {
         panels = crystal_panels([0.96 * x, 0.96 * y], [base, top]);
+        parts.extend(posts(
+            [hx, hy],
+            0.96 * hy,
+            [base, base + 0.12 * (top - base)],
+        ));
         parts.push(part(
             "base",
             Some(colors::MOLD),
@@ -288,23 +294,38 @@ pub(super) fn stadium(at: [f64; 2], x: f64, y: f64) -> Vec<[f64; 2]> {
     ring
 }
 
-/// The can of a crystal: oblong, `size` over the flange that seals it at its foot.
-pub(super) fn crystal_can([x, y]: [f64; 2], [z0, z1]: [f64; 2], color: Rgba) -> [Part; 2] {
+/// The can of a crystal, oblong and with a rounded edge, over the flange that seals it at its foot:
+/// the rim of the can on that of the plate under it.
+pub(super) fn crystal_can([x, y]: [f64; 2], [z0, z1]: [f64; 2], color: Rgba) -> [Part; 3] {
     let edge = crystal_edge([x, y]);
     let foot = z0 + (0.12 * (z1 - z0)).min(0.45);
-    let metal = |name, [x, y]: [f64; 2], [z0, z1]: [f64; 2]| {
+    let middle = f64::midpoint(z0, foot);
+    let metal = |name, [x, y]: [f64; 2], z: [f64; 2], radius: f64| {
         let ring = stadium([0.0; 2], x, y);
-        part(
-            name,
-            Some(color),
-            Material::Metal,
-            Shape::Prism { ring, z0, z1 },
-        )
+        let shape = Shape::Can { ring, z, radius };
+        part(name, Some(color), Material::Metal, shape)
     };
+    let rim = 0.3 * edge;
     [
-        metal("body", [x - 2.0 * edge, y - 2.0 * edge], [foot, z1]),
-        metal("flange", [x, y], [z0, foot]),
+        metal(
+            "body",
+            [x - 2.0 * edge, y - 2.0 * edge],
+            [foot, z1],
+            crystal_round([x, y], [foot, z1]),
+        ),
+        metal(
+            "flange",
+            [x - rim, y - rim],
+            [middle, foot],
+            0.5 * (foot - middle),
+        ),
+        metal("plate", [x, y], [z0, middle], 0.5 * (middle - z0)),
     ]
+}
+
+/// Radius of the edge around the top of a crystal's can.
+fn crystal_round([x, y]: [f64; 2], [foot, top]: [f64; 2]) -> f64 {
+    (0.16 * x.min(y)).min(0.4 * (top - foot))
 }
 
 /// How far the can of a crystal is within its flange.
@@ -317,8 +338,10 @@ pub(super) fn crystal_panels([x, y]: [f64; 2], [z0, z1]: [f64; 2]) -> Vec<Panel>
     let edge = crystal_edge([x, y]);
     let (long, deep) = (x - 2.0 * edge, y - 2.0 * edge);
     let foot = z0 + (0.12 * (z1 - z0)).min(0.45);
-    let top = Panel::flat(Face::Top, [0.0, 0.0, z1], [long - 0.3 * deep, deep]);
-    let sides = Panel::sides([0.0; 2], [long, deep], [foot, z1]);
+    let round = crystal_round([x, y], [foot, z1]);
+    let flat = [long - 0.3 * deep - 2.0 * round, deep - 2.0 * round];
+    let top = Panel::flat(Face::Top, [0.0, 0.0, z1], flat);
+    let sides = Panel::sides([0.0; 2], [long, deep], [foot, z1 - round]);
     let flat = (sides.into_iter())
         .filter(|p| matches!(p.face, Face::Front | Face::Back) && long > deep + 0.5)
         .map(|p| Panel {
@@ -326,6 +349,42 @@ pub(super) fn crystal_panels([x, y]: [f64; 2], [z0, z1]: [f64; 2]) -> Vec<Panel>
             ..p
         });
     std::iter::once(top).chain(flat).collect()
+}
+
+/// The raised corners of the base that hold the flange of a crystal, whose round ends have the
+/// radius `r`.
+fn posts([hx, hy]: [f64; 2], r: f64, [z0, z1]: [f64; 2]) -> Vec<Part> {
+    // The ends of the flange are about a point at 0.96 of the half length less its radius.
+    let middle = 0.96 * hx - r;
+    let names = ["corner_1", "corner_2", "corner_3", "corner_4"];
+    let turns = [[-1.0, 1.0], [-1.0, -1.0], [1.0, -1.0], [1.0, 1.0]];
+    (names.into_iter().zip(turns))
+        .map(|(name, [sx, sy])| {
+            // Along the flange, a little off it, from its end to its side.
+            let mut ring: Vec<[f64; 2]> = (1..=4)
+                .map(|k| {
+                    let (s, c) = (f64::from(k) * 0.3).sin_cos();
+                    [middle + 1.03 * r * c, 1.03 * r * s]
+                })
+                .filter(|p| p[0] < hx && p[1] < hy)
+                .collect();
+            if let (Some(first), Some(last)) = (ring.first().copied(), ring.last().copied()) {
+                ring.extend([[last[0], hy], [hx, hy], [hx, first[1]]]);
+            }
+            for p in &mut ring {
+                *p = [p[0] * sx, p[1] * sy];
+            }
+            if crate::solid::signed_area(&ring) < 0.0 {
+                ring.reverse();
+            }
+            part(
+                name,
+                Some(colors::MOLD),
+                Material::Body,
+                Shape::Prism { ring, z0, z1 },
+            )
+        })
+        .collect()
 }
 
 /// Moves the facing edges of the lands of a small body apart to [`LandPair::LEAST_GAP`]. Says
@@ -358,39 +417,72 @@ pub(crate) fn has_lid(prefix: &str) -> bool {
     ["XTAL", "OSC", "LCC"].iter().any(|p| prefix.starts_with(p))
 }
 
-/// Makes a plain body the ceramic one of a crystal, with a metal lid on it.
-fn lidded(body: &mut Body, o: &Options) {
+/// Makes a plain body the ceramic one of a crystal, with a rounded metal lid on it. With `notched`
+/// the ceramic has a round notch in every corner, lined with metal up from the board.
+fn lidded(body: &mut Body, o: &Options, notched: bool) {
     let (hx, hy) = (body.x / 2.0, body.y / 2.0);
-    let rim = 0.06 * body.x.min(body.y);
+    let small = body.x.min(body.y);
+    let (rim, notch) = (0.06 * small, 0.09 * small);
     let high = body.z1 - body.z0;
-    let (edge, seam) = (body.z1 - 0.3 * high, body.z1 - 0.22 * high);
+    let (edge, seam) = (body.z1 - 0.3 * high, body.z1 - 0.18 * high);
     let ceramic = o.body.color.is_none().then_some(colors::DARK_CERAMIC);
+    let ring = if notched {
+        castellated::notched([hx, hy], notch)
+    } else {
+        plan::rect([-hx, -hy, hx, hy])
+    };
+    let (z0, z1) = (body.z0, edge);
+    let base = Shape::Prism { ring, z0, z1 };
+    let round = |inset: f64, radius: f64| {
+        let ring = plan::rect([inset - hx, inset - hy, hx - inset, hy - inset]);
+        plan::round(&ring, &[radius; 4])
+    };
+    let top = body.z1 - seam;
     body.parts = vec![
-        part(
-            "body",
-            ceramic,
-            Material::Body,
-            block([-hx, -hy, body.z0], [hx, hy, edge]),
-        ),
+        part("body", ceramic, Material::Body, base),
         part(
             "seam",
             Some(colors::GOLD),
             Material::Metal,
-            block(
-                [0.7 * rim - hx, 0.7 * rim - hy, edge],
-                [hx - 0.7 * rim, hy - 0.7 * rim, seam],
-            ),
+            Shape::Can {
+                ring: round(0.8 * rim, 1.6 * rim),
+                z: [edge, seam],
+                radius: 0.6 * (seam - edge),
+            },
         ),
         part(
             "lid",
             Some(colors::CAN),
             Material::Metal,
-            block([rim - hx, rim - hy, seam], [hx - rim, hy - rim, body.z1]),
+            Shape::Can {
+                ring: round(2.2 * rim, 1.2 * rim),
+                z: [seam, body.z1],
+                radius: (0.7 * top).min(rim),
+            },
         ),
     ];
+    if notched {
+        let up = body.z0 + 0.6 * (edge - body.z0);
+        let names = ["corner_1", "corner_2", "corner_3", "corner_4"];
+        let linings = castellated::corners([hx, hy], notch);
+        for (name, ring) in names.into_iter().zip(linings) {
+            let shape = Shape::Prism {
+                ring,
+                z0: body.z0,
+                z1: up,
+            };
+            body.parts
+                .push(part(name, Some(colors::GOLD), Material::Metal, shape));
+        }
+    }
     body.kind = PARTS;
-    let inset = 3.0 * rim;
+    // The dot is on the flat of the lid.
+    let inset = 2.2 * rim + (0.7 * top).min(rim) + 0.6 * (0.12 * small).clamp(0.25, 1.0);
     body.mark = Some([inset - hx, hy - inset]);
+    // The flat of the lid.
+    let flat = [body.x, body.y].map(|v| v - 2.0 * (2.2 * rim + (0.7 * top).min(rim)));
+    let middle = [0.0, 0.0, body.z1];
+    body.panels = Some(vec![Panel::flat(Face::Top, middle, flat)]);
 }
 
 pub(super) fn dfn(
@@ -461,7 +553,7 @@ pub(super) fn dfn(
         draft: 0.0,
     };
     if has_lid(prefix) {
-        lidded(&mut body, o);
+        lidded(&mut body, o, true);
     }
     let height = d.get("A").map_or(body.z1, |a| a.maximum());
     let (x, y) = (hundredths(bx.nominal()), hundredths(by.nominal()));
@@ -534,6 +626,30 @@ fn ceramic_body(d: &Dims, pick: Pick, o: &Options, x: f64, y: f64) -> Body {
     body
 }
 
+/// The length of the raised middle of a chip and the height of its ends, when it has one: between the
+/// terminals of the length `l`, in an overall `size` along X.
+fn raised(d: &Dims, [size, l, height]: [&Dim; 3]) -> Result<Option<(Dim, Dim)>, Error> {
+    let Some(middle) = d.get("E1") else {
+        return Ok(None);
+    };
+    let ends = d.or("A3", Dim::basic(0.45 * height.nominal()));
+    let free = size.nominal() - 2.0 * l.nominal();
+    if middle.nominal() > free + 1e-9 {
+        return Err(Error::Invalid(format!(
+            "the raised middle (E1 {:.2} mm) is longer than the {free:.2} mm between the terminals",
+            middle.nominal()
+        )));
+    }
+    if ends.nominal() >= height.nominal() {
+        return Err(Error::Invalid(format!(
+            "the ends (A3 {:.2} mm) are not lower than the middle (A {:.2} mm)",
+            ends.nominal(),
+            height.nominal()
+        )));
+    }
+    Ok(Some((middle, ends)))
+}
+
 pub(super) fn chip_array(
     d: &Dims,
     pick: Pick,
@@ -601,24 +717,40 @@ pub(super) fn chip_array(
         Vec::new()
     };
     let size = [body.x, body.y];
+    let raised = raised(d, [&bx, &l, &a])?;
+    // The top of the terminals, lower than that of a raised middle.
+    let mut ends = body.z1;
     if lid {
-        lidded(&mut body, o);
+        lidded(&mut body, o, false);
     } else if lamp {
         let high = body.z1;
         body = lamps::array(size, high, long, pins, &recesses, o);
     } else {
         // Metal lies on it, or under it only.
-        let top = body.z1 - if through { castellated::METAL } else { 0.0 };
-        body.z1 = top;
+        let metal = if through { castellated::METAL } else { 0.0 };
+        // Between the terminals, which reach over the top.
+        let mut free = 2.0 * (edge - long);
+        if let Some((middle, high)) = raised {
+            (ends, free) = (
+                high.pick(pick).min(body.z1 - metal),
+                middle.pick(pick).min(free),
+            );
+        } else {
+            body.z1 -= metal;
+        }
         let ring = castellated::outline(size, &recesses);
         body.parts = super::forms::body(Shape::Prism {
             ring,
             z0: body.z0,
-            z1: top,
+            z1: ends - metal,
         });
+        if raised.is_some() {
+            let (x, y) = (free / 2.0, body.y / 2.0);
+            let shape = block([-x, -y, ends - metal], [x, y, body.z1]);
+            (body.parts).push(part("middle", None, Material::Body, shape));
+        }
         body.kind = PARTS;
-        // Between the terminals, which reach over the top.
-        let free = 2.0 * (edge - long);
+        let top = body.z1;
         let small = body.x.min(body.y);
         body.mark = Some([
             (0.12 * small - free / 2.0).min(0.0),
@@ -653,10 +785,10 @@ pub(super) fn chip_array(
     }
     let mut slots = Vec::new();
     let last = pins / 2 - 1;
-    let ends = pitch * last as f64 / 2.0 + b.nominal() / 2.0;
-    if ends > by.nominal() / 2.0 + 0.05 {
+    let reach = pitch * last as f64 / 2.0 + b.nominal() / 2.0;
+    if reach > by.nominal() / 2.0 + 0.05 {
         return Err(Error::Invalid(format!(
-            "the terminals reach {ends:.2} mm from the middle, past the end of the body (D {:.2} mm)",
+            "the terminals reach {reach:.2} mm from the middle, past the end of the body (D {:.2} mm)",
             by.nominal()
         )));
     }
@@ -683,8 +815,10 @@ pub(super) fn chip_array(
         };
         let base = if lamp {
             lamps::chip_base(body.z1)
+        } else if through {
+            ends - castellated::METAL
         } else {
-            body.z1
+            ends
         };
         let lead = if lid {
             place.castellation(edge, long, 0.6 * body.z1)
@@ -761,7 +895,7 @@ pub(super) fn corner_concave(
     let mut body = ceramic_body(d, pick, o, bx.pick(pick), by.pick(pick));
     let lid = has_lid(prefix);
     if lid {
-        lidded(&mut body, o);
+        lidded(&mut body, o, false);
     }
     let (lp, bp) = (l.pick(pick), b.pick(pick));
     let size = [across.length(), down.length()];
@@ -1063,7 +1197,7 @@ pub(super) fn chip_carrier(
         });
     }
     if leadless {
-        lidded(&mut body, o);
+        lidded(&mut body, o, false);
     }
     if from_top {
         let first = slots.first().map_or(0.0, |s| s.land.center[0]);
