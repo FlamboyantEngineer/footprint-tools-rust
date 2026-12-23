@@ -143,14 +143,15 @@ pub(super) fn read(text: &str) -> Option<Result<Vec<Candidate>, Error>> {
     }))
 }
 
-/// The built-in transistor packages that have this name. The sizes in it are those of the whole
+/// The built-in transistor and bridge packages that have this name. The sizes in it are those of the whole
 /// part with its leads as they are mounted, so that they do not lead back to the rows.
 fn transistors(text: &str) -> Option<Vec<Candidate>> {
     let level = |t: &str| {
         t.trim_end_matches(|c: char| c.is_ascii_alphabetic())
             .to_owned()
     };
-    let digits = text.strip_prefix("TO")?;
+    let prefix = ["TO", "BR"].into_iter().find(|p| text.starts_with(p))?;
+    let digits = &text[prefix.len()..];
     if !digits.starts_with(|c: char| c.is_ascii_digit()) {
         return None;
     }
@@ -159,7 +160,7 @@ fn transistors(text: &str) -> Option<Vec<Candidate>> {
         .find(|d| text.ends_with([d.suffix(), d.letter()]));
     let found: Vec<Candidate> = crate::jedec::all()
         .iter()
-        .filter(|o| o.family().prefix() == Some("TO"))
+        .filter(|o| o.family().prefix() == Some(prefix))
         .filter(|o| {
             let spec = crate::spec::Spec {
                 jedec: Some(o.id.clone()),

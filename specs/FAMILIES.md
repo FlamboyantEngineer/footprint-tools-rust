@@ -13,8 +13,8 @@ rows with a label for a form.
 | `type` | Fields | Rows |
 | --- | --- | --- |
 | `chip` | `prefix` (`RESC`) | `L` `W` `T` `t` |
-| `molded_flat` | `prefix` (`SODFL`) | `L` `Lp` `b` `D` `E` [`A` `A1` `A2` `c`] |
-| `gull_wing_dual` | `pins` | `e` `b` `L` `E` `E1` `D` [`A` `A1` `A2` `c` `D2` `E2`] |
+| `molded_flat` | `prefix` (`SODFL`) | `L` `Lp` `b` `D` `E` [`L1` `A` `A1` `A2` `c`] |
+| `gull_wing_dual` | `pins` | `e` `b` `L` `E` `E1` `D` [`A` `A1` `A2` `c` `D2` `E2` `D3` `E3`] |
 | `gull_wing_quad` | `pins_x`, `pins_y` | the same, and `D1` |
 | `no_lead_dual` | `pins` | `e` `b` `L` `E` `D` [`A` `A1` `A2` `A3` `D2` `E2`] |
 | `no_lead_quad` | `pins_x`, `pins_y` | the same |
@@ -24,17 +24,17 @@ rows with a label for a form.
 | `dfn` | `prefix` (`DIODFN`), `pins` 2 to 4 | `E` `D` `L` `b` `e`, with 3 or 4 terminals `e1`, with 3 `b1` [`L1` `A` `A1` `A2`] |
 | `chip_array` | `prefix`, `pins` | `e` `E` `D` `A` `L` `b` [`b1` `A1`] |
 | `corner_concave` | `prefix` (`OSCCC`) | `E` `D` `A` `L` `b` [`A1`] |
-| `small_outline` | `prefix`, `pins` | `e` `b` `E` `E1` `D`, and `L` unless J-leads or butt leads [`E2` `A` `A1` `A2` `c`] |
+| `small_outline` | `prefix`, `pins` | `e` `b` `E` `E1` `D`, and `L` unless J-leads or butt leads [`E2` `A` `A1` `A2` `c`, and for `LED…` `L1` `D1` or `D3` `E3`] |
 | `chip_carrier` | `prefix` (`PLCC`), `pins_x`, `pins_y` | J-leads: `e` `b` `E` `E1` `D` `D1` [`E2` `D2` `A` `A1` `A2` `c`]; `LCC`: `e` `b` `L` `E` `D` [`L1` `A` `A1` `A2`]; `CQFP`: as `gull_wing_quad` |
 | `tab` | `prefix` (`TO`), `pins` | `e` `b` `L` `E` `E1` `D` `E2` `D2` [`L3` `A` `A1` `A2` `c`] |
 | `grid_array` | `prefix`, `rows`, `cols`, `staggered`, `square` | `A` `b` `D` `E` and `e`, or `eD` and `eE` [`A1`, and `L` for `PGA`] |
 | `axial` | `prefix` (`RESAD`), `vertical` | `b` `L`, `D` or `W` and `T` [`e` `A1`] |
-| `radial` | `prefix` (`CAPRD`), `pins` 2 to 4 | `b` `e` `A`, `D` or `L` and `W` [`c` `A1`], and for a round lamp [`D1` `A2` `L` `W`] |
+| `radial` | `prefix` (`CAPRD`), `pins` 2 to 4 | `b` `e` `A`, `D` or `L` and `W` [`c` `A1` `e1` `b1`], and for a round lamp [`D1` `A2` `L` `W`] |
 | `dual_in_line` | `prefix` (`DIP`), `pins` | `e` `eA` `b` `E1` `D` `A` [`A1` `A2` `b1` `c` `L`] |
-| `single_in_line` | `prefix` (`SIP`), `pins` | `e` `b` `D` `E1` `A` [`A1` `c` `Q` `e1` `L`] |
-| `flange` | `prefix` (`TO`), `pins`, `lying` | `e` `b` `D` `A` `H` [`H1` `P` `Q1` `Q` `L1` `e1` `c` `L`] |
-| `round_can` | `prefix` (`TO`), `pins` 2 to 16 | `D` `A` `b` `e` [`D1` `A1` `L`, with two pins `E` `Q` `P` `F`] |
-| `header` | `prefix` (`HDRV`), `rows` 1 to 8, `pins` | `e` `A` [`b` `e1` `D` `E` `A2` `A3` `F` `L1` `L`] |
+| `single_in_line` | `prefix` (`SIP`), `pins` | `e` `b` `D` `E1` `A` [`A1` `c` `Q` `e1` `e2` `L`] |
+| `flange` | `prefix` (`TO`), `pins`, `lying`, `face_down` | `e` `b` `D` `A` `H` [`H1` `A2` `S` `P` `Q1` `Q` `L1` `b1` `b2` `e1` `e2` `c` `L`] |
+| `round_can` | `prefix` (`TO`), `pins` 2 to 16 | `D` `A` `b` `e` [`D1` `A1` `L`, with two pins `E` `Q` `P` `F`]; `BR`: `E` or `D`, `A` `b` `e` [`P` `L`] |
+| `header` | `prefix` (`HDRV`), `rows` 1 to 8, `pins` | `e` `A` [`b` `e1` `D` `E` `A2` `A3` `F` `L1` `L`, on the board `A1` `S` `Lp`, with a wall `T` `N`] |
 | `test_point` | `prefix` (`TPC`) | `b` `D` `A` [`c` `L`] |
 | `custom` | `prefix` (empty) | `E` `D` [`A` `A1` `A2` `A3` `D2` `E2`] |
 
@@ -70,12 +70,15 @@ rows with a label for a form.
 - **FP-FAM-2.7** A chip is a ceramic bar between two metal end caps of the length `t`, `T` high.
 - **FP-FAM-2.8** Defaults of missing rows: `c` 0.15 to 0.25 mm (gull wing) or 0.10 to 0.20 mm (molded
   flat); `A1` 0 to 0.10 mm (gull wing), 0 / 0.02 / 0.05 mm (no-lead) or 0; `A3` 0.2 mm.
+- **FP-FAM-2.9** `D3` and `E3` together put metal in the top of a molded body, as of a package that is
+  cooled from above. It lies in the surface and has no land. `D2` and `E2` are independent of it.
 
 ## 3. Lead types
 
 - **FP-FAM-3.1** `molded_flat` takes flat leads, as of a SOD-123F, when its prefix starts with `SO`,
   and L-shaped leads folded under the body for every other prefix, such as `CAPMP` and `DIOM`. This
-  chooses the [fillet goals](LANDS.md#2-fillet-goals). The 3D lead is a flat bar for both.
+  chooses the [fillet goals](LANDS.md#2-fillet-goals). `L1` is the length of a flat lead 1 that
+  reaches further under the body than the other, and its land grows by the difference.
 - **FP-FAM-3.2** `D2` and `E2` together give an exposed pad to a gull-wing, no-lead or custom package,
   unless `pins.exposed.omit` is set. See [PIN-MAP.md](PIN-MAP.md#4-the-exposed-pad).
 - **FP-FAM-3.3** Every part has a polarity except a two-terminal one whose prefix starts with `RES`,
@@ -99,7 +102,8 @@ rows with a label for a form.
   corners, which grow towards the end of the body. With two terminals `e` is not read.
 - **FP-FAM-7.5** `corner_concave` has a terminal in every corner, `L` along X and `b` along Y.
 - **FP-FAM-7.6** `small_outline` has J-leads (`SOJ`, `OSCJ`), flat leads (`SOTFL`), leads bent under the
-  body (`SOL`, `OSCL`), leads that stand on their ends (`DIPB`), or gull wings (`CFP`).
+  body (`SOL`, `OSCL`), leads that stand on their ends (`DIPB`), or gull wings (`CFP`). `LEDSOL` and
+  `LEDSOFL` are `SOL` and `SOTFL` for LEDs, see 7.12.
 - **FP-FAM-7.7** `chip_carrier` has J-leads (`PLCC`, and `PLCCS` for a socket), castellations (`LCC`,
   `LCCS`) or gull wings (`CQFP`). Pin 1 is in the middle of the top side for `PLCC`, `PLCCS` and `LCC`,
   and at the top left for the others. `L1` lengthens terminal 1 of an `LCC`.
@@ -113,6 +117,11 @@ rows with a label for a form.
   out every other position. Positions are named as those of a BGA.
 - **FP-FAM-7.11** The standoff `A1` is by default 0.05 mm for flat and inward leads and `LGA`, 0.6 mm for
   J-leads and `DIPB`, 1 mm for columns and pins, 0.02 mm for a tab or ceramic body.
+- **FP-FAM-7.12** `LEDSOL`, `LEDSOFL` and `LEDM` are LEDs in a white housing that is open at the top,
+  round with the diameter `D1` or a rectangle of `E3` by `D3`, and by default round over most of the
+  body. The opening shows the chips and a clear or phosphor-coloured filling. The corner at pin 1 is
+  cut, or that at `body.cut_corner`, 1 to 4 counter-clockwise from there. `LEDC` is a chip on a thin
+  board under a resin lens, with a green stripe at the cathode.
 
 ## 8. Through-hole forms
 
@@ -130,22 +139,30 @@ except for `axial`: its `L` is the length of the body, and its leads are 3.3 mm 
   wider than the lens, or on a block of `L` by `W`. `A2` is how high the flange or block is. The
   outline, the silkscreen and the courtyard go around it. `LEDRR` is a rectangular lamp. A lamp of
   several colours has 3 or 4 `pins` in a row, bent in above the board to a body too narrow for them,
-  and `-3` or `-4` at the end of its name.
+  and `-3` or `-4` at the end of its name. `b1` is the width of the stops on the leads of a lamp. With
+  four `pins`, `e1` puts them in a square: 1 and 2 on the left, 3 and 4 on the right, `e1` apart.
 - **FP-FAM-8.3** `dual_in_line` has rows `eA` apart, bent down beside the body or straight under one as
   wide as the row. `CDIP` and `DIPC` have upright sides, `DIPS` is a socket and `OSC` a metal can.
 - **FP-FAM-8.4** `single_in_line` has its pins along X, 1 on the left, behind the front of the body by
-  `Q`, half its depth by default. `e1` sets every second pin back, as in a `ZIP`. `TO` is the half-round
-  body of a TO-92.
+  `Q`, half its depth by default. `e1` sets every second pin back, as in a `ZIP`. `e2` is the pitch
+  where the pins leave the body, when they are bent apart to `e` below it. `TO` is the half-round body
+  of a TO-92.
 - **FP-FAM-8.5** `flange` is a transistor with a hole in its flange, standing, or with `lying` on its
   back with the leads bent down. `H` is the length of body and flange, `H1` that of the bare flange, `Q`
   from the back of the flange to the leads, `L1` the lead between the body and the board, or the bend.
-  A lying one has an unplated hole of the diameter `P` in the board. The flange is not a pad.
+  A lying one has an unplated hole of the diameter `P` in the board. The flange is not a pad. With
+  `face_down` it lies on its face, the metal up. `b1` is the width of the leads next to the body and
+  `b2` that of the middle one of three; they narrow to `b` at the board. `e1` sets the even pins
+  forward and `e2` the odd ones. `body.form` is `open_tab`, `metal_back` or `full_pack`, see
+  [MODELS.md](MODELS.md#6-round-parts-and-lamps). `H1` is then the thin part of a full pack and `A2`
+  its thickness.
 - **FP-FAM-8.6** `round_can` has its pins on a circle of the diameter `e`, counter-clockwise from the
   tab at the top. A three-pin can has 4 positions with one missing. With two pins and `E` it is a TO-3:
-  `E` long, screws `Q` apart with holes of `P`, and the pins off the middle by `F`.
+  `E` long, screws `Q` apart with holes of `P`, and the pins off the middle by `F`. The prefix `BR`
+  is a bridge rectifier: a molded body, square with `E` and an optional screw hole `P`, or round with
+  `D`, on four pins in a square of the side `e`.
 - **FP-FAM-8.7** `header` has square pins with a slight chamfer at their free ends, gold unless
-  `body.lead_color` says otherwise. Without `b` they are 0.64 mm wide at a pitch of 2.54 mm, and a
-  quarter of a smaller pitch. They are numbered across the rows first, so that a two-row header
+  `body.lead_color` says otherwise. They are numbered across the rows first, so that a two-row header
   has 1 and 2 at the top. `HDRRA` has its housing beside the last row, `F` from it, and mating ends of
   the length `L1`. `HDRSV` and `HDRSRA` are sockets, upright and at a right angle, with an opening for
   each pin. They are numbered as the header that goes into them, seen from the other side: pin 1 at
@@ -153,6 +170,15 @@ except for `axial`: its `L` is the length of the body, and its leads are 3.3 mm 
   stacked spacers of about `A3` each, one pitch by default, where `A` leaves room for them. `L` is
   the length of the pins below the board.
 - **FP-FAM-8.8** `test_point` is one lead under a round (`TPC`) or square (`TPR`) body.
+- **FP-FAM-8.9** `HDRBV` and `HDRBRA` are box headers: a wall of the thickness `T` around the pins,
+  open over `N` on the side of pin 1 for the key of the plug, on a floor `A2` thick. `A3` is from the
+  back to the tips of the pins. The prefixes `SMHDRV`, `SMHDRSV` and `SMHDRBV` are headers, sockets and
+  box headers soldered on the board, with one or two rows and gull-wing leads of the span `S` and the
+  foot `Lp`. A single row has its leads on alternating sides, the first on the left, or on the right
+  when the prefix ends in `VR`.
+- **FP-FAM-8.10** What a header's table lacks comes from the usual sizes at the nearest of the pitches
+  2.54, 2.00, 1.27 and 1.00 mm, in proportion where the pitch is another. Pins are 0.64, 0.50, 0.40 and
+  0.30 mm wide, and 1.14 mm from a pitch of 3.9 mm up.
 
 ## 9. Every form
 

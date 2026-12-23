@@ -1,6 +1,6 @@
 //! Footprint names in the style of the KiCad libraries.
 
-use crate::family::Dims;
+use crate::family::{Dims, HeaderKind};
 use crate::jedec;
 use crate::package::Package;
 use crate::spec::{Family, Spec};
@@ -81,6 +81,12 @@ fn two_pin(outline: Option<&str>, family: &Family, d: &Dims, height: f64) -> Str
                 _ if d.get("D").is_none() => "Rect",
                 _ => "Radial",
             };
+            // The other distance of four leads in a square.
+            let across = d.get("e1").map(|v| format!("x{:.2}mm", v.nominal()));
+            let pitch = match across {
+                Some(v) => format!("{}{v}", pitch.trim_end_matches("mm")),
+                None => pitch,
+            };
             let leads = if *pins > 2 {
                 format!("-{pins}")
             } else {
@@ -95,6 +101,14 @@ fn two_pin(outline: Option<&str>, family: &Family, d: &Dims, height: f64) -> Str
         _ => String::new(),
     }
 }
+
+/// Packages with gull wings that are known by the names of their outlines.
+const OWN: &[&str] = &[
+    "SOT", "TSOT", "SC", "TO-269", "ABS", "DFS", "SMDIP", "SOP-4", "LSOP",
+];
+
+/// Kinds of SOP that have a heat sink.
+const SLUGS: &[&str] = &["HSOP", "HSSOP", "HTSSOP", "PowerSSO", "HDSOP"];
 
 /// A length without trailing zeros.
 fn num(v: f64) -> String {
@@ -181,8 +195,18 @@ pub fn kicad(spec: &Spec, family: &Family, d: &Dims, pkg: &Package, pins: usize)
         Family::GullWingDual { .. } => {
             // The small-outline transistors go by their own names.
             match outline.as_deref() {
-                Some(id) if ["SOT", "TSOT", "SC"].iter().any(|k| id.starts_with(k)) => {
-                    return id.to_owned();
+                Some(id) if OWN.iter().any(|k| id.starts_with(k)) => return id.to_owned(),
+                // Those with a heat sink go by their kind, and say where it is.
+                Some(id) if SLUGS.iter().any(|k| id.starts_with(k)) => {
+                    let class = id.split('-').next().unwrap_or(id);
+                    let name = full(class, nom("E1"), nom("D"), pkg.pitch);
+                    return match d.get("D3").zip(d.get("E3")) {
+                        Some((along, across)) => {
+                            let [x, y] = [across, along].map(|v| num(v.nominal()));
+                            format!("{name}_TopEP{x}x{y}mm")
+                        }
+                        None => name,
+                    };
                 }
                 Some(id) if id.starts_with("SOD") => return format!("D_{id}"),
                 _ => {}
@@ -256,6 +280,14 @@ pub fn kicad(spec: &Spec, family: &Family, d: &Dims, pkg: &Package, pins: usize)
             }
             full(&class, nom("E"), nom("D"), pkg.pitch)
         }
+        Family::SmallOutline { prefix, .. } if prefix.starts_with("LED") => match &outline {
+            Some(id) => id.replacen("LED-", "LED_", 1),
+            None => full(prefix, nom("E1"), nom("D"), pkg.pitch),
+        },
+        Family::SmallOutline { prefix, .. } if prefix.starts_with("SOTFL") => match &outline {
+            Some(id) => id.clone(),
+            None => full(prefix, nom("E1"), nom("D"), pkg.pitch),
+        },
         Family::SmallOutline { prefix, .. } => full(prefix, nom("E1"), nom("D"), pkg.pitch),
         Family::ChipCarrier { prefix, .. } => {
             let [x, y] = if prefix.starts_with("LCC") {
@@ -283,29 +315,43 @@ pub fn kicad(spec: &Spec, family: &Family, d: &Dims, pkg: &Package, pins: usize)
             Some(id) => id.clone(),
             None => full(prefix, nom("D"), nom("E1"), pkg.pitch),
         },
-        Family::Flange { prefix, lying, .. } => {
+        Family::Flange {
+            prefix,
+            lying,
+            face_down,
+            ..
+        } => {
             let class = outline.unwrap_or(format!("{prefix}-{pins}"));
-            let class = class.trim_end_matches("-LYING");
-            if *lying {
-                format!("{class}_Horizontal_TabDown")
-            } else {
-                format!("{class}_Vertical")
+            let class = (class.trim_end_matches("-LYING")).trim_end_matches("-FACE-DOWN");
+            match (lying, face_down) {
+                (false, _) => format!("{class}_Vertical"),
+                (_, false) => format!("{class}_Horizontal_TabDown"),
+                _ => format!("{class}_Horizontal_TabUp"),
             }
         }
-        Family::Header { prefix, rows, pins } => format!(
-            "{}_{rows}x{pins:02}_P{:.2}mm_{}",
-            if prefix.starts_with("HDRS") {
-                "PinSocket"
-            } else {
-                "PinHeader"
-            },
-            nom("e"),
-            if prefix.starts_with("HDRRA") || prefix.starts_with("HDRSRA") {
-                "Horizontal"
-            } else {
-                "Vertical"
-            }
-        ),
+        Family::Header { prefix, rows, pins } => {
+            let kind = HeaderKind::of(prefix);
+            format!(
+                "{}_{rows}x{pins:02}_P{:.2}mm_{}{}",
+                match (kind.socket, kind.shrouded) {
+                    (true, _) => "PinSocket",
+                    (_, true) => "IDC-Header",
+                    _ => "PinHeader",
+                },
+                nom("e"),
+                if kind.right_angle {
+                    "Horizontal"
+                } else {
+                    "Vertical"
+                },
+                match (kind.on_board, *rows, kind.from_right) {
+                    (false, ..) => "",
+                    (true, 1, false) => "_SMD_Pin1Left",
+                    (true, 1, true) => "_SMD_Pin1Right",
+                    (true, ..) => "_SMD",
+                }
+            )
+        }
         Family::TestPoint { .. } => format!("TestPoint_THTPad_D{}mm", num(nom("D"))),
         Family::Custom { prefix } => {
             // An IPC prefix may carry the pitch: `QFN50P`.

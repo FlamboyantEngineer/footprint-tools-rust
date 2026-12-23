@@ -3,10 +3,15 @@
 use super::Named;
 use super::assume::lead_width;
 use crate::dim::{Dim, Table};
+use crate::family::usual_header;
 use crate::spec::Family;
 
+/// A value without the noise of its calculation.
+fn neat(v: f64) -> f64 {
+    (v * 100.0).round() / 100.0
+}
+
 fn tol(v: f64, t: f64) -> Dim {
-    let neat = |v: f64| (v * 100.0).round() / 100.0;
     Dim::new(neat(v - t), neat(v), neat(v + t))
 }
 
@@ -137,7 +142,9 @@ fn small_outline(f: &mut Filler, prefix: &str, pins: usize) {
     f.put("E", tol(span, 0.15));
     f.spread("E", 0.15);
     let rows = (pins / 2).max(1) as f64;
+    let lamp = prefix.starts_with("LED");
     let (body, more) = match prefix {
+        _ if lamp => (span - 0.4, if pins == 2 { 0.8 * span } else { 1.4 }),
         p if p.ends_with('J') => (span - 0.9, 1.1),
         p if p.ends_with("FL") => (0.75 * span, 0.6),
         _ => (span - 0.6, 1.0),
@@ -146,14 +153,30 @@ fn small_outline(f: &mut Filler, prefix: &str, pins: usize) {
     f.put("D", tol((rows - 1.0) * e + more, 0.1));
     f.spread("E1", 0.1);
     f.spread("D", 0.1);
-    f.put("b", lead_width(e));
-    let foot = if prefix.ends_with("FL") { 0.2 } else { 0.8 };
+    f.put(
+        "b",
+        if lamp {
+            tol(if pins == 2 { 0.6 * span } else { 0.55 * e }, 0.1)
+        } else {
+            lead_width(e)
+        },
+    );
+    let foot = match prefix.ends_with("FL") {
+        true if lamp => 0.25 * span,
+        true => 0.2,
+        false => 0.8,
+    };
     if !prefix.ends_with('J') && !prefix.starts_with("DIPB") {
         f.put("L", tol(foot, 0.1_f64.min(0.4 * foot)));
     }
     f.put(
         "A",
-        Dim::max_only(if prefix.ends_with("FL") { 0.6 } else { 3.6 }),
+        Dim::max_only(match prefix.ends_with("FL") {
+            true if lamp => 0.9,
+            true => 0.6,
+            false if lamp => 1.9,
+            false => 3.6,
+        }),
     );
 }
 
@@ -232,7 +255,10 @@ fn grid(f: &mut Filler, prefix: &str) {
 /// The through-hole families. Their names hold nearly all of the dimensions.
 fn through(f: &mut Filler, family: &Family) {
     let usual = match family {
-        Family::Header { .. } => crate::family::header_pin(f.get("e").unwrap_or(2.54)),
+        Family::Header { prefix, .. } => {
+            let e = f.get("e").unwrap_or(2.54);
+            usual_header(prefix, [1, 1], [e, e], "b")
+        }
         Family::TestPoint { .. } => 1.0,
         _ => 0.5,
     };
@@ -277,22 +303,21 @@ fn through(f: &mut Filler, family: &Family) {
             f.put("e", Dim::basic(0.55 * d));
             f.put("A", Dim::max_only(0.7 * d));
         }
-        Family::Header { prefix, rows, .. } => {
+        Family::Header { prefix, rows, pins } => {
             let e = f.get("e").unwrap_or(2.54);
             f.put("e", Dim::basic(e));
-            let high = if prefix.starts_with("HDRS") {
-                3.35
-            } else {
-                3.4
-            };
-            f.put(
-                "A",
-                Dim::max_only(if prefix.starts_with("HDRSRA") {
-                    *rows as f64 * e
-                } else {
-                    high * e
-                }),
-            );
+            let across = f.get("e1").unwrap_or(e);
+            for row in family.rows().iter().filter(|r| r.symbol != "e1") {
+                let v = usual_header(prefix, [*rows, *pins], [e, across], row.symbol);
+                f.put(
+                    row.symbol,
+                    if row.symbol == "A" {
+                        Dim::max_only(neat(v))
+                    } else {
+                        Dim::basic(neat(v))
+                    },
+                );
+            }
         }
         Family::Radial { .. } => {
             f.put("e", Dim::basic(5.0));

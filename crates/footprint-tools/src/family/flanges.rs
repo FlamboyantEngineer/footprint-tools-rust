@@ -1,0 +1,455 @@
+//! Transistors with a metal tab or back for a heat sink, and bridges and drivers in the same bodies.
+
+use super::forms::{PARTS, bent, part, rod};
+use super::through::{Pin, below, courtyard, invalid, row_of_pins};
+use super::{Dims, Options, Raw, hundredths};
+use crate::Error;
+use crate::dim::{Dim, Pick};
+use crate::model::colors;
+use crate::package::{Body, PlateAxis, Section, Shape};
+use crate::solid::Material;
+use crate::spec::{Form, MountingHole};
+
+/// How such a part is mounted.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Mount {
+    Standing,
+    /// On its back, or on its face.
+    Lying {
+        face_down: bool,
+    },
+}
+
+/// The space of the part itself: `s` from where its leads leave it to its other end, and `h` from
+/// its back to its face, set on the board.
+#[derive(Clone, Copy)]
+struct Frame {
+    mount: Mount,
+    /// The height of the end with the leads, or its distance from the holes.
+    start: f64,
+    /// Standing: how far the back is behind the holes. Lying on its face: its thickness.
+    back: f64,
+}
+
+impl Frame {
+    /// A plate across the part between two of its depths.
+    fn across(self, ring: Vec<[f64; 2]>, holes: Vec<([f64; 2], f64)>, h: [f64; 2]) -> Shape {
+        let up = |p: [f64; 2]| [p[0], p[1] + self.start];
+        let (from, to, facing) = match self.mount {
+            Mount::Standing => (self.back - h[1], self.back - h[0], PlateAxis::Front),
+            Mount::Lying { face_down: false } => (h[0], h[1], PlateAxis::Up),
+            Mount::Lying { face_down: true } => (self.back - h[1], self.back - h[0], PlateAxis::Up),
+        };
+        Shape::Plate {
+            ring: ring.into_iter().map(up).collect(),
+            holes: holes.into_iter().map(|(at, d)| (up(at), d)).collect(),
+            from,
+            to,
+            facing,
+        }
+    }
+
+    /// A bar along X between `x`, whose section is given by places along the part and depths.
+    fn along_x(self, section: &[[f64; 2]], [from, to]: [f64; 2]) -> Shape {
+        let mut ring: Vec<[f64; 2]> = (section.iter())
+            .map(|[s, h]| match self.mount {
+                Mount::Standing => [self.back - h, self.start + s],
+                Mount::Lying { face_down: false } => [self.start + s, *h],
+                Mount::Lying { face_down: true } => [self.start + s, self.back - h],
+            })
+            .collect();
+        if self.mount == (Mount::Lying { face_down: true }) {
+            ring.reverse();
+        }
+        Shape::Plate {
+            ring,
+            holes: Vec::new(),
+            from,
+            to,
+            facing: PlateAxis::Side,
+        }
+    }
+}
+
+/// The sizes of the body at one pick.
+struct Case {
+    form: Form,
+    width: f64,
+    thickness: f64,
+    /// Length with the tab, and of the part of the tab outside the plastic.
+    length: f64,
+    bare: f64,
+    /// Thickness of the tab, or of the thin part of a full pack.
+    metal: f64,
+    /// Cut of the corners at the end of the tab.
+    cut: f64,
+    /// Place of the hole along the part, and its diameter.
+    hole: Option<(f64, f64)>,
+}
+
+/// A rectangle from the leads' end to `end`, `w` wide, with its far corners cut by `[x, s]`.
+fn slab(w: f64, [from, end]: [f64; 2], [cx, cs]: [f64; 2]) -> Vec<[f64; 2]> {
+    let x = w / 2.0;
+    if cx < 1e-6 || cs < 1e-6 {
+        return vec![[-x, from], [x, from], [x, end], [-x, end]];
+    }
+    vec![
+        [-x, from],
+        [x, from],
+        [x, end - cs],
+        [x - cx, end],
+        [cx - x, end],
+        [-x, end - cs],
+    ]
+}
+
+impl Case {
+    fn of(d: &Dims, pick: Pick, o: &Options) -> Result<Self, Error> {
+        let (w, a, h) = (d.need("D")?, d.need("A")?, d.need("H")?);
+        let bare = d.or("H1", Dim::basic(0.0)).pick(pick);
+        let (thickness, length) = (a.pick(pick), h.pick(pick));
+        let form = o.form.unwrap_or(if bare > 0.0 {
+            Form::OpenTab
+        } else {
+            Form::MetalBack
+        });
+        let from_end = d
+            .get("Q1")
+            .map_or(0.5 * d.or("H1", h).nominal(), |v| v.nominal());
+        let width = w.pick(pick);
+        let usual_metal = match form {
+            Form::FullPack => 0.6 * thickness,
+            _ => (0.28 * thickness).min(1.4),
+        };
+        let metal = d.get("A2").map_or(usual_metal, |v| v.pick(pick));
+        if bare >= length || metal >= thickness {
+            return invalid("the tab, H1 long and A2 thick, leaves no room for the plastic");
+        }
+        let usual_cut = if form == Form::OpenTab && d.get("P").is_some() {
+            0.1 * width
+        } else {
+            0.0
+        };
+        let cut = d
+            .get("S")
+            .map_or(usual_cut, |v| v.pick(pick))
+            .min(0.4 * width)
+            .min(0.4 * length);
+        let hole = d
+            .get("P")
+            .map(|p| (length - from_end, p.pick(pick)))
+            .filter(|(s, p)| p + 0.02 < width && s + p / 2.0 < length && *s > p / 2.0);
+        Ok(Case {
+            form,
+            width,
+            thickness,
+            length,
+            bare,
+            metal,
+            cut,
+            hole,
+        })
+    }
+
+    fn holes(&self) -> Vec<([f64; 2], f64)> {
+        self.hole.map(|(s, p)| ([0.0, s], p)).into_iter().collect()
+    }
+
+    fn parts(&self, f: Frame, o: &Options) -> Vec<crate::package::Part> {
+        match self.form {
+            Form::OpenTab => self.open_tab(f),
+            Form::FullPack => self.full_pack(f, o),
+            _ => self.metal_back(f),
+        }
+    }
+
+    /// Plastic on a metal plate that sticks out of it: TO-220, TO-218, TO-251 and TO-262.
+    fn open_tab(&self, f: Frame) -> Vec<crate::package::Part> {
+        let half = self.width / 2.0;
+        let high = self.length - self.bare;
+        let cut = self.cut;
+        let tab = f.across(
+            slab(self.width, [0.0, self.length], [cut, cut]),
+            self.holes(),
+            [0.0, self.metal],
+        );
+        let plastic = if self.hole.is_some_and(|(s, p)| s - p / 2.0 < high) {
+            // The plastic reaches around the hole.
+            f.across(
+                slab(self.width, [0.0, high], [1.6 * cut, 1.6 * cut]),
+                self.holes(),
+                [self.metal, self.thickness],
+            )
+        } else {
+            // Its face slopes back towards the tab.
+            let deep = self.thickness - self.metal;
+            let (back, run) = (0.22 * deep, (0.14 * high).min(1.3));
+            let section = [
+                [0.0, self.metal],
+                [high, self.metal],
+                [high, self.thickness - back],
+                [high - run, self.thickness],
+                [0.0, self.thickness],
+            ];
+            f.along_x(&section, [-half, half])
+        };
+        vec![
+            part("body", None, Material::Body, plastic),
+            part("flange", Some(colors::CAN), Material::Metal, tab),
+        ]
+    }
+
+    /// Plastic all over but for the back: TO-247, TO-264 and TO-126. The large ones have a
+    /// half-round recess for a clip beside the hole on both sides.
+    fn metal_back(&self, f: Frame) -> Vec<crate::package::Part> {
+        let (x, end) = (self.width / 2.0, self.length);
+        let middle = 0.45 * self.thickness;
+        let recess = self.hole.filter(|_| self.width > 12.0);
+        let mut parts = Vec::new();
+        let whole = slab(self.width, [0.0, end], [self.cut; 2]);
+        if let Some((s, _)) = recess {
+            let r = (0.16 * self.width).min(0.9 * (end - s)).min(0.9 * s);
+            let arc = |k: i32| (f64::from(k) / 12.0 * std::f64::consts::PI).sin_cos();
+            // Up the right side and down the left one.
+            let mut ring = vec![[-x, 0.0], [x, 0.0]];
+            ring.extend(
+                (0..=12)
+                    .map(arc)
+                    .map(|(sin, cos)| [x - r * sin, s - r * cos]),
+            );
+            ring.extend([[x, end], [-x, end]]);
+            ring.extend(
+                (0..=12)
+                    .map(arc)
+                    .map(|(sin, cos)| [r * sin - x, s + r * cos]),
+            );
+            let face = f.across(ring, self.holes(), [middle, self.thickness]);
+            let back = f.across(whole, self.holes(), [0.0, middle]);
+            parts.push(part("body", None, Material::Body, face));
+            parts.push(part("back", None, Material::Body, back));
+        } else {
+            let shape = f.across(whole, self.holes(), [0.0, self.thickness]);
+            parts.push(part("body", None, Material::Body, shape));
+        }
+        // The metal ends short of the plastic on all sides.
+        let (inset, below) = (0.08 * self.width, 0.18 * end);
+        let plate = slab(
+            self.width - 2.0 * inset,
+            [below, end - 0.06 * end],
+            [0.12 * self.width; 2],
+        );
+        let plate = f.across(plate, self.holes(), [-0.01, 0.2]);
+        parts.push(part("flange", Some(colors::CAN), Material::Metal, plate));
+        parts
+    }
+
+    /// Plastic all over, thinner where the hole is: TO-220F, and bridges, which are as thick all
+    /// over.
+    fn full_pack(&self, f: Frame, o: &Options) -> Vec<crate::package::Part> {
+        let mut parts = Vec::new();
+        let corner = o.body.pin1_chamfer.unwrap_or(0.0);
+        let (x, end) = (self.width / 2.0, self.length);
+        let mut ring = slab(self.width, [0.0, end], [self.cut; 2]);
+        if corner > 0.0 && self.cut < 1e-6 {
+            // The corner over the first lead.
+            ring.truncate(3);
+            ring.extend([[corner - x, end], [-x, end - corner]]);
+        }
+        if self.bare < 1e-6 {
+            let shape = f.across(ring, self.holes(), [0.0, self.thickness]);
+            parts.push(part("body", None, Material::Body, shape));
+            return parts;
+        }
+        let high = end - self.bare;
+        let slope = (0.5 * (self.thickness - self.metal)).min(0.3 * self.bare);
+        let section = [
+            [0.0, self.metal],
+            [high + slope, self.metal],
+            [high, self.thickness],
+            [0.0, self.thickness],
+        ];
+        let face = f.along_x(&section, [-x, x]);
+        let back = f.across(ring, self.holes(), [0.0, self.metal]);
+        parts.push(part("body", None, Material::Body, face));
+        parts.push(part("back", None, Material::Body, back));
+        parts
+    }
+}
+
+pub(super) fn flange(
+    d: &Dims,
+    pick: Pick,
+    o: &Options,
+    prefix: &str,
+    pins: usize,
+    mount: Mount,
+) -> Result<Raw, Error> {
+    if pins == 0 {
+        return invalid("a package needs pins");
+    }
+    let (e, b) = (d.need("e")?.nominal(), d.need("b")?);
+    let (w, a, h) = (d.need("D")?, d.need("A")?, d.need("H")?);
+    let c = d.or("c", Dim::range(0.4, 0.6));
+    let case = Case::of(d, pick, o)?;
+    let back = d.or("Q", Dim::basic(0.55 * a.nominal()));
+    let lying = mount != Mount::Standing;
+    let lead = d.or("L1", Dim::basic(if lying { 3.8 } else { 2.5 }));
+    let stagger = ["e2", "e1"].map(|s| -d.get(s).map_or(0.0, |v| v.nominal()));
+    let frame = Frame {
+        mount,
+        start: if lying {
+            lead.nominal()
+        } else {
+            lead.pick(pick)
+        },
+        back: if lying {
+            case.thickness
+        } else {
+            back.nominal()
+        },
+    };
+    let leads = Leads {
+        pin: Pin::Flat(b, c),
+        width: b.pick(pick),
+        thick: c.pick(pick),
+        down: -below(d, pick),
+        // Wider next to the body, the middle one of three more so on the large ones.
+        shoulder: d.get("b1").map_or(b.pick(pick), |v| v.pick(pick)),
+        middle: d.get("b2").map(|v| v.pick(pick)),
+        frame,
+        height: match mount {
+            Mount::Lying { face_down: true } => case.thickness - back.pick(pick),
+            _ => back.pick(pick),
+        },
+    };
+    let mut notes = Vec::new();
+    let row = (pins, e, stagger);
+    let slots = row_of_pins(o, pick, leads.pin, row, &mut notes, |i, at| {
+        let wide = match leads.middle {
+            Some(v) if pins == 3 && i == 1 => v,
+            _ => leads.shoulder,
+        };
+        leads.shapes(at, wide.max(leads.width))
+    });
+    let parts = case.parts(frame, o);
+    let (start, long, t) = (frame.start, case.length, case.thickness);
+    let package = if lying {
+        let plastic = long - case.bare;
+        Body {
+            at: [0.0, start + long / 2.0],
+            parts,
+            mark: Some([-0.38 * case.width, start + 0.12 * plastic]),
+            ..Body::new([case.width, long], 0.0, t, PARTS)
+        }
+    } else {
+        Body {
+            at: [0.0, frame.back - t / 2.0],
+            parts,
+            ..Body::new([case.width, t], start, start + long, PARTS)
+        }
+    };
+    let holes = match (case.hole, d.get("P")) {
+        (Some((s, _)), Some(p)) if lying => vec![MountingHole {
+            at: [0.0, start + s],
+            diameter: p.nominal(),
+        }],
+        _ => Vec::new(),
+    };
+    let [l, b, high] = if lying {
+        [lead.nominal() + h.nominal(), w.nominal(), a.maximum()]
+    } else {
+        [w.nominal(), a.nominal(), lead.maximum() + h.maximum()]
+    };
+    let stem = format!(
+        "{prefix}{}P{}X{}X{}-{{n}}{{f}}",
+        hundredths(e),
+        hundredths(l),
+        hundredths(b),
+        hundredths(high)
+    );
+    Ok(Raw {
+        pitch: Some(e),
+        holes,
+        notes,
+        ..Raw::new(slots, package, courtyard(o), stem)
+    })
+}
+
+/// The leads of a flange-mounted part at one pick.
+struct Leads {
+    pin: Pin,
+    width: f64,
+    thick: f64,
+    down: f64,
+    shoulder: f64,
+    middle: Option<f64>,
+    frame: Frame,
+    /// Lying: the height at which they leave the body.
+    height: f64,
+}
+
+impl Leads {
+    /// The lead into the hole at `at`, `wide` next to the body.
+    fn shapes(&self, at: [f64; 2], wide: f64) -> Vec<Shape> {
+        let section = |width: f64| Section::Flat {
+            width,
+            thickness: self.thick,
+        };
+        let (start, down) = (self.frame.start, self.down);
+        if self.frame.mount != Mount::Standing {
+            let z = self.height;
+            let far = start - at[1];
+            // The wide part ends well before the bend.
+            let neck = if wide > self.width + 0.01 {
+                far - (0.35 * start).min(1.5)
+            } else {
+                far
+            };
+            let line = bent(&[[neck, z], [0.0, z], [0.0, down]], 1.5 * self.thick);
+            let mut shapes = vec![rod(at, [0.0, 1.0], &line, section(self.width))];
+            shapes.push(rod(
+                at,
+                [0.0, 1.0],
+                &[[neck, z], [far + 0.2, z]],
+                section(wide),
+            ));
+            return shapes;
+        }
+        if at[1].abs() > 1e-9 {
+            // Bent out from the row of the body to its own hole.
+            let z = 0.35 * start;
+            let line = [
+                [0.0, down],
+                [0.0, z],
+                [-at[1], 0.85 * start],
+                [-at[1], start + 0.05],
+            ];
+            return vec![rod(at, [0.0, 1.0], &line, section(self.width))];
+        }
+        // Straight down: wide until the board, narrow below, with a tapered tip.
+        let (n, w) = (self.width / 2.0, wide / 2.0);
+        let x = at[0];
+        let tip = (1.2 * self.width).min(-0.4 * down);
+        let neck = (w - n).min(0.15);
+        let mut ring = vec![
+            [x - 0.5 * n, down],
+            [x + 0.5 * n, down],
+            [x + n, down + tip],
+        ];
+        let mut left = vec![[x - n, down + tip]];
+        if w > n + 0.005 {
+            ring.extend([[x + n, 0.0], [x + w, neck]]);
+            left.extend([[x - n, 0.0], [x - w, neck]]);
+        }
+        ring.extend([[x + w, start + 0.05], [x - w, start + 0.05]]);
+        ring.extend(left.into_iter().rev());
+        let half = self.thick / 2.0;
+        vec![Shape::Plate {
+            ring,
+            holes: Vec::new(),
+            from: at[1] - half,
+            to: at[1] + half,
+            facing: PlateAxis::Front,
+        }]
+    }
+}

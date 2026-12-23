@@ -9,8 +9,8 @@ Main tests: the tests of [`src/model.rs`](../crates/footprint-tools/src/model.rs
 
 - **FP-BODY-1.1** A model is a list of named, coloured solids. Every one is closed and faces outward,
   except the marking ink, which is a flat sheet.
-- **FP-BODY-1.2** The names are `body`, `substrate` (BGA), `base`, `top`, `lid`, `flange` and `tab` for
-  other pieces of a body, those of section 6, `polarity_band`, `polarity_stripe` and `polarity_mark`, `pin_<number>` for every lead with its pad's
+- **FP-BODY-1.2** The names are `body`, `substrate` (BGA), `base`, `top`, `lid`, `flange`, `back`, `tab` and
+  `heatsink` for other pieces of a body, those of section 6, `polarity_band`, `polarity_stripe` and `polarity_mark`, `pin_<number>` for every lead with its pad's
   number, `pin1_mark`, and `marking_<name>`. Several leads of one pad share a name.
 - **FP-BODY-1.3** Each solid has a material: body, metal, substrate or marking.
 - **FP-BODY-1.4** Default colours: black mold compound; tan for chips with a `CAP` prefix; near black
@@ -117,6 +117,10 @@ files have the true surfaces: cylinders, balls and tori.
   | `can` | axial `CAPP` | Black sleeve, rolled in near pin 1, and a metal end |
   | `dome`, `flat_top` | round lamps: `dome` | The top of the lens |
   | `side_view` | none | A rectangular lamp with a lens on its front |
+  | `open_tab` | flange-mounted, such as a TO-220 | A metal flange that sticks out of the plastic |
+  | `metal_back` | TO-247 and others with plastic around the screw hole | Metal in the back of a plastic body |
+  | `full_pack` | TO-220F | Plastic all over, thinner around the screw hole |
+  | `window`, `lens` | none | Glass flush in the top of a round can, or a dome of it |
 
 - **FP-BODY-6.2** A round resistor has the colour bands of IEC 60062 for the values `resistance`
   (default `10k`), `tolerance` (default `1`) and, for a sixth band, `tempco` in ppm/K. Looser than 2 %
@@ -130,12 +134,15 @@ files have the true surfaces: cylinders, balls and tori.
   through show the lead frame, `frame_1` onwards, with the `chip` on pin 1.
 - **FP-BODY-6.5** `CAPPRD` has a sleeve rolled in around the seal, a metal `top` inside its edge, with
   the score lines of a `vent` above 6 mm, and a stripe with minus signs, `minus_1` onwards, over pin 2.
-  The can of a `CAPAE` is bare. Discs have rounded edges and a `coating` down their leads.
+  The can of a `CAPAE` is bare. Discs have rounded edges and a `coating` down their leads. A film
+  capacitor (`CAPRR`) is a box with rounded edges on small feet, `foot_1` onwards.
+- **FP-BODY-6.6** The housing of an LED on the board has a wall in steps, `wall_1` and `wall_2`, around
+  the `filling`, the `chip_1` onwards and a `window` of clear resin.
 
 ## Known gaps
 
 - Logos and images cannot be marked. Text uses the glyphs of one stroke font.
-- Bodies are boxes with draft. Cavities, heat slugs on top, notches and ejector marks are not drawn.
+- Bodies are boxes with draft. Notches and ejector marks are not drawn.
 - Text on the side of a round body is not drawn.
 - Leads of `custom` through-hole parts are not generated, apart from `lead_height`. Use a
   [supplied model](SUPPLIED-MODELS.md).

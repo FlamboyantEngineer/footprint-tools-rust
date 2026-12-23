@@ -13,7 +13,7 @@ The main source is **IPC-7352**, *Generic Guideline for Land Pattern Design*, Ma
 | Land spans and width from the goals | [FP-LAND-1.1](../specs/LANDS.md#1-a-pair-of-lands) | §3.1.4, equations 3-5 to 3-7 |
 | Density levels | [FP-LAND-2.1](../specs/LANDS.md#2-fillet-goals) | §1 |
 | Round-off of the lands | [FP-LAND-1.5](../specs/LANDS.md#1-a-pair-of-lands) | §3.2, the table of the terminal |
-| Goals and courtyard of gull wings, and the reduced heel | [FP-LAND-2.2, 2.3](../specs/LANDS.md#2-fillet-goals) | Table 3-1 |
+| Goals and courtyard of gull wings, also those of headers on the board, and the reduced heel | [FP-LAND-2.2, 2.3](../specs/LANDS.md#2-fillet-goals) | Table 3-1 |
 | J-leads | [FP-LAND-1.9, 2.2](../specs/LANDS.md#1-a-pair-of-lands) | Table 3-2 |
 | Chips with terminals from 0.50 mm wide | [FP-LAND-2.2](../specs/LANDS.md#2-fillet-goals) | Table 3-3 |
 | Chips with narrower terminals | [FP-LAND-2.2](../specs/LANDS.md#2-fillet-goals) | Table 3-4 |

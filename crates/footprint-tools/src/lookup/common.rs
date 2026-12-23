@@ -4,7 +4,7 @@ use super::ipc::share;
 use super::{Candidate, Named, complete, standard, unknown};
 use crate::Error;
 use crate::jedec::{self, Outline};
-use crate::spec::Family;
+use crate::spec::{Family, Form};
 
 /// A name without what separates its parts.
 fn key(text: &str) -> String {
@@ -72,16 +72,30 @@ fn with(found: &[Outline], rest: &str) -> Vec<Candidate> {
     let holes = (rest.split('_'))
         .find_map(|w| w.strip_prefix('P').and_then(sizes))
         .and_then(|v| (v.len() == 1).then(|| v[0]));
-    let lies = |o: &Outline| match o.family() {
-        Family::Flange { lying, .. } => Some(lying),
-        _ => None,
+    // Whether it stands, or lies on its flange or its face.
+    let other_way = |o: &Outline| match o.family() {
+        Family::Flange { lying: false, .. } => {
+            ["HORIZONTAL", "TABUP", "TABDOWN"].iter().any(|w| has(w))
+        }
+        Family::Flange { face_down, .. } => {
+            has("VERTICAL") || has(if face_down { "TABDOWN" } else { "TABUP" })
+        }
+        _ => false,
     };
     let mut all = Vec::new();
     for o in found {
-        if lies(o).is_some_and(|l| (l && has("VERTICAL")) || (!l && has("HORIZONTAL"))) {
+        if other_way(o) {
             continue;
         }
         let mut c = plain(o);
+        if let Family::Flange { .. } = o.family() {
+            staggered(&mut c, rest);
+        }
+        if let Family::RoundCan { .. } = o.family() {
+            c.spec.body.form = [("WINDOW", Form::Window), ("LENS", Form::Lens)]
+                .iter()
+                .find_map(|(word, form)| has(word).then_some(*form));
+        }
         if let (Some(e), Family::Axial { .. } | Family::Radial { .. }) = (holes, o.family()) {
             c.spec.dims.set("e", crate::dim::Dim::basic(e));
             c.origins.insert("e".into(), super::Origin::Name);
@@ -97,6 +111,30 @@ fn with(found: &[Outline], rest: &str) -> Vec<Candidate> {
         all.push(c);
     }
     all
+}
+
+/// What a KiCad name of a flange-mounted part says of its leads: `P2.54x3.7mm` is the pitch in a
+/// row and the distance between the two rows, `StaggerOdd` and `StaggerEven` say which leads stand
+/// in front, and `Lead3.8mm` how long they are.
+fn staggered(c: &mut Candidate, rest: &str) {
+    let word = |start: &str| {
+        (rest.split('_'))
+            .find_map(|w| w.strip_prefix(start).and_then(sizes))
+            .unwrap_or_default()
+    };
+    let mut given = Vec::new();
+    let front = [("STAGGERODD", "e2", "e1"), ("STAGGEREVEN", "e1", "e2")];
+    let front = front.iter().find(|(w, ..)| rest.contains(w));
+    if let (Some((_, row, other)), [pitch, between]) = (front, &word("P")[..]) {
+        given.extend([("e", pitch / 2.0), (*row, *between), (*other, 0.0)]);
+    }
+    if let [long] = word("LEAD")[..] {
+        given.push(("L1", long));
+    }
+    for (row, v) in given {
+        c.spec.dims.set(row, crate::dim::Dim::basic(v));
+        c.origins.insert(row.into(), super::Origin::Name);
+    }
 }
 
 /// What a part is called in front of a chip size, and the IPC prefix of its chip.
@@ -203,6 +241,9 @@ fn split(text: &str) -> Result<Parts, Error> {
             } else if p.pitch.is_none() {
                 p.pitch = Some(*v);
             }
+        } else if let Some(Ok(v)) = number.strip_suffix('W').map(str::parse) {
+            // `SOIC-16W`, the wide body, which its size says too.
+            p.pins = Some(v);
         } else {
             return unknown(format!("{word:?} means nothing"));
         }
@@ -271,7 +312,12 @@ pub(super) fn read(text: &str) -> Result<Vec<Candidate>, Error> {
             n.family.positions()
         ));
     }
-    let found = complete(&n, |o| o.kinds().contains(&kind));
+    let mut found = complete(&n, |o| o.kinds().contains(&kind));
+    // Metal in the top.
+    let up = |c: &Candidate| c.spec.dims.get("D3").is_some();
+    if ["SLUGUP", "TOPEP"].iter().any(|w| text.contains(w)) && found.iter().any(up) {
+        found.retain(up);
+    }
     // Without a size and a pitch, only a built-in outline says what the package is.
     let enough = match n.family {
         // Those with a usual pitch: the row spacing, or the pin count alone, says the rest.

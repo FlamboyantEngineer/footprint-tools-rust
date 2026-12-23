@@ -1,16 +1,11 @@
 //! Outlines of through-hole packages.
 
-use super::{Outline, bsc, max, n, outline, r, tol};
-use crate::dim::Dim;
-use crate::spec::{Family, Form};
-
-type Names = &'static [&'static str];
+use super::{Names, Outline, bsc, max, n, outline, r, tol};
+use crate::spec::Family;
 
 pub(super) fn all() -> Vec<Outline> {
     let mut out = dual_in_line();
     out.extend(in_line());
-    out.extend(flanged());
-    out.extend(cans());
     out.extend(axial());
     out.extend(radial());
     out
@@ -152,7 +147,7 @@ fn dual_in_line() -> Vec<Outline> {
     out
 }
 
-/// Resistor networks and TO-92.
+/// Resistor networks.
 fn in_line() -> Vec<Outline> {
     let mut out = Vec::new();
     for pins in 4..=14 {
@@ -180,462 +175,7 @@ fn in_line() -> Vec<Outline> {
             .typical(&["*"]),
         );
     }
-    let to92 = |e: f64, standoff: f64| {
-        vec![
-            ("A", n(standoff + 4.32, standoff + 4.80, standoff + 5.33)),
-            ("A1", tol(standoff, 0.20)),
-            ("b", r(0.41, 0.53)),
-            ("c", r(0.36, 0.44)),
-            ("D", n(4.44, 4.80, 5.21)),
-            ("E1", n(3.18, 3.70, 4.19)),
-            ("e", bsc(e)),
-            ("L", tol(3.30, 0.30)),
-        ]
-    };
-    let half = || Family::SingleInLine {
-        prefix: "TO".into(),
-        pins: 3,
-    };
-    out.push(
-        outline(
-            "TO-92",
-            "JEDEC TO-226-AA",
-            "TO-92, leads as they come, 1.27 mm apart",
-            half(),
-            to92(1.27, 2.0),
-        )
-        .names(&[
-            "TO-92-3",
-            "TO-92_INLINE",
-            "TO-226",
-            "TO-226AA",
-            "TO-226-AA",
-            "SOT-54",
-            "SC-43",
-        ]),
-    );
-    out.push(
-        outline(
-            "TO-92-WIDE",
-            "JEDEC TO-226-AA",
-            "TO-92 with its leads spread to 2.54 mm",
-            half(),
-            to92(2.54, 4.0),
-        )
-        .names(&["TO-92_INLINE_WIDE", "TO-92L-WIDE"]),
-    );
     out
-}
-
-/// One flange-mounted outline: standard, leads, pitch, dimensions.
-struct Flanged {
-    id: &'static str,
-    standard: &'static str,
-    names: Names,
-    pins: usize,
-    e: f64,
-    /// Lead width and thickness.
-    lead: [Dim; 2],
-    /// Width, thickness, length of the body with its flange, and of the bare flange.
-    body: [Dim; 3],
-    bare: f64,
-    /// Hole in the flange and its distance from the end.
-    hole: Option<[f64; 2]>,
-    /// Back of the flange to the leads.
-    back: Dim,
-    /// Length of the wide part of the leads.
-    wide: f64,
-}
-
-fn flanged() -> Vec<Outline> {
-    let to220 = [tol(10.10, 0.40), tol(4.50, 0.25), n(14.70, 15.65, 16.00)];
-    let to247 = [
-        n(15.49, 15.87, 16.26),
-        n(4.70, 5.00, 5.31),
-        n(20.80, 21.00, 21.46),
-    ];
-    let thin = [n(0.64, 0.80, 0.96), n(0.36, 0.50, 0.61)];
-    let thick = [n(1.00, 1.20, 1.40), n(0.40, 0.60, 0.80)];
-    let mut out = Vec::new();
-    for f in [
-        Flanged {
-            id: "TO-220-3",
-            standard: "JEDEC TO-220-AB",
-            names: &["TO-220", "TO-220AB", "TO-220-AB", "SC-46"],
-            pins: 3,
-            e: 2.54,
-            lead: thin,
-            body: to220,
-            bare: 6.40,
-            hole: Some([3.70, 2.80]),
-            back: r(2.20, 2.92),
-            wide: 3.80,
-        },
-        Flanged {
-            id: "TO-220-2",
-            standard: "JEDEC TO-220-AC",
-            names: &["TO-220AC", "TO-220-AC"],
-            pins: 2,
-            e: 5.08,
-            lead: thin,
-            body: to220,
-            bare: 6.40,
-            hole: Some([3.70, 2.80]),
-            back: r(2.20, 2.92),
-            wide: 3.80,
-        },
-        Flanged {
-            id: "TO-220-5",
-            standard: "JEDEC TO-220-BA",
-            names: &["PENTAWATT", "TO-220-BA"],
-            pins: 5,
-            e: 1.70,
-            lead: thin,
-            body: to220,
-            bare: 6.40,
-            hole: Some([3.70, 2.80]),
-            back: r(2.20, 2.92),
-            wide: 3.80,
-        },
-        Flanged {
-            id: "TO-247-3",
-            standard: "JEDEC TO-247-AC",
-            names: &["TO-247", "TO-247AC", "TO-247-AC", "TO-247AD", "SOT-429"],
-            pins: 3,
-            e: 5.45,
-            lead: thick,
-            body: to247,
-            bare: 0.0,
-            hole: Some([3.60, 6.17]),
-            back: r(2.20, 2.60),
-            wide: 4.20,
-        },
-        Flanged {
-            id: "TO-247-2",
-            standard: "JEDEC TO-247",
-            names: &["TO-247-2L"],
-            pins: 2,
-            e: 10.90,
-            lead: thick,
-            body: to247,
-            bare: 0.0,
-            hole: Some([3.60, 6.17]),
-            back: r(2.20, 2.60),
-            wide: 4.20,
-        },
-        Flanged {
-            id: "TO-264-3",
-            standard: "JEDEC TO-264-AA",
-            names: &["TO-264", "TO-264AA", "TO-264-AA"],
-            pins: 3,
-            e: 5.45,
-            lead: thick,
-            body: [tol(19.90, 0.30), tol(5.00, 0.20), tol(26.00, 0.30)],
-            bare: 0.0,
-            hole: Some([3.30, 6.00]),
-            back: r(2.60, 3.00),
-            wide: 3.00,
-        },
-        Flanged {
-            id: "TO-218-3",
-            standard: "JEDEC TO-218-AC",
-            names: &["TO-218", "TO-218AC", "TO-218-AC", "SOT-93"],
-            pins: 3,
-            e: 5.475,
-            lead: thick,
-            body: [tol(15.20, 0.50), tol(4.80, 0.20), tol(20.35, 0.50)],
-            bare: 7.80,
-            hole: Some([4.10, 4.20]),
-            back: r(2.60, 3.00),
-            wide: 3.50,
-        },
-        Flanged {
-            id: "TO-3P-3",
-            standard: "JEITA SC-65",
-            names: &["TO-3P", "SC-65"],
-            pins: 3,
-            e: 5.45,
-            lead: thick,
-            body: [tol(15.60, 0.30), tol(4.80, 0.20), tol(19.90, 0.30)],
-            bare: 0.0,
-            hole: Some([3.20, 5.00]),
-            back: r(1.20, 1.80),
-            wide: 3.50,
-        },
-        Flanged {
-            id: "TO-126-3",
-            standard: "JEDEC TO-225-AA",
-            names: &["TO-126", "TO-225", "TO-225AA", "TO-225-AA", "SOT-32"],
-            pins: 3,
-            e: 2.29,
-            lead: [n(0.61, 0.75, 0.88), n(0.39, 0.50, 0.63)],
-            body: [
-                n(7.40, 7.60, 8.00),
-                n(2.40, 2.70, 3.25),
-                n(10.60, 10.90, 11.10),
-            ],
-            bare: 0.0,
-            hole: Some([3.10, 3.80]),
-            back: r(0.90, 1.30),
-            wide: 2.00,
-        },
-        Flanged {
-            id: "TO-251-3",
-            standard: "JEDEC TO-251-AA",
-            names: &["TO-251", "TO-251AA", "TO-251-AA", "IPAK"],
-            pins: 3,
-            e: 2.286,
-            lead: [r(0.64, 0.89), r(0.46, 0.61)],
-            body: [r(6.35, 6.73), r(2.18, 2.39), r(6.90, 7.40)],
-            bare: 1.05,
-            hole: None,
-            back: r(0.89, 1.14),
-            wide: 2.00,
-        },
-        Flanged {
-            id: "TO-262-3",
-            standard: "JEDEC TO-262-AA",
-            names: &["TO-262", "TO-262AA", "TO-262-AA", "I2PAK"],
-            pins: 3,
-            e: 2.54,
-            lead: thin,
-            body: [r(9.65, 10.67), r(4.06, 4.83), r(9.70, 11.20)],
-            bare: 1.35,
-            hole: None,
-            back: r(2.20, 2.92),
-            wide: 3.60,
-        },
-    ] {
-        for lying in [false, true] {
-            // A lying part turns its leads around, and keeps its names behind the standing one.
-            let id = if lying {
-                format!("{}-LYING", f.id)
-            } else {
-                f.id.to_owned()
-            };
-            let mut rows = vec![
-                ("A", f.body[1]),
-                ("b", f.lead[0]),
-                ("c", f.lead[1]),
-                ("D", f.body[0]),
-                ("e", bsc(f.e)),
-                ("H", f.body[2]),
-                ("L1", bsc(if lying { f.wide.max(3.0) } else { f.wide })),
-                ("L", tol(3.30, 0.30)),
-                ("Q", f.back),
-            ];
-            if f.bare > 0.0 {
-                rows.push(("H1", bsc(f.bare)));
-            }
-            if let Some([p, q]) = f.hole {
-                rows.extend([("P", bsc(p)), ("Q1", bsc(q))]);
-            }
-            let mut o = outline(
-                id,
-                f.standard,
-                format!(
-                    "{}, {}, {} mm pitch",
-                    f.id,
-                    if lying {
-                        "lying on its flange"
-                    } else {
-                        "standing"
-                    },
-                    f.e
-                ),
-                Family::Flange {
-                    prefix: "TO".into(),
-                    pins: f.pins,
-                    lying,
-                },
-                rows,
-            )
-            .names(f.names)
-            .typical(&["L", "L1"]);
-            o.other = lying.then_some(f.id);
-            o.pin1_mark = false;
-            out.push(o);
-        }
-    }
-    out
-}
-
-/// Round metal cans, and the TO-3.
-fn cans() -> Vec<Outline> {
-    type Can = (
-        &'static str,
-        &'static str,
-        Names,
-        usize,
-        &'static [&'static str],
-        [Dim; 4],
-        f64,
-    );
-    let (small, big) = (n(0.41, 0.46, 0.53), n(0.41, 0.46, 0.53));
-    let to18 = [
-        n(5.31, 5.50, 5.84),
-        n(4.52, 4.70, 4.95),
-        n(4.32, 4.80, 5.33),
-        small,
-    ];
-    let to46 = [
-        n(5.31, 5.50, 5.84),
-        n(4.52, 4.70, 4.95),
-        n(1.65, 1.90, 2.16),
-        small,
-    ];
-    let to5 = [
-        n(8.89, 9.10, 9.40),
-        n(8.00, 8.30, 8.51),
-        n(6.10, 6.35, 6.60),
-        big,
-    ];
-    let to99 = [
-        n(8.51, 9.10, 9.40),
-        n(7.75, 8.20, 8.51),
-        n(4.19, 4.45, 4.70),
-        big,
-    ];
-    let all: [Can; 9] = [
-        (
-            "TO-18-3",
-            "JEDEC TO-206-AA",
-            &["TO-18", "TO-206AA", "TO-206-AA", "SOT-18"],
-            4,
-            &["1", "2", "3", ""],
-            to18,
-            2.54,
-        ),
-        (
-            "TO-46-3",
-            "JEDEC TO-206-AB",
-            &["TO-46", "TO-206AB", "TO-206-AB"],
-            4,
-            &["1", "2", "3", ""],
-            to46,
-            2.54,
-        ),
-        (
-            "TO-72-4",
-            "JEDEC TO-206-AF",
-            &["TO-72", "TO-206AF", "TO-206-AF"],
-            4,
-            &[],
-            to18,
-            2.54,
-        ),
-        (
-            "TO-5-3",
-            "JEDEC TO-205-AA",
-            &["TO-5", "TO-205AA", "TO-205-AA"],
-            4,
-            &["1", "2", "3", ""],
-            to5,
-            5.08,
-        ),
-        (
-            "TO-39-3",
-            "JEDEC TO-205-AD",
-            &["TO-39", "TO-205AD", "TO-205-AD", "TO-205AF"],
-            4,
-            &["1", "2", "3", ""],
-            to5,
-            5.08,
-        ),
-        (
-            "TO-99-8",
-            "JEDEC MO-002-AK",
-            &["TO-99", "TO-5-8", "MO-002-AK"],
-            8,
-            &[],
-            to99,
-            5.08,
-        ),
-        (
-            "TO-78-8",
-            "JEDEC MO-002-AL",
-            &["TO-78", "MO-002-AL"],
-            8,
-            &[],
-            to99,
-            5.08,
-        ),
-        (
-            "TO-100-10",
-            "JEDEC MO-006-AF",
-            &["TO-100", "TO-5-10", "MO-006-AF"],
-            10,
-            &[],
-            to99,
-            5.84,
-        ),
-        (
-            "TO-8-3",
-            "JEDEC TO-233-AA",
-            &["TO-8", "TO-233AA", "TO-233-AA"],
-            4,
-            &["1", "2", "3", ""],
-            [
-                tol(14.40, 0.40),
-                tol(13.20, 0.30),
-                tol(7.50, 0.60),
-                n(0.66, 0.76, 0.86),
-            ],
-            7.10,
-        ),
-    ];
-    all.into_iter()
-        .map(
-            |(id, standard, names, pins, numbers, [d, d1, a, b], circle)| {
-                let family = Family::RoundCan {
-                    prefix: "TO".into(),
-                    pins,
-                };
-                let rows = vec![
-                    ("A", a),
-                    ("A1", bsc(0.40)),
-                    ("b", b),
-                    ("D", d),
-                    ("D1", d1),
-                    ("e", bsc(circle)),
-                    ("L", tol(3.50, 0.50)),
-                ];
-                let mut o = outline(id, standard, format!("{id} metal can"), family, rows)
-                    .names(names)
-                    .typical(&["A1", "L"]);
-                o.numbers = numbers.to_vec();
-                o
-            },
-        )
-        .chain([to3()])
-        .collect()
-}
-
-/// The TO-3: a rhombic flange with two screws, which are the third contact.
-fn to3() -> Outline {
-    outline(
-        "TO-3",
-        "JEDEC TO-204-AA",
-        "TO-3 power transistor with two pins and two screws",
-        Family::RoundCan {
-            prefix: "TO".into(),
-            pins: 2,
-        },
-        vec![
-            ("A", n(6.35, 8.00, 11.43)),
-            ("A1", bsc(0.0)),
-            ("b", n(0.97, 1.02, 1.09)),
-            ("D", n(25.15, 25.80, 26.67)),
-            ("D1", n(19.00, 20.00, 22.23)),
-            ("E", n(37.80, 39.00, 40.13)),
-            ("e", bsc(10.92)),
-            ("F", bsc(1.68)),
-            ("L", tol(9.00, 1.00)),
-            ("P", n(3.84, 4.00, 4.20)),
-            ("Q", bsc(30.15)),
-        ],
-    )
-    .names(&["TO-3-2", "TO-204", "TO-204AA", "TO-204-AA"])
 }
 
 fn axial() -> Vec<Outline> {
@@ -680,6 +220,22 @@ fn axial() -> Vec<Outline> {
             r(7.20, 9.53),
             r(4.80, 5.30),
             r(1.22, 1.32),
+        ),
+        (
+            "A-405",
+            "Common use",
+            &["DO-41_A-405"],
+            r(4.10, 5.20),
+            r(2.00, 2.70),
+            r(0.53, 0.64),
+        ),
+        (
+            "DO-201AE",
+            "JEDEC DO-201-AE",
+            &["DO-201-AE"],
+            r(7.50, 9.00),
+            r(5.00, 5.60),
+            r(0.94, 1.07),
         ),
         (
             "P600",
@@ -813,7 +369,7 @@ fn radial() -> Vec<Outline> {
             .typical(&["*"]),
         );
     }
-    out.extend(lamps());
+    out.extend(film_capacitors());
     for (id, names, l, w, a) in [
         (
             "HC-49-U",
@@ -874,140 +430,104 @@ fn radial() -> Vec<Outline> {
     out
 }
 
-/// Lamps with a round or a rectangular lens.
-fn lamps() -> Vec<Outline> {
-    let lamp = |id: &'static str, what: &str, round: bool, pins, rows: Vec<(&'static str, Dim)>| {
-        let mut all = vec![
-            ("A1", bsc(1.5)),
-            ("b", tol(0.50, 0.05)),
-            ("c", tol(0.50, 0.05)),
-            ("e", bsc(2.54)),
-        ];
-        all.extend(rows);
-        let prefix = if round { "LEDRD" } else { "LEDRR" }.into();
-        let family = Family::Radial { prefix, pins };
-        outline(id, "Common use (typical)", what, family, all).typical(&["*"])
-    };
-    // Lens and flange diameters, and the height above the leads' shoulders.
-    let domed = |d: f64, flange: f64, high: f64| {
-        vec![
-            ("A", max(high + 1.5)),
-            ("D", tol(d, 0.20)),
-            ("D1", tol(flange, 0.20)),
-        ]
-    };
-    let block = |d: f64, x: f64, y: f64, low: f64, high: f64| {
-        vec![
-            ("A", max(high + 1.5)),
-            ("A2", tol(low, 0.20)),
-            ("D", tol(d, 0.20)),
-            ("L", tol(x, 0.20)),
-            ("W", tol(y, 0.20)),
-        ]
-    };
-    let boxed = |x: f64, y: f64, high: f64| {
-        vec![
-            ("A", max(high + 1.5)),
-            ("L", tol(x, 0.20)),
-            ("W", tol(y, 0.20)),
-        ]
-    };
-    vec![
-        lamp(
-            "LED-1.8MM",
-            "Round lamp, 1.8 mm, on a block",
-            true,
-            2,
-            block(1.8, 3.3, 2.4, 1.6, 3.4),
-        )
-        .names(&["LED_D1.8MM", "LED_D1.8MM_W3.3MM_H2.4MM", "T-3/4"]),
-        lamp(
-            "LED-2MM-TOWER",
-            "Tower lamp, 2 mm, flat on top",
-            true,
-            2,
-            block(2.0, 4.0, 2.8, 1.6, 5.0),
-        )
-        .names(&["LED_D2.0MM_W4.0MM_H2.8MM_FLATTOP"])
-        .form(Form::FlatTop),
-        lamp("LED-3MM", "Round lamp, 3 mm", true, 2, domed(3.0, 3.8, 5.3))
-            .names(&["LED_D3.0MM", "T-1"]),
-        lamp(
-            "LED-3MM-FLAT",
-            "Round lamp, 3 mm, flat on top",
-            true,
-            2,
-            domed(3.0, 3.8, 4.8),
-        )
-        .names(&["LED_D3.0MM_FLATTOP"])
-        .form(Form::FlatTop),
-        lamp(
-            "LED-3MM-3",
-            "Round lamp of two colors, 3 mm, three leads",
-            true,
-            3,
-            domed(3.0, 3.8, 5.3),
-        )
-        .names(&["LED_D3.0MM-3"]),
-        lamp("LED-5MM", "Round lamp, 5 mm", true, 2, domed(5.0, 5.8, 8.6))
-            .names(&["LED_D5.0MM", "T-1-3/4"]),
-        lamp(
-            "LED-5MM-FLAT",
-            "Round lamp, 5 mm, flat on top",
-            true,
-            2,
-            domed(5.0, 5.8, 7.0),
-        )
-        .names(&["LED_D5.0MM_FLATTOP"])
-        .form(Form::FlatTop),
-        lamp(
-            "LED-5MM-3",
-            "Round lamp of two colors, 5 mm, three leads",
-            true,
-            3,
-            domed(5.0, 5.8, 8.6),
-        )
-        .names(&["LED_D5.0MM-3"]),
-        lamp(
-            "LED-5MM-4",
-            "Round lamp of three colors, 5 mm, four leads",
-            true,
-            4,
-            domed(5.0, 5.8, 8.6),
-        )
-        .names(&["LED_D5.0MM-4_RGB_WIDE_PINS", "LED_D5.0MM-4_RGB"]),
-        lamp(
-            "LED-8MM",
-            "Round lamp, 8 mm",
-            true,
-            2,
-            domed(8.0, 9.0, 11.0),
-        )
-        .names(&["LED_D8.0MM"]),
-        lamp(
-            "LED-10MM",
-            "Round lamp, 10 mm",
-            true,
-            2,
-            domed(10.0, 11.0, 13.5),
-        )
-        .names(&["LED_D10.0MM"]),
-        lamp(
-            "LED-RECT-5X2",
-            "Rectangular lamp, 5 x 2 mm",
-            false,
-            2,
-            boxed(5.0, 2.0, 7.1),
-        )
-        .names(&["LED_RECTANGULAR_W5.0MM_H2.0MM"]),
-        lamp(
-            "LED-SIDE-4.5X1.6",
-            "Side-viewing lamp, 4.5 x 1.6 mm",
-            false,
-            2,
-            boxed(4.5, 1.6, 5.7),
-        )
-        .names(&["LED_SIDEEMITTER_RECTANGULAR_W4.5MM_H1.6MM"])
-        .form(Form::SideView),
-    ]
+/// Film capacitors in a box, with two leads or with two on either side.
+fn film_capacitors() -> Vec<Outline> {
+    // Lead spacing and diameter, and length, width and height of the boxes that have it.
+    type Boxes = (f64, f64, &'static [[f64; 3]]);
+    let two: [Boxes; 7] = [
+        (
+            5.0,
+            0.50,
+            &[
+                [7.2, 2.5, 6.5],
+                [7.2, 3.5, 7.5],
+                [7.2, 4.5, 9.5],
+                [7.2, 6.0, 11.0],
+            ],
+        ),
+        (7.5, 0.60, &[[10.0, 4.0, 9.0], [10.0, 5.0, 10.5]]),
+        (
+            10.0,
+            0.60,
+            &[[13.0, 4.0, 9.0], [13.0, 5.0, 11.0], [13.0, 6.0, 12.0]],
+        ),
+        (
+            15.0,
+            0.80,
+            &[
+                [18.0, 5.0, 11.0],
+                [18.0, 6.0, 12.0],
+                [18.0, 7.5, 13.5],
+                [18.0, 8.5, 14.5],
+                [18.0, 11.0, 18.5],
+            ],
+        ),
+        (
+            22.5,
+            0.80,
+            &[
+                [26.5, 6.0, 15.0],
+                [26.5, 7.0, 16.0],
+                [26.5, 8.5, 16.5],
+                [26.5, 10.5, 18.5],
+            ],
+        ),
+        (
+            27.5,
+            0.80,
+            &[
+                [31.5, 11.0, 21.0],
+                [31.5, 13.0, 25.0],
+                [31.5, 15.0, 24.5],
+                [31.5, 18.0, 33.0],
+            ],
+        ),
+        (
+            37.5,
+            1.00,
+            &[[41.5, 16.0, 28.5], [41.5, 20.0, 39.5], [41.5, 28.0, 42.5]],
+        ),
+    ];
+    // The same with two leads on either side, and how far those are apart.
+    let four: [(f64, f64, f64, [f64; 3]); 5] = [
+        (37.5, 10.2, 1.00, [41.5, 20.0, 39.5]),
+        (37.5, 10.2, 1.00, [41.5, 28.0, 42.5]),
+        (37.5, 20.3, 1.00, [41.5, 30.0, 45.0]),
+        (52.5, 20.3, 1.20, [57.5, 30.0, 45.0]),
+        (52.5, 20.3, 1.20, [57.5, 35.0, 50.0]),
+    ];
+    let two = (two.into_iter())
+        .flat_map(|(e, b, boxes)| boxes.iter().map(move |size| (e, None, b, *size)));
+    let four = four
+        .into_iter()
+        .map(|(e, e1, b, size)| (e, Some(e1), b, size));
+    two.chain(four)
+        .map(|(e, e1, b, [l, w, h])| {
+            let mut rows = vec![
+                ("A", tol(h, 0.30)),
+                ("b", tol(b, 0.05)),
+                ("e", bsc(e)),
+                ("L", tol(l, 0.30)),
+                ("W", tol(w, 0.30)),
+            ];
+            rows.extend(e1.map(|v| ("e1", bsc(v))));
+            let pins = if e1.is_some() { 4 } else { 2 };
+            let more = if e1.is_some() { "-4" } else { "" };
+            outline(
+                format!("CAP-FILM-{l}x{w}x{h}{more}"),
+                "Common use (typical)",
+                if e1.is_some() {
+                    format!("Film capacitor in a box, leads 1 and 2 on one side and 3 and 4 on the other, {e} mm apart")
+                } else {
+                    format!("Film capacitor in a box, {e} mm lead spacing")
+                },
+                Family::Radial {
+                    pins,
+                    prefix: "CAPRR".into(),
+                },
+                rows,
+            )
+            .typical(&["*"])
+        })
+        .collect()
 }

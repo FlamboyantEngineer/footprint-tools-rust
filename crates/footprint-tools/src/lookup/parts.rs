@@ -53,8 +53,9 @@ pub(super) fn read(text: &str) -> Option<Result<Vec<Candidate>, Error>> {
     let (first, rest) = words.split_first()?;
     let given = Sizes::of(rest);
     let named = match (*first, rest.first().copied()) {
-        ("PINHEADER", Some(count)) => header(["HDRV", "HDRRA"], count, &given, rest),
-        ("PINSOCKET", Some(count)) => header(["HDRSV", "HDRSRA"], count, &given, rest),
+        ("PINHEADER", Some(count)) => header("", count, &given, rest),
+        ("PINSOCKET", Some(count)) => header("S", count, &given, rest),
+        ("IDC-HEADER" | "BOXHEADER", Some(count)) => header("B", count, &given, rest),
         ("TESTPOINT", _) => test_point(&given),
         ("R" | "C" | "L", Some("ARRAY")) => array(kind(first)?, rest.get(1..).unwrap_or_default()),
         ("CRYSTAL" | "OSCILLATOR", Some("SMD")) => oscillator(first, rest),
@@ -66,15 +67,36 @@ pub(super) fn read(text: &str) -> Option<Result<Vec<Candidate>, Error>> {
                 "AXIAL" => axial(kind, &given, rest),
                 "RADIAL" if given.get('D').is_some() => round(&format!("{kind}RD"), &given, 2),
                 "RADIAL-3" => round(&format!("{kind}RD"), &given, 3),
+                "RADIAL-4" if let Some([e, e1]) = square(rest) => {
+                    given.need('D', "diameter").map(|d| {
+                        let family = Family::Radial {
+                            prefix: format!("{kind}RD"),
+                            pins: 4,
+                        };
+                        named(family, vec![("D", d), ("e", e), ("e1", e1)], given.get('H'))
+                    })
+                }
                 "RADIAL-4" => round(&format!("{kind}RD"), &given, 4),
                 "DISC" => disc(kind, &given),
-                "RECT" | "RADIAL" => rect(kind, &given),
+                "RECT" | "RADIAL" => rect(kind, &given, None),
+                "RECT-4" => match square(rest) {
+                    Some(four) => rect(kind, &given, Some(four)),
+                    None => {
+                        unknown("it needs both distances between the leads, such as P37.50x10.20mm")
+                    }
+                },
                 _ => return None,
             }
         }
         _ => return None,
     };
     Some(named.map(|n| complete(&n, |_| true)))
+}
+
+/// How far four leads in a square are apart, along the part and across it: `P37.50x10.20mm`.
+fn square(words: &[&str]) -> Option<[f64; 2]> {
+    let both = (words.iter()).find_map(|w| w.strip_prefix('P').and_then(sizes))?;
+    both.try_into().ok()
 }
 
 fn named(family: Family, given: Vec<(&'static str, f64)>, height: Option<f64>) -> Named {
@@ -106,17 +128,18 @@ fn disc(kind: &str, s: &Sizes) -> Result<Named, Error> {
     Ok(named(Family::Radial { prefix, pins: 2 }, given, s.get('H')))
 }
 
-fn rect(kind: &str, s: &Sizes) -> Result<Named, Error> {
-    let given = vec![
-        ("L", s.need('L', "length")?),
-        ("W", s.need('W', "width")?),
-        ("e", s.need('P', "distance between the leads")?),
-    ];
+fn rect(kind: &str, s: &Sizes, four: Option<[f64; 2]>) -> Result<Named, Error> {
+    let mut given = vec![("L", s.need('L', "length")?), ("W", s.need('W', "width")?)];
+    match four {
+        Some([along, across]) => given.extend([("e", along), ("e1", across)]),
+        None => given.push(("e", s.need('P', "distance between the leads")?)),
+    }
+    let pins = if four.is_some() { 4 } else { 2 };
     let prefix = match kind {
         "XTAL" => "XTALR".to_owned(),
         _ => format!("{kind}RR"),
     };
-    Ok(named(Family::Radial { prefix, pins: 2 }, given, s.get('H')))
+    Ok(named(Family::Radial { prefix, pins }, given, s.get('H')))
 }
 
 fn axial(kind: &str, s: &Sizes, words: &[&str]) -> Result<Named, Error> {
@@ -160,8 +183,9 @@ fn can(size: &str) -> Result<Named, Error> {
     Ok(n)
 }
 
-/// A header or socket; `kinds` are the prefixes of an upright one and one at a right angle.
-fn header(kinds: [&str; 2], count: &str, s: &Sizes, words: &[&str]) -> Result<Named, Error> {
+/// A header, a box header (`B`) or a socket (`S`), upright or at a right angle, through the board or
+/// on it.
+fn header(kind: &str, count: &str, s: &Sizes, words: &[&str]) -> Result<Named, Error> {
     let numbers: Option<Vec<usize>> = count.split('X').map(|v| v.parse().ok()).collect();
     let Some(&[rows, pins]) = numbers.as_deref() else {
         return unknown(format!(
@@ -173,14 +197,29 @@ fn header(kinds: [&str; 2], count: &str, s: &Sizes, words: &[&str]) -> Result<Na
             "a header of {rows} rows with {pins} pins cannot be made"
         ));
     }
+    let on_board = words.contains(&"SMD");
     let right = words.contains(&"HORIZONTAL");
+    if on_board && (right || rows > 2) {
+        return unknown("a header on the board is upright, with 1 or 2 rows");
+    }
+    let prefix = format!(
+        "{}HDR{kind}{}{}",
+        if on_board { "SM" } else { "" },
+        if right { "RA" } else { "V" },
+        if on_board && kind != "B" && words.contains(&"PIN1RIGHT") {
+            "R"
+        } else {
+            ""
+        }
+    );
     let pitch = s.get('P').unwrap_or(2.54);
-    let family = Family::Header {
-        prefix: kinds[usize::from(right)].into(),
-        rows,
-        pins,
-    };
-    Ok(named(family, vec![("e", pitch)], None))
+    let family = Family::Header { prefix, rows, pins };
+    let mut n = named(family, vec![("e", pitch)], None);
+    if words.iter().any(|w| w.starts_with("LATCH")) {
+        n.notes
+            .push("the latches at its ends are not part of the model".into());
+    }
+    Ok(n)
 }
 
 fn test_point(s: &Sizes) -> Result<Named, Error> {

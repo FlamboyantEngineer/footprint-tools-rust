@@ -123,7 +123,7 @@ fn ipc_names_of_other_packages_come_back() {
         "DIOADV300W55L640D240B",
         "RESAR900W55L640T240H240B",
         "CAPPRD250W50D650H1200C",
-        "CAPRR500W50L720T250H700A",
+        "CAPRR500W50L900T300H700A",
         "CAPRB500W50L620T300H900B",
         "XTALR500W43L1200T500H1300B",
         "DIP1000W48P254L1100H500Q8B",
@@ -234,6 +234,7 @@ fn common_names() {
         ("CP_EIA-3216-18_Kemet-A", "EIA-3216-18"),
         ("CP_Elec_6.3x5.8", "CAPAE-6.3x5.8"),
         ("CP_Radial_D5.0mm_P2.00mm", "CAP-RADIAL-5x11"),
+        ("C_Rect_L7.2mm_W2.5mm_P5.00mm", "CAP-FILM-7.2x2.5x6.5"),
         ("Crystal_SMD_3225-4Pin_3.2x2.5mm", "XTAL-3225-4"),
         ("DIP-24_W15.24mm", "DIP-24-15.24"),
         ("DIP-24_W7.62mm", "DIP-24"),
@@ -245,6 +246,18 @@ fn common_names() {
         ("D2PAK", "TO-263-3"),
         ("LED_D5.0mm", "LED-5MM"),
         ("SIP-9", "SIP-9"),
+        ("SOIC-16W_7.5x10.3mm_P1.27mm", "MS-013-AA"),
+        ("TSOT-23", "TSOT-23-3"),
+        ("D_SMP_DO-220AA", "SMP"),
+        ("TO-220-3_Horizontal_TabUp", "TO-220-3-FACE-DOWN"),
+        ("TO-92_Inline_Wide", "TO-92-WIDE"),
+        ("TO-247-4_Vertical", "TO-247-4"),
+        ("TO-5-3_Window", "TO-5-3"),
+        ("LED_PLCC-2_3.4x3.0mm_AK", "LED-3528-2"),
+        ("LED_WS2812B_PLCC4_5.0x5.0mm_P3.2mm", "LED-5050-4"),
+        ("Diode_Bridge_Vishay_GBU", "GBU"),
+        ("D_DO-201AE_P12.70mm_Horizontal", "DO-201AE"),
+        ("SMDIP-6_W9.53mm", "SMDIP-6"),
     ] {
         assert_eq!(first(name).name, id, "{name}");
     }
@@ -258,7 +271,7 @@ fn common_names() {
     for name in [
         "PinHeader_2x05_P2.54mm_Vertical",
         "PinHeader_1x04_P2.00mm_Horizontal",
-        "C_Rect_L7.2mm_W2.5mm_P5.00mm",
+        "C_Rect_L9.0mm_W3.0mm_P5.00mm",
         "C_Disc_D5.0mm_W2.5mm_P5.00mm",
         "CP_Radial_D7.0mm_P2.50mm",
         "L_Axial_L5.3mm_D2.2mm_P10.16mm_Horizontal",
@@ -271,11 +284,23 @@ fn common_names() {
         "Crystal_SMD_2012-2Pin_2.0x1.2mm",
         "Oscillator_SMD_2520-4Pin_2.5x2.0mm",
         "SOJ-26_7.62x17.1mm_P1.27mm",
+        "IDC-Header_2x05_P2.54mm_Vertical",
+        "IDC-Header_2x05_P2.54mm_Horizontal",
+        "PinHeader_2x05_P1.27mm_Vertical_SMD",
+        "PinSocket_1x05_P2.00mm_Vertical_SMD_Pin1Right",
     ] {
         let c = first(name);
         assert_eq!(c.name, name);
         generate(&c.spec, Pick::Nom, &BTreeMap::new()).unwrap_or_else(|e| panic!("{name}: {e}"));
     }
+    // The stagger of the leads is in the name.
+    let c = first("TO-220-5_P3.4x3.7mm_StaggerOdd_Lead3.8mm_Vertical");
+    for (row, v) in [("e", 1.7), ("e2", 3.7), ("e1", 0.0), ("L1", 3.8)] {
+        assert_eq!(c.spec.dims.get(row).unwrap().nominal(), v, "{row}");
+        assert_eq!(c.origins[row], Origin::Name);
+    }
+    let c = first("TO-18-3_Window");
+    assert_eq!(c.spec.body.form, Some(footprint_tools::spec::Form::Window));
     // A capacitor of the same size is higher than a resistor.
     let c = first("C_0805_2012Metric");
     assert_eq!(c.origins["T"], Origin::Assumed);

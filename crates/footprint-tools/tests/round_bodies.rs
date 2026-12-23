@@ -1,5 +1,5 @@
-//! Bodies of revolution, lamps and sockets: their parts, colours and options
-//! (FP-FAM-8.1, FP-FAM-8.2, FP-FAM-8.7, FP-BODY-6).
+//! Bodies that are more than a molded box: bodies of revolution, lamps, headers, metal cans and
+//! heat sinks, with their parts, colours and options (FP-FAM-7.6, FP-FAM-8, FP-BODY-6, FP-BODY-7).
 
 use std::collections::BTreeMap;
 
@@ -51,7 +51,7 @@ fn bands(g: &Generated) -> Vec<&'static str> {
 }
 
 /// Specs of every form and option that the built-in outlines do not have.
-const VARIANTS: [&str; 20] = [
+const VARIANTS: [&str; 29] = [
     "jedec = 'DIN0207'\nbody.form = 'cylinder'",
     "jedec = 'DIN0922'",
     "jedec = 'DIN0207'\nbody.bands = []",
@@ -75,6 +75,16 @@ const VARIANTS: [&str; 20] = [
     "family = { type = 'header', prefix = 'HDRSV', rows = 2, pins = 13 }\ndims = { e = 2.54, b = 0.64, A = 13.6, A2 = 8.5 }",
     "family = { type = 'header', prefix = 'HDRSV', rows = 1, pins = 1 }\ndims = { e = 1.27, b = 0.4, A = 4.3 }",
     "family = { type = 'header', prefix = 'HDRSRA', rows = 2, pins = 5 }\ndims = { e = 2, b = 0.5, A = 4 }",
+    "jedec = 'TO-39-3'\nbody.form = 'window'",
+    "jedec = 'TO-46-2'\nbody.form = 'lens'",
+    "jedec = 'TO-220-3'\nbody.form = 'full_pack'",
+    "jedec = 'TO-247-3-FACE-DOWN'\nbody.form = 'open_tab'",
+    "jedec = 'LED-5050-6'\nbody.cut_corner = 2",
+    "family = { type = 'header', prefix = 'HDRBV', rows = 2, pins = 13 }\ndims = { e = 1.27, A = 5.4 }",
+    "family = { type = 'header', prefix = 'SMHDRBV', rows = 2, pins = 5 }\ndims = { e = 2, A = 6.8 }",
+    "family = { type = 'header', prefix = 'SMHDRSVR', rows = 1, pins = 6 }\ndims = { e = 2.54, A = 9.2 }",
+    "family = { type = 'gull_wing_dual', pins = 8 }\n\
+     dims = { A = 1.7, A1 = 0.1, b = 0.4, D = 4.9, E = 6, E1 = 3.9, e = 1.27, L = 0.8, D3 = 2, E3 = 2 }",
 ];
 
 #[test]
@@ -435,4 +445,190 @@ fn leads_of_axial_parts_do_not_follow_the_body() {
         assert!((ends[0] - ends[1]).abs() < 1e-9, "{ends:?}");
         assert!((ends[0] + 3.1).abs() < 1e-6, "{ends:?}");
     }
+}
+
+/// The middle and the size of a box around a solid.
+fn placed(s: &Solid) -> ([f64; 3], [f64; 3]) {
+    let (lo, hi) = s.bounds();
+    let both = |f: fn(f64, f64) -> f64| [0, 1, 2].map(|k| f(lo[k], hi[k]));
+    (both(f64::midpoint), both(|a, b| b - a))
+}
+
+/// FP-FAM-8.9: a box header has a wall around its pins, open where the key of the plug goes.
+#[test]
+fn box_headers_have_a_wall() {
+    for prefix in ["HDRBV", "SMHDRBV", "HDRBRA"] {
+        let g = make(&format!(
+            "family = {{ type = 'header', prefix = '{prefix}', rows = 2, pins = 5 }}\n\
+             dims = {{ e = 2.54, A = 8.8 }}"
+        ));
+        let (_, wall) = placed(solid(&g, "body"));
+        assert!((wall[1] - (4.0 * 2.54 + 10.16)).abs() < 1e-6, "{wall:?}");
+        // The pins do not reach out of it.
+        let (body, pin) = (solid(&g, "body").bounds(), solid(&g, "pin_1").bounds());
+        if prefix == "HDRBRA" {
+            assert!(pin.1[0] < body.1[0] && pin.1[0] > body.0[0]);
+        } else {
+            assert!(pin.1[2] < body.1[2] && pin.1[2] > body.0[2]);
+        }
+        let holes = g
+            .footprint
+            .lands
+            .iter()
+            .filter(|l| l.drill.is_some())
+            .count();
+        assert_eq!(holes, if prefix.starts_with("SM") { 0 } else { 10 });
+    }
+}
+
+/// FP-FAM-8.9: a single row on the board has its leads on alternating sides, the first on the left
+/// unless the prefix ends in `VR`.
+#[test]
+fn single_rows_on_the_board_alternate() {
+    for (end, first) in [("V", -1.0), ("VR", 1.0)] {
+        for kind in ["", "S"] {
+            let g = make(&format!(
+                "family = {{ type = 'header', prefix = 'SMHDR{kind}{end}', rows = 1, pins = 4 }}\n\
+                 dims = {{ e = 1.27, A = 5 }}"
+            ));
+            let sides = g
+                .footprint
+                .lands
+                .iter()
+                .map(|l| l.center[0].signum() * first);
+            assert_eq!(sides.collect::<Vec<_>>(), [1.0, -1.0, 1.0, -1.0]);
+        }
+    }
+    let three = "family = { type = 'header', prefix = 'SMHDRV', rows = 3, pins = 4 }\n\
+                 dims = { e = 1.27, A = 5 }";
+    assert!(refused(three).contains("1 or 2 rows"));
+    let right = "family = { type = 'header', prefix = 'SMHDRRA', rows = 1, pins = 4 }\n\
+                 dims = { e = 1.27, A = 5 }";
+    assert!(refused(right).contains("upright"));
+}
+
+/// FP-FAM-8.5: the forms of a flange-mounted body, and the way it lies.
+#[test]
+fn flanges_show_their_metal() {
+    let tab = make("jedec = 'TO-220-3'");
+    let top = solid(&tab, "flange").bounds().1[2];
+    assert!(top > solid(&tab, "body").bounds().1[2] + 3.0);
+    // The metal of a TO-247 is in its back, and a TO-220F shows none.
+    let back = make("jedec = 'TO-247-3'");
+    let (plastic, metal) = (
+        solid(&back, "body").bounds(),
+        solid(&back, "flange").bounds(),
+    );
+    assert!(metal.1[2] < plastic.1[2] + 0.01);
+    assert!(!has(&make("jedec = 'TO-220F-3'"), "flange"));
+    // Lying, the metal is on the board, or up in the air with the face down.
+    let down = placed(solid(&make("jedec = 'TO-220-3-LYING'"), "flange")).0[2];
+    let up = placed(solid(&make("jedec = 'TO-220-3-FACE-DOWN'"), "flange")).0[2];
+    assert!(down < 1.0 && up > 3.0, "{down} {up}");
+}
+
+/// FP-FAM-8.4, FP-FAM-8.5: leads bent into two rows.
+#[test]
+fn staggered_leads_reach_their_holes() {
+    for id in ["TO-220-5", "TO-220-15", "TO-92-TRIANGLE"] {
+        let g = make(&format!("jedec = '{id}'\ndims = {{ e1 = 3.7 }}"));
+        for l in &g.footprint.lands {
+            let pin = solid(&g, &format!("pin_{}", l.number));
+            let low = pin.bounds().0[2];
+            let end = pin.vertices.iter().filter(|v| v[2] < low + 0.01);
+            for v in end {
+                let off = (v[0] - l.center[0]).hypot(v[1] - l.center[1]);
+                assert!(off < 0.8, "{id} {}: {off}", l.number);
+            }
+        }
+        let mut rows: Vec<i64> = (g.footprint.lands.iter())
+            .map(|l| (l.center[1] * 100.0).round() as i64)
+            .collect();
+        rows.sort_unstable();
+        rows.dedup();
+        assert!(rows.len() == 2, "{id} {rows:?}");
+    }
+}
+
+/// FP-FAM-8.6: glass in the top of a can.
+#[test]
+fn cans_have_windows_and_lenses() {
+    let top = |g: &Generated, name: &str| solid(g, name).bounds().1[2];
+    let window = make("jedec = 'TO-18-3'\nbody.form = 'window'");
+    assert!((top(&window, "window") - top(&window, "body")).abs() < 0.05);
+    let lens = make("jedec = 'TO-18-3'\nbody.form = 'lens'");
+    assert!(top(&lens, "window") > top(&lens, "body") + 0.3);
+    assert!(refused("jedec = 'SIP-4'\nbody.form = 'window'").contains("form"));
+}
+
+/// FP-FAM-2.9: metal in the top of a molded body lies in its surface.
+#[test]
+fn heat_sinks_are_in_the_top() {
+    for (id, up) in [("HSOP-20", false), ("HSOP-20-UP", true)] {
+        let g = make(&format!("jedec = '{id}'"));
+        assert_eq!(has(&g, "heatsink"), up, "{id}");
+        let pads = g.footprint.lands.len();
+        assert_eq!(pads, if up { 20 } else { 21 }, "{id}");
+        if up {
+            let (sink, body) = (solid(&g, "heatsink"), solid(&g, "body"));
+            assert!((sink.bounds().1[2] - body.bounds().1[2]).abs() < 0.03);
+        }
+    }
+}
+
+/// FP-FAM-8.2: four leads in a square, numbered around, and the stops on the leads of a lamp.
+#[test]
+fn radial_parts_can_have_four_leads_in_a_square() {
+    let film = make("jedec = 'CAP-FILM-41.5x20x39.5-4'");
+    let at: Vec<[f64; 2]> = film.footprint.lands.iter().map(|l| l.center).collect();
+    let [x, y] = [at[2][0], at[2][1].abs()];
+    assert_eq!(at, [[-x, y], [-x, -y], [x, -y], [x, y]]);
+    let lamp = make("jedec = 'LED-SUPERFLUX-5MM'");
+    assert_eq!(lamp.footprint.lands.len(), 4);
+    let ([_, _, low], [_, _, wide]) = (
+        solid(&lamp, "body").bounds().0,
+        placed(solid(&lamp, "body")).1,
+    );
+    assert!(low > 0.5 && wide > 1.0);
+}
+
+/// FP-FAM-7.12: an LED on the board has a white housing with a cut corner at the pin that has it.
+#[test]
+fn leds_on_the_board_have_a_white_housing() {
+    let cut = |more: &str| {
+        let g = make(&format!("jedec = 'LED-5050-6'\n{more}"));
+        let body = solid(&g, "body");
+        assert!(body.color[..3].iter().all(|v| *v > 0.7), "{:?}", body.color);
+        assert!(has(&g, "chip_3"));
+        // The corner that no vertex is in.
+        let (lo, hi) = body.bounds();
+        let corners = [
+            [lo[0], hi[1]],
+            [lo[0], lo[1]],
+            [hi[0], lo[1]],
+            [hi[0], hi[1]],
+        ];
+        let free = corners
+            .iter()
+            .position(|c| !(body.vertices.iter()).any(|v| (v[0] - c[0]).hypot(v[1] - c[1]) < 0.1));
+        free.map(|k| k + 1)
+    };
+    assert_eq!(cut(""), Some(1));
+    for corner in 1..=4 {
+        assert_eq!(cut(&format!("body.cut_corner = {corner}")), Some(corner));
+    }
+    assert!(refused("jedec = 'LED-5050-6'\nbody.cut_corner = 5").contains("cut_corner"));
+}
+
+/// FP-FAM-3.1: a flat lead under the chip reaches further than the other one.
+#[test]
+fn the_cathode_of_an_smp_is_longer() {
+    let g = make("jedec = 'SMP'");
+    let size = |name| placed(solid(&g, name)).1;
+    assert!(size("pin_1")[0] > 2.0 && size("pin_2")[0] < 1.0);
+    let lands = &g.footprint.lands;
+    assert!(lands[0].size[0] > lands[1].size[0] + 1.5);
+    let edge = |k: usize, to: f64| lands[k].center[0] + to * lands[k].size[0] / 2.0;
+    let gap = edge(1, -1.0) - edge(0, 1.0);
+    assert!(gap > 0.3, "{gap}");
 }

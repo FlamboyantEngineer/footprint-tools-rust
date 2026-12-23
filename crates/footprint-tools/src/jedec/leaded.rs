@@ -1,11 +1,8 @@
 //! Outlines of surface-mount packages with leads: gull wings, J-leads, flat leads and tabs.
 
-use super::{Outline, bsc, max, n, outline, r, tol};
+use super::{Names, Outline, Rows, bsc, max, n, outline, r, tol};
 use crate::dim::Dim;
 use crate::spec::{Family, PadOverride};
-
-type Rows = Vec<(&'static str, Dim)>;
-type Names = &'static [&'static str];
 
 pub(super) fn all() -> Vec<Outline> {
     let mut out = tssop();
@@ -610,7 +607,7 @@ fn diodes() -> Vec<Outline> {
         );
     }
     // Body length and width, span, foot, lead width, height.
-    let flat: [Flat; 9] = [
+    let flat: [Flat; 13] = [
         (
             "SMA",
             "JEDEC DO-214-AC",
@@ -659,7 +656,7 @@ fn diodes() -> Vec<Outline> {
         (
             "SOD-123F",
             "Common use",
-            &["SOD123F", "SOD-123W"],
+            &["SOD123F"],
             [
                 r(2.50, 2.70),
                 r(1.50, 1.70),
@@ -669,6 +666,66 @@ fn diodes() -> Vec<Outline> {
                 r(1.00, 1.20),
             ],
             r(0.10, 0.25),
+            "SODFL",
+        ),
+        (
+            "SOD-123W",
+            "Common use",
+            &["SOD123W", "CFP3"],
+            [
+                r(2.40, 2.80),
+                r(1.50, 1.90),
+                r(3.30, 3.70),
+                r(0.40, 0.80),
+                r(0.80, 1.05),
+                r(0.90, 1.10),
+            ],
+            r(0.10, 0.22),
+            "SODFL",
+        ),
+        (
+            "SOD-128",
+            "Common use",
+            &["SOD128", "CFP5", "SOD-128F"],
+            [
+                r(3.60, 4.00),
+                r(2.30, 2.70),
+                r(4.40, 5.00),
+                r(0.40, 0.80),
+                r(1.60, 1.90),
+                r(0.90, 1.10),
+            ],
+            r(0.10, 0.22),
+            "SODFL",
+        ),
+        (
+            "SMP",
+            "JEDEC DO-220-AA",
+            &["DO-220AA", "DO-220-AA", "SMP_DO-220AA"],
+            [
+                r(3.19, 3.61),
+                r(1.88, 2.18),
+                r(3.70, 4.00),
+                r(0.40, 0.80),
+                r(0.61, 0.91),
+                r(0.85, 1.15),
+            ],
+            r(0.10, 0.35),
+            "SODFL",
+        ),
+        (
+            "MICROSMP",
+            "JEDEC DO-219-AD",
+            &["DO-219AD", "DO-219-AD"],
+            [
+                r(2.10, 2.30),
+                r(1.20, 1.40),
+                r(2.40, 2.70),
+                r(0.20, 0.45),
+                r(0.70, 0.90),
+                r(0.65, 0.75),
+            ],
+            r(0.10, 0.20),
             "SODFL",
         ),
         (
@@ -748,28 +805,38 @@ fn diodes() -> Vec<Outline> {
         ),
     ];
     for (id, standard, names, [d, e, l, lp, b, a], c, prefix) in flat {
-        out.push(
-            outline(
-                id,
-                standard,
-                format!("{id} diode with leads folded under the body"),
-                Family::MoldedFlat {
-                    prefix: prefix.into(),
+        let mut o = outline(
+            id,
+            standard,
+            format!("{id} diode with leads folded under the body"),
+            Family::MoldedFlat {
+                prefix: prefix.into(),
+            },
+            vec![
+                ("A", a),
+                ("A1", r(0.00, 0.10)),
+                ("b", b),
+                ("c", c),
+                ("D", d),
+                ("E", e),
+                ("L", l),
+                ("Lp", lp),
+            ],
+        )
+        .names(names)
+        .typical(if id.starts_with("SOD") { &["Lp"] } else { &[] });
+        if id == "SMP" {
+            // The chip sits on the cathode, which is wider and reaches over most of the body.
+            o.rows.push(("L1", r(2.20, 2.60)));
+            o.overrides = vec![(
+                "1",
+                PadOverride {
+                    lead_width: Some(1.20),
+                    ..PadOverride::default()
                 },
-                vec![
-                    ("A", a),
-                    ("A1", r(0.00, 0.10)),
-                    ("b", b),
-                    ("c", c),
-                    ("D", d),
-                    ("E", e),
-                    ("L", l),
-                    ("Lp", lp),
-                ],
-            )
-            .names(names)
-            .typical(if id.starts_with("SOD") { &["Lp"] } else { &[] }),
-        );
+            )];
+        }
+        out.push(o);
     }
     out
 }
@@ -1051,6 +1118,24 @@ fn j_leads() -> Vec<Outline> {
     out
 }
 
+/// The rows of a D2PAK, by the pitch and the width of its leads.
+pub(super) fn d2pak(e: f64, b: Dim) -> Rows {
+    vec![
+        ("A", r(4.06, 4.83)),
+        ("A1", r(0.00, 0.25)),
+        ("b", b),
+        ("c", r(0.38, 0.74)),
+        ("D", r(9.65, 10.67)),
+        ("D2", r(9.65, 10.30)),
+        ("E", r(14.61, 15.88)),
+        ("E1", r(8.38, 9.65)),
+        ("E2", r(8.10, 8.70)),
+        ("e", bsc(e)),
+        ("L", r(1.78, 2.79)),
+        ("L3", r(1.02, 1.68)),
+    ]
+}
+
 /// Packages with a wide tab: SOT-89, DPAK, D²PAK, D³PAK, TO-277 and the LFPAK.
 fn tabs() -> Vec<Outline> {
     type Tab = (
@@ -1076,22 +1161,6 @@ fn tabs() -> Vec<Outline> {
             ("e", bsc(e)),
             ("L", r(1.40, 1.78)),
             ("L3", r(0.89, 1.27)),
-        ]
-    };
-    let d2pak = |e: f64, b: Dim| -> Rows {
-        vec![
-            ("A", r(4.06, 4.83)),
-            ("A1", r(0.00, 0.25)),
-            ("b", b),
-            ("c", r(0.38, 0.74)),
-            ("D", r(9.65, 10.67)),
-            ("D2", r(9.65, 10.30)),
-            ("E", r(14.61, 15.88)),
-            ("E1", r(8.38, 9.65)),
-            ("E2", r(8.10, 8.70)),
-            ("e", bsc(e)),
-            ("L", r(1.78, 2.79)),
-            ("L3", r(1.02, 1.68)),
         ]
     };
     let all: [Tab; 9] = [
@@ -1209,16 +1278,16 @@ fn tabs() -> Vec<Outline> {
             &["1", "2", "3"],
             vec![
                 ("A", r(1.00, 1.20)),
-                ("b", r(0.94, 1.24)),
+                ("b", r(1.05, 1.35)),
                 ("c", r(0.15, 0.40)),
-                ("D", r(4.25, 4.75)),
+                ("D", r(4.25, 4.35)),
                 ("D2", r(3.40, 3.70)),
                 ("E", r(6.35, 6.65)),
-                ("E1", r(5.60, 5.90)),
+                ("E1", r(6.05, 6.15)),
                 ("E2", r(4.40, 4.80)),
                 ("e", bsc(2.13)),
-                ("L", r(0.50, 0.90)),
-                ("L3", r(0.20, 0.40)),
+                ("L", r(0.94, 1.24)),
+                ("L3", r(0.10, 0.25)),
             ],
         ),
         (

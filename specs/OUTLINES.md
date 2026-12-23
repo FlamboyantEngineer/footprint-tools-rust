@@ -18,7 +18,7 @@ every outline at every pick, and [`tests/density.rs`](../crates/footprint-tools/
 
 ## 2. The outlines
 
-There are 493. `fptool list` prints them all with their sizes. An id is the standard's variation where
+There are 705. `fptool list` prints them all with their sizes. An id is the standard's variation where
 that is how the package is known, and otherwise its common name.
 
 | Ids | Family | Standard |
@@ -28,14 +28,14 @@ that is how the package is known, and otherwise its common name.
 | `MMU0102`, `MMA0204`, `MMB0207`; `DO-213AA`, `DO-213AB`, `MICROMELF` | `melf` | EN 140401-803; JEDEC DO-213 |
 | `EIA-1608-10` to `EIA-7361-38` (tantalum) | `molded_flat`, prefix `CAPMP` | EIA-535BAAC |
 | `CAPAE-3x5.4` to `CAPAE-18x21.5`, `HC-49-SMD` | `can` | typical |
-| `SMA`, `SMB`, `SMC`, `SMF`, `SOD-123F`, `-323F`, `-523`, `-723`, `-923` | `molded_flat` | JEDEC DO-214, DO-219, JEITA |
+| `SMA`, `SMB`, `SMC`, `SMF`, `SMP`, `MICROSMP`, `SOD-123F`, `-123W`, `-128`, `-323F`, `-523`, `-723`, `-923` | `molded_flat` | JEDEC DO-214, DO-219, DO-220, JEITA |
 | `SOD-123`, `SOD-323` | gull wing, two rows | JEITA |
 | `MS-012-AA` to `-AC`, `MS-013-AA` to `-AF` (SOIC) | gull wing, two rows | JEDEC MS-012, MS-013 |
 | `TSSOP-8` to `-28`, `MO-153-…`, `MO-194-…` | gull wing, two rows | JEDEC MO-153, MO-194 |
 | `MSOP-8`, `MSOP-10`; `MO-150-…`, `MO-137-…`, `MO-118-…` (SSOP) | gull wing, two rows | JEDEC MO-187, MO-150, MO-137, MO-118 |
 | `MO-142-…` (TSOP I); `TSOP-II-28` to `-86`; `MO-119-AC`, `MO-155-AA` | gull wing, two rows | JEDEC MO-142, MS-024, MO-119, MO-155 |
-| `SOT-23`, `-5`, `-6`, `-8`, `TSOT-23-5`, `-6`, `-8`, `SC-70`, `-5`, `-6`, `-8`, `SOT-143`, `SOT-343`, `SOT-223` | gull wing, two rows | JEDEC TO-236, MO-178, MO-193, MO-203, TO-253, TO-261 |
-| `SOT-89`, `TO-252-3`, `-5`, `TO-263-3`, `-5`, `-7`, `TO-268-3`, `TO-277A`, `LFPAK-56` | `tab` | JEDEC TO-243, TO-252, TO-263, TO-268, TO-277, MO-235 |
+| `SOT-23`, `-5`, `-6`, `-8`, `TSOT-23-3`, `-5`, `-6`, `-8`, `SC-70`, `-5`, `-6`, `-8`, `SOT-143`, `SOT-343`, `SOT-223`, `-5`, `-6`, `-8`, `SOT-416`, `SOT-523`, `SC-82AA`, `SOT-26-SC-74`, `SOT-346`, `SOT-23W` | gull wing, two rows | JEDEC TO-236, MO-178, MO-193, MO-203, TO-253, TO-261 |
+| `SOT-89`, `TO-252-3`, `-5`, `TO-263-3`, `-4`, `-5`, `-7`, `-9`, `TO-268-3`, `TO-277A`, `TOLL`, `LFPAK-33`, `-56`, `-88` | `tab` | JEDEC TO-243, TO-252, TO-263, TO-268, TO-277, MO-235 |
 | `LQFP-…` and `TQFP-…`, 28 sizes each; `PQFP-…` | gull wing, four sides | JEDEC MS-026, MS-022, MS-029 |
 | `QFN-…`, `MO-241-AA` to `-AC`; `DFN-…`, `MO-240-AA` | no-lead | JEDEC MO-220, MO-241, MO-229, MO-240 |
 | `DFN1006-2`, `-3`, `DFN0603-2`, `XTAL-2016-4` to `-5032-4`, `OSC-3225-4` to `-7050-4` | `dfn` | typical |
@@ -43,11 +43,17 @@ that is how the package is known, and otherwise its common name.
 | `MS-018-AA` to `-AF`, `MS-016-AE` (PLCC); `LCC-20` to `-68` | `chip_carrier` | JEDEC MS-018, MS-016, MS-004 |
 | `BGA-…` | `bga` | JEDEC MS-034, MS-028, MO-192, -195, -205, -207, -211, -225, -275 |
 | `DIP-4` to `DIP-64`; `CDIP-8` to `-40`; `OSC-DIP-8`, `-14` | `dual_in_line` | JEDEC MS-001, MS-010, MS-011, MO-095; MIL-STD-1835 |
-| `SIP-4` to `-14`, `TO-92`, `TO-92-WIDE` | `single_in_line` | typical; JEDEC TO-226 |
-| `TO-126-3`, `TO-218-3`, `TO-220-2`, `-3`, `-5`, `TO-247-2`, `-3`, `TO-251-3`, `TO-262-3`, `TO-264-3`, `TO-3P-3`, each also with `-LYING` | `flange` | JEDEC TO-218 to TO-264, JEITA SC-65 |
-| `TO-3`, `TO-5-3`, `TO-8-3`, `TO-18-3`, `TO-39-3`, `TO-46-3`, `TO-72-4`, `TO-78-8`, `TO-99-8`, `TO-100-10` | `round_can` | JEDEC TO-204 to TO-206, TO-233, MO-002, MO-006 |
-| `DO-34`, `DO-35`, `DO-41`, `DO-15`, `DO-201AD`, `P600`; `DIN0204` to `DIN0922` | `axial` | JEDEC DO-204, DO-201; DIN 44061 |
-| `CAP-RADIAL-4x7` to `-22x40`, `LED-1.8MM` to `LED-10MM`, `LED-RECT-5X2`, `LED-SIDE-4.5X1.6`, `HC-49-U`, `HC-49-US` | `radial` | typical |
+| `SIP-4` to `-14`; `TO-92`, `-WIDE`, `-TRIANGLE`, `-WIDE-TRIANGLE`, `-2`, `-MINI`, `TO-92L`, `TO-92S` | `single_in_line` | typical; JEDEC TO-226 |
+| `TO-126-2`, `-3`, `TO-218-2`, `-3`, `TO-220-2` to `-15`, `TO-220F-2` to `-9`, `TO-247-2` to `-5`, `TO-251-2`, `-3`, `TO-262-3`, `-5`, `TO-264-2`, `-3`, `-5`, `TO-3P-3`, `TO-3PB-3`, each also with `-LYING` and, but for `TO-251` and `TO-262`, `-FACE-DOWN` | `flange` | JEDEC TO-218 to TO-264, JEITA SC-65 |
+| `GBU`, `GBL`, `KBP`, `KBL`, `KBU` (bridges in line) | `flange` | typical |
+| `TO-3`, and `TO-5`, `-8`, `-11`, `-17`, `-18`, `-38`, `-39`, `-46`, `-52`, `-72`, `-75`, `-78`, `-99`, `-100` with their pin counts | `round_can` | JEDEC TO-204 to TO-206, TO-233, MO-002, MO-006 |
+| `WOB`, `WOB-9.8`, `KBPC1`, `KBPC6`, `BR-19` (bridges) | `round_can`, prefix `BR` | typical |
+| `DO-34`, `DO-35`, `DO-41`, `DO-15`, `DO-201AD`, `DO-201AE`, `A-405`, `P600`; `DIN0204` to `DIN0922` | `axial` | JEDEC DO-204, DO-201; DIN 44061 |
+| `CAP-RADIAL-4x7` to `-22x40`, `CAP-FILM-7.2x2.5x6.5` to `-57.5x35x50-4` (the last figure is a count of 4 leads), `LED-1.8MM` to `LED-10MM`, `LED-SUPERFLUX-3MM`, `-5MM`, `LED-RECT-5X2`, `LED-SIDE-4.5X1.6`, `HC-49-U`, `HC-49-US` | `radial` | typical |
+| `HSOP-8` to `-54`, `HSSOP-36-UP`, `PowerSSO-24`, `-36`, `HTSSOP-32-UP`, `-44-UP`, `HDSOP-10-UP`, `-16-UP`, `-22-UP`; `-UP` has the metal in the top | gull wing, two rows | JEDEC MO-166 and makers' (typical) |
+| `SOP-4`, `-4-1.27`, `-4-3.8`, `LSOP-4`, `TO-269AA`, `ABS`, `DFS`, `SMDIP-4` to `-16` (optocouplers and bridges) | gull wing, two rows | typical |
+| `SOT-553`, `-563`, `-665`, `-666`, `-723`, `-963`, `SOT-89-5` | `small_outline`, prefix `SOTFL` | JEITA, typical |
+| `LED-3528-2`, `-4`, `-6`, `LED-5050-4`, `-6`, `LED-3535-4`, `LED-2020-4`, `LED-2835`, `LED-3014`, `LED-3030`, `LED-5730` | `small_outline`, prefixes `LEDSOL`, `LEDSOFL` | typical |
 
 - **FP-OUT-2.1** Chip heights are those of thick-film resistors. A capacitor or inductor gives its own
   `T` and prefix.
@@ -63,4 +69,5 @@ that is how the package is known, and otherwise its common name.
 
 - A standard's variation that is not listed is found by its [IPC name](NAMES.md#2-ipc-names), or made
   from its family and rows.
-- Pin grid arrays, headers and ceramic flat packs have no outline: their sizes vary by part.
+- Pin grid arrays, headers and ceramic flat packs have no outline: their sizes vary by part. Headers get
+  [usual sizes](FAMILIES.md#8-through-hole-forms) instead.

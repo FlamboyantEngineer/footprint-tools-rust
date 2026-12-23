@@ -269,7 +269,8 @@ pub enum Family {
     SmallOutline {
         /// IPC name prefix, which tells the form of the leads: `SOJ` and `OSCJ` J-leads, `SOTFL`
         /// flat leads, `SOL` and `OSCL` leads bent inwards, `DIPB` straight leads that stand on
-        /// the board, `CFP` gull wings of a ceramic flat pack.
+        /// the board, `CFP` gull wings of a ceramic flat pack. `LEDSOL` and `LEDSOFL` are the same
+        /// for an LED in a white housing, open at the top.
         prefix: String,
         /// Lead positions in total.
         pins: usize,
@@ -346,7 +347,8 @@ pub enum Family {
         /// `XTALR` crystal, `LEDRD`, `INDRD`, …
         #[serde(default = "default_radial_prefix")]
         prefix: String,
-        /// Leads in a row: 2, or 3 or 4 for lamps of several colours.
+        /// Leads in a row: 2, or 3 or 4 for lamps of several colours. With the row `e1`, four of
+        /// them stand in a square: pins 1 and 2 on the left, 3 and 4 on the right.
         #[serde(default = "two")]
         pins: usize,
     },
@@ -379,8 +381,9 @@ pub enum Family {
     /// Symbols: `e` pitch, `b`, `c` lead, `D` width (X), `A` thickness, `H` height of the body
     /// with its flange, `H1` that of the bare flange, `Q` from the back of the flange to the
     /// leads, `P` hole diameter and `Q1` from the end of the flange to it, `L1` lead length
-    /// between the board, or the bend, and the body, `e1` how far every second pin is set
-    /// forward.
+    /// between the board, or the bend, and the body, `b1` their width there, and `b2` that of the
+    /// middle one of three, `A2` thickness of the metal, `S` cut of its corners, `e1` how far every
+    /// second pin is set forward, or `e2` the others.
     Flange {
         /// IPC name prefix.
         #[serde(default = "default_transistor_prefix")]
@@ -390,6 +393,9 @@ pub enum Family {
         /// Lying on its flange, with the leads bent down.
         #[serde(default)]
         lying: bool,
+        /// Lying on its face instead, with the flange up.
+        #[serde(default)]
+        face_down: bool,
     },
     /// Round metal can with its pins on a circle (TO-5, TO-18, TO-99).
     ///
@@ -408,9 +414,13 @@ pub enum Family {
     /// Symbols: `e` pitch along the rows, `e1` between them, `b` square pin, `D` housing along the
     /// rows (Y), `E` across, `A` overall height, `A2` housing height, `L` pin length below the
     /// board's surface. A right-angle one has `F` from the last row to the housing and `L1` the
-    /// length of the mating ends.
+    /// length of the mating ends. A box header has the floor `A2`, walls `T` thick, an opening
+    /// `N` wide and pins that end `A3` above the back. One on the board has the lead span `S`, the
+    /// foot `Lp` and the standoff `A1`.
     Header {
-        /// IPC name prefix: `HDRV` straight, `HDRRA` right-angle.
+        /// IPC name prefix: `HDRV` straight, `HDRRA` right-angle, `HDRSV` and `HDRSRA` sockets,
+        /// `HDRBV` and `HDRBRA` box headers, with `SM` in front for those soldered on the board.
+        /// A single row on the board that starts on the right ends in `VR`.
         #[serde(default = "default_header_prefix")]
         prefix: String,
         /// Rows, 1 to 8.
@@ -580,9 +590,13 @@ impl Family {
         if matches!(self, Family::TestPoint { .. }) {
             return false;
         }
-        let (2, Some(prefix)) = (self.positions(), self.prefix()) else {
+        // A film capacitor can have two leads on either side.
+        let (2.., Some(prefix)) = (self.positions(), self.prefix()) else {
             return true;
         };
+        if self.positions() > 2 && !prefix.starts_with("CAPRR") {
+            return true;
+        }
         let plain = [
             "RES", "BEAD", "THRM", "VAR", "IND", "FUS", "DION", "XTAL", "JUMP",
         ]
@@ -888,6 +902,9 @@ pub struct BodyOptions {
     pub draft: Option<f64>,
     /// Chamfer of the body corner at pin 1 (seen from the top).
     pub pin1_chamfer: Option<f64>,
+    /// Which corner of the housing of an LED is cut: 1 to 4, counterclockwise from the first pin,
+    /// which has it by default.
+    pub cut_corner: Option<u8>,
     /// Height of the parting line (where gull-wing leads leave the body) above the board.
     pub parting: Option<f64>,
 }
@@ -910,6 +927,16 @@ pub enum Form {
     FlatTop,
     /// Rectangular lamp with a lens on its front.
     SideView,
+    /// Flange-mounted: a metal tab sticks out of the plastic, as on a TO-220.
+    OpenTab,
+    /// Flange-mounted: plastic over the whole length, with metal in its back, as on a TO-247.
+    MetalBack,
+    /// Flange-mounted: no metal shows, and the part with the hole is thinner, as on a TO-220F.
+    FullPack,
+    /// Round metal can: glass flush in its top, as on light sensors.
+    Window,
+    /// Round metal can: a glass lens on its top.
+    Lens,
 }
 
 impl Form {
@@ -923,6 +950,10 @@ impl Form {
             Family::Radial { prefix, .. } if prefix.starts_with("LEDRR") => &[Form::SideView],
             Family::Radial { prefix, .. } if prefix.starts_with("LED") => {
                 &[Form::Dome, Form::FlatTop]
+            }
+            Family::Flange { .. } => &[Form::OpenTab, Form::MetalBack, Form::FullPack],
+            Family::RoundCan { prefix, .. } if prefix.starts_with("TO") => {
+                &[Form::Window, Form::Lens]
             }
             _ => &[],
         }
