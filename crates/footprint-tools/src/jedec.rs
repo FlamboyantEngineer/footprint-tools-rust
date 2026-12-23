@@ -6,6 +6,8 @@
 //! should replace them. A spec names an outline with `jedec = "<id>"` and its own `[dims]` rows win
 //! over the outline's.
 
+mod chips;
+mod inductors;
 mod lamps;
 mod leaded;
 mod leadless;
@@ -43,6 +45,8 @@ pub struct Outline {
     other: Option<&'static str>,
     /// The form of its body, when it is not the usual one of its family.
     pub(crate) form: Option<Form>,
+    /// The color of its body, when it is not the usual one of its family.
+    pub(crate) color: Option<&'static str>,
     /// Cut of the body's corner at pin 1.
     pub(crate) chamfer: Option<f64>,
     /// The corner of an LED that is cut, when it is not the one at pin 1.
@@ -79,6 +83,11 @@ impl Outline {
 
     fn form(mut self, form: Form) -> Self {
         self.form = Some(form);
+        self
+    }
+
+    fn color(mut self, color: &'static str) -> Self {
+        self.color = Some(color);
         self
     }
 
@@ -170,6 +179,7 @@ fn outline(
         other: None,
         pin1_mark: true,
         form: None,
+        color: None,
         chamfer: None,
         cut_corner: None,
     }
@@ -722,6 +732,8 @@ fn outlines() -> Vec<Outline> {
     out.extend(slugs::all());
     out.extend(small::all());
     out.extend(lamps::all());
+    out.extend(chips::all());
+    out.extend(inductors::all());
     out
 }
 
@@ -738,8 +750,11 @@ fn outlines() -> Vec<Outline> {
 pub fn find(id: &str) -> Option<Outline> {
     let want = id.trim().to_ascii_uppercase();
     let all = built_in();
-    if let Some(o) = all.iter().find(|o| o.id.to_ascii_uppercase() == want) {
-        return Some(o.clone());
+    // An array is convex unless its name says otherwise.
+    for id in [&want, &format!("{want}-CONVEX")] {
+        if let Some(o) = all.iter().find(|o| o.id.eq_ignore_ascii_case(id)) {
+            return Some(o.clone());
+        }
     }
     let metric = want.strip_suffix('M')?;
     let chip = all.iter().find(|o| {

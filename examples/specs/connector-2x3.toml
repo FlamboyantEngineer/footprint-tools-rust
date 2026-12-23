@@ -1,21 +1,21 @@
-# Molex Micro-Fit 3.0 vertical header, 6 circuits (43045-0612), component side view.
-# Holes from the recommended PCB layout of drawing SD-43045-005: rows 3.00 mm apart,
+# Vertical connector with 6 circuits and pegs, component side view. THIRD-PARTY.md has its source.
+# Holes from the recommended PCB layout: rows 3.00 mm apart,
 # circuits 3.00 mm apart, peg holes 12.00 mm apart and 0.94 mm above the upper row, all of them
 # 1.02 mm. The drawing gives no pad diameter: 1.77 mm is IPC-7352's for that hole (table 4-4).
 #
-# Give Molex's own model with it: fptool generate molex-43045-0612.toml --model 430450612.stp
+# Give the maker's model with it: fptool generate connector-2x3.toml --model connector.stp
 # That model is one gray solid. `fptool parts` lists what it is made of, and these lines make the
 # contacts and solder tails metal and the housing, latch, ribs and pegs black:
 #
 # [model]
-# file = "430450612.stp"
+# file = "connector.stp"
 # [model.colors]
 # "1*" = "#2c2c30"
 # "1.4" = "#c4c6ca"
 # "1.5" = "#c4c6ca"
 # ... and so on up to 1.15
-name = "MOLEX_43045-0612"
-description = "Molex Micro-Fit 3.0 vertical header, 2x3, 3.00 mm pitch, with PCB polarizing pegs"
+name = "CONNECTOR-2X3-3.0"
+description = "Vertical connector, 2x3, 3.00 mm pitch, with PCB polarizing pegs"
 family = { type = "custom", prefix = "CONN" }
 pin1 = { kind = "none" }
 

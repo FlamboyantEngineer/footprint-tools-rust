@@ -28,14 +28,14 @@ a command line tool (`fptool`) and a previewer (`fpview`, also for the web).
 | --- | --- | --- |
 | Packages, surface mount | Chips, arrays, MELF, molded and tantalum parts, aluminium cans, crystals; SOIC, SOP, SOT, SOJ, QFP, PLCC, LCC, QFN, DFN; DPAK and other tabs; BGA, CGA, LGA | Connectors, other than as custom pads |
 | Packages, through-hole | Axial and radial parts, DIP, SIP, ZIP, TO-92, TO-220 and the like, metal cans, PGA, pin headers and sockets, lamps, test points | Connectors other than pin headers and sockets |
-| Built-in outlines | [707 JEDEC, EIA and other outlines](specs/OUTLINES.md) | |
+| Built-in outlines | [780 JEDEC, EIA and other outlines](specs/OUTLINES.md) | |
 | Package names | [IPC names, common names and chip sizes](specs/NAMES.md), as a spec with every dimension to edit | |
 | Pins | Missing, joined, renamed and resized pins, free-form and mask-defined pads, exposed pads with paste windows and vias | Pin names and schematic symbols |
 | Lands | IPC-7352 levels A, B and C, kept clear of the exposed pad, or the datasheet's own | Clearance checks between lands you place yourself |
 | 3D | Leads, balls, body, pin 1 mark, text markings, resistance codes; or a supplied STEP, VRML or STL model | Logos; glTF or OBJ as input |
 | Component models | [Exact solids from a dimensioned drawing, or ECAD models placed over their contacts](specs/COMPONENT.md), in one frame | Rounded bends in drawings |
 | Library footprints | [Changes to the name, description, pads and 3D model](specs/EDIT.md), for KiCad and Altium | Changes to artwork, mask and paste |
-| Datasheets | Dimension tables in PDF or text, and scale drawings in Texas Instruments' style, as a draft to check | Scanned pages |
+| Datasheets | Dimension tables in PDF or text, and scale drawings of packages with captions, as a draft to check | Scanned pages |
 | Output | KiCad and Altium libraries, STEP, VRML, glTF, STL, SVG, JSON | |
 
 ## Install

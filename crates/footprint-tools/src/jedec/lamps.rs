@@ -6,7 +6,7 @@ use crate::spec::{Family, Form};
 
 pub(super) fn all() -> Vec<Outline> {
     let mut out = through_the_board();
-    out.extend(on_the_board());
+    out.extend(surface_mount());
     out
 }
 
@@ -55,7 +55,7 @@ fn through_the_board() -> Vec<Outline> {
     let square = |id: &'static str, d: f64, high: f64| {
         let mut o = lamp(
             id,
-            "Lamp for much light, four leads in a square",
+            "Lamp, four leads in a square",
             true,
             4,
             vec![
@@ -182,7 +182,7 @@ fn through_the_board() -> Vec<Outline> {
     ]
 }
 
-/// One LED on the board.
+/// One SMT LED.
 struct Surface {
     id: &'static str,
     what: &'static str,
@@ -207,8 +207,8 @@ enum Opening {
     Rect(f64, f64),
 }
 
-/// LEDs in white housings on the board.
-fn on_the_board() -> Vec<Outline> {
+/// SMT LEDs in white housings.
+fn surface_mount() -> Vec<Outline> {
     use Opening::{Rect, Round};
     let plcc = |id, what, names, pins, e, size, lead, opening| Surface {
         id,
@@ -238,7 +238,7 @@ fn on_the_board() -> Vec<Outline> {
     };
     let mut intelligent = plcc(
         "LED-5050-4",
-        "5 x 5 mm with a driver, as the WS2812B, 3.2 mm between its leads",
+        "5 x 5 mm, 3.2 mm between its leads",
         &[
             "WS2812B",
             "SK6812",
@@ -254,7 +254,7 @@ fn on_the_board() -> Vec<Outline> {
     intelligent.corner = 3;
     let mut mini = plcc(
         "LED-3535-4",
-        "3.5 x 3.5 mm with a driver, 1.75 mm between its leads",
+        "3.5 x 3.5 mm, 1.75 mm between its leads",
         &[
             "WS2812B-MINI",
             "SK6812MINI",
@@ -272,14 +272,7 @@ fn on_the_board() -> Vec<Outline> {
         plcc(
             "LED-3528-2",
             "PLCC-2, 3.2 x 2.8 mm",
-            &[
-                "LED-PLCC-2",
-                "PLCC-2-LED",
-                "LED_PLCC-2",
-                "TOPLED",
-                "LED_EVERLIGHT-SMD3528_3.5X2.8MM_67-21ST",
-                "LED_FOSHAN-NTD3528_3.5X2.8MM",
-            ],
+            &["LED-PLCC-2", "PLCC-2-LED", "LED_PLCC-2", "TOPLED"],
             2,
             2.80,
             [3.50, 3.10, 2.80, 1.80],
@@ -289,12 +282,7 @@ fn on_the_board() -> Vec<Outline> {
         plcc(
             "LED-3528-4",
             "PLCC-4 of several colors, 3.2 x 2.8 mm",
-            &[
-                "LED-PLCC-4",
-                "LED_RGB_WUERTH-PLCC4_3.2X2.8MM_150141M173100",
-                "LED_CREE-PLCC4_3.2X2.8MM_CCW",
-                "LED_AVAGO_PLCC4_3.2X2.8MM_CW",
-            ],
+            &["LED-PLCC-4"],
             4,
             1.40,
             [3.50, 3.20, 2.80, 1.90],
@@ -304,7 +292,7 @@ fn on_the_board() -> Vec<Outline> {
         plcc(
             "LED-3528-6",
             "PLCC-6 of three colors, 3.4 x 2.8 mm",
-            &["LED-PLCC-6", "LED_RGB_PLCC-6", "LED_AVAGO_PLCC6_3X2.8MM"],
+            &["LED-PLCC-6", "LED_RGB_PLCC-6"],
             6,
             0.90,
             [3.50, 3.20, 2.80, 1.80],
@@ -334,7 +322,6 @@ fn on_the_board() -> Vec<Outline> {
                 "WS2812B-2020",
                 "LED-APA102-2020",
                 "LED_WS2812B-2020_PLCC4_2.0X2.0MM",
-                "LED_CREE-PLCC4_2X2MM_CW",
             ],
             4,
             1.10,
@@ -345,7 +332,7 @@ fn on_the_board() -> Vec<Outline> {
         ),
         flat(
             "LED-2835",
-            "2.8 x 3.5 mm for lighting",
+            "2.8 x 3.5 mm",
             &["LED_PLCC_2835", "SMD2835"],
             2,
             2.80,
@@ -356,7 +343,7 @@ fn on_the_board() -> Vec<Outline> {
         ),
         flat(
             "LED-3014",
-            "3 x 1.4 mm for lighting",
+            "3 x 1.4 mm",
             &["SMD3014"],
             2,
             1.40,
@@ -367,8 +354,8 @@ fn on_the_board() -> Vec<Outline> {
         ),
         flat(
             "LED-3030",
-            "3 x 3 mm for lighting",
-            &["SMD3030", "LED_LUMINUS_MP-3030-1100_3.0X3.0MM"],
+            "3 x 3 mm",
+            &["SMD3030"],
             2,
             3.00,
             [3.00, 3.00, 3.00, 0.65],
@@ -378,8 +365,8 @@ fn on_the_board() -> Vec<Outline> {
         ),
         flat(
             "LED-5730",
-            "5.7 x 3 mm for lighting",
-            &["LED-5630", "SMD5730", "SMD5630", "LED_YUJI_5730"],
+            "5.7 x 3 mm",
+            &["LED-5630", "SMD5730", "SMD5630"],
             2,
             3.00,
             [5.70, 5.00, 3.00, 0.90],
@@ -419,7 +406,7 @@ impl Surface {
             prefix: if self.flat { "LEDSOFL" } else { "LEDSOL" }.into(),
             pins: self.pins,
         };
-        let what = format!("LED on the board, {}", self.what);
+        let what = format!("SMT LED, {}", self.what);
         let mut o = outline(self.id, "Common use (typical)", what, family, rows)
             .names(self.names)
             .typical(&["*"]);

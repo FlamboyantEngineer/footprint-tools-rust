@@ -166,6 +166,58 @@ fn turned_line(
     (line, curves)
 }
 
+/// A bend of the line of a [`Solid::tube`]: an arc from one of its points to another.
+struct Bend {
+    first: usize,
+    last: usize,
+    center: P3,
+    radius: f64,
+    /// 1 when it turns towards the upper side of the section, else -1.
+    turn: f64,
+}
+
+/// The bends of a line in the plane square to `across`: three or more runs of one length that turn by
+/// one angle, between two that they are tangent to.
+fn bends(line: &[P3], runs: &[P3], across: P3) -> Vec<Bend> {
+    let length = |i: usize| {
+        let d = sub(line[i + 1], line[i]);
+        dot(d, d).sqrt()
+    };
+    // The turn at the point between run `i` and the next.
+    let turn = |i: usize| {
+        let (a, b) = (runs[i], runs[i + 1]);
+        dot(cross(a, across), b).atan2(dot(a, b))
+    };
+    let mut out = Vec::new();
+    let mut i = 1;
+    while i + 1 < runs.len() {
+        let step = turn(i);
+        let same =
+            |k: usize| (turn(k) - step).abs() < 1e-4 && (length(k + 1) - length(i)).abs() < 1e-6;
+        let mut last = i;
+        while last + 1 < runs.len() && same(last) {
+            last += 1;
+        }
+        let tangent = |k: usize| (2.0 * turn(k) - step).abs() < 1e-4;
+        let round = last > i + 1 && step.abs() > 1e-3 && step.abs() < 0.6;
+        if round && last < runs.len() - 1 && tangent(i - 1) && tangent(last) {
+            let radius = length(i) / 2.0 / (step.abs() / 2.0).sin();
+            let to = scale(cross(runs[i - 1], across), step.signum());
+            out.push(Bend {
+                first: i,
+                last: last + 1,
+                center: add(line[i], scale(to, radius)),
+                radius,
+                turn: step.signum(),
+            });
+            i = last + 1;
+        } else {
+            i += 1;
+        }
+    }
+    out
+}
+
 /// An outline moved away from the axis by `by`, square to itself. Its arcs keep their centres.
 fn moved(from: [f64; 2], outline: &[Turn], by: f64) -> ([f64; 2], Vec<Turn>) {
     let mut at = from;
@@ -468,8 +520,100 @@ impl Solid {
         s
     }
 
+    /// An outline, counter-clockwise, between two heights, its edges rounded to `radius` all around
+    /// at both, or only at the top as those of a drawn `can`. A corner of the outline that is an arc
+    /// has to be of that radius or more.
+    pub fn cushion(
+        name: &str,
+        color: Rgba,
+        material: Material,
+        ring: &[[f64; 2]],
+        [z0, z1]: [f64; 2],
+        radius: f64,
+        can: bool,
+    ) -> Self {
+        const UP: P3 = [0.0, 0.0, 1.0];
+        const STEPS: usize = 3;
+        let r = radius.min((z1 - z0) / if can { 1.0 } else { 2.0 });
+        let arcs = crate::plan::arcs(ring);
+        // The points of an arc move along its radius, to stay on the surface.
+        let mitred = crate::plan::grow(ring, -1.0);
+        let on_arc = |p: &[f64; 2]| {
+            arcs.iter().find(|a| {
+                let far = (p[0] - a.center[0]).hypot(p[1] - a.center[1]);
+                (far - a.radius).abs() < 1e-6
+            })
+        };
+        let at = |inset: f64| -> Vec<[f64; 2]> {
+            (ring.iter().zip(&mitred))
+                .map(|(p, q)| match on_arc(p) {
+                    Some(a) => {
+                        let by = if a.concave { inset } else { -inset } / a.radius;
+                        // Where they meet in the centre, they are the same to the last bit.
+                        let k = if 1.0 + by < 1e-6 { 0.0 } else { 1.0 + by };
+                        [0, 1].map(|i| a.center[i] + (p[i] - a.center[i]) * k)
+                    }
+                    None => [0, 1].map(|i| p[i] + (q[i] - p[i]) * inset),
+                })
+                .collect()
+        };
+        let quarter: Vec<(Vec<[f64; 2]>, f64)> = (0..=STEPS)
+            .map(|k| {
+                let a = k as f64 / STEPS as f64 * std::f64::consts::FRAC_PI_2;
+                (at(r * (1.0 - a.sin())), r * (1.0 - a.cos()))
+            })
+            .collect();
+        let mut sections: Vec<(&[[f64; 2]], f64)> = if can {
+            vec![(ring, z0)]
+        } else {
+            let low = quarter.iter();
+            low.map(|(s, up)| (s.as_slice(), z0 + up)).collect()
+        };
+        sections.extend((quarter.iter().rev()).map(|(s, up)| (s.as_slice(), z1 - up)));
+        let mut s = Self::loft(name, color, material, &sections);
+        let mut curve = |shape, center, radius, concave| {
+            s.curves.push(Curve {
+                shape,
+                center,
+                radius,
+                concave,
+            });
+        };
+        let inner = at(r);
+        let rounded = [z0 + r, z1 - r];
+        for z in rounded.into_iter().skip(usize::from(can)) {
+            for a in &arcs {
+                let center = [a.center[0], a.center[1], z];
+                let major = if a.concave {
+                    a.radius + r
+                } else {
+                    a.radius - r
+                };
+                let shape = if major < 1e-6 {
+                    CurveShape::Sphere
+                } else {
+                    CurveShape::Torus { axis: UP, major }
+                };
+                curve(shape, center, r, false);
+            }
+            for (i, p) in inner.iter().enumerate() {
+                let q = inner[(i + 1) % inner.len()];
+                let long = (q[0] - p[0]).hypot(q[1] - p[1]);
+                if long > 1e-6 {
+                    let axis = [(q[0] - p[0]) / long, (q[1] - p[1]) / long, 0.0];
+                    curve(CurveShape::Cylinder(axis), [p[0], p[1], z], r, false);
+                }
+            }
+        }
+        for a in &arcs {
+            let center = [a.center[0], a.center[1], z0];
+            curve(CurveShape::Cylinder(UP), center, a.radius, a.concave);
+        }
+        s
+    }
+
     /// A box whose edges along X are rounded to `radius`, and at the ends asked for (`-x`,
-    /// `+x`) its outer edges and corners too, as facets of a 16-sided circle. The radius is at
+    /// `+x`) its outer edges and corners too, as facets of a 12-sided circle. The radius is at
     /// most half the width and height, and what the length leaves for the rounded ends.
     pub fn rounded_bar(
         name: &str,
@@ -480,7 +624,7 @@ impl Solid {
         radius: f64,
         ends: [bool; 2],
     ) -> Self {
-        const STEPS: usize = 4;
+        const STEPS: usize = 3;
         let quarter = |k: usize| k as f64 / STEPS as f64 * std::f64::consts::FRAC_PI_2;
         let (hy, hz) = ((max[1] - min[1]) / 2.0, (max[2] - min[2]) / 2.0);
         let length = max[0] - min[0];
@@ -593,7 +737,8 @@ impl Solid {
     /// A section that follows a line in an upright plane, with mitred joints. `across` is the
     /// level unit vector square to that plane; the section is a convex polygon,
     /// counter-clockwise, its first axis along `across`. A `round` one of this radius shades
-    /// smoothly. Points on the same place count once; a line without length gives no faces.
+    /// smoothly, and so do the bends of either. Points on the same place count once; a
+    /// line without length gives no faces.
     pub fn tube(
         name: &str,
         color: Rgba,
@@ -620,12 +765,22 @@ impl Solid {
             .collect();
         let up = |run: P3| cross(run, across);
         let n = section.len();
+        let mut bends = bends(&line, &runs, across);
+        // A round section does not turn about a line that it reaches over.
+        bends.retain(|bend| round.is_none_or(|r| bend.radius > 1.01 * r));
         for (i, p) in line.iter().enumerate() {
             let (a, b) = (
                 up(runs[i.saturating_sub(1)]),
                 up(runs[i.min(runs.len() - 1)]),
             );
-            let v = scale(add(a, b), 1.0 / (1.0 + dot(a, b)));
+            // Square to a bend the sides are arcs too; elsewhere the joints are mitred.
+            let v = match bends
+                .iter()
+                .find(|bend| (bend.first..=bend.last).contains(&i))
+            {
+                Some(bend) => scale(sub(bend.center, *p), bend.turn / bend.radius),
+                None => scale(add(a, b), 1.0 / (1.0 + dot(a, b))),
+            };
             for q in section {
                 s.vertices
                     .push(add(*p, add(scale(across, q[0]), scale(v, q[1]))));
@@ -641,14 +796,39 @@ impl Solid {
         }
         s.faces.push((0..n).map(|i| at(runs.len(), i)).collect());
         if let Some(radius) = round {
-            s.curves = (runs.iter().zip(&line))
-                .map(|(run, p)| Curve {
-                    shape: CurveShape::Cylinder(*run),
-                    center: *p,
+            let straight = |k: &usize| !bends.iter().any(|b| (b.first..b.last).contains(k));
+            s.curves = (0..runs.len())
+                .filter(straight)
+                .map(|k| Curve {
+                    shape: CurveShape::Cylinder(runs[k]),
+                    center: line[k],
                     radius,
                     concave: false,
                 })
                 .collect();
+            s.curves.extend(bends.iter().map(|bend| Curve {
+                shape: CurveShape::Torus {
+                    axis: across,
+                    major: bend.radius,
+                },
+                center: bend.center,
+                radius,
+                concave: false,
+            }));
+            return s;
+        }
+        let half = section.iter().fold(0.0_f64, |m, q| m.max(q[1].abs()));
+        for bend in &bends {
+            for (radius, concave) in [(bend.radius + half, false), (bend.radius - half, true)] {
+                if radius > 1e-3 {
+                    s.curves.push(Curve {
+                        shape: CurveShape::Cylinder(across),
+                        center: bend.center,
+                        radius,
+                        concave,
+                    });
+                }
+            }
         }
         s
     }
@@ -772,7 +952,8 @@ impl Solid {
     }
 
     /// A skin over part of a solid of revolution: between its outline moved out by `out` and in by
-    /// `depth`, from one angle to another (radians, from the direction of `zero` about `axis`).
+    /// `depth`, from one angle to another (radians, from the direction of `zero` about `axis`), with as
+    /// many facets as one all around has `sides`.
     #[expect(
         clippy::too_many_arguments,
         reason = "the look, the frame, the outline and the piece of it"
@@ -788,11 +969,12 @@ impl Solid {
         outline: &[Turn],
         [out, depth]: [f64; 2],
         [start, end]: [f64; 2],
+        sides: usize,
     ) -> Self {
         let mut s = Solid::new(name, color, material);
         let v = cross(axis, zero);
-        let steps =
-            (((end - start).abs() / (std::f64::consts::PI / 16.0) - 1e-6).ceil() as usize).max(2);
+        let step = std::f64::consts::TAU / sides as f64;
+        let steps = (((end - start).abs() / step - 1e-6).ceil() as usize).max(2);
         let mut layer = |by: f64| -> Vec<Vec<u32>> {
             let (from, outline) = moved(from, outline, by);
             let (line, curves) = turned_line(base, axis, from, &outline);
@@ -904,7 +1086,7 @@ impl Solid {
     }
 
     /// Leaves out the vertices of no face.
-    fn drop_unused(&mut self) {
+    pub(crate) fn drop_unused(&mut self) {
         let mut to: HashMap<u32, u32> = HashMap::new();
         let mut kept = Vec::new();
         for l in (self.faces.iter_mut()).chain(self.holes.iter_mut().flatten()) {
@@ -1121,7 +1303,7 @@ impl Solid {
     }
 
     /// Keeps the faces (and their holes) for which `keep` is true.
-    fn retain_faces(&mut self, keep: impl Fn(&[u32]) -> bool) {
+    pub(crate) fn retain_faces(&mut self, keep: impl Fn(&[u32]) -> bool) {
         let mut holes = std::mem::take(&mut self.holes);
         holes.resize(self.faces.len(), Vec::new());
         let (faces, holes): (Vec<_>, Vec<_>) = std::mem::take(&mut self.faces)
@@ -1368,7 +1550,7 @@ fn newell(v: &[P3], f: &[u32]) -> P3 {
 }
 
 /// Two unit vectors spanning the plane normal to `n`, right-handed about `n`.
-fn plane_axes(n: P3) -> (P3, P3) {
+pub(crate) fn plane_axes(n: P3) -> (P3, P3) {
     let a = if n[0].abs() < 0.9 {
         [1.0, 0.0, 0.0]
     } else {

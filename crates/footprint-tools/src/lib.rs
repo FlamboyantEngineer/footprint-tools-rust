@@ -115,6 +115,7 @@ pub mod spec;
 pub mod supplied;
 pub mod table;
 mod validate;
+mod visible;
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -469,6 +470,7 @@ pub fn generate_with(
             && spec.body.marking_direction.unwrap_or(settings.markings)
                 == spec::MarkingDirection::Along,
         pitch: raw.pitch,
+        removed_pin1: removed_pin1(&family, &raw, &pinmap),
     };
     model::check(&package)?;
     let mut notes = notes(spec, &family, raw.shortened);
@@ -522,8 +524,25 @@ pub fn generate_with(
         },
         silk_width: spec.footprint.silk_width.unwrap_or(0.12),
         silk_clearance: spec.footprint.silk_clearance.unwrap_or(0.2),
-        pin1_corner: settings.silk_pin1_corner,
+        pin1_corner: settings.silk_pin1_corner && largest.body.cathode.is_none(),
         polarized,
+        mark: match &family {
+            // The corner of the outline alone tells the first pin.
+            spec::Family::Header { .. } => footprint::Pin1Silk::Bare,
+            spec::Family::Dfn { .. } | spec::Family::NoLeadDual { .. } => {
+                footprint::Pin1Silk::Corner
+            }
+            spec::Family::Axial { .. } if largest.body.cathode.is_some() => {
+                footprint::Pin1Silk::Bare
+            }
+            spec::Family::Radial { prefix, .. } if prefix.starts_with("CAPPRD") => {
+                match settings.silk_polarity {
+                    spec::SilkPolarity::Plus => footprint::Pin1Silk::Plus,
+                    spec::SilkPolarity::Half => footprint::Pin1Silk::Half,
+                }
+            }
+            _ => footprint::Pin1Silk::Dot,
+        },
     };
     let holes = &[spec.footprint.holes.as_slice(), &largest.holes].concat();
     if let Some(h) = (holes.iter()).find(|h| !h.diameter.is_finite() || h.diameter <= 0.0) {
@@ -541,10 +560,23 @@ pub fn generate_with(
         &largest.body,
         draw,
     );
-    // The end caps of a chip stand higher than its body.
+    // The terminals of a chip can stand higher than its body.
     for slot in &largest.slots {
-        if let Some(package::Lead::EndCap { max, .. }) = &slot.lead {
-            fp.height = fp.height.max(max[2]);
+        match &slot.lead {
+            Some(package::Lead::EndCap { max, .. }) => fp.height = fp.height.max(max[2]),
+            Some(package::Lead::Formed { shapes, .. })
+                if matches!(
+                    family,
+                    spec::Family::Chip { .. } | spec::Family::ChipArray { .. }
+                ) =>
+            {
+                for shape in shapes {
+                    if let package::Shape::Prism { z1, .. } = shape {
+                        fp.height = fp.height.max(*z1);
+                    }
+                }
+            }
+            _ => {}
         }
     }
     let mut all_values = spec.values.clone();
@@ -554,12 +586,9 @@ pub fn generate_with(
     for (k, v) in values {
         all_values.insert(k.clone(), v.clone());
     }
-    let palette = palette(spec, &family);
-    let marked = spec
-        .jedec
-        .as_ref()
-        .and_then(|id| jedec::find(id))
-        .is_none_or(|o| o.pin1_mark);
+    let built_in = spec.jedec.as_ref().and_then(|id| jedec::find(id));
+    let palette = palette(spec, &family, built_in.as_ref());
+    let marked = built_in.is_none_or(|o| o.pin1_mark);
     let pin1 = match &spec.pin1 {
         Some(mark) => mark.clone(),
         // Cans, bands, stripes and square pads tell the orientation of the others.
@@ -647,6 +676,14 @@ fn has_bands(family: &spec::Family) -> bool {
         if prefix.starts_with("RES") && !prefix.starts_with("RESAR"))
 }
 
+/// The place of pin 1 of a header that does not have it.
+fn removed_pin1(family: &spec::Family, raw: &family::Raw, pins: &spec::PinMap) -> Option<[f64; 2]> {
+    let first = raw.slots.first()?;
+    let header = matches!(family, spec::Family::Header { .. });
+    let gone = pinmap::present(raw, pins).next().is_none_or(|(i, _)| i > 0);
+    (header && gone).then_some(first.land.center)
+}
+
 /// The colour bands of a resistor: those of the spec, or those of the values `resistance`,
 /// `tolerance` and `tempco`.
 fn resistor_bands(
@@ -715,13 +752,19 @@ fn resistance_code(
         .ok_or_else(|| Error::Invalid(format!("no resistor code exists for {text}")))
 }
 
-fn palette(spec: &Spec, family: &spec::Family) -> model::Palette {
+fn palette(spec: &Spec, family: &spec::Family, own: Option<&jedec::Outline>) -> model::Palette {
     let c = |o: &Option<spec::Color>| o.as_ref().and_then(spec::Color::rgba);
-    let body_default = match family {
+    let own = own.and_then(|o| o.color);
+    let own = own.and_then(|text| spec::Color::Hex(text.to_owned()).rgba());
+    let body_default = own.unwrap_or(match family {
         spec::Family::Chip { prefix } | spec::Family::ChipArray { prefix, .. }
             if prefix.starts_with("CAP") =>
         {
-            model::colors::CERAMIC
+            if family.polarized() {
+                model::colors::TANTALUM
+            } else {
+                model::colors::CERAMIC
+            }
         }
         spec::Family::DualInLine { prefix, .. }
             if prefix.starts_with("CDIP") || prefix.starts_with("DIPC") =>
@@ -733,15 +776,21 @@ fn palette(spec: &Spec, family: &spec::Family) -> model::Palette {
         }
         spec::Family::Chip { .. } => model::colors::RESISTOR,
         spec::Family::Melf { .. } => model::colors::LACQUER,
+        spec::Family::ChipArray { prefix, .. } if prefix.starts_with("DIO") => model::colors::MOLD,
+        spec::Family::ChipArray { prefix, .. } if prefix.starts_with("FUS") => {
+            model::colors::BROWN_LAMINATE
+        }
         spec::Family::ChipArray { .. }
         | spec::Family::CornerConcave { .. }
         | spec::Family::TestPoint { .. } => model::colors::WHITE,
         spec::Family::Header { .. } => model::colors::HOUSING,
+        spec::Family::Can { prefix } if prefix.starts_with("IND") => model::colors::FERRITE,
+        spec::Family::MoldedFlat { prefix } if prefix.starts_with("IND") => model::colors::POWDER,
         spec::Family::MoldedFlat { prefix } if prefix.starts_with("CAPM") => {
             model::colors::TANTALUM
         }
         _ => model::colors::MOLD,
-    };
+    });
     model::Palette {
         body: c(&spec.body.color).unwrap_or(body_default),
         lead: c(&spec.body.lead_color).unwrap_or(match family {
@@ -758,8 +807,14 @@ fn palette(spec: &Spec, family: &spec::Family) -> model::Palette {
         }),
         ink: c(&spec.body.marking_color),
         mark: c(&spec.body.marking_color).unwrap_or(match family {
-            spec::Family::MoldedFlat { prefix } if prefix.starts_with("CAPM") => {
+            spec::Family::MoldedFlat { prefix } | spec::Family::Chip { prefix }
+                if prefix.starts_with("CAPM") || prefix.starts_with("CAPP") =>
+            {
                 model::colors::DARK_MARK
+            }
+            // Printed in black on the gray of pressed powder.
+            spec::Family::MoldedFlat { prefix } if prefix.starts_with("IND") => {
+                model::colors::RESISTOR
             }
             _ => model::colors::MARK,
         }),

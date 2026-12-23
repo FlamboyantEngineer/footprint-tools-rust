@@ -52,6 +52,9 @@ pub enum Draw {
     },
 }
 
+/// Height of the designator on the silkscreen.
+const DESIGNATOR_HEIGHT: f64 = 0.7;
+
 /// A text field.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Field {
@@ -61,8 +64,10 @@ pub struct Field {
     pub text: String,
     /// Position.
     pub at: [f64; 2],
-    /// Cap height.
+    /// Cap height, which is also the width of a letter's box.
     pub height: f64,
+    /// Width of the lines.
+    pub line: f64,
     /// Role.
     pub role: FieldRole,
 }
@@ -125,6 +130,23 @@ pub struct DrawOptions<'a> {
     pub pin1_corner: bool,
     /// Mark pin 1: without it the drawings are symmetric.
     pub polarized: bool,
+    /// What marks it on the silkscreen besides the corner.
+    pub mark: Pin1Silk,
+}
+
+/// What marks pin 1 on the silkscreen, besides the angled corner of the outline.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pin1Silk {
+    /// Nothing.
+    Bare,
+    /// A dot beside its land.
+    Dot,
+    /// Two lines around the outer corner of its land.
+    Corner,
+    /// A plus sign beside a round body, on the side of the first lead.
+    Plus,
+    /// The other half of a round body, filled.
+    Half,
 }
 
 impl Default for DrawOptions<'_> {
@@ -135,6 +157,7 @@ impl Default for DrawOptions<'_> {
             silk_clearance: 0.2,
             pin1_corner: true,
             polarized: true,
+            mark: Pin1Silk::Dot,
         }
     }
 }
@@ -164,7 +187,7 @@ pub fn build(
     let (bx, by) = (body_max.x / 2.0, body_max.y / 2.0);
     let mid = body_max.at;
     let mut draws = Vec::new();
-    let first = pin1_land(pkg);
+    let first = pin1_land(pkg).filter(|_| pkg.removed_pin1.is_none());
     // The body corner that marks pin 1: the top left one, unless pin 1 is elsewhere. The corner
     // is drawn at the top left and mirrored to its place.
     let mirror = pin1_mirror(pkg);
@@ -205,7 +228,7 @@ pub fn build(
         },
     });
 
-    // What the courtyard goes around, but for the pin 1 mark.
+    // What the courtyard goes around. Marks of pin 1 can be outside of it.
     let ex = pkg.courtyard_excess;
     let [mut lo, mut hi] = body_max.envelope();
     if let Some(b) = bbox(&lands) {
@@ -241,7 +264,9 @@ pub fn build(
     // The angled pin 1 corner: as large as the fabrication outline's, or as the lands leave
     // room for.
     let square = drawn.shape.is_none();
-    let leg = if opt.pin1_corner && opt.polarized && square {
+    // Lines around the land are its corner already, unless a box goes around everything.
+    let cornered = opt.polarized && opt.mark == Pin1Silk::Corner && !boxed;
+    let leg = if opt.pin1_corner && opt.polarized && square && !cornered {
         pin1_leg(place([-sx, sy]), ch, &lands, keep)
     } else {
         0.0
@@ -257,7 +282,14 @@ pub fn build(
         ([-sx, -sy], left),
     ];
     // The box is clear of them already.
-    let cutting = if boxed { &[] } else { lands.as_slice() };
+    let mut around = if boxed { Vec::new() } else { lands.clone() };
+    if let (true, Some(land)) = (cornered, first) {
+        // The outline keeps clear of the lines around that land, too.
+        let mut wide = land.clone();
+        wide.size = wide.size.map(|s| s + 2.0 * keep);
+        around.push(wide);
+    }
+    let cutting = around.as_slice();
     for (a, b) in sides.into_iter().filter(|_| square) {
         for (p, q) in clip_segment(place(a), place(b), cutting, keep) {
             // A stub that joins the angled corner is part of it, however short.
@@ -270,6 +302,37 @@ pub fn build(
     }
     if let Some(ring) = drawn.shape {
         draws.extend(curved_silk(&ring, mid, w, &lands, keep));
+    }
+    if let Some(band) = body_max.cathode {
+        let half = if boxed { body_max.y / 2.0 } else { sy };
+        let ends = band.map(|x| body_max.at[0] + x);
+        draws.extend(filled(ends, w, |_| half, body_max.at[1], &lands, keep));
+    }
+    match opt.mark {
+        _ if !opt.polarized => {}
+        Pin1Silk::Plus => draws.extend(plus(body_max, boxed.then_some(sx), w, opt.silk_clearance)),
+        Pin1Silk::Half => {
+            let [x, y] = body_max.at;
+            let r = body_max.x / 2.0;
+            // A wider pen on a large one, for fewer lines.
+            let pen = w.max(r / 25.0);
+            let half = |to: f64| (r * r - (to - x).powi(2)).max(0.0).sqrt();
+            let keep = opt.silk_clearance + pen / 2.0;
+            draws.extend(filled([x, x + r], pen, half, y, &lands, keep));
+        }
+        Pin1Silk::Bare | Pin1Silk::Dot | Pin1Silk::Corner => {}
+    }
+    if cornered {
+        for (a, b) in land_corner(first, &lands, mirror, keep) {
+            for (p, q) in clip_segment(a, b, &lands, keep) {
+                draws.push(Draw::Line {
+                    layer: Layer::Silk,
+                    a: p,
+                    b: q,
+                    width: w,
+                });
+            }
+        }
     }
     // Pin 1 mark: a dot beyond the toe of pin 1's land, or past the body corner when pin 1
     // has no row land or something is in the way there.
@@ -332,7 +395,7 @@ pub fn build(
         };
         [x, y]
     });
-    if opt.polarized {
+    if opt.polarized && opt.mark == Pin1Silk::Dot {
         draws.push(Draw::Circle {
             layer: Layer::Silk,
             center: dot,
@@ -342,13 +405,7 @@ pub fn build(
         });
     }
 
-    // Courtyard: lands, body and the pin 1 mark, plus the excess, on a 0.01 mm grid.
-    if opt.polarized {
-        for k in 0..2 {
-            lo[k] = lo[k].min(dot[k] - dot_r);
-            hi[k] = hi[k].max(dot[k] + dot_r);
-        }
-    }
+    // Courtyard: lands and body, plus the excess, on a 0.01 mm grid.
     let cy = [
         [round_out(lo[0] - ex, 0.01), round_out(lo[1] - ex, 0.01)],
         [round_out(hi[0] + ex, 0.01), round_out(hi[1] + ex, 0.01)],
@@ -369,8 +426,12 @@ pub fn build(
         Field {
             layer: Layer::Silk,
             text: "REF**".into(),
-            at: [f64::midpoint(cy[0][0], cy[1][0]), cy[1][1] + 0.6],
-            height: 1.0,
+            at: [
+                f64::midpoint(cy[0][0], cy[1][0]),
+                cy[1][1] + DESIGNATOR_HEIGHT / 2.0 + 0.1,
+            ],
+            height: DESIGNATOR_HEIGHT,
+            line: 0.1,
             role: FieldRole::Reference,
         },
         Field {
@@ -378,6 +439,7 @@ pub fn build(
             text: name.into(),
             at: [f64::midpoint(cy[0][0], cy[1][0]), cy[0][1] - 0.6],
             height: 1.0,
+            line: 0.15,
             role: FieldRole::Value,
         },
         Field {
@@ -385,6 +447,7 @@ pub fn build(
             text: "${REFERENCE}".into(),
             at: body_max.at,
             height: fab_h,
+            line: 0.15 * fab_h,
             role: FieldRole::FabReference,
         },
     ];
@@ -536,14 +599,15 @@ fn pin1_land(pkg: &Package) -> Option<&Land> {
 
 /// What the top left corner is multiplied by to get the corner of the body where pin 1 is.
 pub(crate) fn pin1_mirror(pkg: &Package) -> [f64; 2] {
-    match pin1_land(pkg) {
-        Some(l) => [
-            if l.center[0] - pkg.body.at[0] > 1e-6 {
+    let at = pkg.removed_pin1;
+    match at.or_else(|| pin1_land(pkg).map(|l| l.center)) {
+        Some(at) => [
+            if at[0] - pkg.body.at[0] > 1e-6 {
                 -1.0
             } else {
                 1.0
             },
-            if l.center[1] - pkg.body.at[1] < -1e-6 {
+            if at[1] - pkg.body.at[1] < -1e-6 {
                 -1.0
             } else {
                 1.0
@@ -591,6 +655,82 @@ fn pin1_leg([x, y]: [f64; 2], most: f64, lands: &[Land], keep: f64) -> f64 {
         leg -= 0.05;
     }
     0.0
+}
+
+/// The two lines around the outer corner of the land of pin 1, or of all lands when it has none, from
+/// the middle of its sides: `keep` away from it, on the side of the body where pin 1 is.
+fn land_corner(
+    first: Option<&Land>,
+    lands: &[Land],
+    mirror: [f64; 2],
+    keep: f64,
+) -> Vec<([f64; 2], [f64; 2])> {
+    let Some([lo, hi]) = first.map(Land::bounds).or_else(|| bbox(lands)) else {
+        return Vec::new();
+    };
+    // Not less than the clearance once it is rounded.
+    let keep = keep + 1e-6;
+    let x = if mirror[0] > 0.0 {
+        lo[0] - keep
+    } else {
+        hi[0] + keep
+    };
+    let y = if mirror[1] > 0.0 {
+        hi[1] + keep
+    } else {
+        lo[1] - keep
+    };
+    let middle = [0, 1].map(|k| f64::midpoint(lo[k], hi[k]));
+    vec![([x, middle[1]], [x, y]), ([x, y], [middle[0], y])]
+}
+
+/// A plus sign at the upper left of a round body, or beside the box around it, `out` from its middle.
+fn plus(body: &Body, out: Option<f64>, pen: f64, clearance: f64) -> [Draw; 2] {
+    /// Half its size, mm.
+    const ARM: f64 = 0.5;
+    let far = ARM + pen + clearance;
+    let [x, y] = match out {
+        Some(half) => [-half - far, 0.0],
+        None => [-1.0, 1.0].map(|k| k * (body.x / 2.0 + far) * std::f64::consts::FRAC_1_SQRT_2),
+    };
+    let at = [body.at[0] + x, body.at[1] + y];
+    [[ARM, 0.0], [0.0, ARM]].map(|[u, v]| Draw::Line {
+        layer: Layer::Silk,
+        a: [at[0] - u, at[1] - v],
+        b: [at[0] + u, at[1] + v],
+        width: pen,
+    })
+}
+
+/// Lines along Y side by side that fill an area from one place along X to another. It reaches as far
+/// up and down from `middle` as `half` says for the farther side of a line. The lands cut it.
+fn filled(
+    [from, to]: [f64; 2],
+    pen: f64,
+    half: impl Fn(f64) -> f64,
+    middle: f64,
+    lands: &[Land],
+    keep: f64,
+) -> Vec<Draw> {
+    let room = (to - from - pen).max(0.0);
+    let count = (room / (0.8 * pen)).ceil();
+    let step = if count > 0.0 { room / count } else { 0.0 };
+    let mut out = Vec::new();
+    for k in 0..=count as usize {
+        let x = from + pen / 2.0 + k as f64 * step;
+        let y = half(x + pen / 2.0) - pen / 2.0;
+        if y <= 0.0 {
+            continue;
+        }
+        let pieces = clip_segment([x, middle - y], [x, middle + y], lands, keep);
+        out.extend(pieces.into_iter().map(|(a, b)| Draw::Line {
+            layer: Layer::Silk,
+            a,
+            b,
+            width: pen,
+        }));
+    }
+    out
 }
 
 /// Whether two points are the same place.

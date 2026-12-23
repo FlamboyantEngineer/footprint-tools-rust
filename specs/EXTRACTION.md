@@ -61,7 +61,7 @@ are read from `table::Page` values. These come from a PDF with the feature `pdf`
 
 ## 4. Drawings to scale
 
-- **FP-PDF-4.1** `drawing::read` handles drawings in the style of Texas Instruments: a page captioned
+- **FP-PDF-4.1** `drawing::read` handles scale drawings by their captions: a page captioned
   `LAND PATTERN EXAMPLE` and one captioned `PACKAGE OUTLINE` with the same drawing code, and optionally
   `SOLDER PASTE EXAMPLE`. Each view needs a printed scale, `SCALE: 20X`,
   a plain number from 0.1 to 1000.

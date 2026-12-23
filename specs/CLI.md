@@ -44,6 +44,7 @@ fptool extract <datasheet.pdf|table.txt> [--out spec.toml] [--page N] [--dump]
 | `--exposed-pin1-corner yes\|no` | Angled corner of the exposed pad | `no` |
 | `--silkscreen outer\|edge\|under` | Where the silkscreen outline goes | `edge` |
 | `--silk-pin1-corner yes\|no` | Angled corner of the silkscreen outline | `yes` |
+| `--silk-polarity plus\|half` | Polarity of radial electrolytic capacitors on the silkscreen | `plus` |
 | `--markings along\|across` | Reading direction on two-row packages | `along` |
 | `--vias package\|always\|never` | Thermal vias | `package` |
 | `--via-drill MM`, `--via-diameter MM` | Via size | the spec's |

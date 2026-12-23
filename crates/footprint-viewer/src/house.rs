@@ -3,7 +3,7 @@
 use eframe::egui;
 use footprint_tools::Settings;
 use footprint_tools::ipc::{Density, Heels};
-use footprint_tools::spec::{Corners, MarkingDirection, Naming, Silkscreen, Vias};
+use footprint_tools::spec::{Corners, MarkingDirection, Naming, SilkPolarity, Silkscreen, Vias};
 use rusty_components::{PropertyGroup, PropertyRow, PropertySection};
 
 use crate::fields::{choice, length};
@@ -102,6 +102,18 @@ pub(crate) fn show(ui: &mut egui::Ui, s: &mut Settings, fixed_lands: Option<&str
                     &mut s.silk_pin1_corner,
                     usual.silk_pin1_corner,
                     &PIN1,
+                );
+                choice(
+                    ui,
+                    PropertyRow::new("Radial capacitor polarity")
+                        .keywords(["silkscreen", "plus", "negative"])
+                        .hint("On the silkscreen of electrolytic ones."),
+                    &mut s.silk_polarity,
+                    usual.silk_polarity,
+                    &[
+                        (SilkPolarity::Plus, "Plus sign"),
+                        (SilkPolarity::Half, "Filled half"),
+                    ],
                 );
             });
     });

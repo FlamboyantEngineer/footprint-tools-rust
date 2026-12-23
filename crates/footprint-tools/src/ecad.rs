@@ -290,7 +290,7 @@ pub fn to_board(fp: &Footprint, models: Vec<Model3d>) -> Board {
                 style: TextStyle {
                     height: mm(f.height),
                     width: mm(f.height),
-                    thickness: mm(f.height * 0.15),
+                    thickness: mm(f.line),
                     h_align: HAlign::Center,
                     v_align: VAlign::Middle,
                     ..TextStyle::default()

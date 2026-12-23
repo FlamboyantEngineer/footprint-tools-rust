@@ -3,7 +3,7 @@
 //! No standard gives these shapes. Their proportions are measured on photographs and drawings of
 //! common parts.
 
-use super::forms::{block, part, rod};
+use super::forms::{bent, block, part, rod};
 use crate::model::colors;
 use crate::package::{Part, PlateAxis, Section, Shape, Skin};
 use crate::solid::{Material, Rgba, Turn};
@@ -160,7 +160,7 @@ pub(super) fn axial(
             let shape = rounded(l, d, 0.1 * d).shape(on);
             let mut parts = vec![part("body", color, Material::Body, shape)];
             if polar {
-                let place = [0.10 * l, 0.24 * l];
+                let place = CATHODE.map(|k| k * l);
                 parts.push(band("polarity_band", colors::MARK, on, place, [d, d]));
             }
             let place = |k: usize| {
@@ -174,6 +174,21 @@ pub(super) fn axial(
             parts
         }
     }
+}
+
+/// Where the band of a cathode begins and ends, as shares of the length of the body.
+const CATHODE: [f64; 2] = [0.10, 0.24];
+const GLASS_CATHODE: [f64; 2] = [0.10, 0.28];
+
+/// The same along X, on a body `l` long about the origin that has one.
+pub(super) fn cathode(form: Form, polar: bool, l: f64) -> Option<[f64; 2]> {
+    let ends = match form {
+        Form::Glass => GLASS_CATHODE,
+        Form::DogBone | Form::Can => return None,
+        _ if polar => CATHODE,
+        _ => return None,
+    };
+    Some(ends.map(|k| (k - 0.5) * l))
 }
 
 /// Names of the colour bands, in reading order.
@@ -261,7 +276,7 @@ pub(super) fn glass(tint: Option<Rgba>, [l, d]: [f64; 2], on: Axis, inside: f64)
     parts.push(stud("stud_2", half + gap, l - edge));
     let chip = bar(half - gap, half + gap, 0.36 * d);
     parts.push(part("chip", Some(colors::MOLD), Material::Body, chip));
-    let place = [0.10 * l, 0.28 * l];
+    let place = GLASS_CATHODE.map(|k| k * l);
     parts.push(band("polarity_band", colors::MOLD, on, place, [d, d]));
     parts
 }
@@ -380,6 +395,34 @@ pub(super) fn bare_can(at: [f64; 2], [z0, z1]: [f64; 2], diameter: f64) -> Shape
     can(z1 - z0, diameter, 0.0).shape(Axis::standing(at, z0))
 }
 
+/// A plain round block that stands about `at`.
+pub(super) fn bare_disc(at: [f64; 2], [z0, z1]: [f64; 2], diameter: f64) -> Shape {
+    Shape::Turned {
+        base: [at[0], at[1], z0],
+        axis: [0.0, 0.0, 1.0],
+        from: [0.0, 0.0],
+        outline: vec![
+            Turn::Line([0.0, diameter / 2.0]),
+            Turn::Line([z1 - z0, diameter / 2.0]),
+            Turn::Line([z1 - z0, 0.0]),
+        ],
+        skin: None,
+        on: None,
+    }
+}
+
+/// A round core of the radius `r` that widens by `fillet` into what it stands between.
+pub(super) fn waist([z0, z1]: [f64; 2], r: f64, fillet: f64) -> Shape {
+    let on = Axis::standing([0.0; 2], z0);
+    if fillet < 1e-3 {
+        return Profile::new([0.0, r]).to(z1 - z0, r).shape(on);
+    }
+    Profile::new([0.0, r + fillet])
+        .arc([fillet, r], [fillet, r + fillet])
+        .mirrored(z1 - z0)
+        .shape(on)
+}
+
 /// How far the edge of the sleeve of a standing capacitor is over its metal top.
 pub(super) fn lip(height: f64, diameter: f64) -> f64 {
     (0.02 * diameter).min(0.2 * height)
@@ -455,7 +498,7 @@ pub(super) fn wound(color: Option<Rgba>, [z0, z1]: [f64; 2], d: f64) -> Vec<Part
 }
 
 /// Half the angle of the stripe, on corners of the facets of the sleeve under it.
-const STRIPE: f64 = 3.0 * std::f64::consts::PI / 16.0;
+const STRIPE: f64 = std::f64::consts::FRAC_PI_6;
 
 const MINUS: [&str; 6] = [
     "minus_1", "minus_2", "minus_3", "minus_4", "minus_5", "minus_6",
@@ -513,9 +556,14 @@ pub(super) fn disc(z: f64, d: f64, thick: f64) -> Shape {
     })
 }
 
+/// How high the feet of the case of a film capacitor are.
+pub(super) fn film_foot([z0, z1]: [f64; 2]) -> f64 {
+    (0.05 * (z1 - z0)).min(0.5)
+}
+
 /// The case of a film capacitor: a box that stands on a foot in each corner.
 pub(super) fn cased(color: Option<Rgba>, [x, y]: [f64; 2], [z0, z1]: [f64; 2]) -> Vec<Part> {
-    let foot = (0.05 * (z1 - z0)).min(0.5);
+    let foot = film_foot([z0, z1]);
     let side = (0.16 * x.min(y)).min(1.0);
     let shell = rounded_box([x, y], [z0 + foot, z1], (0.06 * y).min(0.6));
     let mut parts = vec![part("body", color, Material::Body, shell)];
@@ -700,15 +748,34 @@ const FRAME: [&str; 4] = ["frame_1", "frame_2", "frame_3", "frame_4"];
 /// A lead straight up from the board at `at`, drawn in below a body whose lead leaves it at `to`.
 pub(super) fn drawn_in([x, y]: [f64; 2], to: f64, z: [f64; 3], section: Section) -> Shape {
     let [down, body, enter] = z;
-    let line = if (x - to).abs() < 1e-6 {
+    let aside = x - to;
+    let line = if aside.abs() < 1e-6 {
         vec![[0.0, down], [0.0, enter]]
     } else {
-        vec![
+        let thick = match section {
+            Section::Round(d) => d,
+            Section::Flat { width, thickness } => width.max(thickness),
+        };
+        let up = aside.abs().min(0.7 * body);
+        // The bends share the slope, and the lower one starts at the board: in its hole the lead is
+        // straight. A bend tighter than the lead is thick is a corner.
+        let half = (aside.abs().atan2(up) / 2.0).tan();
+        let room = (aside.hypot(up) / 2.0)
+            .min((enter - up) / 2.0)
+            .min(body - up);
+        let radius = (room / half).min(1.5 * thick);
+        let first = (radius * half).max(0.05);
+        let knees = [
             [0.0, down],
-            [0.0, 0.05],
-            [x - to, 0.05 + (0.25 * (x - to).abs()).min(0.7 * body)],
-            [x - to, enter],
-        ]
+            [0.0, first],
+            [aside, first + up],
+            [aside, enter],
+        ];
+        if radius > 0.8 * thick {
+            bent(&knees, radius)
+        } else {
+            knees.to_vec()
+        }
     };
     rod([x, y], [-1.0, 0.0], &line, section)
 }

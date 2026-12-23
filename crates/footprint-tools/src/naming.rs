@@ -58,6 +58,11 @@ fn two_pin(outline: Option<&str>, family: &Family, d: &Dims, height: f64) -> Str
     match (family, outline) {
         (Family::Melf { .. }, Some(id)) => format!("{class}_{id}"),
         (Family::Melf { .. }, None) => format!("{class}_MELF{}", size('L', 'D')),
+        (Family::Can { .. }, Some(id)) if class == "L" => format!("L_{id}"),
+        (Family::Can { .. }, None) if class == "L" => {
+            let [x, y] = [nom("E"), nom("D")].map(num);
+            format!("L_Shielded_{x}x{y}mm_H{}mm", num(height))
+        }
         (Family::Can { .. }, Some(id)) if class == "Crystal" => format!("Crystal_SMD_{id}"),
         (Family::Radial { .. }, Some(id)) if class == "Crystal" => format!("Crystal_{id}"),
         (Family::Can { .. }, _) if class == "Crystal" => {
@@ -146,6 +151,7 @@ pub fn kicad(spec: &Spec, family: &Family, d: &Dims, pkg: &Package, pins: usize)
                 "CAPC" => "C",
                 "INDC" => "L",
                 "FUSC" => "Fuse",
+                "CAPPC" => "CP",
                 "DIOC" => "D",
                 "LEDC" => "LED",
                 other => other,
@@ -178,6 +184,11 @@ pub fn kicad(spec: &Spec, family: &Family, d: &Dims, pkg: &Package, pins: usize)
             };
             let own =
                 (outline.as_deref()).filter(|j| j.bytes().all(|c| c.is_ascii_digit()) && same(j));
+            // Fuses of one size differ in their terminals and lands.
+            let other = (outline.as_deref()).filter(|j| j.starts_with("FUSE-") && same(j));
+            if let Some(id) = other {
+                return format!("{class}_{}", id.trim_start_matches("FUSE-"));
+            }
             let known = CHIPS.iter().find(|(m, i, of)| match own {
                 Some(j) => *i == j,
                 None => sized(m, of),
@@ -189,6 +200,7 @@ pub fn kicad(spec: &Spec, family: &Family, d: &Dims, pkg: &Package, pins: usize)
             }
         }
         Family::MoldedFlat { prefix } => match &outline {
+            Some(id) if prefix.starts_with("IND") => format!("L_{id}"),
             Some(id) => format!("D_{id}"),
             None => format!("{prefix}_{}x{}mm", num(nom("D")), num(nom("E"))),
         },
@@ -276,7 +288,15 @@ pub fn kicad(spec: &Spec, family: &Family, d: &Dims, pkg: &Package, pins: usize)
             };
             let class = format!("{}_Array_{form}", class_of(prefix));
             if let Some(id) = &outline {
-                return format!("{class}_{}", id.to_lowercase());
+                // One part with castellated terminals goes by its own name, not as an array.
+                if id.starts_with(|c: char| c.is_ascii_alphabetic()) {
+                    return match id.strip_prefix("LED-") {
+                        Some(size) => format!("LED_{size}"),
+                        None => format!("{}_{id}", class_of(prefix)),
+                    };
+                }
+                let size = id.split_once('-').map_or(id.as_str(), |(size, _)| size);
+                return format!("{class}_{}", size.to_lowercase());
             }
             full(&class, nom("E"), nom("D"), pkg.pitch)
         }

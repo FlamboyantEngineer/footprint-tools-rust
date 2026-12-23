@@ -34,9 +34,12 @@ on triangles and needs no feature. Reading files needs `models`, and STEP files 
   one with the smallest error.
 - **FP-SUP-2.6** On a footprint without plated holes, and for a model without pegs in 2.9, the contacts within 0.1 mm of the lowest point
   are centred on the lands as a whole. Every contact must lie on a land and every land must have one,
-  except the vias of 2.4. A contact where lands overlap is on all of them.
-- **FP-SUP-2.7** The best fit has the most contacts, then the smallest error. `alternatives` counts the
-  other turns that fit as well, within 0.01 mm: check pin 1 when it is not 0.
+  except the vias of 2.4. A chip whose body and terminals
+  lie in one plane is one piece on both of its two lands, and takes most of their width. A contact where lands overlap is on all of them.
+- **FP-SUP-2.7** The best fit has the most contacts, then the smallest error, but a model that fits
+  upright is not tipped over for a smaller one: metal on its top can look like terminals.
+  `alternatives` counts the other turns that fit as well, within 0.01 mm, or better: check pin 1 when
+  it is not 0.
 - **FP-SUP-2.8** When no turn fits, the result is an error that asks for a rotation and an offset.
 - **FP-SUP-2.9** Pegs need `footprint.holes`, or nothing fits. On a footprint without plated holes, the
   pegs of a surface part are followed up from their tips as in 2.4 and give the position, at most

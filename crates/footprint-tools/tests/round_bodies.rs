@@ -72,7 +72,7 @@ const VARIANTS: [&str; 29] = [
     "family = { type = 'radial', prefix = 'CAPRD' }\ndims = { b = 0.5, e = 2.5, D = 5, A = 7 }",
     // A can too low for its groove.
     "family = { type = 'radial', prefix = 'CAPPRD' }\ndims = { b = 0.5, e = 2.5, D = 10, A = 4 }",
-    "family = { type = 'header', prefix = 'HDRSV', rows = 2, pins = 13 }\ndims = { e = 2.54, b = 0.64, A = 13.6, A2 = 8.5 }",
+    "family = { type = 'header', prefix = 'HDRSV', rows = 2, pins = 13 }\ndims = { e = 2.54, b = 0.64, A = 8.5 }\nbody.spacers = 2",
     "family = { type = 'header', prefix = 'HDRSV', rows = 1, pins = 1 }\ndims = { e = 1.27, b = 0.4, A = 4.3 }",
     "family = { type = 'header', prefix = 'HDRSRA', rows = 2, pins = 5 }\ndims = { e = 2, b = 0.5, A = 4 }",
     "jedec = 'TO-39-3'\nbody.form = 'window'",
@@ -300,14 +300,14 @@ fn sockets_stand_on_spacers() {
     let socket = |more: &str| {
         make(&format!(
             "family = {{ type = 'header', prefix = 'HDRSV', rows = 2, pins = 13 }}\n\
-             dims = {{ e = 2.54, b = 0.64, A = 13.6{more} }}"
+             dims = {{ e = 2.54, b = 0.64, A = 8.5, L = 11 }}{more}"
         ))
     };
-    let g = socket(", A2 = 8.5, L = 11");
+    let g = socket("\nbody.spacers = 2");
     assert_eq!(g.package.pins.len(), 26);
     let ([_, _, low], [_, _, high]) = solid(&g, "body").bounds();
     assert!(
-        (low - 5.1).abs() < 1e-6 && (high - 13.6).abs() < 1e-6,
+        (low - 5.08).abs() < 1e-6 && (high - 13.58).abs() < 1e-6,
         "{low} {high}"
     );
     assert!(has(&g, "spacer_2") && !has(&g, "spacer_3"));
@@ -324,7 +324,7 @@ fn sockets_stand_on_spacers() {
     assert_eq!(plain.footprint.lands.len(), g.footprint.lands.len());
     let m = refused(
         "family = { type = 'header', prefix = 'HDRSV', rows = 1, pins = 4 }\n\
-         dims = { e = 2.54, b = 0.64, A = 40, A2 = 8.5, A3 = 1 }",
+         dims = { e = 2.54, b = 0.64, A = 8.5 }\nbody.spacers = 9",
     );
     assert!(m.contains("spacers"), "{m}");
 }

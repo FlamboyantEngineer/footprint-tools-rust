@@ -21,6 +21,12 @@ pub(crate) struct Params {
     drafts: BTreeMap<String, String>,
     /// Colours of the generated body and leads.
     pub made: [[u8; 3]; 2],
+    /// The lines that the generator prints on its own, where the spec has none.
+    pub automatic: Vec<Marking>,
+    /// The pins of a header by number, removed ones too, and where their pads are.
+    pub places: Vec<(String, [f64; 2])>,
+    /// The drill of the pins and their pads, on a part with pins through the board.
+    pub hole: Option<[f64; 2]>,
     /// The color of the text on it.
     pub ink: [u8; 3],
     /// The sides of the body that take markings, the usual one first.
@@ -43,8 +49,11 @@ struct Line<'a> {
 /// The most lines of markings that the panel offers to add.
 const LINES: usize = 4;
 
-/// The least width of the button of a pin.
-const PIN: f32 = 32.0;
+/// The greatest width of the button of a pin.
+const PIN: f32 = 40.0;
+
+/// The most spacers that a header takes.
+const SPACERS: i64 = 8;
 
 /// The room between the fields of a dimension.
 const GAP: f32 = 4.0;
@@ -90,7 +99,28 @@ impl Params {
             PropertySection::new("Pins")
                 .count(count - spec.pins.missing.len().min(count))
                 .description("Click a pin to remove it with its pad, or to put it back. The hole of a socket is closed.")
-                .show(ui, |ui| pins_kept(ui, &spec, count, &mut changed));
+                .show(ui, |ui| pins_kept(ui, &spec, &self.places, &mut changed));
+        }
+        if let Family::Header { prefix, .. } = &family
+            && ["HDRV", "HDRSV"].contains(&prefix.as_str())
+        {
+            PropertySection::new("Spacers")
+                .description("Stacked under the housing. Dimension L is how far the pins reach below the board's surface, A3 the height of a spacer.")
+                .show(ui, |ui| {
+                    let now = spec.body.spacers.unwrap_or(0);
+                    let new = count(ui, "Spacers", now.into(), [0, SPACERS]);
+                    if let Some(new) = new.and_then(|v| u8::try_from(v).ok()) {
+                        let mut s = spec.clone();
+                        s.body.spacers = (new > 0).then_some(new);
+                        changed = Some(s);
+                    }
+                });
+        }
+        if let Some(made) = self.hole {
+            PropertySection::new("Holes")
+                .meta("mm")
+                .description("An emptied field has the size for the pin again.")
+                .show(ui, |ui| self.holes(ui, &spec, made, &mut changed));
         }
         PropertySection::new("Dimensions")
             .meta("mm")
@@ -136,6 +166,38 @@ impl Params {
         }
         self.drafts.insert(line.key.to_owned(), text.clone());
         Some(text)
+    }
+
+    /// The drill and the pad of the pins, as they were `made`.
+    fn holes(
+        &mut self,
+        ui: &mut egui::Ui,
+        spec: &Spec,
+        made: [f64; 2],
+        changed: &mut Option<Spec>,
+    ) {
+        let own = [spec.footprint.through.hole, spec.footprint.through.pad];
+        let mut next = own;
+        for (k, label) in ["Pin drill", "Pad diameter"].into_iter().enumerate() {
+            let field = Line {
+                key: label,
+                label,
+                hint: "mm",
+                width: None,
+            };
+            let now = number(own[k].unwrap_or(made[k]));
+            let text = PropertyRow::new(label)
+                .overridden(own[k].is_some())
+                .show(ui, |ui| self.text(ui, field, &now, |t| read(t).is_ok()));
+            if let Some(Ok(v)) = text.inner.as_deref().map(read) {
+                next[k] = v;
+            }
+        }
+        if next != own {
+            let mut s = spec.clone();
+            [s.footprint.through.hole, s.footprint.through.pad] = next;
+            *changed = Some(s);
+        }
     }
 
     fn dimensions(
@@ -227,7 +289,8 @@ impl Params {
                         Some(on.into())
                     }
                     serde_json::Value::Number(now) => {
-                        count(ui, &label, now.as_u64().unwrap_or_default()).map(Into::into)
+                        count(ui, &label, now.as_u64().unwrap_or_default(), [1, 2500])
+                            .map(Into::into)
                     }
                     _ => None,
                 };
@@ -255,7 +318,13 @@ impl Params {
 
     /// The text on the body, line by line, the side it is on and its color.
     fn markings(&mut self, ui: &mut egui::Ui, spec: &Spec, changed: &mut Option<Spec>) {
-        let mut lines = spec.markings.clone();
+        let mut lines = if spec.markings.is_empty() {
+            self.automatic.clone()
+        } else {
+            spec.markings.clone()
+        };
+        drop_empty(&mut lines);
+        let shown_before = lines.clone();
         if self.faces.is_empty() && lines.is_empty() {
             ui.add(egui::Label::new("Nothing is printed on this package.").wrap());
             return;
@@ -289,10 +358,7 @@ impl Params {
                 }),
             }
         }
-        // An emptied line is gone, unless one after it would move up under the cursor.
-        while lines.last().is_some_and(|m| m.text.trim().is_empty()) {
-            lines.pop();
-        }
+        drop_empty(&mut lines);
         if !lines.is_empty() {
             if self.faces.len() > 1 || face.is_some() {
                 let all: Vec<(Option<Face>, String)> = std::iter::once((None, "Usual".to_owned()))
@@ -311,7 +377,14 @@ impl Params {
                 line.color = own_hue.clone().map(Color::Hex);
             }
         }
-        if lines != spec.markings {
+        if lines != shown_before {
+            // Without any line a resistor would have its code again: an empty one keeps it blank.
+            if lines.is_empty() {
+                lines.extend(shown_before.into_iter().next().map(|line| Marking {
+                    text: String::new(),
+                    ..line
+                }));
+            }
             let mut s = spec.clone();
             s.markings = lines;
             *changed = Some(s);
@@ -355,8 +428,23 @@ impl Params {
                 *now = own.map(Color::Hex);
             }
         }
-        if matches!(family, Family::Axial { prefix, .. } | Family::Melf { prefix } if prefix.starts_with("RES"))
+        if let Family::Radial { prefix, .. } = family
+            && prefix == "CAPRR"
         {
+            let all = [(None, "Four"), (Some(false), "None")];
+            let row = PropertyRow::new("Feet").hint("Without them it stands flat on the board.");
+            choice(ui, row, &mut body.feet, None, &all);
+        }
+        if let Family::Axial { prefix, .. } | Family::Melf { prefix } = family
+            && let Some(kind) = Banded::of(prefix)
+        {
+            let mut count = body.bands.as_ref().map(Vec::len);
+            let before = count;
+            let row = PropertyRow::new("Number of bands");
+            choice(ui, row, &mut count, None, kind.counts());
+            if count != before {
+                body.bands = count.map(|n| kind.colors(n));
+            }
             let now = match &body.bands {
                 None => String::new(),
                 Some(all) if all.is_empty() => "none".to_owned(),
@@ -368,14 +456,14 @@ impl Params {
                     .collect::<Vec<_>>()
                     .join(", "),
             };
-            let row = PropertyRow::new("Bands")
+            let row = PropertyRow::new("Band colors")
                 .hint("Colors such as red, violet, gold, or none.")
                 .overridden(body.bands.is_some());
             let shown = row.show(ui, |ui| {
                 let field = Line {
                     key: "bands",
-                    label: "Bands",
-                    hint: "From the resistance",
+                    label: "Band colors",
+                    hint: kind.usual(),
                     width: None,
                 };
                 self.text(ui, field, &now, |_| true)
@@ -392,43 +480,68 @@ impl Params {
     }
 }
 
-/// A button for each of the `count` pins of a header, in for those that it has.
-fn pins_kept(ui: &mut egui::Ui, spec: &Spec, count: usize, changed: &mut Option<Spec>) {
-    // Even, so that each row of a header with two stays in its own columns.
-    let across = ((ui.available_width() + GAP) / (2.0 * (PIN + GAP))).floor() as usize * 2;
-    let across = across.max(2);
-    let wide = (ui.available_width() + GAP) / across as f32 - GAP;
+/// Drops the empty lines at the end: one before another line would move that one up under the
+/// cursor.
+fn drop_empty(lines: &mut Vec<Marking>) {
+    while lines.last().is_some_and(|m| m.text.trim().is_empty()) {
+        lines.pop();
+    }
+}
+
+/// A button for each pin of a header, in for those that it has, laid out as the pins are.
+fn pins_kept(
+    ui: &mut egui::Ui,
+    spec: &Spec,
+    places: &[(String, [f64; 2])],
+    changed: &mut Option<Spec>,
+) {
+    // Columns from the left and rows from the top, as in the 2D view.
+    let lines = |axis: usize| {
+        let mut all: Vec<i64> = places.iter().map(|(_, at)| line_of(at[axis])).collect();
+        all.sort_unstable();
+        all.dedup();
+        all
+    };
+    let (columns, rows) = (lines(0), lines(1));
+    let across = columns.len().max(1) as f32;
+    let wide = ((ui.available_width() + GAP) / across - GAP).min(PIN);
+    let size = egui::vec2(wide, ui.spacing().interact_size.y);
     ui.spacing_mut().item_spacing = egui::vec2(GAP, GAP);
-    for from in (1..=count).step_by(across) {
+    for y in rows.into_iter().rev() {
         ui.horizontal(|ui| {
-            for n in from..=count.min(from + across - 1) {
-                let id = n.to_string();
-                let mut kept = !spec.pins.missing.contains(&id);
-                let size = egui::vec2(wide, ui.spacing().interact_size.y);
+            for x in &columns {
+                let here =
+                    |(_, at): &&(String, [f64; 2])| [line_of(at[0]), line_of(at[1])] == [*x, y];
+                let Some((id, _)) = places.iter().find(here) else {
+                    ui.allocate_space(size);
+                    continue;
+                };
+                let mut kept = !spec.pins.missing.contains(id);
+                let what = if kept { "Remove" } else { "Put back" };
+                let look = |b: Button| {
+                    (b.size(Size::Sm).full_width(true)).tooltip(format!("{what} pin {id}"))
+                };
                 let pressed = ui.allocate_ui(size, |ui| {
-                    let look = |b: Button| {
-                        let what = if spec.pins.missing.contains(&id) {
-                            "Put back"
-                        } else {
-                            "Remove"
-                        };
-                        (b.size(Size::Sm).full_width(true)).tooltip(format!("{what} pin {id}"))
-                    };
-                    ui.add(ToggleButton::new(&mut kept, &id).button(look))
+                    ui.add(ToggleButton::new(&mut kept, id).button(look))
                         .clicked()
                 });
                 if pressed.inner {
                     let mut s = spec.clone();
                     if kept {
-                        s.pins.missing.retain(|m| *m != id);
+                        s.pins.missing.retain(|m| m != id);
                     } else {
-                        s.pins.missing.push(id);
+                        s.pins.missing.push(id.clone());
                     }
                     *changed = Some(s);
                 }
             }
         });
     }
+}
+
+/// A place in hundredths of a millimetre, to tell the pins of one line.
+fn line_of(at: f64) -> i64 {
+    (at * 100.0).round() as i64
 }
 
 /// The text with a capital in front.
@@ -465,6 +578,60 @@ fn set(spec: &mut Spec, symbol: &str, [min, nom, max]: [Option<f64>; 3]) {
     spec.dims.set(symbol, dim);
 }
 
+/// The parts whose value can be told by bands.
+#[derive(Clone, Copy)]
+enum Banded {
+    Resistor,
+    Inductor,
+}
+
+impl Banded {
+    fn of(prefix: &str) -> Option<Self> {
+        match prefix {
+            // Rectangular ones have their value in text.
+            p if p.starts_with("RESAR") => None,
+            p if p.starts_with("RES") => Some(Banded::Resistor),
+            p if p.starts_with("IND") => Some(Banded::Inductor),
+            _ => None,
+        }
+    }
+
+    /// How many bands there can be, and what that is called.
+    fn counts(self) -> &'static [(Option<usize>, &'static str)] {
+        match self {
+            Banded::Resistor => &[
+                (None, "By value"),
+                (Some(0), "None"),
+                (Some(3), "3"),
+                (Some(4), "4"),
+                (Some(5), "5"),
+                (Some(6), "6"),
+            ],
+            Banded::Inductor => &[(None, "None"), (Some(3), "3"), (Some(4), "4")],
+        }
+    }
+
+    /// What it has without colors of its own.
+    fn usual(self) -> &'static str {
+        match self {
+            Banded::Resistor => "From the resistance",
+            Banded::Inductor => "None",
+        }
+    }
+
+    /// So many bands to begin with: 4.7 kilohms, or 47 microhenries.
+    fn colors(self, count: usize) -> Vec<Color> {
+        let all: &[&str] = match (self, count) {
+            (Banded::Resistor, 3 | 4) => &["yellow", "violet", "red", "gold"],
+            (Banded::Resistor, _) => &["yellow", "violet", "black", "brown", "brown", "red"],
+            (Banded::Inductor, _) => &["yellow", "violet", "black", "silver"],
+        };
+        (all.iter().take(count))
+            .map(|c| Color::Hex((*c).to_owned()))
+            .collect()
+    }
+}
+
 fn bands(text: &str) -> Option<Vec<Color>> {
     match text.trim() {
         "" => None,
@@ -492,6 +659,10 @@ fn form(f: Form) -> &'static str {
         Form::FullPack => "Full plastic",
         Form::Window => "Window",
         Form::Lens => "Lens",
+        Form::Shielded => "Square",
+        Form::Tower => "Tower",
+        Form::Corner => "Corner",
+        Form::Base => "Base",
     }
 }
 

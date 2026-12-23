@@ -10,6 +10,7 @@ use crate::ipc::{self, Density};
 use crate::model::colors;
 use crate::package::{Body, Land, LandShape, Lead, Outline, Part, PlateAxis, Seat, Section, Shape};
 use crate::panel::Panel;
+use crate::plan;
 use crate::solid::{Material, Rgba};
 use crate::spec::{Face, Finish, Form, MountingHole, Solder};
 
@@ -90,6 +91,17 @@ pub(super) struct Plated {
 /// for none. Where the pitch leaves no ring around the usual hole, that for a fixed amount of
 /// solder is used.
 pub(super) fn plated(o: &Options, pin: Pin, pitch: [f64; 2], notes: &mut Vec<String>) -> Plated {
+    plated_within(o, pin, pitch, f64::INFINITY, notes)
+}
+
+/// The same with a hole of `most` at the usual, for a pin that goes through one.
+pub(super) fn plated_within(
+    o: &Options,
+    pin: Pin,
+    pitch: [f64; 2],
+    most: f64,
+    notes: &mut Vec<String>,
+) -> Plated {
     let flat = matches!(pin, Pin::Flat(..));
     let across = pin.across();
     let step = |v: f64| (v / DRILL_STEP - 1e-6).ceil() * DRILL_STEP;
@@ -97,7 +109,13 @@ pub(super) fn plated(o: &Options, pin: Pin, pitch: [f64; 2], notes: &mut Vec<Str
     let room = pitch.map(|p| p - PAD_GAP);
     let least = room[0].min(room[1]);
     let paste = step(ipc::hole_for_paste(across, flat));
+    let paste = if across < most {
+        paste.min(most)
+    } else {
+        paste
+    };
     let flow = step(ipc::hole_for_lead(across, flat) + t.board.map_or(0.0, ipc::hole_for_board));
+    let flow = if across < most { flow.min(most) } else { flow };
     let tight = t.solder == Solder::Flow && t.hole.is_none() && least < flow + 2.0 * LEAST_RING;
     let drill = t.hole.unwrap_or(if tight || t.solder == Solder::Paste {
         paste
@@ -168,6 +186,11 @@ pub(super) fn below(d: &Dims, pick: Pick) -> f64 {
     d.or("L", Dim::basic(BELOW)).pick(pick)
 }
 
+/// The same where `L` is the length of the body.
+fn tails(d: &Dims, pick: Pick) -> f64 {
+    d.or("L2", Dim::basic(BELOW)).pick(pick)
+}
+
 /// Slots for two leads on the X axis.
 fn two(
     o: &Options,
@@ -213,7 +236,12 @@ pub(super) fn axial(
     let wire = b.pick(pick);
     // `L` is the body of all but a jumper.
     let jumper = prefix.starts_with("JUMP");
-    let down = 0.2 - if jumper { below(d, pick) } else { BELOW };
+    let down = 0.2
+        - if jumper {
+            below(d, pick)
+        } else {
+            tails(d, pick)
+        };
     let round = Section::Round(wire);
     let (width, code) = (hundredths(b.nominal()), |v: Dim| hundredths(v.nominal()));
     let mut notes = Vec::new();
@@ -239,6 +267,7 @@ pub(super) fn axial(
         let body = Body {
             parts,
             panels: Some(Vec::new()),
+            sides: Some([12, 12]),
             ..Body::new([s, wire], 0.0, z + wire / 2.0, PARTS)
         };
         let stem = format!("{prefix}{}W{width}{{f}}", hundredths(s));
@@ -378,10 +407,12 @@ pub(super) fn axial(
         let body = Body {
             parts,
             panels: panels.or_else(|| Some(boxed(lp, wp, z0, z0 + tp).panels_first(Face::Top))),
+            cathode: rounds::cathode(form, polar && is_round, lp),
             ..Body::new([lp, wp], z0, z0 + tp, PARTS)
         };
         (body, leads)
     };
+    body.sides = Some([12, 12]);
     if let Some(p) = body.parts.first_mut().filter(|_| !is_round) {
         p.color = color.or(Some(colors::MOLD));
     }
@@ -444,12 +475,7 @@ pub(super) fn radial(
     let s = e.nominal();
     let pin = Pin::of(b, d.get("c"));
     let top = a.pick(pick);
-    // With a width, `L` is the length of the body.
-    let down = -(if d.get("W").is_some() {
-        BELOW
-    } else {
-        below(d, pick)
-    });
+    let down = -tails(d, pick);
     let disc = prefix.ends_with("RB");
     let z0 = d
         .or("A1", Dim::basic(if disc { 1.0 } else { 0.0 }))
@@ -469,6 +495,8 @@ pub(super) fn radial(
     let mut enter = z0 + 0.05;
     let mut look = Outline::Rect;
     let mut reach = None;
+    // Where the middle of its bounds is along X.
+    let mut middle = 0.0;
     // The leads leave the body where they go through the board, unless it is too narrow there.
     let mut within = f64::INFINITY;
     // Four leads can stand in a square, two on either side.
@@ -549,13 +577,21 @@ pub(super) fn radial(
         }
         within = match foot {
             Foot::Flange(wide) => {
-                let ring = rounds::flange(wide, lp / 2.0 + 0.02);
-                look = if wide > lp + 0.05 {
-                    Outline::Ring(ring)
-                } else {
-                    Outline::Circle
-                };
                 size = [wide.max(lp); 2];
+                if wide > lp + 0.05 {
+                    // The bounds end at the flat, so their middle is beside that of the lens.
+                    let flat = lp / 2.0 + 0.02;
+                    let mut ring = rounds::flange(wide, flat);
+                    let cut = (wide / 2.0 - flat).max(0.0);
+                    middle = cut / 2.0;
+                    size[0] -= cut;
+                    for p in &mut ring {
+                        p[0] -= middle;
+                    }
+                    look = Outline::Ring(ring);
+                } else {
+                    look = Outline::Circle;
+                }
                 0.48 * wide
             }
             Foot::Block([x, y]) => {
@@ -598,7 +634,9 @@ pub(super) fn radial(
             // Not over the stripe at the negative lead.
             let print = rounds::sleeve(top - z0, lp).map(|z| z0 + z);
             let sides = Panel::around([0.0; 2], lp / 2.0, print);
-            panels.extend(sides.into_iter().filter(|p| p.face != Face::Right));
+            let sides = sides.into_iter().filter(|p| p.face != Face::Right);
+            // Read from the side, up the can.
+            panels.extend(sides.map(|p| p.turned(90.0)));
             let lid = top - 0.5 * rounds::lip(top - z0, lp);
             panels.push(flat_top(0.8 * lp, lid));
         } else if prefix.starts_with("IND") {
@@ -638,7 +676,13 @@ pub(super) fn radial(
             panels = boxed(lp, wp, z0, top).panels_first(Face::Front);
             if prefix.starts_with("CAP") {
                 let color = color.or(Some(colors::FILM));
-                parts = rounds::cased(color, size, [z0, top]);
+                if o.body.feet == Some(false) {
+                    parts[0].color = color;
+                } else {
+                    parts = rounds::cased(color, size, [z0, top]);
+                    // Up to the case, over the gap that the feet leave.
+                    enter += rounds::film_foot([z0, top]);
+                }
             }
         }
     }
@@ -672,7 +716,9 @@ pub(super) fn radial(
         parts,
         panels: Some(panels),
         outline: look,
+        at: [middle, 0.0],
         reach,
+        sides: (!lamp).then_some([12, 24]),
         ..Body::new(size, z0, top, PARTS)
     };
     let size = if round.is_some() {
@@ -770,6 +816,33 @@ fn open_frame(body: &mut Body, [row, e]: [f64; 2], count: usize) {
     body.mark = Some([-(row / 2.0 + inner) / 2.0, hy - 0.2 * e]);
 }
 
+/// Makes a box the metal case of an oscillator: a can with rounded edges on a plate that stands out
+/// around it. Its corners are round but for that at pin 1.
+fn metal_case(b: &mut Body, o: &Options) {
+    let color = o.body.color.is_none().then_some(colors::CAN);
+    let small = b.x.min(b.y);
+    let (rim, high) = (0.045 * small, b.z1 - b.z0);
+    let plate = b.z0 + 0.12 * high;
+    let ring = |inset: f64| {
+        let (hx, hy) = (b.x / 2.0 - inset, b.y / 2.0 - inset);
+        let r = 0.12 * small - inset;
+        plan::round_in(&plan::rect([-hx, -hy, hx, hy]), &[r, r, r, 0.45 * r], 3)
+    };
+    // No more than the sharper corner has.
+    let radius = 0.45 * (0.12 * small - rim);
+    let metal = |name, ring, z, radius| {
+        let shape = Shape::Can { ring, z, radius };
+        part(name, color, Material::Metal, shape)
+    };
+    let parts = vec![
+        metal("body", ring(rim), [plate, b.z1], radius),
+        metal("plate", ring(0.0), [b.z0, plate], 0.4 * (plate - b.z0)),
+    ];
+    b.parts = parts;
+    let flat = [b.x, b.y].map(|v| v - 2.0 * (rim + radius));
+    b.panels = Some(vec![Panel::flat(Face::Top, [0.0, 0.0, b.z1], flat)]);
+}
+
 pub(super) fn dual_in_line(
     d: &Dims,
     pick: Pick,
@@ -801,9 +874,8 @@ pub(super) fn dual_in_line(
     let (x, y) = (bx.pick(pick), by.pick(pick));
     let mut package = if can || socket {
         let mut b = boxed(x, y, z0, a.pick(pick));
-        if can && o.body.color.is_none() {
-            b.parts[0].color = Some(colors::CAN);
-            b.parts[0].material = Material::Metal;
+        if can {
+            metal_case(&mut b, o);
         }
         b.mark = Some(in_corner([0.0; 2], [x, y], 1.0));
         if socket {
@@ -951,7 +1023,10 @@ pub(super) fn single_in_line(
     );
     let mut package = boxed(x, y, z0, top);
     package.at = [0.0, y / 2.0 - front];
-    if half_round {
+    let dipped = prefix.starts_with("RES");
+    if dipped {
+        dip(&mut package, pins, e);
+    } else if half_round {
         let ring = if thin {
             let (hx, hy, cut) = (x / 2.0, y / 2.0, y / 2.0);
             vec![
@@ -995,7 +1070,11 @@ pub(super) fn single_in_line(
     let row = (pins, e, [0.0, stagger]);
     // Where the pins leave the body, which can be closer together than the holes.
     let own = d.get("e2").map_or(1.0, |v| v.nominal() / e);
+    let shoulder = (d.get("b1")).map_or((2.2 * b.pick(pick)).min(0.45 * e), |v| v.pick(pick));
     let slots = row_of_pins(o, pick, pin, row, &mut notes, |_, at| {
+        if dipped {
+            return vec![shouldered(at, pin, pick, shoulder, [down, z0 + 0.2])];
+        }
         let to = [at[0] * (own - 1.0), -at[1]];
         let far = to[0].hypot(to[1]);
         if far < 1e-9 {
@@ -1036,6 +1115,83 @@ pub(super) fn single_in_line(
         notes,
         ..Raw::new(slots, package, courtyard(o), stem)
     })
+}
+
+/// Makes the body of a single in line package one dipped in resin, which runs down over the
+/// shoulders of its pins.
+fn dip(body: &mut Body, pins: usize, pitch: f64) {
+    let (half, low, top) = (body.x / 2.0, body.z0, body.z1);
+    let high = top - low;
+    // Between the pins the resin ends higher.
+    let up = low + (0.3 * pitch).min(0.2 * high);
+    let (foot, wide) = (0.24 * pitch, 0.34 * pitch);
+    // At both ends it slopes up to the sides.
+    let side = up + 0.2 * high;
+    let mut ring = vec![[-half, side]];
+    for (i, at) in along_positions(pins, pitch).enumerate() {
+        if i > 0 {
+            ring.push([at - wide, up]);
+        }
+        ring.extend([[at - foot, low], [at + foot, low]]);
+        if i + 1 < pins {
+            ring.push([at + wide, up]);
+        }
+    }
+    ring.push([half, side]);
+    let bends = ring.len();
+    ring.extend([[half, top], [-half, top]]);
+    let radius = (0.35 * body.y).min(0.2 * pitch).min(0.2 * high);
+    let radii: Vec<f64> = (0..ring.len())
+        .map(|i| if i < bends { 0.0 } else { radius })
+        .collect();
+    let front = -body.y / 2.0;
+    body.parts = super::forms::body(Shape::Cushion {
+        ring: plan::round(&ring, &radii),
+        y: [front, -front],
+        radius,
+    });
+    // The first pin has a dot over it, and the text is beside that.
+    let (first, dot) = (-(pins as f64 - 1.0) / 2.0 * pitch, 0.16 * high);
+    let z = [up + 0.5 * radius, top - radius];
+    let middle = f64::midpoint(z[0], z[1]);
+    let from = first.max(radius + dot / 2.0 - half);
+    body.front_mark = Some([from, middle, dot]);
+    let text = [from + dot, half - radius];
+    body.panels = Some(vec![Panel::flat(
+        Face::Front,
+        [
+            body.at[0] + f64::midpoint(text[0], text[1]),
+            body.at[1] + front,
+            middle,
+        ],
+        [text[1] - text[0], z[1] - z[0]],
+    )]);
+}
+
+/// A flat pin with a shoulder that stands on the board and reaches up to `to`.
+fn shouldered(at: [f64; 2], pin: Pin, pick: Pick, wide: f64, [down, to]: [f64; 2]) -> Shape {
+    let (half, thick) = match pin.section(pick) {
+        Section::Flat { width, thickness } => (width / 2.0, thickness / 2.0),
+        Section::Round(d) => (d / 2.0, d / 2.0),
+    };
+    let wide = (wide / 2.0).max(half + 0.01);
+    let ring = [
+        [-half, down],
+        [half, down],
+        [half, 0.0],
+        [wide, 0.0],
+        [wide, to],
+        [-wide, to],
+        [-wide, 0.0],
+        [-half, 0.0],
+    ];
+    Shape::Plate {
+        ring: ring.map(|p| [p[0] + at[0], p[1]]).to_vec(),
+        holes: Vec::new(),
+        from: at[1] - thick,
+        to: at[1] + thick,
+        facing: PlateAxis::Front,
+    }
 }
 
 /// The half-round outline of a TO-92 about the middle of its bounds, flat side down.

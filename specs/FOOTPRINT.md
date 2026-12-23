@@ -17,17 +17,27 @@ Main tests: [`tests/settings.rs`](../crates/footprint-tools/tests/settings.rs),
 - **FP-ART-1.4** A filled silkscreen dot marks pin 1, with a radius of 1.2 pens, at least 0.1 mm. It
   stands beyond the toe of pin 1's land, or beyond the corner of the lands where pin 1 is when that
   land belongs to no side or another land or a hole is within the silkscreen clearance there. Pin 1
-  is pad `1`, else `A1`, else the first pad, whatever the order of the pads. A BGA has its mark at the
-  top left, whether ball A1 is there or not. The angled corners of 1.1 and 1.3 are at the corner of
-  the body where pin 1 is.
+  is pad `1`, else `A1`, else the first pad, whatever the order of the pads. A BGA has its mark at
+  the top left, whether ball A1 is there or not. A header or socket has no dot: its angled corner
+  shows pin 1, also where the first pin is removed. A DFN or `dfn` has two lines around the outer
+  corner of pin 1's land in place of the dot and of the angled corner. In the box of 1.12 it keeps
+  the angled one. The angled corners of 1.1 and 1.3 are at the corner of the body where pin 1 is.
+- **FP-ART-1.14** A diode that lies on the board with a band at its cathode has a filled area as wide as
+  that band, at its place and across the body, in place of the dot and the angled corner.
+- **FP-ART-1.15** A radial electrolytic capacitor has a plus sign, 1 mm wide, in place of the dot: at the
+  upper left of the can, or left of the box of 1.12. With the setting `silk_polarity` at `half`, the
+  half of the can on the side of the negative lead is filled instead. The lands cut both this and the
+  area of 1.14.
 - **FP-ART-1.5** A part without polarity has no dot and no angled corner on any layer.
 - **FP-ART-1.6** Every generated footprint has a courtyard, on the courtyard layer of the KiCad and
-  Altium libraries too. It is a rectangle around the lands, holes, the largest body and the dot,
-  larger by the [courtyard excess](LANDS.md#2-fillet-goals) on every side and rounded outward to
-  0.01 mm. Its line is 0.05 mm wide.
-- **FP-ART-1.7** Three texts are placed: `REF**` on the silkscreen 0.6 mm above the courtyard, the
-  footprint's name on the fabrication layer 0.6 mm below it, both 1 mm high, and `${REFERENCE}` at
-  the centre of the fabrication layer, a quarter of the body's shorter side high, 0.2 to 1 mm.
+  Altium libraries too. It is a rectangle around the lands, holes and the part at its largest, with
+  all that sticks out of its body. The marks of pin 1 can lie outside it. It is larger by the
+  [courtyard excess](LANDS.md#2-fillet-goals) on every side and rounded outward to 0.01 mm. Its line
+  is 0.05 mm wide.
+- **FP-ART-1.7** Three texts are placed: `REF**` on the silkscreen, 0.7 x 0.7 mm with lines of 0.1 mm,
+  0.1 mm above the courtyard; the footprint's name on the fabrication layer, 1 mm high, its middle
+  0.6 mm below the courtyard; and `${REFERENCE}` at the centre of the fabrication layer, a quarter of
+  the body's shorter side high, 0.2 to 1 mm. The lines of the last two are 15 % of their height.
 - **FP-ART-1.8** `footprint.holes` adds unplated round holes for pegs and screws, open to the mask.
 - **FP-ART-1.9** The footprint's height is the top of the body, or of a chip's end caps, at the
   maximum.
@@ -112,6 +122,7 @@ Main tests: [`tests/settings.rs`](../crates/footprint-tools/tests/settings.rs),
 | `exposed_pin1_corner` | true, false | false |
 | `silkscreen` | `outer`, `edge`, `under` | `edge` |
 | `silk_pin1_corner` | true, false | true |
+| `silk_polarity` | `plus`, `half` | `plus` |
 | `markings` | `along`, `across` | `along` |
 | `vias` | `package`, `always`, `never` | `package` |
 | `via_drill`, `via_diameter` | millimetres | the spec's |

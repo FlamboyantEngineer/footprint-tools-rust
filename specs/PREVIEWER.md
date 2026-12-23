@@ -42,26 +42,35 @@ views between them. The docks and their widgets are those of rusty-components.
   The counts, switches and prefix of the family and the form, lens, colors and bands of the body are
   rows as well. A change is written to the spec, whose comments are then gone, and the views follow
   as in 2.6. The third button of the bar opens the package again with the usual values and settings.
-- **FP-VIEW-2.9** "Pins" of a header or socket has a button for each pin. It removes the pin with its pad
+- **FP-VIEW-2.9** "Pins" of a header or socket has a button for each pin, in the rows and columns that the
+  pins have in the 2D view. It removes the pin with its pad
   (`pins.missing`), or puts it back. A header made shorter forgets the removed pins it no longer has.
 - **FP-VIEW-2.10** "Markings" has the lines of text on the body, one field more than there are lines, up
   to four. An emptied last line is gone. "Side" offers the sides of the body that take text, and "Text
-  color" replaces the usual color. A package that takes no text says so.
+  color" replaces the usual color. The code that a resistor has on its own stands there as
+  `{resistance_code}`. Emptied fields print nothing, on a resistor too. A package that
+  takes no text says so.
+- **FP-VIEW-2.11** "Holes" of a part with pins through the board has the drill and the pad diameter of the
+  pins, `footprint.through.hole` and `pad` of the spec. An emptied one is that for the pin again.
 
 ## 3. The views
 
-- **FP-VIEW-3.1** The 2D view shows copper, holes, silkscreen and the courtyard, which can be turned
-  off. Solder mask, solder paste and fabrication can be turned on.
-- **FP-VIEW-3.2** The 3D view has the package on a small board, 1 mm larger than the courtyard. Board,
-  footprint and package can be hidden. The projection is perspective or orthographic. "Wireframe"
-  shows the package as the edges of its triangles, seen through, and is off at first.
+- **FP-VIEW-3.1** The 2D view shows copper, holes, silkscreen and the courtyard. Solder mask, solder
+  paste and fabrication are off at first.
+- **FP-VIEW-3.2** The 3D view has the package on a small board, 1 mm larger than the courtyard. Solder
+  paste is off at first. The projection is perspective or orthographic. "Wireframe" shows the package as
+  the edges of its triangles, seen through, and is off at first.
 - **FP-VIEW-3.3** Another package fits both views again. Another setting or pick keeps them.
 - **FP-VIEW-3.4** A cross in the 2D view marks the footprint's origin, at the same size at any zoom.
 - **FP-VIEW-3.5** The views are beside each other, or one above the other where they have more height than
   width, with a handle between them. In a window under 960 points wide the docks are bars at the
   edges, whose panes open over the views. Choosing a package closes them.
 - **FP-VIEW-3.6** The bottom left corner of the 3D view says how many triangles the package's model
-  has. The board and the footprint are not counted.
+  has. The board and the footprint are not counted, and hiding layers does not change it.
+- **FP-VIEW-3.7** Each view has "Layers" at its top right, which folds: a row for each layer with an eye
+  that shows or hides it, its color and its name, and "Show all" and "Hide all" above them. A right click
+  on a row offers "Show only this layer". A click on a name draws that layer over the others in 2D, and
+  shows or hides it in 3D. The next package keeps the choice.
 
 ## 4. Dropped files
 
@@ -79,13 +88,15 @@ views between them. The docks and their widgets are those of rusty-components.
 
 ## 5. The packages
 
-- **FP-VIEW-5.1** "Types" in the dock on the left has one package of every kind that can be made, with its
-  usual sizes and looks, by group: at least one for each family, each form of [name](NAMES.md) and each
-  kind of outline. The examples follow. "Outlines" lists the [built-in outlines](OUTLINES.md).
+- **FP-VIEW-5.1** "Packages" in the dock on the left has every type of package that can be made, by
+  group: at least one for each family and each form of [name](NAMES.md). A type unfolds the
+  [built-in outlines](OUTLINES.md) that it has, each of which is below one type; the chip sizes are
+  below every type of chip that has none of its own, and arrays are below the type of their parts. A
+  type without outlines is one package with its usual sizes. The examples follow.
 - **FP-VIEW-5.2** The arrows in the bar over the views, or the up and down arrow keys, open the packages
   one after the other. The settings and the pick stay.
-- **FP-VIEW-5.3** The filter keeps the packages that have all of its words in their title, name or
-  group, and those are the ones walked through.
+- **FP-VIEW-5.3** The filter keeps the packages that have all of its words in their title, name,
+  description, type or group, and those are the ones walked through.
 - **FP-VIEW-5.4** Enter in the filter opens the likeliest package for a [name](NAMES.md), or else the first
   one left in the list. Without either, the bar says why there is none.
 

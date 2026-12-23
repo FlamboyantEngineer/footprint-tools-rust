@@ -1,11 +1,11 @@
-//! House style settings, and the TI VMA0023A example with free-form pads.
+//! House style settings, and the LQFN example with free-form pads.
 
 use std::collections::BTreeMap;
 
 use footprint_tools::footprint::Footprint;
 use footprint_tools::footprint::{Draw, Layer};
 use footprint_tools::package::LandShape;
-use footprint_tools::spec::{Corners, MarkingDirection, Naming, Silkscreen, Vias};
+use footprint_tools::spec::{Corners, Family, MarkingDirection, Naming, Silkscreen, Vias};
 use footprint_tools::{Generated, Pick, Settings, Spec, generate_with};
 
 fn spec(text: &str) -> Spec {
@@ -81,7 +81,7 @@ fn kicad_names() {
 
 #[test]
 fn free_form_pads_of_the_ti_example() {
-    let text = include_str!("../../../examples/specs/ti-vma0023a.toml");
+    let text = include_str!("../../../examples/specs/lqfn-clip.toml");
     let s = spec(text);
     let g = make(&s, Settings::default());
     assert_eq!(g.footprint.name, "QFN50P600X500X150-24T340X235N");
@@ -239,7 +239,7 @@ fn paste_corners_are_their_own_setting() {
         ..Settings::default()
     };
     let g = make(
-        &spec(include_str!("../../../examples/specs/ti-vma0023a.toml")),
+        &spec(include_str!("../../../examples/specs/lqfn-clip.toml")),
         s,
     );
     let comb = g.footprint.lands.iter().find(|l| l.number == "7");
@@ -277,7 +277,7 @@ fn vias_are_optional_and_resizable() {
             .filter_map(|l| l.drill.map(|d| (d, l.size[0])))
             .collect()
     };
-    let ti = include_str!("../../../examples/specs/ti-vma0023a.toml");
+    let ti = include_str!("../../../examples/specs/lqfn-clip.toml");
     let plain = "jedec = \"QFN-32-5x5-0.5\"";
     let with = |vias, via_drill, via_diameter| Settings {
         vias,
@@ -344,7 +344,20 @@ fn the_silkscreen_has_three_places() {
         let name = &o.id;
         assert_eq!(edge, make(&s, Settings::default()), "{name}");
 
-        let lines = silk(&outer.footprint);
+        // Not the marks of the polarity: a filled band under a diode, a plus sign beside a can.
+        let polarity = match (&outer.largest.cathode, &o.family()) {
+            (Some(_), _) => {
+                |[a, b]: &[[f64; 2]; 2], half: f64| a[1].abs() < half && b[1].abs() < half
+            }
+            (None, Family::Radial { prefix, .. }) if prefix == "CAPPRD" => {
+                |[a, b]: &[[f64; 2]; 2], _: f64| {
+                    ((a[0] - b[0]).hypot(a[1] - b[1]) - 1.0).abs() < 1e-9
+                }
+            }
+            _ => |_: &[[f64; 2]; 2], _: f64| false,
+        };
+        let mut lines = silk(&outer.footprint);
+        lines.retain(|l| !polarity(l, outer.largest.y / 2.0));
         assert!(lines.len() == 4 || lines.len() == 5, "{name}: {lines:?}");
         let same = |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).hypot(a[1] - b[1]) < 1e-9;
         for l in &lines {
@@ -368,7 +381,16 @@ fn the_silkscreen_has_three_places() {
 
         let body = &under.package.body;
         let half = [body.x / 2.0, body.y / 2.0];
-        for p in silk(&under.footprint).iter().flatten() {
+        let [first, _] = under.footprint.lands[0].bounds();
+        let corner = matches!(o.family(), Family::Dfn { .. } | Family::NoLeadDual { .. });
+        // The lines at the land of pin 1 of a DFN are a mark, which stays in sight.
+        let marks = |[a, b]: &[[f64; 2]; 2]| corner && a[0].min(b[0]) < first[0];
+        let lines = silk(&under.footprint);
+        for p in lines
+            .iter()
+            .filter(|l| !marks(l) && !polarity(l, half[1]))
+            .flatten()
+        {
             for k in 0..2 {
                 let out = (p[k] - body.at[k]).abs() + pen / 2.0;
                 assert!(out < half[k] + 1e-9, "{name}: {p:?} is in sight");

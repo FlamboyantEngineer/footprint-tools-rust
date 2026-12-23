@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 
+use footprint_tools::footprint::{Draw, Layer};
 use footprint_tools::package::Shape;
 use footprint_tools::spec::{Face, Marking};
 use footprint_tools::{Error, Generated, Pick, Spec, generate, jedec, lookup};
@@ -103,10 +104,8 @@ fn text_is_where_such_parts_have_it() {
         ("TO-220-3", Face::Front),
         ("TO-220-3-LYING", Face::Top),
         ("TO-39-3", Face::Top),
-        ("PinHeader_1x06_P2.54mm_Vertical", Face::Right),
-        ("PinHeader_2x05_P2.54mm_Vertical", Face::Top),
-        ("PinSocket_2x05_P2.54mm_Vertical", Face::Right),
-        ("PinSocket_2x05_P2.54mm_Horizontal", Face::Top),
+        ("RESISTOR-SIP-8", Face::Front),
+        ("INDUCTOR-TOWER-6045", Face::Top),
     ] {
         let g = make(&marked(package(name), &[None])).unwrap_or_else(|e| panic!("{name}: {e}"));
         assert_eq!(g.model.markings[0].face, face, "{name}");
@@ -202,4 +201,62 @@ fn any_pin_of_a_header_can_be_removed() {
             }
         }
     }
+}
+
+/// FP-ART-1.4: a header has no dot, on the board or on its body, and its body takes no text. An angled
+/// corner of its outline is the sign of pin 1, on the side of that pin also when it is removed.
+#[test]
+fn the_corner_of_a_header_shows_pin_1() {
+    for name in [
+        "PinHeader_2x05_P2.54mm_Vertical",
+        "PinSocket_2x05_P2.54mm_Vertical",
+        "PinSocket_1x06_P2.54mm_Vertical",
+    ] {
+        let mut spec = package(name);
+        let whole = make(&spec).expect(name);
+        spec.pins.missing = vec!["1".into()];
+        let less = make(&spec).expect(name);
+        for g in [&whole, &less] {
+            let dots = (g.footprint.draws.iter())
+                .filter(|d| {
+                    matches!(
+                        d,
+                        Draw::Circle {
+                            layer: Layer::Silk,
+                            ..
+                        }
+                    )
+                })
+                .count();
+            assert_eq!(dots, 0, "{name}");
+            assert!(g.model.solids.iter().all(|s| s.name != "pin1_mark"));
+        }
+        // The land that is gone leaves room for a larger one.
+        let [a, b] = [corner(&whole), corner(&less)];
+        assert!(
+            a[0] * b[0] > 0.0 && a[1] * b[1] > 0.0,
+            "{name}: {a:?} {b:?}"
+        );
+        let first = whole.footprint.lands.iter().find(|l| l.number == "1");
+        let first = first.expect("pin 1").center;
+        assert!(a[1] * first[1] > 0.0, "{name}: {a:?} {first:?}");
+        let refused = make(&marked(package(name), &[None])).expect_err(name);
+        assert!(refused.to_string().contains("no surface"), "{refused}");
+    }
+}
+
+/// The middle of the slanted silkscreen line.
+fn corner(g: &Generated) -> [f64; 2] {
+    let slanted = g.footprint.draws.iter().find_map(|d| match d {
+        Draw::Line {
+            layer: Layer::Silk,
+            a,
+            b,
+            ..
+        } if (a[0] - b[0]).abs() > 0.05 && (a[1] - b[1]).abs() > 0.05 => {
+            Some([f64::midpoint(a[0], b[0]), f64::midpoint(a[1], b[1])])
+        }
+        _ => None,
+    });
+    slanted.expect("a slanted line")
 }

@@ -4,16 +4,18 @@
 //! datasheet draws them, and do not depend on the pick. Leads and the body use the picked values,
 //! so the min, nominal and max models share one footprint.
 
+mod castellated;
 mod flanges;
 mod forms;
 mod grid;
 mod headers;
+mod inductors;
 mod lamps;
 mod rounds;
 mod surface;
 mod through;
 
-pub(crate) use headers::{Kind as HeaderKind, usual as usual_header};
+pub(crate) use headers::{Kind as HeaderKind, MOST_SPACERS, usual as usual_header};
 
 use crate::Error;
 use crate::dim::{Dim, Pick, Table};
@@ -262,6 +264,9 @@ fn lay_out(family: &Family, d: &Dims, pick: Pick, o: &Options) -> Result<Raw, Er
         ),
         Family::Bga { rows, cols } => bga(d, pick, o, *rows, *cols),
         Family::Melf { prefix } => surface::melf(d, pick, o, prefix),
+        Family::Can { prefix } if prefix.starts_with("IND") => {
+            inductors::shielded(d, pick, o, prefix)
+        }
         Family::Can { prefix } => surface::can(d, pick, o, prefix),
         Family::Dfn { prefix, pins } => surface::dfn(d, pick, o, prefix, *pins),
         Family::ChipArray { prefix, pins } => surface::chip_array(d, pick, o, prefix, *pins),
@@ -1039,8 +1044,11 @@ fn chip(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Raw, Error> {
     let w = d.need("W")?;
     let t = d.need("T")?;
     let band = d.need("t")?;
-    let ipc = Ipc::chip(&w, &t, o.ipc);
-    let mut pair = o.lands(&ipc, &l, &band, &w, false);
+    // Terminals that are narrower than the chip where they lie on it.
+    let narrow = d.get("b");
+    let across = narrow.unwrap_or(w);
+    let ipc = Ipc::chip(&across, &t, o.ipc);
+    let mut pair = o.lands(&ipc, &l, &band, &across, false);
     let mut notes = Vec::new();
     if o.drawn.is_none() && pair.g < LandPair::LEAST_GAP {
         pair.g = LandPair::LEAST_GAP;
@@ -1051,8 +1059,10 @@ fn chip(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Raw, Error> {
     }
     let shape = land_shape(o);
     let (lp, wp, tp, bp) = (l.pick(pick), w.pick(pick), t.pick(pick), band.pick(pick));
-    // The barrel-finished edges of a chip, seen as slightly rounded.
     let lamp = prefix.starts_with("LED");
+    // The ceramic between them always shows.
+    let bp = if lamp { bp } else { bp.min(0.45 * lp) };
+    // The barrel-finished edges of a chip, seen as slightly rounded.
     let radius = if lamp {
         0.0
     } else {
@@ -1079,27 +1089,35 @@ fn chip(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Raw, Error> {
                 shape.clone(),
                 o.paste_margin,
             ),
-            lead: Some(Lead::EndCap {
-                side,
-                radius,
-                min: [x0, -wp / 2.0, 0.0],
-                max: [x1, wp / 2.0, if lamp { lamps::chip_base(tp) } else { tp }],
+            lead: Some(match narrow {
+                Some(b) => {
+                    castellated::plated_end(side, [lp / 2.0, bp], [b.pick(pick).min(wp), wp], tp)
+                }
+                None => Lead::EndCap {
+                    side,
+                    radius,
+                    min: [x0, -wp / 2.0, 0.0],
+                    max: [x1, wp / 2.0, if lamp { lamps::chip_base(tp) } else { tp }],
+                },
             }),
         });
     }
-    let inset = (0.02 * wp).min(0.02);
     let body = if lamp {
         lamps::chip([lp, wp, tp], bp, o)
+    } else if narrow.is_some() {
+        castellated::plated([lp, wp, tp], bp, o.polarized)
     } else {
-        Body::new(
-            [(lp - 2.0 * bp).max(0.05), wp - 2.0 * inset],
-            inset,
-            tp - inset,
-            BodyKind::Chip {
-                radius: (radius - inset).max(0.0),
-                cap: bp,
-            },
-        )
+        // The plating has no thickness: body and terminals are one bar, cut in three.
+        let mut body = Body::new(
+            [lp - 2.0 * bp, wp],
+            0.0,
+            tp,
+            BodyKind::Chip { radius, cap: bp },
+        );
+        if o.polarized {
+            body.band = Some(polarity_band(body.x, radius, false));
+        }
+        body
     };
     let stem = format!(
         "{prefix}{:02}{:02}X{}",
@@ -1161,8 +1179,12 @@ fn molded_flat(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Raw, E
     if lamp {
         body = lamps::housing(d, pick, o, [body.x, body.y], [low, body.z1], 2);
     }
+    let powder = prefix.starts_with("IND");
+    if powder {
+        body = inductors::molded([body.x, body.y], [z0, body.z1]);
+    }
     let mut exit = middle;
-    if folded && !lamp {
+    if folded && !lamp && !powder {
         let parting = o.body.parting.unwrap_or(middle).min(body.z1).max(z0);
         let draft = o.body.draft.unwrap_or(0.07 * (body.z1 - low));
         body.kind = BodyKind::Molded { parting, draft };

@@ -356,6 +356,33 @@ pub enum Shape {
         /// The way it faces.
         facing: PlateAxis,
     },
+    /// A body dipped in resin, which stands across the part: an outline with all its edges rounded.
+    Cushion {
+        /// Outline in X and Z, counter-clockwise.
+        ring: Vec<[f64; 2]>,
+        /// Its front and its back, along Y.
+        y: [f64; 2],
+        /// Radius of its edges.
+        radius: f64,
+    },
+    /// A plan polygon extruded between two heights, with the edge around its top rounded.
+    Can {
+        /// Outline, counter-clockwise. Its round corners have at least the radius of the edge.
+        ring: Vec<[f64; 2]>,
+        /// Bottom and top.
+        z: [f64; 2],
+        /// Radius of the edge.
+        radius: f64,
+    },
+    /// A plan polygon extruded between two heights, with a hole of any outline through it.
+    Frame {
+        /// Outline, counter-clockwise.
+        ring: Vec<[f64; 2]>,
+        /// The hole, counter-clockwise too.
+        hole: Vec<[f64; 2]>,
+        /// Bottom and top.
+        z: [f64; 2],
+    },
     /// A box with square openings for the pins of a header.
     Socket {
         /// Lowest corner.
@@ -383,7 +410,8 @@ pub enum Shape {
         outline: Vec<Turn>,
         /// Only a skin over it.
         skin: Option<Skin>,
-        /// The diameter of the body it lies on, whose facets it shares.
+        /// The diameter of the body it is printed on, whose facets it shares. It is a surface around
+        /// that, without ends.
         on: Option<f64>,
     },
 }
@@ -501,7 +529,7 @@ impl Shape {
     /// Moves the shape in plan.
     pub(crate) fn shift(&mut self, by: [f64; 2]) {
         match self {
-            Shape::Prism { ring, .. } => {
+            Shape::Prism { ring, .. } | Shape::Can { ring, .. } => {
                 for p in ring {
                     *p = [p[0] + by[0], p[1] + by[1]];
                 }
@@ -529,6 +557,17 @@ impl Shape {
                         [p[0] + by[0], p[1] + by[1]]
                     };
                 }
+            }
+            Shape::Frame { ring, hole, .. } => {
+                for p in ring.iter_mut().chain(hole) {
+                    *p = [p[0] + by[0], p[1] + by[1]];
+                }
+            }
+            Shape::Cushion { ring, y, .. } => {
+                for p in ring {
+                    p[0] += by[0];
+                }
+                *y = y.map(|v| v + by[1]);
             }
             Shape::Turned { base, .. } => {
                 *base = [base[0] + by[0], base[1] + by[1], base[2]];
@@ -613,9 +652,18 @@ pub struct Body {
     pub mark: Option<[f64; 2]>,
     /// Where the mark of pin 1 is a band across the top, as on diodes: its two ends along X.
     pub band: Option<[f64; 2]>,
+    /// The printed dot at pin 1 on the front of a body that stands: its place along X, its height
+    /// and its diameter.
+    pub front_mark: Option<[f64; 3]>,
     /// Where it takes markings, the usual place first. `None` is all of its flat top, and an empty
     /// list nowhere, as on a lens.
     pub panels: Option<Vec<Panel>>,
+    /// How many sides the round leads and the round parts of the body have, where it is not the
+    /// usual count for their size.
+    pub sides: Option<[usize; 2]>,
+    /// Where the band of the cathode is on a body that lies: its two ends along X. The silkscreen
+    /// has a line as wide there.
+    pub cathode: Option<[f64; 2]>,
 }
 
 impl Body {
@@ -664,7 +712,10 @@ impl Body {
             reach: None,
             mark: None,
             band: None,
+            front_mark: None,
             panels: None,
+            sides: None,
+            cathode: None,
         }
     }
 
@@ -674,9 +725,10 @@ impl Body {
         face.map_or(!all.is_empty(), |f| all.iter().any(|p| p.face == f))
     }
 
-    /// Whether its top has a pin 1 mark by default. One made of parts has it only where `mark` says.
+    /// Whether it has a pin 1 mark by default. One made of parts has it only where `mark` or
+    /// `front_mark` says.
     pub fn has_mark(&self) -> bool {
-        self.kind != BodyKind::Parts || self.mark.is_some()
+        self.kind != BodyKind::Parts || self.mark.is_some() || self.front_mark.is_some()
     }
 
     /// The bounds in plan of the body and what sticks out of it.
@@ -721,6 +773,8 @@ pub struct Package {
     pub reads_down: bool,
     /// Pitch, for the summary.
     pub pitch: Option<f64>,
+    /// Where pin 1 of a header would be that has been removed: its side still counts.
+    pub removed_pin1: Option<[f64; 2]>,
 }
 
 impl Package {

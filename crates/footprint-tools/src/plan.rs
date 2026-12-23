@@ -82,15 +82,21 @@ pub fn grow(ring: &[[f64; 2]], d: f64) -> Ring {
 /// Rounds every corner, inner corners too, to its radius in `radii` or as much as half its
 /// shorter edge allows.
 pub fn round(ring: &[[f64; 2]], radii: &[f64]) -> Ring {
+    round_in(ring, radii, QUARTER)
+}
+
+/// The same with `quarter` edges in a quarter of a circle.
+pub(crate) fn round_in(ring: &[[f64; 2]], radii: &[f64], quarter: usize) -> Ring {
     let n = ring.len();
-    let mut out = Vec::with_capacity(n * (QUARTER + 1));
+    let mut out = Vec::with_capacity(n * (quarter + 1));
     for i in 0..n {
-        corner(
+        corner_in(
             &mut out,
             ring[(i + n - 1) % n],
             ring[i],
             ring[(i + 1) % n],
             radii[i],
+            quarter,
         );
     }
     out
@@ -108,7 +114,7 @@ pub struct Arc {
 }
 
 /// The arcs a counter-clockwise outline approximates: runs of two or more edges of one length
-/// that turn by one angle, at most that of a 16-sided circle.
+/// that turn by one angle, at most that of a 12-sided circle.
 pub fn arcs(ring: &[[f64; 2]]) -> Vec<Arc> {
     let n = ring.len();
     let edge = |i: usize| {
@@ -121,7 +127,7 @@ pub fn arcs(ring: &[[f64; 2]]) -> Vec<Arc> {
         let (a, b) = (edge(i), edge(i + 1));
         let t = (a[0] * b[1] - a[1] * b[0]).atan2(a[0] * b[0] + a[1] * b[1]);
         let same = (length(i) - length(i + 1)).abs() < 1e-6;
-        (same && t.abs() > 1e-3 && t.abs() < std::f64::consts::TAU / 16.0 + 1e-3).then_some(t)
+        (same && t.abs() > 1e-3 && t.abs() < std::f64::consts::TAU / 12.0 + 1e-3).then_some(t)
     };
     let turns: Vec<Option<f64>> = (0..n).map(turn).collect();
     (0..n)
@@ -148,6 +154,10 @@ pub fn arcs(ring: &[[f64; 2]]) -> Vec<Arc> {
 
 /// Appends the corner `b` between `a` and `c`, rounded to `radius`.
 pub fn corner(out: &mut Ring, a: [f64; 2], b: [f64; 2], c: [f64; 2], radius: f64) {
+    corner_in(out, a, b, c, radius, QUARTER);
+}
+
+fn corner_in(out: &mut Ring, a: [f64; 2], b: [f64; 2], c: [f64; 2], radius: f64, edges: usize) {
     let unit = |p: [f64; 2]| {
         let (dx, dy) = (p[0] - b[0], p[1] - b[1]);
         let l = dx.hypot(dy);
@@ -176,8 +186,8 @@ pub fn corner(out: &mut Ring, a: [f64; 2], b: [f64; 2], c: [f64; 2], radius: f64
         turn += std::f64::consts::TAU;
     }
     out.push(start);
-    for s in 1..QUARTER {
-        let t = a0 + turn * s as f64 / QUARTER as f64;
+    for s in 1..edges {
+        let t = a0 + turn * s as f64 / edges as f64;
         out.push([center[0] + r * t.cos(), center[1] + r * t.sin()]);
     }
     out.push(end);

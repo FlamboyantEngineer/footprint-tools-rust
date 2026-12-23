@@ -37,6 +37,13 @@ const CHIP: &[Row] = &[
     need("W", "Width"),
     need("T", "Height"),
     need("t", "Length of the end terminals"),
+    may("b", "Width of the terminals on top and under it"),
+];
+const CHIP_LAMP: &[Row] = &[
+    need("L", "Length"),
+    need("W", "Width"),
+    need("T", "Height"),
+    need("t", "Length of the end terminals"),
 ];
 const MOLDED_FLAT: &[Row] = &[
     need("L", "Span from lead tip to lead tip"),
@@ -149,6 +156,17 @@ const CAN: &[Row] = &[
     A1,
     C,
 ];
+const INDUCTOR: &[Row] = &[
+    need("E", "Body length, along the terminals"),
+    need("D", "Body width"),
+    need("A", "Overall height"),
+    need("L", "Span over the terminals"),
+    need("Lp", "Terminal length on the board"),
+    LEAD,
+    may("D1", "Core diameter"),
+    A1,
+    C,
+];
 const DFN: &[Row] = &[
     need("E", "Body size along X"),
     need("D", "Body size along Y"),
@@ -183,12 +201,26 @@ const DFN_4: &[Row] = &[
     A1,
     A2,
 ];
+const HALF_HOLE: Row = may("R", "Radius of the half holes in the terminals");
 const CERAMIC_2: &[Row] = &[
     need("E", "Body size along X"),
     need("D", "Body size along Y"),
     need("A", "Overall height"),
     need("L", "Terminal length, from the edge inward"),
     need("b", "Terminal width"),
+    HALF_HOLE,
+    A1,
+];
+/// The same with a middle that stands higher than the ends.
+const CHIP_BOARD: &[Row] = &[
+    need("E", "Body size along X"),
+    need("D", "Body size along Y"),
+    need("A", "Overall height"),
+    need("L", "Terminal length, from the edge inward"),
+    need("b", "Terminal width"),
+    HALF_HOLE,
+    may("E1", "Length of a raised middle along X"),
+    may("A3", "Height of the ends beside it"),
     A1,
 ];
 const CHIP_ARRAY: &[Row] = &[
@@ -199,6 +231,7 @@ const CHIP_ARRAY: &[Row] = &[
     need("L", "Terminal length, from the edge inward"),
     need("b", "Terminal width"),
     may("b1", "Width of the corner terminals"),
+    HALF_HOLE,
     A1,
 ];
 const J_LEAD: &[Row] = &[
@@ -314,6 +347,8 @@ const PIN_GRID: &[Row] = &[
     may("eD", "Pitch along Y, if it differs"),
     PINS,
 ];
+/// Where `L` is the length of the body.
+const TAILS: Row = may("L2", "Lead length below the board's surface");
 const WIRE: Row = need("b", "Lead diameter");
 const JUMP: &[Row] = &[WIRE, need("e", "Distance between the holes"), PINS];
 const AXIAL: &[Row] = &[
@@ -324,6 +359,7 @@ const AXIAL: &[Row] = &[
     may("T", "Body height, if it is not round"),
     may("e", "Distance between the holes"),
     A1,
+    TAILS,
 ];
 const RADIAL: &[Row] = &[
     WIRE,
@@ -339,6 +375,30 @@ const RADIAL: &[Row] = &[
     ),
     may("b1", "Width of the stops on its leads"),
     A1,
+    TAILS,
+];
+const RADIAL_ROUND: &[Row] = &[
+    WIRE,
+    need("e", "Lead spacing"),
+    need("A", "Overall height"),
+    need("D", "Body diameter"),
+    may("c", "Lead thickness, if it is flat"),
+    A1,
+    TAILS,
+];
+const RADIAL_BOX: &[Row] = &[
+    WIRE,
+    need("e", "Lead spacing"),
+    need("A", "Overall height"),
+    need("L", "Body length"),
+    need("W", "Body width"),
+    may("c", "Lead thickness, if it is flat"),
+    may(
+        "e1",
+        "Distance between two rows, if it has four leads in a square",
+    ),
+    A1,
+    TAILS,
 ];
 const ROUND_LAMP: &[Row] = &[
     WIRE,
@@ -356,7 +416,7 @@ const ROUND_LAMP: &[Row] = &[
     ),
     may("b1", "Width of the stops on its leads"),
     A1,
-    PINS,
+    TAILS,
 ];
 const DUAL_IN_LINE: &[Row] = &[
     PITCH,
@@ -378,6 +438,7 @@ const SINGLE_IN_LINE: &[Row] = &[
     need("E1", "Body depth"),
     need("A", "Overall height"),
     A1,
+    may("b1", "Width of the leads' shoulders, on a dipped body"),
     may("c", "Lead thickness, if it is flat"),
     may("Q", "From the front of the body to the pins"),
     may("e1", "Offset of every second pin"),
@@ -443,14 +504,16 @@ const HOUSING_DEPTH: Row = may("E", "Housing depth");
 const TO_HOUSING: Row = may("F", "From the last row to the housing");
 const HEADER_SPAN: Row = may("S", "Span from lead tip to lead tip");
 const HEADER_FOOT: Row = may("Lp", "Length of the leads on the board");
+const SPACER: Row = may("A3", "Height of one spacer");
 const HEADER: &[Row] = &[
     PITCH,
     SQUARE_PIN,
-    need("A", "Overall height"),
+    need("A", "Height to the tips of the pins, without spacers"),
     BETWEEN_ROWS,
     HOUSING_LENGTH,
     HOUSING_WIDTH,
     may("A2", "Housing height"),
+    SPACER,
     PINS,
 ];
 const HEADER_ON_BOARD: &[Row] = &[
@@ -468,12 +531,11 @@ const HEADER_ON_BOARD: &[Row] = &[
 const SOCKET: &[Row] = &[
     PITCH,
     SQUARE_PIN,
-    need("A", "Overall height, with spacers"),
+    need("A", "Housing height, without spacers"),
     BETWEEN_ROWS,
     HOUSING_LENGTH,
     HOUSING_WIDTH,
-    may("A2", "Housing height, without spacers"),
-    may("A3", "Height of one spacer"),
+    SPACER,
     PINS,
 ];
 const SOCKET_ON_BOARD: &[Row] = &[
@@ -579,6 +641,7 @@ const TEST_POINT: &[Row] = &[
 
 pub(crate) fn of(family: &Family) -> &'static [Row] {
     match family {
+        Family::Chip { prefix } if prefix.starts_with("LED") => CHIP_LAMP,
         Family::Chip { .. } => CHIP,
         Family::MoldedFlat { .. } => MOLDED_FLAT,
         Family::GullWingDual { pins: 2 } => DIODE,
@@ -588,10 +651,12 @@ pub(crate) fn of(family: &Family) -> &'static [Row] {
         Family::Bga { .. } => BGA,
         Family::Custom { .. } => CUSTOM,
         Family::Melf { .. } => MELF,
+        Family::Can { prefix } if prefix.starts_with("IND") => INDUCTOR,
         Family::Can { .. } => CAN,
         Family::Dfn { pins: 3, .. } => DFN_3,
         Family::Dfn { pins: 4, .. } => DFN_4,
         Family::Dfn { .. } => DFN,
+        Family::ChipArray { pins: 2, prefix } if prefix.starts_with("DIO") => CHIP_BOARD,
         Family::ChipArray { pins: 2, .. } | Family::CornerConcave { .. } => CERAMIC_2,
         Family::ChipArray { .. } => CHIP_ARRAY,
         Family::SmallOutline { prefix, .. } => match prefix.as_str() {
@@ -611,6 +676,9 @@ pub(crate) fn of(family: &Family) -> &'static [Row] {
         Family::Axial { prefix, .. } if prefix.starts_with("JUMP") => JUMP,
         Family::Axial { .. } => AXIAL,
         Family::Radial { prefix, .. } if prefix.starts_with("LEDRD") => ROUND_LAMP,
+        Family::Radial { prefix, .. } if prefix.starts_with("LED") => RADIAL,
+        Family::Radial { prefix, .. } if prefix.ends_with("RD") => RADIAL_ROUND,
+        Family::Radial { prefix, .. } if prefix.ends_with("RR") => RADIAL_BOX,
         Family::Radial { .. } => RADIAL,
         Family::DualInLine { .. } => DUAL_IN_LINE,
         Family::SingleInLine { .. } => SINGLE_IN_LINE,

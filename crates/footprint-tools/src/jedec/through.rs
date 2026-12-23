@@ -151,29 +151,54 @@ fn dual_in_line() -> Vec<Outline> {
 fn in_line() -> Vec<Outline> {
     let mut out = Vec::new();
     for pins in 4..=14 {
-        out.push(
-            outline(
-                format!("SIP-{pins}"),
-                "Common use (typical)",
-                format!("SIP-{pins} resistor network, 2.54 mm pitch"),
-                Family::SingleInLine {
-                    prefix: "SIP".into(),
-                    pins,
-                },
-                vec![
-                    ("A", max(5.08)),
-                    ("A1", r(0.40, 0.90)),
-                    ("b", tol(0.50, 0.05)),
-                    ("c", tol(0.25, 0.05)),
-                    ("D", tol(pins as f64 * 2.54, 0.25)),
-                    ("E1", tol(2.30, 0.20)),
-                    ("e", bsc(2.54)),
-                    ("L", tol(3.40, 0.30)),
-                ],
-            )
-            .classes(&["SIP", "SIL", "R_ARRAY_SIP"])
-            .typical(&["*"]),
-        );
+        // Molded ones, and ones dipped in resin.
+        for (id, prefix, what, high, stands, deep) in [
+            ("SIP", "SIP", "resistor network", 5.08, r(0.40, 0.90), 2.30),
+            (
+                "RESISTOR-SIP",
+                "RESSIP",
+                "dipped resistor network",
+                5.08,
+                tol(0.60, 0.20),
+                2.20,
+            ),
+        ] {
+            let long = pins as f64 * 2.54;
+            let dipped = prefix == "RESSIP";
+            let long = if dipped { long - 0.10 } else { long };
+            let mut rows = vec![
+                ("A", max(high)),
+                ("A1", stands),
+                ("b", tol(0.50, 0.05)),
+                ("c", tol(0.25, 0.05)),
+                ("D", tol(long, 0.25)),
+                ("E1", tol(deep, 0.20)),
+                ("e", bsc(2.54)),
+                ("L", tol(3.40, 0.30)),
+            ];
+            if dipped {
+                rows.push(("b1", tol(1.10, 0.10)));
+            }
+            let classes: &[&str] = if dipped {
+                &["RESISTOR-SIP", "R_ARRAY_SIP"]
+            } else {
+                &["SIP", "SIL"]
+            };
+            out.push(
+                outline(
+                    format!("{id}-{pins}"),
+                    "Common use (typical)",
+                    format!("SIP-{pins} {what}, 2.54 mm pitch"),
+                    Family::SingleInLine {
+                        prefix: prefix.into(),
+                        pins,
+                    },
+                    rows,
+                )
+                .classes(classes)
+                .typical(&["*"]),
+            );
+        }
     }
     out
 }

@@ -50,8 +50,10 @@ fn every_outline_has_three_levels() {
         for (more, less) in [(&a, &b), (&b, &c)] {
             let (x, y) = (&more.footprint, &less.footprint);
             let (large, small) = (area(&x.lands[0]), area(&y.lands[0]));
-            let same = o.id.len() == 4
-                || matches!(o.family(), Family::Dfn { .. } | Family::ChipArray { .. });
+            let same = matches!(
+                o.family(),
+                Family::Chip { .. } | Family::Dfn { .. } | Family::ChipArray { .. }
+            );
             let same = same && std::ptr::eq(less, &raw const c);
             // IPC-7352 has one table of holes and pads for all levels.
             let same = same || x.lands[0].drill.is_some();
@@ -139,7 +141,7 @@ fn inner_edges_by_goals_or_by_the_equation() {
         make(own, Heels::Equation).footprint,
         make(own, Heels::Goals).footprint
     );
-    let drawn = include_str!("../../../examples/specs/ti-vma0023a.toml");
+    let drawn = include_str!("../../../examples/specs/lqfn-clip.toml");
     assert_eq!(
         make(drawn, Heels::Equation).footprint,
         make(drawn, Heels::Goals).footprint
@@ -186,7 +188,7 @@ fn drawn_lands_stay_as_drawn() {
         assert!(g.footprint.name.ends_with('N'), "{}", g.footprint.name);
         assert!(g.footprint.description.contains("as drawn"));
     }
-    let drawing = spec(include_str!("../../../examples/specs/ti-vma0023a.toml"));
+    let drawing = spec(include_str!("../../../examples/specs/lqfn-clip.toml"));
     assert_eq!(
         at(&drawing, Density::A).footprint,
         at(&drawing, Density::C).footprint

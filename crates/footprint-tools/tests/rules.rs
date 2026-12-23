@@ -228,6 +228,17 @@ fn vias_need_a_pitch_or_positions() {
 #[test]
 fn the_silkscreen_stays_inside_the_courtyard() {
     use footprint_tools::footprint::{Draw, Layer};
+    use footprint_tools::package::Land;
+    let a_dfn = |text: &str| {
+        ["DFN", "MO-240", "XTAL-", "OSC-"]
+            .iter()
+            .any(|p| text.contains(p))
+    };
+    // Whether a line is one of those around the upper left corner of a land.
+    let marks = |l: &Land, dfn: bool, points: &[[f64; 2]]| {
+        let [lo, hi] = l.bounds();
+        dfn && (points.iter()).all(|p| p[0] < hi[0] && p[1] > lo[1] && p[0] > lo[0] - 0.5)
+    };
     let inside = |text: &str, what: &str| {
         let f = make(text)
             .unwrap_or_else(|e| panic!("{what}: {e}"))
@@ -242,14 +253,23 @@ fn the_silkscreen_stays_inside_the_courtyard() {
                     b,
                     width,
                 } => (vec![*a, *b], width / 2.0),
-                Draw::Circle {
-                    layer: Layer::Silk,
-                    center,
-                    radius,
-                    ..
-                } => (vec![*center], *radius),
                 _ => continue,
             };
+            // The marks of pin 1 can be outside: the dot, the lines at the land of a DFN, and the plus
+            // sign of a capacitor.
+            let long = (points[0][0] - points[1][0]).hypot(points[0][1] - points[1][1]);
+            let plus = text.contains("CAP-RADIAL")
+                && (long - 1.0).abs() < 1e-9
+                && points.iter().all(|p| p[0] < 0.0 && p[1] > 0.0);
+            if plus {
+                continue;
+            }
+            if f.lands
+                .first()
+                .is_some_and(|l| marks(l, a_dfn(text), &points))
+            {
+                continue;
+            }
             lines += 1;
             for p in points {
                 assert!(
@@ -272,7 +292,7 @@ fn the_silkscreen_stays_inside_the_courtyard() {
     }
     // The outline of an SOIC is still there at level C, and a wide pen stays inside too.
     let soic = "jedec = \"MS-012-AA\"\nfootprint.ipc.density = \"C\"";
-    assert!(inside(soic, "SOIC") >= 3);
+    assert!(inside(soic, "SOIC") >= 2);
     inside(&format!("{soic}\nfootprint.silk_width = 0.3"), "wide pen");
     inside(&format!("{soic}\nfootprint.ipc.courtyard = 0.0"), "none");
 }
@@ -375,7 +395,8 @@ fn notes_tell_what_the_spec_did_not_get() {
                 "shorter",
                 "smaller",
                 "pitch leaves",
-                "third contact"
+                "third contact",
+                "apart under the body"
             ]
             .iter()
             .any(|k| n.contains(k))),
