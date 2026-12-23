@@ -915,6 +915,7 @@ dependencies = [
  "hayro-interpret",
  "i_overlay",
  "pcb-scene3d",
+ "schematic-tools",
  "serde",
  "serde_json",
  "toml",
@@ -2759,6 +2760,16 @@ name = "ruzstd"
 version = "0.9.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "69e4ce4a039f42bf25920b95667e4d789e98749ab11bbb8d2c2936f788421bb5"
+
+[[package]]
+name = "schematic-tools"
+version = "0.1.0"
+dependencies = [
+ "ecad-model",
+ "serde",
+ "serde_json",
+ "toml",
+]
 
 [[package]]
 name = "scoped-tls"

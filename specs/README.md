@@ -20,6 +20,7 @@ same commit. What is not supported is said so in the area it belongs to, under "
 | [EXPLICIT.md](EXPLICIT.md) | `FP-EXP` | Boards from an explicit land recommendation |
 | [COMPONENT.md](COMPONENT.md) | `FP-COMP` | 3D models from a dimensioned drawing or an ECAD file, tied to their contacts, with markings and files |
 | [EDIT.md](EDIT.md) | `FP-EDIT` | Changes to a footprint of a library |
+| [SYMBOLS.md](SYMBOLS.md) | `FP-SYM` | Schematic symbols with named pins, automatic layout or custom drawings and pin positions |
 | [CARRIER.md](CARRIER.md) | `FP-CAR` | A reel with loaded tape |
 | [EXTRACTION.md](EXTRACTION.md) | `FP-PDF` | Draft specs from datasheet tables and drawings |
 | [EXPORTS.md](EXPORTS.md) | `FP-FILE` | STEP, VRML, GLB, STL, SVG, JSON, KiCad and Altium |

@@ -30,7 +30,8 @@ a command line tool (`fptool`) and a previewer (`fpview`, also for the web).
 | Packages, through-hole | Axial and radial parts, DIP, SIP, ZIP, TO-92, TO-220 and the like, metal cans, PGA, pin headers and sockets, lamps, test points | Connectors other than pin headers and sockets |
 | Built-in outlines | [780 JEDEC, EIA and other outlines](specs/OUTLINES.md) | |
 | Package names | [IPC names, common names and chip sizes](specs/NAMES.md), as a spec with every dimension to edit | |
-| Pins | Missing, joined, renamed and resized pins, free-form and mask-defined pads, exposed pads with paste windows and vias | Pin names and schematic symbols |
+| Footprint pins | Missing, joined, renamed and resized pins, free-form and mask-defined pads, exposed pads with paste windows and vias | |
+| [Schematic symbols](specs/SYMBOLS.md) | Rust library with `symbols`. Named electrical pins, automatic layout or custom graphics and pin positions | Symbol commands in `fptool` or a symbol editor in `fpview` |
 | Lands | IPC-7352 levels A, B and C, kept clear of the exposed pad, or the datasheet's own | Clearance checks between lands you place yourself |
 | 3D | Leads, balls, body, pin 1 mark, text markings, resistance codes; or a supplied STEP, VRML or STL model | Logos; glTF or OBJ as input |
 | Component models | [Exact solids from a dimensioned drawing, or ECAD models placed over their contacts](specs/COMPONENT.md), in one frame | Rounded bends in drawings |
@@ -40,11 +41,10 @@ a command line tool (`fptool`) and a previewer (`fpview`, also for the web).
 
 ## Install
 
-Rust 1.95 or later. The repository uses five others from folders next to it, so clone them all side
-by side:
+Use Rust 1.95 or later. Clone the repository and its five dependencies side by side.
 
 ```sh
-for repo in footprint-tools-rust pcb-viewer-rust rusty-components kicad-tools-rust altium-tools-rust; do
+for repo in footprint-tools-rust pcb-viewer-rust rusty-components kicad-tools-rust altium-tools-rust schematic-tools-rust; do
   git clone https://github.com/FlamboyantEngineer/$repo
 done
 cd footprint-tools-rust
@@ -63,7 +63,7 @@ As a library:
 footprint-tools = { path = "../footprint-tools-rust/crates/footprint-tools" }
 ```
 
-No feature is on by default. Specs, footprints, generated models and all exports need none.
+No feature is on by default. Package specs, footprints, generated models and their exports need none.
 
 | Feature | Adds | Other crates built |
 | --- | --- | --- |
@@ -71,6 +71,7 @@ No feature is on by default. Specs, footprints, generated models and all exports
 | `pdf` | Reading the pages of a datasheet PDF | 74 |
 | `models` | Supplied VRML and STL models | 31 |
 | `step` | `models`, and supplied STEP models with colours for their parts | 109 |
+| `symbols` | [Schematic symbols](specs/SYMBOLS.md) from electrical pins and optional drawings | Default set plus `schematic-tools` |
 
 ## Command line
 
@@ -163,6 +164,55 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 exactly that board or names the rule it breaks. See
 [specs/EXPLICIT.md](specs/EXPLICIT.md) and
 [`explicit_qfn.rs`](crates/footprint-tools/examples/explicit_qfn.rs).
+
+## Schematic symbols
+
+Enable `features = ["symbols"]` on the `footprint-tools` dependency. Give
+`footprint_tools::symbol::SymbolSpec` a symbol name and electrical pins. By default
+`build()` lays them out around a rectangle. Supply `drawing` to choose the artwork
+and position every pin, for example to draw a capacitor with two vertical plates.
+
+This example uses `serde_json = "1"`. The `#[cfg]` guard runs it when this library tests
+the `symbols` feature. Remove the guard when copying it to a crate that enables the feature
+on its dependency.
+
+```rust
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    #[cfg(feature = "symbols")]
+    {
+        use footprint_tools::symbol::SymbolSpec;
+        use serde_json::json;
+
+        let spec: SymbolSpec = serde_json::from_value(json!({
+            "name": "C", "reference": "C",
+            "pins": [
+                {"numbers": ["1"], "kind": "passive"},
+                {"numbers": ["2"], "kind": "passive"}
+            ],
+            "drawing": {
+                "shapes": [
+                    {"kind": "line", "start": [-0.5, -2], "end": [-0.5, 2]},
+                    {"kind": "line", "start": [0.5, -2], "end": [0.5, 2]}
+                ],
+                "pins": [
+                    {"number": "1", "at": [-2.54, 0], "direction": "right", "length": 2.04},
+                    {"number": "2", "at": [2.54, 0], "direction": "left", "length": 2.04}
+                ]
+            }
+        }))?;
+        let drawn = spec.build()?;
+        assert_eq!(drawn.symbol.graphics.len(), 2);
+        assert_eq!(drawn.symbol.pins.len(), 2);
+    }
+    Ok(())
+}
+```
+
+The wire ends are at ±2.54 mm. Each pin extends 2.04 mm toward the centre to touch a plate.
+The result holds the schematic symbol and any warnings. The caller can pass the symbol to a
+KiCad or Altium library writer. For the JSON schema of `drawing`, call
+`footprint_tools::symbol::drawing_schema()`. See [specs/SYMBOLS.md](specs/SYMBOLS.md)
+for the supported shapes, coordinate system and limits.
 
 ## Editing a footprint of a library
 

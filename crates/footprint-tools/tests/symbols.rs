@@ -1,0 +1,235 @@
+//! Automatic layouts, free pin placement and symbol artwork (FP-SYM-1 to FP-SYM-3).
+
+#![cfg(feature = "symbols")]
+
+use ecad_model::geometry::{Fill, Point, Shape, mm};
+use ecad_model::schematic::{FieldRole, PinElectrical};
+use footprint_tools::Error;
+use footprint_tools::symbol::{SymbolSpec, drawing_schema};
+use serde_json::{Value, json};
+
+fn capacitor() -> Value {
+    json!({
+        "name": "Capacitor", "reference": "C", "value": "100n",
+        "pins": [{"numbers":["1"],"kind":"passive"},{"numbers":["2"],"kind":"passive"}],
+        "drawing": {
+            "shapes": [
+                {"kind":"line","start":[-1.27,0.5],"end":[1.27,0.5]},
+                {"kind":"line","start":[-1.27,-0.5],"end":[1.27,-0.5]}
+            ],
+            "pins": [
+                {"number":"2","at":[0,-2.54],"direction":"up","length":2.04},
+                {"number":"1","at":[0,2.54],"direction":"down","length":2.04}
+            ]
+        }
+    })
+}
+
+fn spec(value: Value) -> SymbolSpec {
+    serde_json::from_value(value).unwrap()
+}
+
+#[test]
+fn vertical_pins_meet_the_plates_and_leave_space_for_both_fields() {
+    let c = spec(capacitor());
+    assert_eq!(spec(serde_json::to_value(&c).unwrap()), c);
+    let symbol = c.build().unwrap().symbol;
+    assert_eq!(symbol.graphics.len(), 2);
+    assert_eq!(symbol.graphics[0].stroke.width, mm(0.254));
+    assert_eq!(
+        symbol.graphics[0].shape,
+        Shape::Line {
+            start: Point::from_mm(-1.27, 0.5),
+            end: Point::from_mm(1.27, 0.5),
+        }
+    );
+    for (number, wire, plate) in [("1", 2.54, 0.5), ("2", -2.54, -0.5)] {
+        let pin = symbol.pins.iter().find(|p| p.number == number).unwrap();
+        assert_eq!(pin.position, Point::from_mm(0.0, wire));
+        assert_eq!(pin.body_end(), Point::from_mm(0.0, plate));
+        assert_eq!(pin.electrical, PinElectrical::Passive);
+        assert!(!pin.hidden && !pin.show_name && !pin.show_number);
+    }
+    for role in [FieldRole::Reference, FieldRole::Value] {
+        let field = symbol.fields.iter().find(|f| f.role == role).unwrap();
+        assert!(field.text.visible && field.text.position.x > mm(1.27));
+    }
+}
+
+#[test]
+fn free_placement_preserves_stacks_and_the_order_of_graphics() {
+    let diode = spec(json!({
+        "name":"CustomDiode", "reference":"D",
+        "pins":[{"numbers":["1","3"],"name":"A","kind":"passive"},
+                {"numbers":["2"],"name":"K","kind":"passive"}],
+        "drawing":{
+            "showPinNames":true, "showPinNumbers":true,
+            "pins":[{"number":"1","at":[-3.81,0],"direction":"right","length":2.54},
+                    {"number":"2","at":[3.81,0],"direction":"left","length":2.54}],
+            "shapes":[
+                {"kind":"rect","start":[3,-3],"end":[-3,3],"fill":"background"},
+                {"kind":"circle","center":[0,0],"radius":2},
+                {"kind":"polygon","points":[[-1.27,1.27],[-1.27,-1.27],[1.27,0]],"fill":"outline"},
+                {"kind":"polyline","points":[[1.27,1.27],[1.27,-1.27]],"width":0.127},
+                {"kind":"arc","center":[0,0],"radius":2.3,"startAngle":90,"sweep":-90}
+            ]
+        }
+    }));
+    let s = diode.build().unwrap().symbol;
+    assert_eq!(s.graphics.len(), 5);
+    assert_eq!(s.graphics[0].fill, Fill::Background);
+    assert_eq!(
+        s.graphics[0].shape,
+        Shape::Rect {
+            min: Point::from_mm(-3.0, -3.0),
+            max: Point::from_mm(3.0, 3.0),
+            corner_radius: 0
+        }
+    );
+    assert_eq!(
+        s.graphics[1].shape,
+        Shape::Circle {
+            center: Point::ZERO,
+            radius: mm(2.0)
+        }
+    );
+    assert!(matches!(s.graphics[2].shape, Shape::Polygon(_)));
+    assert_eq!(s.graphics[2].fill, Fill::Outline);
+    assert!(matches!(s.graphics[3].shape, Shape::Polyline { .. }));
+    assert_eq!(s.graphics[3].stroke.width, mm(0.127));
+    assert_eq!(
+        s.graphics[4].shape,
+        Shape::Arc {
+            center: Point::ZERO,
+            radius: mm(2.3),
+            start_angle: 90.0,
+            sweep: -90.0
+        }
+    );
+    assert_eq!(s.pins.len(), 3);
+    let pin = |n: &str| s.pins.iter().find(|p| p.number == n).unwrap();
+    assert!(pin("1").show_name && pin("1").show_number);
+    assert!(pin("3").hidden);
+    assert_eq!(pin("3").position, pin("1").position);
+    assert_eq!(pin("1").body_end(), Point::from_mm(-1.27, 0.0));
+    assert_eq!(pin("2").body_end(), Point::from_mm(1.27, 0.0));
+}
+
+#[test]
+fn an_ordinary_symbol_still_uses_the_schematic_layout() {
+    let mut value = capacitor();
+    value.as_object_mut().unwrap().remove("drawing");
+    value["units"] = json!([{"left":["2"],"right":["1"]}]);
+    let plain = spec(value);
+    assert_eq!(
+        plain.build().unwrap(),
+        schematic_tools::symbol::build(&plain.spec).unwrap()
+    );
+    assert!(
+        serde_json::to_value(&plain)
+            .unwrap()
+            .get("drawing")
+            .is_none()
+    );
+}
+
+#[test]
+fn placement_requires_one_wire_end_per_group_and_no_automatic_layout() {
+    for (path, value) in [
+        ("/drawing/pins/0/number", json!("1")),
+        ("/drawing/pins/0/number", json!("9")),
+        ("/drawing/pins/0/at", json!([0, 2.54])),
+        ("/drawing/pins/0/at", json!([-501, 0])),
+        ("/drawing/pins/0/length", json!(-1)),
+        ("/drawing/pins", json!([])),
+        ("/pins/1/numbers", json!(["1"])),
+        ("/drawing/shapes", json!([])),
+    ] {
+        let mut bad = capacitor();
+        *bad.pointer_mut(path).unwrap() = value;
+        assert!(
+            matches!(spec(bad).build(), Err(Error::Invalid(_))),
+            "{path}"
+        );
+    }
+    for (key, value) in [
+        ("side", json!("top")),
+        ("unit", json!(1)),
+        ("group", json!("supply")),
+    ] {
+        let mut bad = capacitor();
+        bad["pins"][0][key] = value;
+        assert!(matches!(spec(bad).build(), Err(Error::Invalid(_))), "{key}");
+    }
+    let mut bad = capacitor();
+    bad["units"] = json!([{"left":["1"],"right":["2"]}]);
+    assert!(matches!(spec(bad).build(), Err(Error::Invalid(_))));
+    let mut c = spec(capacitor());
+    let pin = &mut c.drawing.as_mut().unwrap().pins[0];
+    pin.length = f64::NAN;
+    assert!(matches!(c.build(), Err(Error::Invalid(_))));
+}
+
+#[test]
+fn impossible_shapes_fail_before_drawing() {
+    for shape in [
+        json!({"kind":"line","start":[0,0],"end":[0,0]}),
+        json!({"kind":"line","start":[0,0],"end":[1,0],"width":0}),
+        json!({"kind":"line","start":[0,0],"end":[1,0],"fill":"outline"}),
+        json!({"kind":"rect","start":[1,0],"end":[1,2]}),
+        json!({"kind":"polyline","points":[[0,0]]}),
+        json!({"kind":"polyline","points":[[0,0],[0,0],[1,1]]}),
+        json!({"kind":"polygon","points":[[0,0],[1,1],[2,2]]}),
+        json!({"kind":"circle","center":[0,0],"radius":0}),
+        json!({"kind":"arc","center":[0,0],"radius":1,"startAngle":0,"sweep":0}),
+        json!({"kind":"arc","center":[0,0],"radius":1,"startAngle":0,"sweep":-360}),
+    ] {
+        let mut bad = capacitor();
+        bad["drawing"]["shapes"][0] = shape;
+        let error = spec(bad).build().unwrap_err();
+        assert!(matches!(error, Error::Invalid(_)));
+        assert!(error.to_string().contains("shapes[0]"), "{error}");
+    }
+}
+
+#[test]
+fn the_vertex_budget_is_shared_by_all_shapes() {
+    let mut c = capacitor();
+    let points: Vec<_> = (0..4096).map(|i| [i % 2, 0]).collect();
+    let shape = json!({"kind":"polyline","points":points});
+    c["drawing"]["shapes"] = Value::Array(vec![shape; 4]);
+    assert!(spec(c.clone()).build().is_ok());
+    c["drawing"]["shapes"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"kind":"polyline","points":[[0,0],[0,1]]}));
+    assert!(matches!(spec(c).build(), Err(Error::Invalid(_))));
+}
+
+#[test]
+fn unknown_fields_are_rejected_even_on_flattened_objects() {
+    for path in ["", "/drawing", "/drawing/shapes/0", "/drawing/pins/0"] {
+        let mut bad = capacitor();
+        bad.pointer_mut(path).unwrap()["typo"] = json!(true);
+        assert!(serde_json::from_value::<SymbolSpec>(bad).is_err(), "{path}");
+    }
+}
+
+#[test]
+fn the_schema_lists_each_shape_and_all_placement_fields() {
+    let schema = drawing_schema();
+    let drawing = &schema["properties"];
+    let shapes = drawing["shapes"]["items"]["anyOf"].as_array().unwrap();
+    for kind in ["line", "polyline", "polygon", "rect", "arc", "circle"] {
+        assert!(
+            shapes
+                .iter()
+                .any(|s| s["properties"]["kind"]["const"] == kind),
+            "{kind}"
+        );
+    }
+    let required = drawing["pins"]["items"]["required"].as_array().unwrap();
+    for key in ["number", "at", "direction", "length"] {
+        assert!(required.contains(&json!(key)), "{key}");
+    }
+}

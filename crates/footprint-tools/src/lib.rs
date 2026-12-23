@@ -71,6 +71,7 @@
 //!
 //! None is on by default.
 //!
+//! - `symbols`: draw schematic symbols with named electrical pins and custom artwork.
 //! - `pdf`: the module `pdf`, which reads the pages of a datasheet.
 //! - `models`: `supplied::place`, for supplied VRML and STL models.
 //! - `step`: `models`, and STEP files with the colours of their parts.
@@ -113,6 +114,8 @@ mod seat;
 pub mod solid;
 pub mod spec;
 pub mod supplied;
+#[cfg(feature = "symbols")]
+pub mod symbol;
 pub mod table;
 mod validate;
 mod visible;
