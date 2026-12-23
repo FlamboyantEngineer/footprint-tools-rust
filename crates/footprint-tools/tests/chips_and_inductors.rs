@@ -266,6 +266,63 @@ fn inductors_have_their_forms() {
     assert!(count >= 25, "{count}");
 }
 
+/// FP-ART-1.1, FP-ART-1.2: the silkscreen of an inductor follows the corners of its body.
+#[test]
+fn the_silkscreen_has_the_corners_of_an_inductor() {
+    for id in [
+        "MOLDED-0630",
+        "SHIELDED-1260",
+        "TOWER-6045",
+        "CORNER-8D43",
+        "BASE-7045",
+    ] {
+        let g = outline(&format!("INDUCTOR-{id}"));
+        let lines: Vec<_> = (g.footprint.draws.iter())
+            .filter_map(|d| match d {
+                Draw::Line {
+                    layer: Layer::Silk,
+                    a,
+                    b,
+                    ..
+                } => Some((*a, *b)),
+                _ => None,
+            })
+            .collect();
+        let slanted = |(a, b): &&([f64; 2], [f64; 2])| {
+            (a[0] - b[0]).abs() > 1e-6 && (a[1] - b[1]).abs() > 1e-6
+        };
+        assert!(lines.iter().filter(slanted).count() >= 4, "{id}");
+        // Nothing is drawn in the corners of the rectangle around the body.
+        let [x, y] = [g.package.body.x, g.package.body.y].map(|v| v / 2.0 - 0.02);
+        let cornered = |p: &[f64; 2]| p[0].abs() > x && p[1].abs() > y;
+        assert!(
+            !lines.iter().any(|(a, b)| cornered(a) || cornered(b)),
+            "{id}"
+        );
+    }
+}
+
+/// FP-FAM-7.13: the core of a tower is 80% of its width, and the solder of a base is two boxes.
+#[test]
+fn a_tower_has_a_thick_core_and_a_base_square_joints() {
+    let g = outline("INDUCTOR-TOWER-6045");
+    let across = |s: &Solid| s.bounds().1[1] - s.bounds().0[1];
+    let core = solids(&g, "core")
+        .first()
+        .map(|s| across(s))
+        .expect("a core");
+    let share = core / g.package.body.y;
+    // At its ends it widens a little into the flanges.
+    assert!((0.79..0.84).contains(&share), "{share}");
+    let g = outline("INDUCTOR-BASE-7045");
+    for name in ["joint_1", "joint_2"] {
+        let joint = solids(&g, name).first().copied().expect("a joint");
+        assert!(joint.curves.is_empty(), "{name}");
+        let (lo, hi) = joint.bounds();
+        assert!((hi[0] - lo[0] - hi[1] + lo[1]).abs() < 1e-9, "{name}");
+    }
+}
+
 /// FP-BODY-2.8: a square pin is smooth where it bends.
 #[test]
 fn the_bends_of_pins_are_smooth() {
