@@ -61,6 +61,16 @@ impl Outline {
         Table::from_rows(self.rows.iter().copied())
     }
 
+    /// Whether it makes the same package as `other`, under another name.
+    pub fn is_same_package(&self, other: &Self) -> bool {
+        self.family == other.family
+            && self.table() == other.table()
+            && self.numbers == other.numbers
+            && self.overrides == other.overrides
+            && (self.form, self.color, self.chamfer) == (other.form, other.color, other.chamfer)
+            && (self.cut_corner, self.pin1_mark) == (other.cut_corner, other.pin1_mark)
+    }
+
     /// The family.
     pub fn family(&self) -> Family {
         self.family.clone()

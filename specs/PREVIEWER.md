@@ -52,6 +52,8 @@ views between them. The docks and their widgets are those of rusty-components.
   takes no text says so.
 - **FP-VIEW-2.11** "Holes" of a part with pins through the board has the drill and the pad diameter of the
   pins, `footprint.through.hole` and `pad` of the spec. An emptied one is that for the pin again.
+- **FP-VIEW-2.12** "Mounting" of a package with a flange has it upright, lying on its flange or lying on
+  its face. A built-in outline gives way to the one that is mounted so, with its own leads.
 
 ## 3. The views
 
@@ -89,14 +91,19 @@ views between them. The docks and their widgets are those of rusty-components.
 ## 5. The packages
 
 - **FP-VIEW-5.1** "Packages" in the dock on the left has every type of package that can be made, by
-  group: at least one for each family and each form of [name](NAMES.md). A type unfolds the
-  [built-in outlines](OUTLINES.md) that it has, each of which is below one type; the chip sizes are
-  below every type of chip that has none of its own, and arrays are below the type of their parts. A
-  type without outlines is one package with its usual sizes. The examples follow.
+  group: at least one for each family and each form of [name](NAMES.md). Parts with a look of their own
+  (resistors, diodes, LEDs) are grouped by part and packages that hold anything (SOT, QFN, TO) by package,
+  and what mounts on the surface comes first in a group. A type is a shape: its sizes, pin counts and
+  finishes are rows below it. A type unfolds the [built-in outlines](OUTLINES.md) that it has, each of
+  which is in one row; the chip sizes are below every type of chip that has none of its own, and arrays
+  are below the type of their parts. Outlines that are the same package under other names share a row with
+  all their names, and a transistor that lies is in the row of the one that stands. A row is named after
+  the size where the id is no common name. A type with one package opens it. The examples follow.
 - **FP-VIEW-5.2** The arrows in the bar over the views, or the up and down arrow keys, open the packages
   one after the other. The settings and the pick stay.
 - **FP-VIEW-5.3** The filter keeps the packages that have all of its words in their title, name,
-  description, type or group, and those are the ones walked through.
+  description, type or group, or in the usual words for the type ("tantalum"), and those are the ones
+  walked through.
 - **FP-VIEW-5.4** Enter in the filter opens the likeliest package for a [name](NAMES.md), or else the first
   one left in the list. Without either, the bar says why there is none.
 
