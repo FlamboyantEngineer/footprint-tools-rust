@@ -1,0 +1,399 @@
+//! Reading chosen pages of a PDF, its text and pictures, and files that ask for too much.
+#![cfg(feature = "pdf")]
+
+use std::fmt::Write as _;
+use std::sync::Arc;
+
+use footprint_tools::pdf::{self, Document, PdfError};
+use footprint_tools::{Error, drawing};
+
+const FONT: &str =
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>";
+
+/// A PDF file of these objects, numbered from 1. The first is the catalogue.
+fn file(objects: &[String]) -> Vec<u8> {
+    let mut out = "%PDF-1.7\n".to_owned();
+    let mut at = Vec::new();
+    for (i, o) in objects.iter().enumerate() {
+        at.push(out.len());
+        let _ = write!(out, "{} 0 obj\n{o}\nendobj\n", i + 1);
+    }
+    let table = out.len();
+    let n = objects.len() + 1;
+    let _ = write!(out, "xref\n0 {n}\n0000000000 65535 f \n");
+    for a in at {
+        let _ = writeln!(out, "{a:010} 00000 n ");
+    }
+    let _ = write!(
+        out,
+        "trailer\n<< /Size {n} /Root 1 0 R >>\nstartxref\n{table}\n%%EOF\n"
+    );
+    out.into_bytes()
+}
+
+fn stream(dict: &str, body: &str) -> String {
+    format!(
+        "<< {dict} /Length {} >>\nstream\n{body}\nendstream",
+        body.len()
+    )
+}
+
+/// A document of pages with these contents. All share the resources, in which `/F` is Helvetica
+/// (object 3), and the objects from 4 on.
+fn document(contents: &[&str], resources: &str, more: &[String]) -> Vec<u8> {
+    let first = 4 + more.len();
+    let kids: Vec<String> = (0..contents.len())
+        .map(|i| format!("{} 0 R", first + 2 * i))
+        .collect();
+    let mut objects = vec![
+        "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+        format!(
+            "<< /Type /Pages /Kids [{}] /Count {} /MediaBox [0 0 600 800] \
+             /Resources << /Font << /F 3 0 R >> {resources} >> >>",
+            kids.join(" "),
+            contents.len()
+        ),
+        FONT.to_owned(),
+    ];
+    objects.extend_from_slice(more);
+    for (i, content) in contents.iter().enumerate() {
+        let next = first + 2 * i + 1;
+        objects.push(format!(
+            "<< /Type /Page /Parent 2 0 R /Contents {next} 0 R >>"
+        ));
+        objects.push(stream("", content));
+    }
+    file(&objects)
+}
+
+/// `text` at a place, from the bottom left as PDF has it.
+fn at(x: f64, y: f64, text: &str) -> String {
+    format!("BT /F 10 Tf {x} {y} Td ({text}) Tj ET\n")
+}
+
+/// The objects from 4 on of forms that draw each other, ten times over, `levels` deep: `/X 4 0 R`.
+fn bomb(levels: usize) -> Vec<String> {
+    let form = |resources: String, body: String| {
+        stream(
+            &format!("/Type /XObject /Subtype /Form /BBox [0 0 600 800] {resources}"),
+            &body,
+        )
+    };
+    let mut out: Vec<String> = (1..levels)
+        .map(|k| {
+            form(
+                format!("/Resources << /XObject << /X {} 0 R >> >>", 4 + k),
+                "/X Do ".repeat(10),
+            )
+        })
+        .collect();
+    out.push(form(String::new(), "1 0 0 RG 0 0 m 9 9 l S".to_owned()));
+    out
+}
+
+const X: &str = "/XObject << /X 4 0 R >>";
+
+/// FP-PDF-1.5: a page beyond the budget costs only those who ask for it.
+#[test]
+fn other_pages_cost_nothing() {
+    let (one, three) = (at(50.0, 700.0, "one"), at(50.0, 700.0, "three"));
+    let bytes = Arc::new(document(&[&one, "/X Do", &three], X, &bomb(9)));
+    let e = pdf::pages(bytes.to_vec()).expect_err("the second page is too much");
+    assert!(e.to_string().contains("page 2 draws too much"), "{e}");
+
+    // The document shares the caller's bytes.
+    let read = pdf::pages_in(bytes.clone(), 3..=5).expect("the third is harmless");
+    let words: Vec<_> = read.iter().flat_map(|p| &p.words).collect();
+    assert_eq!((read[0].number, words[0].text.as_str()), (3, "three"));
+    assert_eq!((read.len(), words.len()), (1, 1));
+
+    let doc = Document::open(bytes).expect("opens");
+    assert_eq!(doc.page_count(), 3);
+    assert_eq!(doc.words(1).expect("reads").words[0].text, "one");
+    assert_eq!(doc.words(2), Err(PdfError::TooMuch { page: 2 }));
+    assert_eq!(doc.text(3).expect("reads").rows, "three");
+    for page in [0, 4] {
+        assert_eq!(doc.words(page), Err(PdfError::NoPage { page, count: 3 }));
+    }
+    // A search ends at the page that does.
+    let found: Vec<_> = doc.texts().map(|t| t.map(|t| t.drawn)).collect();
+    assert_eq!(
+        found,
+        [Ok("one".to_owned()), Err(PdfError::TooMuch { page: 2 })]
+    );
+}
+
+/// FP-PDF-1.6: a table reads row by row, though the file draws it column by column.
+#[test]
+fn text_has_rows_and_the_drawing_order() {
+    let mut content = String::new();
+    for (x, column) in [
+        (50.0, ["Code", "AX100", "AX200"]),
+        (200.0, ["Package", "SOIC-8", "QFN-16"]),
+        (350.0, ["Pins", "8", "16"]),
+    ] {
+        for (i, cell) in column.iter().enumerate() {
+            content += &at(x, 700.0 - 20.0 * i as f64, cell);
+        }
+    }
+    // Reads upwards at the edge of the page.
+    content += "BT /F 10 Tf 0 1 -1 0 20 300 Tm (Preliminary data) Tj ET\n";
+    let doc = Document::open(document(&[&content, ""], "", &[])).expect("opens");
+    let text = doc.text(1).expect("reads");
+    assert_eq!(
+        text.rows,
+        "Code Package Pins\nAX100 SOIC-8 8\nAX200 QFN-16 16\nPreliminary data"
+    );
+    assert_eq!(
+        text.drawn,
+        "Code\nAX100\nAX200\nPackage\nSOIC-8\nQFN-16\nPins\n8\n16\nPreliminary data"
+    );
+    assert!(text.contains("AX200  QFN-16\n16") && text.contains("AX100 AX200"));
+    assert!(!text.contains("AX100 QFN-16") && !text.contains(" "));
+    assert!(!text.is_empty() && doc.text(2).expect("reads").is_empty());
+}
+
+/// FP-PDF-1.2: a wide letter does not end a word and a narrow gap behind a narrow one does.
+#[test]
+fn words_end_where_the_font_says() {
+    // `W` is 0.944 em wide and `i` 0.222: the same distance is no gap after one and one after the
+    // other.
+    let content = at(100.0, 700.0, "W")
+        + &at(110.0, 700.0, "W")
+        + &at(200.0, 700.0, "i")
+        + &at(204.0, 700.0, "i");
+    let doc = Document::open(document(&[&content], "", &[])).expect("opens");
+    let page = doc.words(1).expect("reads");
+    let words: Vec<&str> = page.words.iter().map(|w| w.text.as_str()).collect();
+    assert_eq!(words, ["WW", "i", "i"]);
+    assert!((page.words[0].x1 - 119.44).abs() < 0.01, "{:?}", page.words);
+}
+
+/// FP-PDF-1.7
+#[test]
+fn a_header_keeps_the_parts_apart_from_the_title() {
+    let content = at(300.0, 780.0, "Dual amplifier")
+        + &at(50.0, 780.0, "AX100, AX200")
+        + &at(50.0, 100.0, "footer");
+    let doc = Document::open(document(&[&content], "", &[])).expect("opens");
+    let header = doc.header_text(1, 0.22).expect("reads");
+    assert_eq!(header, "AX100, AX200\nDual amplifier\n");
+}
+
+/// FP-PDF-1.3
+#[test]
+fn what_is_no_pdf_says_why() {
+    let page = b"<html><body>Please sign in</body></html>".to_vec();
+    assert_eq!(Document::open(page.clone()).err(), Some(PdfError::NotPdf));
+    assert!(matches!(pdf::pages(page), Err(Error::Parse(_))));
+    let empty = file(&[
+        "<< /Type /Catalog /Pages 2 0 R >>".into(),
+        "<< /Type /Pages /Kids [] /Count 0 >>".into(),
+    ]);
+    let e = Document::open(empty).err();
+    assert!(
+        matches!(e, Some(PdfError::NoPages | PdfError::NotPdf)),
+        "{e:?}"
+    );
+    let locked = String::from_utf8(document(&["", ""], "", &[]))
+        .expect("text")
+        .replace(
+            "/Root 1 0 R",
+            "/Root 1 0 R /ID [<00112233445566778899aabbccddeeff> <00112233445566778899aabbccddeeff>] \
+             /Encrypt << /Filter /Standard /V 2 /R 3 /Length 128 /P -4 \
+             /O <000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f> \
+             /U <000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f> >>",
+        );
+    let e = Document::open(locked.into_bytes()).expect_err("needs a password");
+    assert_eq!(e, PdfError::Encrypted);
+    assert!(e.to_string().contains("password"));
+}
+
+/// FP-PDF-4.9: the outline's page and the two behind it are enough.
+#[test]
+fn a_drawing_is_read_from_its_page() {
+    let table = [
+        "PACKAGE SOIC-8",
+        "MILLIMETERS",
+        "SYMBOL     MIN     NOM     MAX",
+        "A     1.35     1.55     1.75",
+        "D     4.80     4.90     5.00",
+        "E     5.80     6.00     6.20",
+        "E1     3.80     3.90     4.00",
+        "L     0.40     0.60     1.27",
+        "b     0.31     0.41     0.51",
+        "e     1.27 BSC",
+    ];
+    let mut content = String::new();
+    for (i, row) in table.iter().enumerate() {
+        for (k, cell) in row.split("     ").enumerate() {
+            content += &at(50.0 + 100.0 * k as f64, 700.0 - 20.0 * i as f64, cell);
+        }
+    }
+    let bytes = document(&["/X Do", &content], X, &bomb(9));
+    let doc = Document::open(bytes).expect("opens");
+    let (spec, notes) = drawing::draft_at(&doc, 2, "ax100.pdf").expect("reads the table");
+    assert_eq!(
+        spec.dims.get("D").and_then(|d| d.nom),
+        Some(4.9),
+        "{notes:?}"
+    );
+    let e = drawing::draft_at(&doc, 1, "ax100.pdf").expect_err("too much");
+    assert!(e.contains("page 1 draws too much"), "{e}");
+    let e = drawing::draft_at(&doc, 3, "ax100.pdf").expect_err("no such page");
+    assert!(e.contains("no page 3"), "{e}");
+}
+
+#[cfg(feature = "pdf-render")]
+mod pictures {
+    use super::*;
+    use footprint_tools::pdf::{MAX_SIDE, Picture};
+
+    const WHOLE: [f64; 4] = [0.0, 0.0, 1.0, 1.0];
+
+    fn drawn(content: &str, resources: &str, more: &[String]) -> Result<Picture, PdfError> {
+        let doc = Document::open(document(&[content], resources, more)).expect("opens");
+        doc.render(1, WHOLE, 200)
+    }
+
+    fn refused(name: &str, content: &str, resources: &str, more: &[String]) {
+        let made = drawn(content, resources, more);
+        assert_eq!(made, Err(PdfError::TooMuch { page: 1 }), "{name}");
+    }
+
+    fn pixel(p: &Picture, x: u32, y: u32) -> [u8; 4] {
+        let i = 4 * (y * p.width + x) as usize;
+        [0, 1, 2, 3].map(|k| p.rgba[i + k])
+    }
+
+    /// FP-PDF-1.8
+    #[test]
+    fn a_page_or_a_part_of_it_is_drawn() {
+        // The upper left quarter is red.
+        let bytes = document(&["1 0 0 rg 0 400 300 400 re f"], "", &[]);
+        let doc = Document::open(bytes).expect("opens");
+        let whole = doc.render(1, WHOLE, 400).expect("draws");
+        assert_eq!((whole.width, whole.height), (300, 400));
+        assert_eq!(whole.rgba.len(), 300 * 400 * 4);
+        assert_eq!(pixel(&whole, 10, 10), [255, 0, 0, 255]);
+        assert_eq!(pixel(&whole, 290, 10), [255; 4]);
+        assert_eq!(pixel(&whole, 10, 390), [255; 4]);
+        let part = doc.render(1, [0.25, 0.25, 0.5, 0.5], 400).expect("draws");
+        assert_eq!((part.width, part.height), (150, 200));
+        assert_eq!(pixel(&part, 5, 5), [255, 0, 0, 255]);
+        assert_eq!(pixel(&part, 145, 195), [255; 4]);
+        for (region, side) in [
+            ([0.5, 0.0, 0.6, 1.0], 400),
+            ([-0.1, 0.0, 0.5, 1.0], 400),
+            ([0.0, 0.0, 0.0, 1.0], 400),
+            ([f64::NAN, 0.0, 1.0, 1.0], 400),
+            (WHOLE, 0),
+            (WHOLE, MAX_SIDE + 1),
+        ] {
+            let made = doc.render(1, region, side);
+            assert!(matches!(made, Err(PdfError::View(_))), "{region:?} {side}");
+        }
+    }
+
+    /// FP-PDF-1.9: what draws itself over and over is refused, by whatever way it does.
+    #[test]
+    fn drawings_without_end_are_refused() {
+        refused("forms", "/X Do", X, &bomb(9));
+
+        let tile = |bounds: &str| {
+            stream(
+                &format!(
+                    "/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 {bounds} \
+                     /Resources << {} >>",
+                    X.replace("4 0 R", "5 0 R")
+                ),
+                "/X Do",
+            )
+        };
+        let shifted = |levels: usize| -> Vec<String> {
+            bomb(levels)
+                .into_iter()
+                .map(|o| {
+                    (4..13).rev().fold(o, |o, n| {
+                        o.replace(&format!("/X {n} 0 R"), &format!("/X {} 0 R", n + 1))
+                    })
+                })
+                .collect()
+        };
+        let patterns = "/Pattern << /P 4 0 R >>";
+        let paint = "/Pattern cs /P scn 0 0 600 800 re f ";
+        let small = "/BBox [0 0 50 50] /XStep 50 /YStep 50";
+        let mut more = vec![tile(small)];
+        more.extend(shifted(1));
+        assert!(drawn(paint, patterns, &more).is_ok());
+        // 100 forms a tile, and each fill draws the tile again.
+        more.truncate(1);
+        more.extend(shifted(3));
+        assert!(drawn(paint, patterns, &more).is_ok());
+        let fills = format!("{paint}{}", "0 0 9 9 re f ".repeat(1000));
+        refused("fills", &fills, patterns, &more);
+        // The tile is drawn over itself a million times.
+        more[0] = tile("/BBox [0 0 5000 5000] /XStep 5 /YStep 5");
+        refused("steps", paint, patterns, &more);
+
+        // A font whose glyphs draw the forms.
+        let font = "<< /Type /Font /Subtype /Type3 /FontBBox [0 0 1000 1000] \
+                    /FontMatrix [0.001 0 0 0.001 0 0] /FirstChar 65 /LastChar 65 /Widths [1000] \
+                    /Encoding << /Differences [65 /A] >> /CharProcs << /A 5 0 R >> \
+                    /Resources << /XObject << /X 6 0 R >> >> >>";
+        let glyphs = |levels: usize| {
+            let mut more = vec![font.to_owned(), stream("", "1000 0 d0 /X Do")];
+            more.extend(bomb(levels).into_iter().map(|o| {
+                (4..13).rev().fold(o, |o, n| {
+                    o.replace(&format!("/X {n} 0 R"), &format!("/X {} 0 R", n + 2))
+                })
+            }));
+            more
+        };
+        let text = |n: usize| format!("BT /G 10 Tf 50 700 Td ({}) Tj ET", "A".repeat(n));
+        let fonts = "/Font << /G 4 0 R >>";
+        let page = |n: usize, levels: usize| {
+            let bytes = String::from_utf8(document(&[&text(n)], "", &glyphs(levels)));
+            let bytes = bytes.expect("text").replace("/Font << /F 3 0 R >>", fonts);
+            Document::open(bytes.into_bytes()).expect("opens")
+        };
+        assert!(page(100, 3).render(1, WHOLE, 200).is_ok());
+        let e = page(5000, 3).render(1, WHOLE, 200);
+        assert_eq!(e, Err(PdfError::TooMuch { page: 1 }));
+        // Reading the text does not draw the glyphs.
+        assert!(page(5000, 3).words(1).is_ok());
+
+        let mask = "<< /Type /ExtGState /SMask << /S /Alpha /G 4 0 R >> >>";
+        let states = format!("/ExtGState << /M {mask} >>");
+        refused("mask", "/M gs 0 0 9 9 re f", &states, &bomb(9));
+    }
+
+    /// FP-PDF-1.9: the renderer makes room for the size an image states.
+    #[test]
+    fn an_image_of_an_impossible_size_is_refused() {
+        let image = |w: u32, h: u32, more: &str| {
+            stream(
+                &format!(
+                    "/Type /XObject /Subtype /Image /Width {w} /Height {h} /BitsPerComponent 8 \
+                     /ColorSpace /DeviceGray {more}"
+                ),
+                "xxxx",
+            )
+        };
+        let place = "q 600 0 0 800 0 0 cm /X Do Q ";
+        assert!(drawn(place, X, &[image(2, 2, "")]).is_ok());
+        refused("large", place, X, &[image(100_000, 100_000, "")]);
+        let masked = [image(2, 2, "/SMask 5 0 R"), image(100_000, 100_000, "")];
+        refused("mask", place, X, &masked);
+        // Each is as large as an image may be, and the page has five.
+        let often = place.repeat(5);
+        refused("often", &often, X, &[image(16_384, 16_384, "")]);
+        let inline = "q 600 0 0 800 0 0 cm BI /W 100000 /H 100000 /BPC 8 /CS /G ID xxxx EI Q";
+        refused("inline", inline, "", &[]);
+        // Its text reads all the same.
+        let content = format!("{place}{}", at(50.0, 700.0, "words"));
+        let bytes = document(&[&content], X, &[image(100_000, 100_000, "")]);
+        let doc = Document::open(bytes).expect("opens");
+        assert_eq!(doc.text(1).expect("reads").rows, "words");
+    }
+}

@@ -73,6 +73,7 @@
 //!
 //! - `symbols`: draw schematic symbols with named electrical pins and custom artwork.
 //! - `pdf`: the module `pdf`, which reads the pages of a datasheet.
+//! - `pdf-render`: `pdf`, and pictures of the pages.
 //! - `models`: `supplied::place`, for supplied VRML and STL models.
 //! - `step`: `models`, and STEP files with the colours of their parts.
 
