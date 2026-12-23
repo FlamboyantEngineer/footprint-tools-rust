@@ -5,9 +5,8 @@ examples and built-in outlines. [`scripts/pictures.mjs`](../../scripts/pictures.
 again:
 
 ```sh
-cargo build --release -p fptool
 scripts/build-web.sh
-node scripts/pictures.mjs            # or only some: node scripts/pictures.mjs density previewer
+python3 scripts/package.py --pictures            # or only some: python3 scripts/package.py --pictures density previewer
 ```
 
 It needs Node 20 or later and Playwright with Chromium (`npm install -g playwright`,

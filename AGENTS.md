@@ -1,5 +1,19 @@
 # Agent instructions
 
+## Build storage
+
+From this checkout, run `python ../pcb-dev.py --help` and check for the
+`footprint` alias. Use `python ../pcb-dev.py footprint check ::: test` for routine work.
+The v2 launcher locks the checkout and shared host cache, validates both Cargo
+directories and supplies `--locked`. Group dependent stages with `:::`.
+Only PCB Copilot maintains the shared cache. Never run Cargo clean against it.
+
+Without the launcher, explicitly run `python scripts/clean-build.py --preview check --locked`
+then `python scripts/clean-build.py check --locked ::: test --locked` for a cold
+standalone build. This needs the sibling viewer runner. Stop on ownership or
+lock failures. Keep designs, fixtures, exports and evidence outside Cargo outputs.
+For breakpoints set `CARGO_PROFILE_DEV_DEBUG=2` or `CARGO_PROFILE_TEST_DEBUG=2`.
+
 Read [README.md](README.md) first. The ecosystem crates are path dependencies: clone
 `pcb-viewer-rust`, `rusty-components`, `kicad-tools-rust` and `altium-tools-rust` next to this
 repository, on the branch of the same name or `dev`, and do not edit them from here.
@@ -10,10 +24,10 @@ previewer and the oldest supported Rust besides):
 ```sh
 cargo fmt --all --check
 python3 scripts/check-slop.py
-cargo clippy --locked -p footprint-tools --all-targets -- -D warnings   # also with --features pdf, models, step
-cargo clippy --locked --workspace --all-features --all-targets -- -D warnings
-cargo test --locked --workspace --all-features
-RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --all-features --no-deps
+python ../pcb-dev.py footprint clippy --locked -p footprint-tools --all-targets -- -D warnings   # also with --features pdf, models, step
+python ../pcb-dev.py footprint clippy --locked --workspace --all-features --all-targets -- -D warnings
+python ../pcb-dev.py footprint test --locked --workspace --all-features
+RUSTDOCFLAGS="-D warnings" python ../pcb-dev.py footprint doc --locked --workspace --all-features --no-deps
 ```
 
 - Follow the [code quality rules](https://github.com/FlamboyantEngineer/pcb-viewer-rust/blob/dev/docs/code-quality.md): finished work, comments that give reasons, no hidden
