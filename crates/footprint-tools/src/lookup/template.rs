@@ -50,7 +50,7 @@ const PATTERNS: &[(&[&str], Kind, &str)] = &[
     (&["FUSSC", "INDSC", "RESSC"], Kind::Array, "{xy}X{A}"),
     (&["OSCJ", "OSCL"], Kind::Rows, "{e}P{E1}X{D}X{A}-{n}"),
     (
-        &["SOJ", "SOL", "SOTFL", "CFP", "DIPB"],
+        &["SOJ", "SOL", "SOTFL", "CFP", "DIPB", "LEDSOFL", "LEDSOL"],
         Kind::Rows,
         "{e}P{E}X{A}-{n}",
     ),
@@ -114,7 +114,10 @@ const PATTERNS: &[(&[&str], Kind, &str)] = &[
     ),
     (&["SIP", "ZIP"], Kind::Sip, "{E1}W{b}P{e}L{D}H{A}Q{n}"),
     (
-        &["HDRSRA", "HDRSV", "HDRV", "HDRRA"],
+        &[
+            "SMHDRSVR", "SMHDRSV", "SMHDRBV", "SMHDRVR", "SMHDRV", "HDRSRA", "HDRBRA", "HDRSV",
+            "HDRBV", "HDRRA", "HDRV",
+        ],
         Kind::Header,
         "{n}W{b}P{e}_{r}X{c}_{D}X{E}X{A}",
     ),

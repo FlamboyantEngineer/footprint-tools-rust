@@ -6,10 +6,14 @@
 //! should replace them. A spec names an outline with `jedec = "<id>"` and its own `[dims]` rows win
 //! over the outline's.
 
+mod lamps;
 mod leaded;
 mod leadless;
 mod passive;
+mod slugs;
+mod small;
 mod through;
+mod transistors;
 
 use std::sync::OnceLock;
 
@@ -39,6 +43,10 @@ pub struct Outline {
     other: Option<&'static str>,
     /// The form of its body, when it is not the usual one of its family.
     pub(crate) form: Option<Form>,
+    /// Cut of the body's corner at pin 1.
+    pub(crate) chamfer: Option<f64>,
+    /// The corner of an LED that is cut, when it is not the one at pin 1.
+    pub(crate) cut_corner: Option<u8>,
     /// The body carries a pin 1 mark. Three leads, or a tab, tell the orientation without.
     pub pin1_mark: bool,
 }
@@ -110,6 +118,11 @@ impl Outline {
     }
 }
 
+/// Other names of an outline.
+type Names = &'static [&'static str];
+/// The rows of its table.
+type Rows = Vec<(&'static str, Dim)>;
+
 const QFN: &[&str] = &[
     "QFN", "VQFN", "WQFN", "UQFN", "TQFN", "HVQFN", "LFCSP", "MLF",
 ];
@@ -157,6 +170,8 @@ fn outline(
         other: None,
         pin1_mark: true,
         form: None,
+        chamfer: None,
+        cut_corner: None,
     }
 }
 
@@ -365,7 +380,7 @@ fn outlines() -> Vec<Outline> {
                     ("L", n(0.40, 0.60, 0.80)),
                 ],
             )
-            .classes(&["MSOP", "VSSOP", "TSSOP", "HMSOP"]),
+            .classes(&["MSOP", "VSSOP", "TSSOP", "HMSOP", "HVSSOP"]),
         );
     }
     // SOT-23 family, laid out as 6 positions (3 per side).
@@ -703,6 +718,10 @@ fn outlines() -> Vec<Outline> {
     out.extend(leadless::all());
     out.extend(passive::all());
     out.extend(through::all());
+    out.extend(transistors::all());
+    out.extend(slugs::all());
+    out.extend(small::all());
+    out.extend(lamps::all());
     out
 }
 

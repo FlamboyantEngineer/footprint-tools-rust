@@ -306,6 +306,17 @@ pub enum Section {
     },
 }
 
+/// The axis that a [`Shape::Plate`] faces along.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlateAxis {
+    /// Z: it lies.
+    Up,
+    /// Y: it stands across the part.
+    Front,
+    /// X: it stands along the part.
+    Side,
+}
+
 /// A piece of a lead or a body.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Shape {
@@ -331,16 +342,17 @@ pub enum Shape {
     },
     /// A plate with round holes through it.
     Plate {
-        /// Outline, counter-clockwise: in plan, or X and Z when it stands.
+        /// Outline, counter-clockwise: in plan, X and Z when it faces the front, or Y and Z when it
+        /// faces a side.
         ring: Vec<[f64; 2]>,
         /// Centres and diameters of the holes, in the same plane.
         holes: Vec<([f64; 2], f64)>,
-        /// Where it begins: Z, or Y when it stands.
+        /// Where it begins, along the way it faces.
         from: f64,
         /// Where it ends.
         to: f64,
-        /// Upright, facing along Y.
-        standing: bool,
+        /// The way it faces.
+        facing: PlateAxis,
     },
     /// A box with square openings for the pins of a header.
     Socket {
@@ -522,16 +534,18 @@ impl Shape {
                 holes,
                 from,
                 to,
-                standing,
+                facing,
             } => {
-                let plan = if *standing { [by[0], 0.0] } else { by };
+                let (plan, deep) = match facing {
+                    PlateAxis::Up => (by, 0.0),
+                    PlateAxis::Front => ([by[0], 0.0], by[1]),
+                    PlateAxis::Side => ([by[1], 0.0], by[0]),
+                };
                 for p in ring.iter_mut().chain(holes.iter_mut().map(|h| &mut h.0)) {
                     *p = [p[0] + plan[0], p[1] + plan[1]];
                 }
-                if *standing {
-                    *from += by[1];
-                    *to += by[1];
-                }
+                *from += deep;
+                *to += deep;
             }
         }
     }
@@ -582,7 +596,7 @@ pub struct Body {
     pub at: [f64; 2],
     /// Outline in plan.
     pub outline: Outline,
-    /// What a body of the kind [`BodyKind::Parts`] is made of.
+    /// What a body of the kind [`BodyKind::Parts`] is made of, or what another kind has besides.
     pub parts: Vec<Part>,
     /// Bounds in plan of what sticks out of the body over the board, such as the mating ends of
     /// a right-angle header.
@@ -590,6 +604,8 @@ pub struct Body {
     /// Centre of the pin 1 mark on the top, where it is not in the corner. A body of parts without
     /// it has no mark by default.
     pub mark: Option<[f64; 2]>,
+    /// Where the mark of pin 1 is a band across the top, as on diodes: its two ends along X.
+    pub band: Option<[f64; 2]>,
 }
 
 impl Body {
@@ -607,6 +623,7 @@ impl Body {
             parts: Vec::new(),
             reach: None,
             mark: None,
+            band: None,
         }
     }
 

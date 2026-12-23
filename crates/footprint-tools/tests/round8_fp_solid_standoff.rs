@@ -73,7 +73,8 @@ fn folded_leads_go_up_to_a_high_body() {
                     // What goes into the body is under its bottom face, not beside it.
                     let bottom = g.package.body.z0;
                     let side = g.package.body.x / 2.0 - draft;
-                    if pin.vertices.len() > 8 {
+                    // The leads of a `DIOM` go up beside the body instead.
+                    if prefix == "SODFL" && pin.vertices.len() > 8 {
                         for v in pin.vertices.iter().filter(|v| v[2] > bottom) {
                             assert!(v[0] < side + 1e-9, "{what}: {v:?}");
                         }
@@ -83,7 +84,7 @@ fn folded_leads_go_up_to_a_high_body() {
         }
     }
     // A lead that is thick enough stays a plain bar.
-    let g = make(&folded("DIOM", 0.1, "c = 0.2", 0.08), Pick::Nom);
+    let g = make(&folded("SODFL", 0.1, "c = 0.2", 0.08), Pick::Nom);
     let pin = g
         .model
         .solids

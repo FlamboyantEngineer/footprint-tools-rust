@@ -400,12 +400,17 @@ pub fn generate_with(
     let polarized = spec.polarized.unwrap_or_else(|| family.polarized());
     let bands = resistor_bands(spec, &family, values)?;
     let built_in = spec.jedec.as_ref().and_then(|id| jedec::find(id));
+    let mut body = spec.body.clone();
+    let cut = built_in.as_ref().and_then(|o| o.chamfer);
+    body.pin1_chamfer = body.pin1_chamfer.or(cut);
+    let corner = built_in.as_ref().and_then(|o| o.cut_corner);
+    body.cut_corner = body.cut_corner.or(corner);
     let opts = family::Options {
         bands: &bands,
         form: spec.body.form.or(built_in.and_then(|o| o.form)),
         ipc: &ipc,
         drawn: spec.footprint.drawn.as_ref(),
-        body: &spec.body,
+        body: &body,
         shape: spec.footprint.shape,
         paste_margin: spec.footprint.paste_margin.unwrap_or(0.0),
         exposed: &pinmap.exposed,
@@ -687,6 +692,9 @@ fn palette(spec: &Spec, family: &spec::Family) -> model::Palette {
             model::colors::WHITE
         }
         spec::Family::Header { .. } => model::colors::HOUSING,
+        spec::Family::MoldedFlat { prefix } if prefix.starts_with("CAPM") => {
+            model::colors::TANTALUM
+        }
         _ => model::colors::MOLD,
     };
     model::Palette {
@@ -695,6 +703,11 @@ fn palette(spec: &Spec, family: &spec::Family) -> model::Palette {
             spec::Family::Header { .. } => model::colors::GOLD,
             _ => model::colors::TIN,
         }),
-        mark: c(&spec.body.marking_color).unwrap_or(model::colors::MARK),
+        mark: c(&spec.body.marking_color).unwrap_or(match family {
+            spec::Family::MoldedFlat { prefix } if prefix.starts_with("CAPM") => {
+                model::colors::DARK_MARK
+            }
+            _ => model::colors::MARK,
+        }),
     }
 }

@@ -8,7 +8,7 @@ use ecad_model::geometry::{HAlign, VAlign};
 
 use crate::Error;
 use crate::footprint::pin1_mirror;
-use crate::package::{Body, BodyKind, Lead, Outline, Package, Section, Shape, Side};
+use crate::package::{Body, BodyKind, Lead, Outline, Package, PlateAxis, Section, Shape, Side};
 use crate::solid::{Material, Rgba, Solid};
 use crate::spec::{Marking, Pin1Mark};
 
@@ -31,6 +31,10 @@ pub mod colors {
     pub const MARK: Rgba = [0.82, 0.82, 0.80, 1.0];
     /// Aluminium and steel cans, and copper tabs with their plating.
     pub const CAN: Rgba = [0.76, 0.77, 0.79, 1.0];
+    /// Case of a molded tantalum capacitor.
+    pub const TANTALUM: Rgba = [0.87, 0.66, 0.25, 1.0];
+    /// Dark print on a light case.
+    pub const DARK_MARK: Rgba = [0.33, 0.16, 0.09, 1.0];
     /// White ceramic of leadless carriers, oscillators and arrays.
     pub const WHITE: Rgba = [0.88, 0.87, 0.83, 1.0];
     /// Glass and lacquer of diodes and film resistors.
@@ -47,6 +51,8 @@ pub mod colors {
     pub const STUD: Rgba = [0.78, 0.25, 0.10, 1.0];
     /// Water-clear epoxy.
     pub const CLEAR: Rgba = [0.92, 0.94, 0.96, 0.32];
+    /// The stripe at the cathode of a chip LED.
+    pub const CATHODE: Rgba = [0.10, 0.45, 0.22, 1.0];
     /// The chip of a lamp.
     pub const CHIP: Rgba = [0.93, 0.80, 0.30, 1.0];
     /// Stripe on the sleeve of an electrolytic capacitor.
@@ -180,7 +186,23 @@ pub fn build(
         }
     }
     let top = b.z1;
-    if let Pin1Mark::Dot { diameter, at } = pin1 {
+    let usual = matches!(
+        pin1,
+        Pin1Mark::Dot {
+            diameter: None,
+            at: None
+        }
+    );
+    if let (true, Some([from, to])) = (usual, b.band) {
+        let half = b.y / 2.0 - draft_of(b);
+        solids.push(Solid::cuboid(
+            "pin1_mark",
+            palette.mark,
+            Material::Marking,
+            [b.at[0] + from, b.at[1] - half, top],
+            [b.at[0] + to, b.at[1] + half, top + MARK_THICKNESS],
+        ));
+    } else if let Pin1Mark::Dot { diameter, at } = pin1 {
         let short = b.x.min(b.y);
         // What slopes or curves down around the flat of the top.
         let rim = match b.kind {
@@ -461,7 +483,7 @@ fn shape_solid(name: &str, color: Rgba, material: Material, shape: &Shape) -> So
             holes,
             from,
             to,
-            standing,
+            facing,
         } => {
             let holes: Vec<Vec<[f64; 2]>> = (holes.iter())
                 .map(|(at, d)| {
@@ -469,10 +491,11 @@ fn shape_solid(name: &str, color: Rgba, material: Material, shape: &Shape) -> So
                     ring.map(|p| [p[0] + at[0], p[1] + at[1]]).collect()
                 })
                 .collect();
-            if *standing {
-                Solid::plate(name, color, material, ring, &holes, -to, -from).upright()
-            } else {
-                Solid::plate(name, color, material, ring, &holes, *from, *to)
+            let plate = |from, to| Solid::plate(name, color, material, ring, &holes, from, to);
+            match facing {
+                PlateAxis::Up => plate(*from, *to),
+                PlateAxis::Front => plate(-to, -from).upright(),
+                PlateAxis::Side => plate(*from, *to).sideways(),
             }
         }
         Shape::Socket {
@@ -547,7 +570,7 @@ fn body_solids(b: &Body, palette: Palette, mirror: [f64; 2]) -> Vec<Solid> {
             .collect()
     };
     let ring = placed(rect_ring(b.x, b.y, chamfer));
-    match b.kind {
+    let mut solids = match b.kind {
         BodyKind::Molded { parting, draft } => {
             let small = placed(inset(b.x, b.y, chamfer, draft));
             let mut sections: Vec<(&[[f64; 2]], f64)> = Vec::new();
@@ -583,11 +606,14 @@ fn body_solids(b: &Body, palette: Palette, mirror: [f64; 2]) -> Vec<Solid> {
                 Solid::prism("body", color, Material::Body, &ring, mid, b.z1),
             ]
         }
-        BodyKind::Parts => (b.parts.iter())
+        BodyKind::Parts => Vec::new(),
+    };
+    solids.extend(
+        (b.parts.iter())
             .map(|p| shape_solid(p.name, p.color.unwrap_or(color), p.material, &p.shape))
-            .filter(|s| !s.faces.is_empty())
-            .collect(),
-    }
+            .filter(|s| !s.faces.is_empty()),
+    );
+    solids
 }
 
 fn plan_box(

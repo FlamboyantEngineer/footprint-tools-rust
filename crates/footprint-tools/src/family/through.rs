@@ -1,6 +1,7 @@
 //! Through-hole families.
 
-use super::forms::{PARTS, bar, bent, block, body, part, rod, tipped};
+use super::forms::{PARTS, bar, bent, block, body, part, rod};
+use super::lamps;
 use super::rounds::{self, Axis, Foot};
 use super::surface::stadium;
 use super::{Dims, Options, Raw, Slot, along_positions, corners, hundredths, land_shape};
@@ -8,7 +9,7 @@ use crate::Error;
 use crate::dim::{Dim, Pick};
 use crate::ipc::{self, Density};
 use crate::model::colors;
-use crate::package::{Body, Land, LandShape, Lead, Outline, Part, Seat, Section, Shape};
+use crate::package::{Body, Land, LandShape, Lead, Outline, Part, PlateAxis, Seat, Section, Shape};
 use crate::solid::{Material, Rgba};
 use crate::spec::{Finish, Form, MountingHole, Solder};
 
@@ -46,7 +47,7 @@ impl Pin {
         }
     }
 
-    fn section(self, pick: Pick) -> Section {
+    pub(super) fn section(self, pick: Pick) -> Section {
         match self {
             Pin::Round(b) => Section::Round(b.pick(pick)),
             Pin::Square(b) => Section::Flat {
@@ -61,7 +62,7 @@ impl Pin {
     }
 
     /// Its lead at `at`, whose wide side lies along X, or along Y when `turned`.
-    fn lead(self, at: [f64; 2], pick: Pick, turned: bool, shapes: Vec<Shape>) -> Lead {
+    pub(super) fn lead(self, at: [f64; 2], pick: Pick, turned: bool, shapes: Vec<Shape>) -> Lead {
         let (w, t, round) = match self.section(pick) {
             Section::Round(d) => (d, d, true),
             Section::Flat { width, thickness } => (width, thickness, false),
@@ -146,7 +147,7 @@ impl Plated {
 }
 
 /// The courtyard excess of parts for which IPC-7352 has no table: that of most others.
-fn courtyard(o: &Options) -> f64 {
+pub(super) fn courtyard(o: &Options) -> f64 {
     let usual = match o.ipc.density.unwrap_or_default() {
         Density::A => 0.50,
         Density::B => 0.25,
@@ -155,7 +156,7 @@ fn courtyard(o: &Options) -> f64 {
     o.ipc.courtyard.unwrap_or(usual)
 }
 
-fn invalid<T>(text: impl Into<String>) -> Result<T, Error> {
+pub(super) fn invalid<T>(text: impl Into<String>) -> Result<T, Error> {
     Err(Error::Invalid(text.into()))
 }
 
@@ -163,7 +164,7 @@ fn invalid<T>(text: impl Into<String>) -> Result<T, Error> {
 const BELOW: f64 = 3.3;
 
 /// Length of the leads below the board's surface.
-fn below(d: &Dims, pick: Pick) -> f64 {
+pub(super) fn below(d: &Dims, pick: Pick) -> f64 {
     d.or("L", Dim::basic(BELOW)).pick(pick)
 }
 
@@ -414,6 +415,9 @@ fn lamp_foot(d: &Dims, pick: Pick, dia: f64) -> Foot {
     }
 }
 
+/// How high the stops on the leads of a lamp are.
+const STOP: f64 = 0.5;
+
 pub(super) fn radial(
     d: &Dims,
     pick: Pick,
@@ -428,7 +432,12 @@ pub(super) fn radial(
     let s = e.nominal();
     let pin = Pin::of(b, d.get("c"));
     let top = a.pick(pick);
-    let down = -below(d, pick);
+    // With a width, `L` is the length of the body.
+    let down = -(if d.get("W").is_some() {
+        BELOW
+    } else {
+        below(d, pick)
+    });
     let disc = prefix.ends_with("RB");
     let z0 = d
         .or("A1", Dim::basic(if disc { 1.0 } else { 0.0 }))
@@ -450,9 +459,16 @@ pub(super) fn radial(
     let mut reach = None;
     // The leads leave the body where they go through the board, unless it is too narrow there.
     let mut within = f64::INFINITY;
-    let places: Vec<f64> = (0..pins)
-        .map(|k| (k as f64 - (pins as f64 - 1.0) / 2.0) * s)
-        .collect();
+    // Four leads can stand in a square, two on either side.
+    let across = d.get("e1").filter(|_| pins == 4).map(|v| v.nominal());
+    let places: Vec<f64> = if across.is_some() {
+        vec![-s / 2.0, -s / 2.0, s / 2.0, s / 2.0]
+    } else {
+        (0..pins)
+            .map(|k| (k as f64 - (pins as f64 - 1.0) / 2.0) * s)
+            .collect()
+    };
+    let rows = across.map_or([0.0; 4], |a| [a, -a, -a, a].map(|v| v / 2.0));
     let lamp = prefix.starts_with("LED");
     let color = o.color();
     let section = pin.section(pick);
@@ -482,14 +498,24 @@ pub(super) fn radial(
         let foot = lamp_foot(d, pick, lp);
         let high = top - z0;
         let low = match (d.get("A2"), foot) {
+            (_, Foot::Flange(wide)) if wide <= lp + 1e-6 => 0.0,
             (Some(v), _) => v.pick(pick),
-            (None, Foot::Flange(wide)) if wide <= lp + 1e-6 => 0.0,
             (None, Foot::Flange(_)) => (0.2 * lp).max(1.0),
             (None, Foot::Block(_)) => 0.5 * high,
         }
         .min(0.6 * high);
         let form = o.form.unwrap_or(Form::Dome);
         parts = rounds::lamp(form, shade, [z0, top], lp, foot, low);
+        if let (Some(_), Foot::Block(size)) = (across, foot) {
+            let ring = lamps::square_foot(size);
+            let foot = Shape::Prism {
+                ring,
+                z0,
+                z1: z0 + low,
+            };
+            parts.retain(|p| p.name != "flange");
+            parts.push(part("flange", Some(shade), Material::Body, foot));
+        }
         within = match foot {
             Foot::Flange(wide) => {
                 let ring = rounds::flange(wide, lp / 2.0 + 0.02);
@@ -528,7 +554,11 @@ pub(super) fn radial(
             };
             enter = z0 + (0.5 * low).max(0.05);
             let from = z0 + (0.25 * low).max(0.05);
-            parts.extend(rounds::lead_frame(&at, thick, [from, up], 0.5 * lp));
+            if let Some(a) = across {
+                parts.extend(lamps::square_frame([s, a], [enter, enter + 0.4]));
+            } else {
+                parts.extend(rounds::lead_frame(&at, thick, [from, up], 0.5 * lp));
+            }
         }
     } else if round.is_some() {
         look = Outline::Circle;
@@ -564,7 +594,8 @@ pub(super) fn radial(
                 parts.extend(rounds::lead_frame(&places, thick, [enter, high], reach));
             }
         } else if prefix.starts_with("CAP") {
-            parts[0].color = color.or(Some(colors::FILM));
+            let color = color.or(Some(colors::FILM));
+            parts = rounds::cased(color, size, [z0, top]);
         }
     }
     let k = match places[pins - 1] {
@@ -572,14 +603,23 @@ pub(super) fn radial(
         _ => 1.0,
     };
     let mut notes = Vec::new();
-    let hole = plated(o, pin, [s, f64::INFINITY], &mut notes);
-    let slots = (places.iter().enumerate())
-        .map(|(i, x)| {
+    let hole = plated(o, pin, [s, across.unwrap_or(f64::INFINITY)], &mut notes);
+    // Where the leads were cut from their frame they are wider, and stop above the board.
+    let stop = d
+        .get("b1")
+        .map(|v| v.pick(pick))
+        .filter(|w| *w > thick && z0 > STOP);
+    let slots = (places.iter().zip(rows).enumerate())
+        .map(|(i, (x, y))| {
             let id = (i + 1).to_string();
-            let shape = rounds::drawn_in(*x, k * x, [down, z0, enter], section);
+            let mut shapes = vec![rounds::drawn_in([*x, y], k * x, [down, z0, enter], section)];
+            if let (Some(wide), Section::Flat { thickness, .. }) = (stop, section) {
+                let (w, t) = (wide / 2.0, thickness / 2.0);
+                shapes.push(block([x - w, y - t, 0.0], [x + w, y + t, STOP]));
+            }
             Slot {
-                land: hole.land(&id, [*x, 0.0], i == 0, o),
-                lead: Some(pin.lead([*x, 0.0], pick, false, vec![shape])),
+                land: hole.land(&id, [*x, y], i == 0, o),
+                lead: Some(pin.lead([*x, y], pick, false, shapes)),
                 id,
             }
         })
@@ -615,7 +655,7 @@ fn in_corner(at: [f64; 2], [x, y]: [f64; 2], up: f64) -> [f64; 2] {
 }
 
 /// A plain box of a body, dark unless the spec says otherwise.
-fn boxed(x: f64, y: f64, z0: f64, z1: f64) -> Body {
+pub(super) fn boxed(x: f64, y: f64, z0: f64, z1: f64) -> Body {
     Body {
         parts: body(block([-x / 2.0, -y / 2.0, z0], [x / 2.0, y / 2.0, z1])),
         ..Body::new([x, y], z0, z1, PARTS)
@@ -730,18 +770,20 @@ pub(super) fn dual_in_line(
     })
 }
 
-/// The pins of a single row along X. Every second one is moved by `stagger` along Y.
-fn row_of_pins(
+/// The pins of a single row along X. The first, third and so on are moved by the first of `stagger`
+/// along Y, the others by the second.
+pub(super) fn row_of_pins(
     o: &Options,
     pick: Pick,
     pin: Pin,
-    (pins, pitch, stagger): (usize, f64, f64),
+    (pins, pitch, stagger): (usize, f64, [f64; 2]),
     notes: &mut Vec<String>,
-    shapes: impl Fn([f64; 2]) -> Vec<Shape>,
+    shapes: impl Fn(usize, [f64; 2]) -> Vec<Shape>,
 ) -> Vec<Slot> {
     // Staggered neighbours are further away.
-    let along = if stagger.abs() > 0.0 {
-        pitch.hypot(stagger).min(2.0 * pitch)
+    let between = (stagger[1] - stagger[0]).abs();
+    let along = if between > 0.0 {
+        pitch.max(between).min(2.0 * pitch)
     } else if pins > 1 {
         pitch
     } else {
@@ -752,10 +794,10 @@ fn row_of_pins(
         .enumerate()
         .map(|(i, x)| {
             let id = (i + 1).to_string();
-            let at = [x, if i % 2 == 1 { stagger } else { 0.0 }];
+            let at = [x, stagger[i % 2]];
             Slot {
                 land: hole.land(&id, at, i == 0, o),
-                lead: Some(pin.lead(at, pick, false, shapes(at))),
+                lead: Some(pin.lead(at, pick, false, shapes(i, at))),
                 id,
             }
         })
@@ -814,21 +856,37 @@ pub(super) fn single_in_line(
     let down = -below(d, pick);
     let section = pin.section(pick);
     let mut notes = Vec::new();
-    let row = (pins, e, stagger);
-    let slots = row_of_pins(o, pick, pin, row, &mut notes, |at| {
-        let line = if at[1].abs() < 1e-9 {
-            vec![[0.0, down], [0.0, z0 + 0.05]]
-        } else {
-            // Bent out from the row of the body to its own hole.
-            let z = 0.35 * z0;
-            vec![
-                [0.0, down],
-                [0.0, z],
-                [-at[1], (z + at[1].abs()).min(0.9 * z0).max(z + 0.1 * z0)],
-                [-at[1], z0 + 0.05],
-            ]
+    let row = (pins, e, [0.0, stagger]);
+    // Where the pins leave the body, which can be closer together than the holes.
+    let own = d.get("e2").map_or(1.0, |v| v.nominal() / e);
+    let slots = row_of_pins(o, pick, pin, row, &mut notes, |_, at| {
+        let to = [at[0] * (own - 1.0), -at[1]];
+        let far = to[0].hypot(to[1]);
+        if far < 1e-9 {
+            return vec![rod(
+                at,
+                [0.0, 1.0],
+                &[[0.0, down], [0.0, z0 + 0.05]],
+                section,
+            )];
+        }
+        // Bent out from the row of the body to its own hole.
+        let (z, top) = (0.3 * z0, z0 + 0.05);
+        let line = vec![
+            [0.0, down],
+            [0.0, z],
+            [far, (z + far).min(0.8 * z0).max(z + 0.1 * z0)],
+            [far, top],
+        ];
+        // The wide side of a flat pin lies along the row, whichever way it is bent.
+        let section = match section {
+            Section::Flat { width, thickness } if to[0].abs() > to[1].abs() => Section::Flat {
+                width: thickness,
+                thickness: width,
+            },
+            other => other,
         };
-        vec![rod(at, [0.0, 1.0], &line, section)]
+        vec![rod(at, [to[0] / far, to[1] / far], &line, section)]
     });
     let (p, w) = (hundredths(e), hundredths(b.nominal()));
     let (l, h) = (hundredths(bx.nominal()), hundredths(a.maximum()));
@@ -856,172 +914,6 @@ fn half_disc(x: f64, y: f64) -> Vec<[f64; 2]> {
         .map(|k| (from + span * f64::from(k) / 20.0).sin_cos())
         .map(|(s, c)| [r * c, mid + r * s])
         .collect()
-}
-
-pub(super) fn flange(
-    d: &Dims,
-    pick: Pick,
-    o: &Options,
-    prefix: &str,
-    pins: usize,
-    lying: bool,
-) -> Result<Raw, Error> {
-    if pins == 0 {
-        return invalid("a package needs pins");
-    }
-    let (e, b) = (d.need("e")?.nominal(), d.need("b")?);
-    let (w, a, h) = (d.need("D")?, d.need("A")?, d.need("H")?);
-    let c = d.or("c", Dim::range(0.4, 0.6));
-    let pin = Pin::Flat(b, c);
-    let back = d.or("Q", Dim::basic(0.55 * a.nominal()));
-    let bare = d.or("H1", Dim::basic(0.0)).pick(pick);
-    let hole = d.get("P");
-    let from_end = d
-        .get("Q1")
-        .map_or(0.5 * d.or("H1", h).nominal(), |v| v.nominal());
-    let lead = d.or("L1", Dim::basic(if lying { 3.8 } else { 2.5 }));
-    let stagger = d.get("e1").map_or(0.0, |v| v.nominal());
-    let (x, t, long) = (w.pick(pick), a.pick(pick), h.pick(pick));
-    // The metal of the flange, which the plastic stands on.
-    let metal = (0.28 * t).min(1.4);
-    let down = -below(d, pick);
-    let section = pin.section(pick);
-    let mut notes = Vec::new();
-    let mut holes = Vec::new();
-    let row = (pins, e, -stagger);
-    let plastic = long - bare;
-    let has_metal = bare > 0.0;
-    let (slots, package) = if lying {
-        let near = lead.nominal();
-        let slots = row_of_pins(o, pick, pin, row, &mut notes, |at| {
-            let z = back.pick(pick);
-            let line = bent(
-                &[[near - at[1] + 0.2, z], [0.0, z], [0.0, down]],
-                1.5 * c.pick(pick),
-            );
-            vec![rod(at, [0.0, 1.0], &line, section)]
-        });
-        let mut parts = body(plate(
-            [-x / 2.0, near, x / 2.0, near + plastic],
-            hole.filter(|_| !has_metal)
-                .map(|p| ([0.0, near + long - from_end], p.pick(pick))),
-            [if has_metal { metal } else { 0.0 }, t],
-            false,
-        ));
-        if has_metal {
-            parts.push(part(
-                "flange",
-                Some(colors::CAN),
-                Material::Metal,
-                plate(
-                    [-x / 2.0, near, x / 2.0, near + long],
-                    hole.map(|p| ([0.0, near + long - from_end], p.pick(pick))),
-                    [0.0, metal],
-                    false,
-                ),
-            ));
-        }
-        if let Some(p) = hole {
-            holes.push(MountingHole {
-                at: [0.0, near + h.nominal() - from_end],
-                diameter: p.nominal(),
-            });
-        }
-        let package = Body {
-            at: [0.0, near + long / 2.0],
-            parts,
-            mark: Some([-x / 2.0 + 0.12 * x, near + 0.12 * plastic]),
-            ..Body::new([x, long], 0.0, t, PARTS)
-        };
-        (slots, package)
-    } else {
-        let z0 = lead.pick(pick);
-        // The leads stand `Q` in front of the back of the flange.
-        let rear = back.nominal();
-        let slots = row_of_pins(o, pick, pin, row, &mut notes, |at| {
-            let line = if at[1].abs() < 1e-9 {
-                vec![[0.0, down], [0.0, z0 + 0.05]]
-            } else {
-                let z = 0.4 * z0;
-                vec![
-                    [0.0, down],
-                    [0.0, z],
-                    [-at[1], 0.9 * z0],
-                    [-at[1], z0 + 0.05],
-                ]
-            };
-            vec![rod(at, [0.0, 1.0], &line, section)]
-        });
-        let through = hole.map(|p| ([0.0, z0 + long - from_end], p.pick(pick)));
-        let mut parts = body(plate(
-            [-x / 2.0, z0, x / 2.0, z0 + plastic],
-            through.filter(|_| !has_metal),
-            [rear - t, rear - if has_metal { metal } else { 0.0 }],
-            true,
-        ));
-        if has_metal {
-            parts.push(part(
-                "flange",
-                Some(colors::CAN),
-                Material::Metal,
-                plate(
-                    [-x / 2.0, z0, x / 2.0, z0 + long],
-                    through,
-                    [rear - metal, rear],
-                    true,
-                ),
-            ));
-        }
-        let package = Body {
-            at: [0.0, rear - t / 2.0],
-            parts,
-            ..Body::new([x, t], z0, z0 + long, PARTS)
-        };
-        (slots, package)
-    };
-    let (length, high) = if lying {
-        (lead.nominal() + h.nominal(), a.maximum())
-    } else {
-        (a.nominal(), lead.maximum() + h.maximum())
-    };
-    let [l, b] = if lying {
-        [length, w.nominal()]
-    } else {
-        [w.nominal(), length]
-    };
-    let stem = format!(
-        "{prefix}{}P{}X{}X{}-{{n}}{{f}}",
-        hundredths(e),
-        hundredths(l),
-        hundredths(b),
-        hundredths(high)
-    );
-    Ok(Raw {
-        pitch: Some(e),
-        holes,
-        notes,
-        ..Raw::new(slots, package, courtyard(o), stem)
-    })
-}
-
-/// A plate with a hole that lies wholly within it.
-fn plate(
-    [x0, y0, x1, y1]: [f64; 4],
-    hole: Option<([f64; 2], f64)>,
-    [from, to]: [f64; 2],
-    standing: bool,
-) -> Shape {
-    let inside = |([x, y], d): &([f64; 2], f64)| {
-        let r = d / 2.0 + 0.01;
-        x - r > x0 && x + r < x1 && y - r > y0 && y + r < y1
-    };
-    Shape::Plate {
-        ring: crate::plan::rect([x0, y0, x1, y1]),
-        holes: hole.into_iter().filter(inside).collect(),
-        from,
-        to,
-        standing,
-    }
 }
 
 /// The convex outline around circles, given as centres and radii.
@@ -1112,7 +1004,7 @@ fn rhombic(d: &Dims, pick: Pick, o: &Options, prefix: &str, e: Dim) -> Result<Ra
                 holes: [half, -half].map(|x| ([x, 0.0], hole.pick(pick))).to_vec(),
                 from: z0,
                 to: rim,
-                standing: false,
+                facing: PlateAxis::Up,
             },
         ),
         part(
@@ -1145,6 +1037,40 @@ fn rhombic(d: &Dims, pick: Pick, o: &Options, prefix: &str, e: Dim) -> Result<Ra
             .to_vec(),
         ..Raw::new(slots, package, courtyard(o), stem)
     })
+}
+
+/// A metal can of the outer radii `r` of its flange and `cap` of its cap, with the tab that points
+/// at the first pin, and how far that reaches. The form gives it a glass window or lens on top.
+fn metal_can(
+    form: Option<Form>,
+    [z0, top]: [f64; 2],
+    [r, cap]: [f64; 2],
+) -> (Vec<Part>, [[f64; 2]; 2]) {
+    let rim = z0 + (0.08 * (top - z0)).min(0.6);
+    let metal = |name, shape| part(name, Some(colors::CAN), Material::Metal, shape);
+    let glass = |shape| part("window", Some(colors::GLASS), Material::Body, shape);
+    let upright = |from: f64, to: f64, r: f64| bar([0.0, 0.0, from], [0.0, 0.0, to], 2.0 * r);
+    // A lens is a part of a ball that rises out of the opening.
+    let open = 0.78 * cap;
+    let rise = match form {
+        Some(Form::Lens) => (0.6 * open).min(0.4 * (top - rim)),
+        _ => 0.0,
+    };
+    let shoulder = top - rise;
+    let mut parts = vec![
+        metal("flange", upright(z0, rim, r)),
+        metal("body", upright(rim, shoulder, cap)),
+    ];
+    match form {
+        Some(Form::Window) => parts.push(glass(upright(shoulder - 0.01, shoulder + 0.01, open))),
+        Some(Form::Lens) => parts.push(glass(rounds::cap_of_ball(shoulder, rise, open))),
+        _ => {}
+    }
+    let long = (0.18 * r).max(0.7);
+    let half = 0.4;
+    let tab = block([-half, 0.97 * r, z0], [half, r + long, rim]);
+    parts.push(metal("tab", tab));
+    (parts, [[-half, 0.0], [half, r + long]])
 }
 
 pub(super) fn round_can(
@@ -1193,35 +1119,40 @@ pub(super) fn round_can(
             }
         })
         .collect();
-    let rim = z0 + (0.08 * (top - z0)).min(0.6);
-    let mut parts = vec![
-        part(
-            "flange",
-            Some(colors::CAN),
-            Material::Metal,
-            bar([0.0, 0.0, z0], [0.0, 0.0, rim], 2.0 * r),
-        ),
-        part(
-            "body",
-            Some(colors::CAN),
-            Material::Metal,
-            bar([0.0, 0.0, rim], [0.0, 0.0, top], upper.pick(pick)),
-        ),
-    ];
-    let long = (0.18 * r).max(0.7);
-    let half = 0.4;
-    parts.push(part(
-        "tab",
-        Some(colors::CAN),
-        Material::Metal,
-        block([-half, 0.97 * r, z0], [half, r + long, rim]),
-    ));
-    let package = Body {
-        parts,
-        outline: Outline::Circle,
-        reach: Some([[-half, 0.0], [half, r + long]]),
-        ..Body::new([2.0 * r; 2], z0, top, PARTS)
-    };
+    let mut holes = Vec::new();
+    let mut package = Body::new([2.0 * r; 2], z0, top, PARTS);
+    package.outline = Outline::Circle;
+    if prefix.starts_with("TO") {
+        let (parts, reach) = metal_can(o.form, [z0, top], [r, upper.pick(pick) / 2.0]);
+        package.parts = parts;
+        package.reach = Some(reach);
+    } else if let Some(side) = d.get("E").map(|v| v.pick(pick)) {
+        // A square bridge rectifier: the corner at the positive pin is cut, and a screw can hold
+        // it down.
+        let (x, cut) = (side / 2.0, 0.16 * side);
+        package = Body::new([side; 2], z0, top, PARTS);
+        package.pin1_chamfer = cut;
+        package.mark = Some([-0.62 * x, 0.62 * x]);
+        let screw = d.get("P");
+        package.parts = body(Shape::Plate {
+            ring: vec![[-x, -x], [x, -x], [x, x], [cut - x, x], [-x, x - cut]],
+            holes: screw
+                .map(|p| ([0.0; 2], p.pick(pick)))
+                .into_iter()
+                .collect(),
+            from: z0,
+            to: top,
+            facing: PlateAxis::Up,
+        });
+        holes.extend(screw.map(|p| MountingHole {
+            at: [0.0; 2],
+            diameter: p.nominal(),
+        }));
+    } else {
+        // Moulded plastic, as round bridge rectifiers are.
+        package.parts = body(rounds::standing_round([z0, top], 2.0 * r));
+        package.mark = Some([-0.5 * r, 0.5 * r]);
+    }
     let stem = format!(
         "{prefix}{}P{}X{}-{{n}}{{f}}",
         hundredths(circle),
@@ -1229,233 +1160,11 @@ pub(super) fn round_can(
         hundredths(a.maximum())
     );
     Ok(Raw {
+        holes,
         pitch: Some(circle),
         notes,
         ..Raw::new(slots, package, courtyard(o), stem)
     })
-}
-
-pub(super) fn header(
-    d: &Dims,
-    pick: Pick,
-    o: &Options,
-    prefix: &str,
-    [rows, pins]: [usize; 2],
-) -> Result<Raw, Error> {
-    if !(1..=8).contains(&rows) || pins == 0 {
-        return invalid(format!(
-            "a header has 1 to 8 rows of pins, not {rows} rows of {pins}"
-        ));
-    }
-    let (e, a) = (d.need("e")?.nominal(), d.need("A")?);
-    let b = d.or("b", Dim::basic(header_pin(e)));
-    let across = d.get("e1").map_or(e, |v| v.nominal());
-    let long = d.or("D", Dim::basic(pins as f64 * e));
-    let socket = prefix.starts_with("HDRS");
-    let right = prefix.starts_with("HDRRA") || prefix.starts_with("HDRSRA");
-    let wide = d.or(
-        "E",
-        Dim::basic(match (right, socket) {
-            (true, true) => SOCKET_HEIGHT * e,
-            (true, false) => e,
-            _ => rows as f64 * across,
-        }),
-    );
-    let pin = Pin::Square(b);
-    let down = -below(d, pick);
-    let top = a.pick(pick);
-    let (x, y) = (wide.pick(pick), long.pick(pick));
-    let mut notes = Vec::new();
-    let one = |n: usize, p: f64| if n > 1 { p } else { f64::INFINITY };
-    let hole = plated(o, pin, [one(rows, across), one(pins, e)], &mut notes);
-    let last = (rows as f64 - 1.0) / 2.0 * across;
-    // A right-angle header has its housing beside the rows, with the ends of the pins past it.
-    let near = last + d.or("F", Dim::basic(0.6 * e)).nominal();
-    let far = if socket {
-        near + 0.3 * wide.nominal()
-    } else {
-        near + wide.nominal() + d.or("L1", Dim::basic(6.0)).nominal()
-    };
-    // The housing of a socket is at the top, on spacers where the part is higher.
-    let own = d.get("A2").map_or(top, |v| v.pick(pick)).min(top);
-    let base = if socket && !right { top - own } else { 0.0 };
-    let housing = if right || socket {
-        top
-    } else {
-        (d.or("A2", Dim::basic(e)).pick(pick)).min(top)
-    };
-    let mut slots = Vec::new();
-    // A socket is numbered as the header that goes into it, seen from the other side.
-    let way = if socket { -1.0 } else { 1.0 };
-    for along in along_positions(pins, e) {
-        for r in 0..rows {
-            let id = (slots.len() + 1).to_string();
-            let from = r as f64 * across - last;
-            let at = [way * from, -along];
-            let shape = if right {
-                // The row next to the housing has the lowest pins.
-                let layer = (rows - 1 - r) as f64;
-                let z = (housing / rows as f64) * (layer + 0.5);
-                let line = bent(
-                    &[[0.0, down], [0.0, z], [far - from, z]],
-                    0.8 * b.pick(pick),
-                );
-                rod(at, [way, 0.0], &line, pin.section(pick))
-            } else {
-                rod(
-                    at,
-                    [1.0, 0.0],
-                    &[
-                        [0.0, down],
-                        [0.0, if socket { base + 0.15 * own } else { top }],
-                    ],
-                    pin.section(pick),
-                )
-            };
-            // The end in the housing of a socket cannot be seen.
-            let shape = tipped(shape, [true, !socket]);
-            slots.push(Slot {
-                land: hole.land(&id, at, slots.is_empty(), o),
-                lead: Some(pin.lead(at, pick, false, vec![shape])),
-                id,
-            });
-        }
-    }
-    let mut package = boxed(x, y, base, housing);
-    if socket {
-        let (z0, z1) = (base, housing);
-        let openings = if right {
-            let layer = |r: usize| (housing / rows as f64) * (r as f64 + 0.5);
-            along_positions(pins, e)
-                .flat_map(|a| (0..rows).map(move |r| [-a, layer(r)]))
-                .collect()
-        } else {
-            along_positions(pins, e)
-                .flat_map(|a| (0..rows).map(move |r| [r as f64 * across - last, -a]))
-                .collect()
-        };
-        let deep = if right { x } else { own };
-        package.parts = body(Shape::Socket {
-            min: [-x / 2.0, -y / 2.0, z0],
-            max: [x / 2.0, y / 2.0, z1],
-            front: right.then_some(way),
-            openings,
-            wide: [0.6 * e.min(across), 1.35 * b.nominal()],
-            deep: [0.2 * e, 0.8 * deep],
-        });
-        package
-            .parts
-            .extend(spacers(d, [x, y], base, [rows, pins], [across, e])?);
-        package.z0 = 0.0;
-    }
-    if right {
-        package.at = [way * (near + x / 2.0), 0.0];
-        let at = package.at;
-        for p in &mut package.parts {
-            p.shape.shift(at);
-        }
-        let half = (pins as f64 - 1.0) / 2.0 * e + b.maximum() / 2.0;
-        let start = -last - b.maximum() / 2.0;
-        package.reach = Some(if socket {
-            [[-far, -half], [-start, half]]
-        } else {
-            [[start, -half], [far, half]]
-        });
-    } else {
-        package.z1 = top;
-    }
-    let pitch = if (across - e).abs() < 0.005 || rows == 1 {
-        hundredths(e)
-    } else {
-        format!("{}X{}", hundredths(across), hundredths(e))
-    };
-    let stem = format!(
-        "{prefix}{{n}}W{}P{pitch}_{rows}X{pins}_{}X{}X{}{{f}}",
-        hundredths(b.nominal()),
-        hundredths(long.nominal()),
-        hundredths(wide.nominal()),
-        hundredths(a.maximum())
-    );
-    Ok(Raw {
-        pitch: Some(e),
-        notes,
-        ..Raw::new(slots, package, courtyard(o), stem)
-    })
-}
-
-/// The usual side of the square pins of a header with the pitch `e`: 0.64 mm at 2.54 mm.
-pub(crate) fn header_pin(e: f64) -> f64 {
-    if e > 2.5 {
-        0.64
-    } else {
-        (25.0 * e).round() / 100.0
-    }
-}
-
-/// Height of the housing of a socket, in pitches.
-const SOCKET_HEIGHT: f64 = 3.35;
-
-/// The spacers stacked under the housing of a socket, up to the height `under`: each as high as `A3`
-/// or a pitch, with a notch between neighbouring pins on both long sides.
-fn spacers(
-    d: &Dims,
-    [x, y]: [f64; 2],
-    under: f64,
-    [rows, pins]: [usize; 2],
-    [across, e]: [f64; 2],
-) -> Result<Vec<Part>, Error> {
-    const NAMES: [&str; 8] = [
-        "spacer_1", "spacer_2", "spacer_3", "spacer_4", "spacer_5", "spacer_6", "spacer_7",
-        "spacer_8",
-    ];
-    if under < 0.05 {
-        return Ok(Vec::new());
-    }
-    let each = d.or("A3", Dim::basic(e)).nominal();
-    let count = (under / each).round().max(1.0);
-    if count > NAMES.len() as f64 {
-        return invalid(format!(
-            "spacers of {each} mm under a housing {under:.2} mm high: at most {} fit",
-            NAMES.len()
-        ));
-    }
-    let (hx, hy) = (0.46 * x, 0.49 * y);
-    let notch = (0.22 * across).min(0.5 * hx / rows as f64);
-    let half = 0.2 * e;
-    let gaps: Vec<f64> = (1..pins)
-        .map(|k| (k as f64 - pins as f64 / 2.0) * e)
-        .collect();
-    let mut ring = vec![[-hx, -hy], [hx, -hy]];
-    for g in &gaps {
-        ring.extend([
-            [hx, g - half],
-            [hx - notch, g - half],
-            [hx - notch, g + half],
-            [hx, g + half],
-        ]);
-    }
-    ring.extend([[hx, hy], [-hx, hy]]);
-    for g in gaps.iter().rev() {
-        ring.extend([
-            [-hx, g + half],
-            [-hx + notch, g + half],
-            [-hx + notch, g - half],
-            [-hx, g - half],
-        ]);
-    }
-    let step = under / count;
-    // A fine groove shows where one ends and the next begins.
-    let seam = 0.05 * step;
-    Ok((NAMES.iter().take(count as usize).enumerate())
-        .map(|(k, name)| {
-            let shape = Shape::Prism {
-                ring: ring.clone(),
-                z0: k as f64 * step,
-                z1: (k + 1) as f64 * step - seam,
-            };
-            part(name, None, Material::Body, shape)
-        })
-        .collect())
 }
 
 pub(super) fn test_point(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Raw, Error> {

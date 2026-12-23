@@ -5,7 +5,7 @@
 
 use super::forms::{block, part, rod};
 use crate::model::colors;
-use crate::package::{Part, Section, Shape, Skin};
+use crate::package::{Part, PlateAxis, Section, Shape, Skin};
 use crate::solid::{Material, Rgba, Turn};
 use crate::spec::Form;
 
@@ -387,12 +387,47 @@ pub(super) fn standing_round([z0, z1]: [f64; 2], d: f64) -> Shape {
     rounded(z1 - z0, d, 0.06 * d).shape(Axis::standing([0.0; 2], z0))
 }
 
+/// The part of a ball that stands `rise` high on a circle of radius `r` at `z`.
+pub(super) fn cap_of_ball(z: f64, rise: f64, r: f64) -> Shape {
+    let ball = (r * r + rise * rise) / (2.0 * rise);
+    Profile::new([0.0, r])
+        .arc([rise, 0.0], [rise - ball, 0.0])
+        .shape(Axis::standing([0.0; 2], z))
+}
+
 /// A coated disc on edge, facing along Y, and its coating down to where the leads leave it.
 pub(super) fn disc(z: f64, d: f64, thick: f64) -> Shape {
     rounded(thick, d, 0.42 * thick).shape(Axis {
         base: [0.0, -thick / 2.0, z],
         along: [0.0, 1.0, 0.0],
     })
+}
+
+/// The case of a film capacitor: a box that stands on a foot in each corner.
+pub(super) fn cased(color: Option<Rgba>, [x, y]: [f64; 2], [z0, z1]: [f64; 2]) -> Vec<Part> {
+    let foot = (0.05 * (z1 - z0)).min(0.5);
+    let side = (0.16 * x.min(y)).min(1.0);
+    let shell = rounded_box([x, y], [z0 + foot, z1], (0.06 * y).min(0.6));
+    let mut parts = vec![part("body", color, Material::Body, shell)];
+    let inset = 0.1 * side;
+    let (far_x, far_y) = (x / 2.0 - inset, y / 2.0 - inset);
+    for (name, sx, sy) in [
+        ("foot_1", -1.0, 1.0),
+        ("foot_2", -1.0, -1.0),
+        ("foot_3", 1.0, -1.0),
+        ("foot_4", 1.0, 1.0),
+    ] {
+        let (a, b) = (
+            [sx * far_x, sy * far_y],
+            [sx * (far_x - side), sy * (far_y - side)],
+        );
+        let shape = block(
+            [a[0].min(b[0]), a[1].min(b[1]), z0],
+            [a[0].max(b[0]), a[1].max(b[1]), z0 + foot + 0.01],
+        );
+        parts.push(part(name, color, Material::Body, shape));
+    }
+    parts
 }
 
 /// A box with its four upright edges rounded.
@@ -511,7 +546,7 @@ pub(super) fn lead_frame(
             holes: Vec::new(),
             from: -w,
             to: w,
-            standing: true,
+            facing: PlateAxis::Front,
         };
         part(name, Some(colors::TIN), Material::Metal, shape)
     };
@@ -527,7 +562,7 @@ pub(super) fn lead_frame(
                 [-0.6 * reach, high],
                 [x - w, knee],
             ]
-        } else if leads.len() == 2 {
+        } else if leads.len() == 2 && 0.3 * reach < x - w - 0.01 {
             vec![
                 [x - w, low],
                 [x + w, low],
@@ -552,8 +587,8 @@ pub(super) fn lead_frame(
 
 const FRAME: [&str; 4] = ["frame_1", "frame_2", "frame_3", "frame_4"];
 
-/// A lead straight up from the board at `x`, drawn in below a body whose lead leaves it at `to`.
-pub(super) fn drawn_in(x: f64, to: f64, z: [f64; 3], section: Section) -> Shape {
+/// A lead straight up from the board at `at`, drawn in below a body whose lead leaves it at `to`.
+pub(super) fn drawn_in([x, y]: [f64; 2], to: f64, z: [f64; 3], section: Section) -> Shape {
     let [down, body, enter] = z;
     let line = if (x - to).abs() < 1e-6 {
         vec![[0.0, down], [0.0, enter]]
@@ -565,5 +600,5 @@ pub(super) fn drawn_in(x: f64, to: f64, z: [f64; 3], section: Section) -> Shape 
             [x - to, enter],
         ]
     };
-    rod([x, 0.0], [-1.0, 0.0], &line, section)
+    rod([x, y], [-1.0, 0.0], &line, section)
 }

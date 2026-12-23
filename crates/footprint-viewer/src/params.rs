@@ -370,6 +370,11 @@ fn form(f: Form) -> &'static str {
         Form::Dome => "Dome",
         Form::FlatTop => "Flat top",
         Form::SideView => "Side view",
+        Form::OpenTab => "Open tab",
+        Form::MetalBack => "Metal back",
+        Form::FullPack => "Full plastic",
+        Form::Window => "Window",
+        Form::Lens => "Lens",
     }
 }
 

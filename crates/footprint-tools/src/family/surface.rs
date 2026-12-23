@@ -1,6 +1,7 @@
 //! Surface-mount families other than chips, gull wings, no-lead packages and balls.
 
 use super::forms::{PARTS, Place, bar, block, part};
+use super::lamps;
 use super::rounds::{self, Axis};
 use super::through::GLASS_BELOW;
 use super::{
@@ -21,7 +22,7 @@ fn tenths(v: f64) -> String {
 }
 
 /// The land of a pair, at its place in a row.
-fn land_of(id: &str, place: Place, pair: LandPair, o: &Options) -> Land {
+pub(super) fn land_of(id: &str, place: Place, pair: LandPair, o: &Options) -> Land {
     row_land(
         id.to_owned(),
         place.side,
@@ -603,6 +604,9 @@ pub(super) fn small_outline(
     };
     let z0 = d.or("A1", Dim::basic(standoff)).pick(pick);
     let mut body = molded_body(d, pick, o, bx.pick(pick), by.pick(pick), z0);
+    if kind.starts_with("LED") {
+        body = lamps::housing(d, pick, o, [body.x, body.y], [body.z0, body.z1], pins);
+    }
     let height = d.get("A").map_or(body.z1, |a| a.maximum());
     let inner = contact_span(d, "E2", e);
     let (ipc, pair) = if j {
@@ -628,7 +632,7 @@ pub(super) fn small_outline(
     };
     let (t, tip) = (c.pick(pick), e.pick(pick) / 2.0);
     let edge = body.x / 2.0;
-    if flat {
+    if flat && body.kind != PARTS {
         body.kind = BodyKind::Molded {
             parting: (body.z0 + t).min(body.z1),
             draft: (0.04 * body.x.min(body.y)).min(0.08),
@@ -636,9 +640,16 @@ pub(super) fn small_outline(
     }
     let exit = f64::midpoint(body.z0, body.z1).max(t);
     let foot = d.get("L").map_or(0.5, |v| v.pick(pick));
+    // The leads of the first side can be longer than the others.
+    let first = d.get("L1").filter(|_| !j && !kind.starts_with("DIPB"));
+    let first = first.map(|l| (o.lands(&ipc, &e, &l, &b, false), l.pick(pick)));
     let mut slots = Vec::new();
     for (i, (side, along)) in dual(pins, pitch).into_iter().enumerate() {
         let id = (i + 1).to_string();
+        let (pair, foot) = match (&first, side) {
+            (Some((pair, foot)), Side::Left) => (*pair, *foot),
+            _ => (pair, foot),
+        };
         let place = Place {
             side,
             along,

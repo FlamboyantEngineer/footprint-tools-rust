@@ -1,5 +1,6 @@
 //! The rows of the dimension table that each family reads, with a label for forms.
 
+use crate::family::HeaderKind;
 use crate::spec::{Family, Row};
 
 const fn need(symbol: &'static str, label: &'static str) -> Row {
@@ -25,6 +26,8 @@ const A3: Row = may("A3", "Terminal thickness");
 const C: Row = may("c", "Lead thickness");
 const D2: Row = may("D2", "Exposed pad size along Y");
 const E2: Row = may("E2", "Exposed pad size along X");
+const D3: Row = may("D3", "Metal in the top along Y, for a heat sink");
+const E3: Row = may("E3", "Metal in the top along X, for a heat sink");
 const PITCH: Row = need("e", "Pitch");
 const LEAD: Row = need("b", "Lead width");
 const FOOT: Row = need("L", "Foot length");
@@ -38,6 +41,7 @@ const CHIP: &[Row] = &[
 const MOLDED_FLAT: &[Row] = &[
     need("L", "Span from lead tip to lead tip"),
     need("Lp", "Foot length"),
+    may("L1", "Length of a flat lead 1, if it is another"),
     LEAD,
     need("D", "Body length, along X"),
     need("E", "Body width, along Y"),
@@ -59,6 +63,8 @@ const GULL_WING_DUAL: &[Row] = &[
     C,
     D2,
     E2,
+    D3,
+    E3,
 ];
 const GULL_WING_QUAD: &[Row] = &[
     PITCH,
@@ -74,6 +80,8 @@ const GULL_WING_QUAD: &[Row] = &[
     C,
     D2,
     E2,
+    D3,
+    E3,
 ];
 const NO_LEAD: &[Row] = &[
     PITCH,
@@ -88,6 +96,8 @@ const NO_LEAD: &[Row] = &[
     may("L1", "Pullback of the terminals from the body's edge"),
     D2,
     E2,
+    D3,
+    E3,
 ];
 const BGA: &[Row] = &[
     need("A", "Overall height"),
@@ -108,6 +118,8 @@ const CUSTOM: &[Row] = &[
     A3,
     D2,
     E2,
+    D3,
+    E3,
 ];
 
 const DIODE: &[Row] = &[
@@ -196,6 +208,22 @@ const J_LEAD: &[Row] = &[
     need("E1", "Body width, without the leads"),
     need("D", "Body length"),
     may("E2", "Span between the lead contacts on the board"),
+    A,
+    A1,
+    A2,
+    C,
+];
+const LAMP: &[Row] = &[
+    PITCH,
+    LEAD,
+    need("E", "Overall lead span"),
+    need("E1", "Body width, without the leads"),
+    need("D", "Body length"),
+    need("L", "Foot length"),
+    may("L1", "Foot length on the side of pin 1, if it is another"),
+    may("D1", "Diameter of a round opening"),
+    may("E3", "Width of a rectangular opening"),
+    may("D3", "Length of a rectangular opening"),
     A,
     A1,
     A2,
@@ -305,6 +333,11 @@ const RADIAL: &[Row] = &[
     may("L", "Body length, if it is not"),
     may("W", "Body width or thickness, if it is not round"),
     may("c", "Lead thickness, if it is flat"),
+    may(
+        "e1",
+        "Distance between two rows, if it has four leads in a square",
+    ),
+    may("b1", "Width of the stops on its leads"),
     A1,
 ];
 const ROUND_LAMP: &[Row] = &[
@@ -317,6 +350,11 @@ const ROUND_LAMP: &[Row] = &[
     may("L", "Block length, if it has no flange"),
     may("W", "Block width, if it has no flange"),
     may("c", "Lead thickness, if it is flat"),
+    may(
+        "e1",
+        "Distance between two rows, if it has four leads in a square",
+    ),
+    may("b1", "Width of the stops on its leads"),
     A1,
     PINS,
 ];
@@ -343,6 +381,10 @@ const SINGLE_IN_LINE: &[Row] = &[
     may("c", "Lead thickness, if it is flat"),
     may("Q", "From the front of the body to the pins"),
     may("e1", "Offset of every second pin"),
+    may(
+        "e2",
+        "Pitch where the pins leave the body, if they are spread",
+    ),
     PINS,
 ];
 const FLANGE: &[Row] = &[
@@ -351,12 +393,20 @@ const FLANGE: &[Row] = &[
     need("D", "Width"),
     need("A", "Thickness"),
     need("H", "Length of the body with its flange"),
-    may("H1", "Length of the bare flange"),
+    may("H1", "Length of the bare flange, or of the thin part"),
+    may("A2", "Thickness of the flange, or of the thin part"),
+    may("S", "Cut of the corners at the end of the flange"),
     may("P", "Diameter of the hole in the flange"),
     may("Q1", "From the end of the flange to the hole"),
     may("Q", "From the back of the flange to the leads"),
     may("L1", "Lead length from the body to the board or the bend"),
-    may("e1", "Offset of every second pin"),
+    may("b1", "Lead width next to the body"),
+    may(
+        "b2",
+        "Width of the middle one of three leads next to the body",
+    ),
+    may("e1", "How far the second, fourth, ... pin is set forward"),
+    may("e2", "How far the first, third, ... pin is set forward"),
     C,
     PINS,
 ];
@@ -366,6 +416,8 @@ const ROUND_CAN: &[Row] = &[
     need("b", "Pin diameter"),
     need("e", "Diameter of the pin circle"),
     may("D1", "Can diameter"),
+    may("E", "Side of a square body, as bridge rectifiers have"),
+    may("P", "Diameter of the screw hole of a square body"),
     A1,
     PINS,
 ];
@@ -383,48 +435,140 @@ const TWO_PIN_CAN: &[Row] = &[
     A1,
     PINS,
 ];
+const SQUARE_PIN: Row = may("b", "Side of the square pins");
+const BETWEEN_ROWS: Row = may("e1", "Distance between the rows");
+const HOUSING_LENGTH: Row = may("D", "Housing length, along the rows");
+const HOUSING_WIDTH: Row = may("E", "Housing width");
+const HOUSING_DEPTH: Row = may("E", "Housing depth");
+const TO_HOUSING: Row = may("F", "From the last row to the housing");
+const HEADER_SPAN: Row = may("S", "Span from lead tip to lead tip");
+const HEADER_FOOT: Row = may("Lp", "Length of the leads on the board");
 const HEADER: &[Row] = &[
     PITCH,
-    may("b", "Side of the square pins"),
+    SQUARE_PIN,
     need("A", "Overall height"),
-    may("e1", "Distance between the rows"),
-    may("D", "Housing length, along the rows"),
-    may("E", "Housing width"),
+    BETWEEN_ROWS,
+    HOUSING_LENGTH,
+    HOUSING_WIDTH,
     may("A2", "Housing height"),
     PINS,
 ];
+const HEADER_ON_BOARD: &[Row] = &[
+    PITCH,
+    SQUARE_PIN,
+    need("A", "Overall height"),
+    BETWEEN_ROWS,
+    HOUSING_LENGTH,
+    HOUSING_WIDTH,
+    may("A2", "Housing height"),
+    A1,
+    HEADER_SPAN,
+    HEADER_FOOT,
+];
 const SOCKET: &[Row] = &[
     PITCH,
-    may("b", "Side of the square pins"),
+    SQUARE_PIN,
     need("A", "Overall height, with spacers"),
-    may("e1", "Distance between the rows"),
-    may("D", "Housing length, along the rows"),
-    may("E", "Housing width"),
+    BETWEEN_ROWS,
+    HOUSING_LENGTH,
+    HOUSING_WIDTH,
     may("A2", "Housing height, without spacers"),
     may("A3", "Height of one spacer"),
     PINS,
 ];
+const SOCKET_ON_BOARD: &[Row] = &[
+    PITCH,
+    SQUARE_PIN,
+    need("A", "Overall height"),
+    BETWEEN_ROWS,
+    HOUSING_LENGTH,
+    HOUSING_WIDTH,
+    A1,
+    HEADER_SPAN,
+    HEADER_FOOT,
+];
 const RIGHT_ANGLE_SOCKET: &[Row] = &[
     PITCH,
-    may("b", "Side of the square pins"),
+    SQUARE_PIN,
     need("A", "Overall height"),
-    may("e1", "Distance between the rows"),
-    may("D", "Housing length, along the rows"),
-    may("E", "Housing depth"),
-    may("F", "From the last row to the housing"),
+    BETWEEN_ROWS,
+    HOUSING_LENGTH,
+    HOUSING_DEPTH,
+    TO_HOUSING,
     PINS,
 ];
 const RIGHT_ANGLE_HEADER: &[Row] = &[
     PITCH,
-    may("b", "Side of the square pins"),
+    SQUARE_PIN,
     need("A", "Overall height"),
-    may("e1", "Distance between the rows"),
-    may("D", "Housing length, along the rows"),
-    may("E", "Housing depth"),
-    may("F", "From the last row to the housing"),
+    BETWEEN_ROWS,
+    HOUSING_LENGTH,
+    HOUSING_DEPTH,
+    TO_HOUSING,
     may("L1", "Length of the mating ends"),
     PINS,
 ];
+const FLOOR: Row = may("A2", "Thickness of the housing's floor");
+const TIPS: Row = may("A3", "From the back of the housing to the tips of the pins");
+const WALL: Row = may("T", "Thickness of the housing's walls");
+const NOTCH: Row = may("N", "Width of the opening for the plug's key");
+const BOX_HEADER: &[Row] = &[
+    PITCH,
+    SQUARE_PIN,
+    need("A", "Overall height"),
+    BETWEEN_ROWS,
+    HOUSING_LENGTH,
+    HOUSING_WIDTH,
+    FLOOR,
+    TIPS,
+    WALL,
+    NOTCH,
+    PINS,
+];
+const BOX_HEADER_ON_BOARD: &[Row] = &[
+    PITCH,
+    SQUARE_PIN,
+    need("A", "Overall height"),
+    BETWEEN_ROWS,
+    HOUSING_LENGTH,
+    HOUSING_WIDTH,
+    FLOOR,
+    TIPS,
+    WALL,
+    NOTCH,
+    A1,
+    HEADER_SPAN,
+    HEADER_FOOT,
+];
+const RIGHT_ANGLE_BOX_HEADER: &[Row] = &[
+    PITCH,
+    SQUARE_PIN,
+    need("A", "Overall height"),
+    BETWEEN_ROWS,
+    HOUSING_LENGTH,
+    HOUSING_DEPTH,
+    FLOOR,
+    TIPS,
+    WALL,
+    NOTCH,
+    TO_HOUSING,
+    PINS,
+];
+
+fn header(kind: HeaderKind) -> &'static [Row] {
+    match (kind.socket, kind.shrouded, kind.right_angle, kind.on_board) {
+        (true, _, true, _) => RIGHT_ANGLE_SOCKET,
+        (true, _, _, true) => SOCKET_ON_BOARD,
+        (true, ..) => SOCKET,
+        (_, true, true, _) => RIGHT_ANGLE_BOX_HEADER,
+        (_, true, _, true) => BOX_HEADER_ON_BOARD,
+        (_, true, ..) => BOX_HEADER,
+        (_, _, true, _) => RIGHT_ANGLE_HEADER,
+        (.., true) => HEADER_ON_BOARD,
+        _ => HEADER,
+    }
+}
+
 const TEST_POINT: &[Row] = &[
     need("b", "Lead width"),
     need("D", "Diameter or side of the body"),
@@ -451,6 +595,7 @@ pub(crate) fn of(family: &Family) -> &'static [Row] {
         Family::ChipArray { pins: 2, .. } | Family::CornerConcave { .. } => CERAMIC_2,
         Family::ChipArray { .. } => CHIP_ARRAY,
         Family::SmallOutline { prefix, .. } => match prefix.as_str() {
+            p if p.starts_with("LED") => LAMP,
             p if p.ends_with('J') => J_LEAD,
             p if p.starts_with("DIPB") => BUTT,
             _ => FORMED,
@@ -472,10 +617,7 @@ pub(crate) fn of(family: &Family) -> &'static [Row] {
         Family::Flange { .. } => FLANGE,
         Family::RoundCan { pins: 2, .. } => TWO_PIN_CAN,
         Family::RoundCan { .. } => ROUND_CAN,
-        Family::Header { prefix, .. } if prefix.starts_with("HDRRA") => RIGHT_ANGLE_HEADER,
-        Family::Header { prefix, .. } if prefix.starts_with("HDRSRA") => RIGHT_ANGLE_SOCKET,
-        Family::Header { prefix, .. } if prefix.starts_with("HDRS") => SOCKET,
-        Family::Header { .. } => HEADER,
+        Family::Header { prefix, .. } => header(HeaderKind::of(prefix)),
         Family::TestPoint { .. } => TEST_POINT,
     }
 }

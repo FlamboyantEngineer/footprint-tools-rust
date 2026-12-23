@@ -26,12 +26,12 @@ const MAX_VALUE: f64 = 1000.0;
 const MIN_LENGTH: f64 = 0.001;
 
 /// Family symbols of lengths that no package has at zero.
-const POSITIVE: [&str; 24] = [
-    "A", "A2", "A3", "D", "D1", "D2", "E", "E1", "E2", "H", "L", "Lp", "P", "T", "W", "b", "b1",
-    "c", "e", "eA", "eD", "eE", "t", "A1",
+const POSITIVE: [&str; 29] = [
+    "A", "A2", "A3", "D", "D1", "D2", "D3", "E", "E1", "E2", "E3", "H", "L", "Lp", "N", "P", "S",
+    "T", "W", "b", "b1", "b2", "c", "e", "eA", "eD", "eE", "t", "A1",
 ];
 /// Family symbols of distances and lengths that may be zero.
-const NOT_NEGATIVE: [&str; 7] = ["F", "H1", "L1", "L3", "Q", "Q1", "e1"];
+const NOT_NEGATIVE: [&str; 8] = ["F", "H1", "L1", "L3", "Q", "Q1", "e1", "e2"];
 
 fn invalid<T>(message: String) -> Result<T, Error> {
     Err(Error::Invalid(message))
@@ -153,6 +153,13 @@ pub(crate) fn spec(
     least("footprint.ipc.courtyard", f.ipc.courtyard, 0.0)?;
     least("body.draft", spec.body.draft, 0.0)?;
     least("body.pin1_chamfer", spec.body.pin1_chamfer, 0.0)?;
+    if let Some(corner) = spec.body.cut_corner
+        && !(1..=4).contains(&corner)
+    {
+        return Err(Error::Invalid(format!(
+            "body.cut_corner is 1 to 4, not {corner}"
+        )));
+    }
     if let Some(Pin1Mark::Dot { diameter, .. }) = &spec.pin1 {
         least("pin1.diameter", *diameter, MIN_LENGTH)?;
     }

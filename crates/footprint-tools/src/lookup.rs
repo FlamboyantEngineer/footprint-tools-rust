@@ -459,6 +459,11 @@ fn describe(family: &Family, pins: usize) -> String {
         },
         Family::DualInLine { .. } => "pins in two rows",
         Family::SingleInLine { .. } => "pins in one row",
+        Family::Flange {
+            lying: true,
+            face_down: true,
+            ..
+        } => "leads, lying on its face",
         Family::Flange { lying: true, .. } => "leads, lying on its flange",
         Family::Flange { .. } => "leads, standing, with a flange",
         Family::RoundCan { .. } => "pins on a circle",

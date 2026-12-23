@@ -4,20 +4,23 @@
 //! datasheet draws them, and do not depend on the pick. Leads and the body use the picked values,
 //! so the min, nominal and max models share one footprint.
 
+mod flanges;
 mod forms;
 mod grid;
+mod headers;
+mod lamps;
 mod rounds;
 mod surface;
 mod through;
 
-pub(crate) use through::header_pin;
+pub(crate) use headers::{Kind as HeaderKind, usual as usual_header};
 
 use crate::Error;
 use crate::dim::{Dim, Pick, Table};
 use crate::ipc::{Ipc, IpcOverrides, LandPair, LeadFamily};
 use crate::package::{Aperture, Body, BodyKind, Land, LandShape, Lead, Side};
 use crate::pinmap::grid_in;
-use crate::solid::Rgba;
+use crate::solid::{Material, Rgba};
 use crate::spec::{
     BodyOptions, Corners, DrawnLands, Family, Form, LandShapeSpec, MountingHole, Settings, Through,
 };
@@ -294,10 +297,20 @@ fn lay_out(family: &Family, d: &Dims, pick: Pick, o: &Options) -> Result<Raw, Er
             prefix,
             pins,
             lying,
-        } => through::flange(d, pick, o, prefix, *pins, *lying),
+            face_down,
+        } => {
+            let mount = if *lying {
+                flanges::Mount::Lying {
+                    face_down: *face_down,
+                }
+            } else {
+                flanges::Mount::Standing
+            };
+            flanges::flange(d, pick, o, prefix, *pins, mount)
+        }
         Family::RoundCan { prefix, pins } => through::round_can(d, pick, o, prefix, *pins),
         Family::Header { prefix, rows, pins } => {
-            through::header(d, pick, o, prefix, [*rows, *pins])
+            headers::header(d, pick, o, prefix, [*rows, *pins])
         }
         Family::TestPoint { prefix } => through::test_point(d, pick, o, prefix),
         Family::Custom { prefix } => custom(d, pick, o, prefix),
@@ -375,6 +388,19 @@ fn row_land(
     }
 }
 
+/// Where the band of the cathode, or of the positive end of a capacitor, lies on a body `x` long
+/// whose top is `draft` further in.
+fn polarity_band(x: f64, draft: f64, from_edge: bool) -> [f64; 2] {
+    let edge = draft - x / 2.0;
+    [
+        if from_edge { edge } else { edge + 0.07 * x },
+        edge + 0.18 * x,
+    ]
+}
+
+/// How far metal in the top of a body stands out of it, so that it is seen.
+const SHOWN: f64 = 0.005;
+
 fn molded_body(d: &Dims, pick: Pick, o: &Options, x: f64, y: f64, z0: f64) -> Body {
     let top = match (d.get("A2"), d.get("A")) {
         (Some(a2), a) => {
@@ -389,8 +415,23 @@ fn molded_body(d: &Dims, pick: Pick, o: &Options, x: f64, y: f64, z0: f64) -> Bo
         .min(top)
         .max(z0);
     let draft = o.body.draft.unwrap_or_else(|| (0.04 * x.min(y)).min(0.08));
+    // Metal that shows in the top, for a heat sink.
+    let metal = d.get("D3").zip(d.get("E3")).map(|(along, across)| {
+        let (hx, hy) = (across.pick(pick) / 2.0, along.pick(pick) / 2.0);
+        let shape = forms::block(
+            [-hx, -hy, top - (0.1 * (top - z0)).min(0.1)],
+            [hx, hy, top + SHOWN],
+        );
+        forms::part(
+            "heatsink",
+            Some(crate::model::colors::TIN),
+            Material::Metal,
+            shape,
+        )
+    });
     Body {
         pin1_chamfer: o.body.pin1_chamfer.unwrap_or(0.0),
+        parts: metal.into_iter().collect(),
         ..Body::new([x, y], z0, top, BodyKind::Molded { parting, draft })
     }
 }
@@ -425,7 +466,7 @@ fn gull_wing(d: &Dims, pick: Pick, o: &Options, sides: &[(Side, usize)]) -> Resu
         pair_x
     };
     let shortened = clear_exposed_pad(d, o, quad, &mut pair_x, &mut pair_y)?;
-    let body = molded_body(
+    let mut body = molded_body(
         d,
         pick,
         o,
@@ -433,6 +474,9 @@ fn gull_wing(d: &Dims, pick: Pick, o: &Options, sides: &[(Side, usize)]) -> Resu
         body_y.pick(pick),
         a1.pick(pick),
     );
+    if let (true, BodyKind::Molded { draft, .. }) = (diode && o.polarized, body.kind) {
+        body.band = Some(polarity_band(body.x, draft, false));
+    }
     let exit_z = match body.kind {
         BodyKind::Molded { parting, .. } => parting,
         _ => body.z0,
@@ -976,7 +1020,12 @@ fn chip(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Raw, Error> {
     let shape = land_shape(o);
     let (lp, wp, tp, bp) = (l.pick(pick), w.pick(pick), t.pick(pick), band.pick(pick));
     // The barrel-finished edges of a chip, seen as slightly rounded.
-    let radius = (0.12 * wp.min(tp)).min(0.1).min(bp / 2.0);
+    let lamp = prefix.starts_with("LED");
+    let radius = if lamp {
+        0.0
+    } else {
+        (0.12 * wp.min(tp)).min(0.1).min(bp / 2.0)
+    };
     let mut slots = Vec::new();
     for (i, side) in [Side::Left, Side::Right].into_iter().enumerate() {
         let id = (i + 1).to_string();
@@ -1002,20 +1051,24 @@ fn chip(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Raw, Error> {
                 side,
                 radius,
                 min: [x0, -wp / 2.0, 0.0],
-                max: [x1, wp / 2.0, tp],
+                max: [x1, wp / 2.0, if lamp { lamps::chip_base(tp) } else { tp }],
             }),
         });
     }
     let inset = (0.02 * wp).min(0.02);
-    let body = Body::new(
-        [(lp - 2.0 * bp).max(0.05), wp - 2.0 * inset],
-        inset,
-        tp - inset,
-        BodyKind::Chip {
-            radius: (radius - inset).max(0.0),
-            cap: bp,
-        },
-    );
+    let body = if lamp {
+        lamps::chip([lp, wp, tp], bp, o)
+    } else {
+        Body::new(
+            [(lp - 2.0 * bp).max(0.05), wp - 2.0 * inset],
+            inset,
+            tp - inset,
+            BodyKind::Chip {
+                radius: (radius - inset).max(0.0),
+                cap: bp,
+            },
+        )
+    };
     let stem = format!(
         "{prefix}{:02}{:02}X{}",
         (l.nominal() * 10.0).round() as i64,
@@ -1063,33 +1116,80 @@ fn molded_flat(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Raw, E
         ));
     }
     let shape = land_shape(o);
-    let z0 = d.or("A1", Dim::basic(0.05)).pick(pick);
-    let body = molded_body(d, pick, o, bx.pick(pick), by.pick(pick), z0);
+    let low = d.or("A1", Dim::basic(0.05)).pick(pick);
+    let thick = c.pick(pick);
+    let folded = fam != LeadFamily::Flat;
+    // Leads folded under the body lie in recesses of it.
+    let z0 = if folded { low.max(thick + 0.02) } else { low };
+    let mut body = molded_body(d, pick, o, bx.pick(pick), by.pick(pick), z0);
+    let tip = span.pick(pick) / 2.0;
+    // They leave it at its middle, where it is widest.
+    let middle = f64::midpoint(low, body.z1);
+    let lamp = prefix.starts_with("LED");
+    if lamp {
+        body = lamps::housing(d, pick, o, [body.x, body.y], [low, body.z1], 2);
+    }
+    let mut exit = middle;
+    if folded && !lamp {
+        let parting = o.body.parting.unwrap_or(middle).min(body.z1).max(z0);
+        let draft = o.body.draft.unwrap_or(0.07 * (body.z1 - low));
+        body.kind = BodyKind::Molded { parting, draft };
+        exit = parting;
+        let half = tip - foot.pick(pick) - 0.2;
+        let deep = body.y / 2.0 - draft;
+        if half > 0.1 && z0 - low > 0.01 {
+            body.parts.push(forms::part(
+                "base",
+                None,
+                Material::Body,
+                forms::block([-half, -deep, low], [half, deep, z0]),
+            ));
+        }
+    }
+    if let (true, BodyKind::Molded { draft, .. }) = (o.polarized, body.kind) {
+        body.band = Some(polarity_band(body.x, draft, prefix.starts_with("CAP")));
+    }
+    // How much further the first foot reaches under the body than the second.
+    let longer =
+        (d.get("L1").filter(|_| !folded)).map(|l| (l.pick(pick), l.nominal() - foot.nominal()));
     let mut slots = Vec::new();
     for (i, side) in [Side::Left, Side::Right].into_iter().enumerate() {
         let id = (i + 1).to_string();
+        let width = b.pick(pick);
+        let edge = body.x / 2.0;
+        let (own, more) = (longer.filter(|_| i == 0)).unwrap_or((foot.pick(pick), 0.0));
+        let lead = if folded {
+            let place = forms::Place {
+                side,
+                along: 0.0,
+                width,
+            };
+            place.inward(edge, tip, foot.pick(pick), exit, thick)
+        } else {
+            Lead::Flat {
+                side,
+                along: 0.0,
+                width,
+                tip,
+                foot: own,
+                thickness: thick,
+                edge,
+                body_bottom: body.z0,
+            }
+        };
         slots.push(Slot {
-            id: id.clone(),
             land: row_land(
-                id,
+                id.clone(),
                 side,
                 0.0,
-                pair.pitch() / 2.0,
-                pair.length(),
+                (pair.pitch() - more) / 2.0,
+                pair.length() + more,
                 pair.x,
                 shape.clone(),
                 o.paste_margin,
             ),
-            lead: Some(Lead::Flat {
-                side,
-                along: 0.0,
-                width: b.pick(pick),
-                tip: span.pick(pick) / 2.0,
-                foot: foot.pick(pick),
-                thickness: c.pick(pick),
-                edge: body.x / 2.0,
-                body_bottom: body.z0,
-            }),
+            lead: Some(lead),
+            id,
         });
     }
     let height = d.get("A").map_or(body.z1, |a| a.maximum());

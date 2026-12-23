@@ -1051,8 +1051,17 @@ impl Solid {
 
     /// The solid tilted up by a quarter turn: its Y becomes Z, and its Z points along -Y.
     #[must_use]
-    pub fn upright(mut self) -> Self {
-        let turn = |p: P3| [p[0], -p[2], p[1]];
+    pub fn upright(self) -> Self {
+        self.turned_by(|p| [p[0], -p[2], p[1]])
+    }
+
+    /// The solid stood on its side: its X becomes Y, its Y becomes Z, and its Z points along X.
+    #[must_use]
+    pub fn sideways(self) -> Self {
+        self.turned_by(|p| [p[2], p[0], p[1]])
+    }
+
+    fn turned_by(mut self, turn: impl Fn(P3) -> P3) -> Self {
         for v in &mut self.vertices {
             *v = turn(*v);
         }

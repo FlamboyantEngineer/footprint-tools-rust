@@ -1,0 +1,306 @@
+//! Large SOP packages with metal for a heat sink: under the body, for the board to cool, or in its
+//! top, for a cooler.
+
+use super::{Outline, bsc, n, outline, r, tol};
+use crate::dim::Dim;
+use crate::spec::Family;
+
+/// Where the metal is.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Slug {
+    Down,
+    Up,
+}
+
+/// One package, or two when the metal can be on either side.
+struct Sop {
+    /// Kind of package, pins and pitch.
+    kind: &'static str,
+    pins: usize,
+    e: f64,
+    standard: &'static str,
+    /// Names of the form with the metal below, and of the one with it on top.
+    names: [&'static [&'static str]; 2],
+    sides: &'static [Slug],
+    /// Length along the leads, body width, span.
+    body: [Dim; 3],
+    /// Height, standoff.
+    high: [Dim; 2],
+    /// Lead width and thickness, foot.
+    lead: [Dim; 3],
+    /// The metal, across the package and along it.
+    slug: [Dim; 2],
+}
+
+pub(super) fn all() -> Vec<Outline> {
+    let power_so = |pins, e, b, names| Sop {
+        kind: "HSOP",
+        pins,
+        e,
+        standard: "JEDEC MO-166",
+        names,
+        sides: &[Slug::Down, Slug::Up],
+        body: [tol(15.90, 0.10), tol(11.00, 0.10), n(13.90, 14.20, 14.50)],
+        high: [r(3.10, 3.60), r(0.10, 0.30)],
+        lead: [b, r(0.23, 0.32), r(0.80, 1.10)],
+        slug: [tol(6.00, 0.20), tol(9.60, 0.20)],
+    };
+    let power_sso = |pins, e, b, names| Sop {
+        kind: "PowerSSO",
+        pins,
+        e,
+        standard: "Common use (typical)",
+        names,
+        sides: &[Slug::Down, Slug::Up],
+        body: [tol(10.30, 0.20), tol(7.50, 0.10), tol(10.30, 0.20)],
+        high: [r(2.15, 2.47), r(0.00, 0.10)],
+        lead: [b, r(0.23, 0.32), r(0.60, 1.00)],
+        slug: [tol(4.40, 0.30), tol(6.80, 0.30)],
+    };
+    let all = [
+        power_so(
+            20,
+            1.27,
+            r(0.40, 0.53),
+            [
+                &[
+                    "POWERSO-20",
+                    "PSOP-20",
+                    "HSOP-20-1EP_11.0X15.9MM_P1.27MM_SLUGDOWN",
+                ],
+                &["POWERSO-20-UP", "HSOP-20-1EP_11.0X15.9MM_P1.27MM_SLUGUP"],
+            ],
+        ),
+        power_so(
+            30,
+            0.80,
+            r(0.30, 0.42),
+            [&["POWERSO-30"], &["POWERSO-30-UP"]],
+        ),
+        power_so(
+            36,
+            0.65,
+            r(0.22, 0.38),
+            [
+                &[
+                    "POWERSO-36",
+                    "PSOP-36",
+                    "HSOP-36-1EP_11.0X15.9MM_P0.65MM_SLUGDOWN",
+                ],
+                &["POWERSO-36-UP", "HSOP-36-1EP_11.0X15.9MM_P0.65MM_SLUGUP"],
+            ],
+        ),
+        Sop {
+            kind: "HSSOP",
+            sides: &[Slug::Up],
+            standard: "Common use (typical)",
+            slug: [tol(5.85, 0.20), tol(12.65, 0.20)],
+            ..power_so(
+                36,
+                0.65,
+                r(0.22, 0.38),
+                [
+                    &[],
+                    &[
+                        "HSSOP-36_11X15.9MM_P0.65MM_TOPEP5.85X12.65MM",
+                        "TEXAS_DKD0036A",
+                    ],
+                ],
+            )
+        },
+        power_sso(
+            24,
+            0.80,
+            r(0.33, 0.51),
+            [&["PSSO-24", "HSSOP-24"], &["POWERSSO-24-UP"]],
+        ),
+        power_sso(36, 0.50, r(0.18, 0.36), [&["PSSO-36"], &["POWERSSO-36-UP"]]),
+        Sop {
+            kind: "HTSSOP",
+            pins: 32,
+            e: 0.65,
+            standard: "Common use (typical)",
+            names: [
+                &[],
+                &[
+                    "HTSSOP-32_6.1X11MM_P0.65MM_TOPEP3.71X3.81MM",
+                    "TEXAS_DAD0032A",
+                ],
+            ],
+            sides: &[Slug::Up],
+            body: [tol(11.00, 0.10), tol(6.10, 0.10), tol(8.10, 0.20)],
+            high: [r(1.00, 1.20), r(0.05, 0.15)],
+            lead: [r(0.19, 0.30), r(0.09, 0.20), r(0.50, 0.75)],
+            slug: [tol(3.71, 0.35), tol(3.81, 0.35)],
+        },
+        Sop {
+            kind: "HTSSOP",
+            pins: 44,
+            e: 0.635,
+            standard: "Common use (typical)",
+            names: [
+                &[],
+                &[
+                    "HTSSOP-44_6.1X14MM_P0.635MM_TOPEP4.14X7.01MM",
+                    "TEXAS_DDV0044D",
+                ],
+            ],
+            sides: &[Slug::Up],
+            body: [tol(14.00, 0.10), tol(6.10, 0.10), tol(8.10, 0.20)],
+            high: [r(1.00, 1.20), r(0.05, 0.15)],
+            lead: [r(0.17, 0.27), r(0.09, 0.20), r(0.50, 0.75)],
+            slug: [r(3.85, 4.43), r(6.72, 7.30)],
+        },
+        Sop {
+            kind: "HSOP",
+            pins: 8,
+            e: 1.27,
+            standard: "JEDEC MS-012-BA",
+            names: [
+                &[
+                    "MS-012-BA",
+                    "SO-8-EP",
+                    "SOIC-8-EP",
+                    "SOP-8-EP",
+                    "PSOP-8",
+                    "ESOP-8",
+                ],
+                &[],
+            ],
+            sides: &[Slug::Down],
+            body: [tol(4.90, 0.10), tol(3.90, 0.10), tol(6.00, 0.20)],
+            high: [r(1.35, 1.70), r(0.00, 0.15)],
+            lead: [r(0.31, 0.51), r(0.17, 0.25), r(0.40, 1.27)],
+            slug: [r(2.00, 2.41), r(2.60, 3.10)],
+        },
+        Sop {
+            kind: "HSOP",
+            pins: 32,
+            e: 0.65,
+            standard: "Common use (typical)",
+            names: [&["HSOP-32-1EP_7.5X11MM_P0.65MM"], &[]],
+            sides: &[Slug::Down],
+            body: [tol(11.00, 0.10), tol(7.50, 0.10), tol(10.30, 0.20)],
+            high: [r(2.35, 2.65), r(0.00, 0.10)],
+            lead: [r(0.22, 0.38), r(0.23, 0.32), r(0.40, 1.27)],
+            slug: [tol(4.70, 0.20), tol(4.70, 0.20)],
+        },
+        Sop {
+            kind: "HSOP",
+            pins: 54,
+            e: 0.65,
+            standard: "Common use (typical)",
+            names: [&["HSOP-54-1EP_7.5X17.9MM_P0.65MM"], &[]],
+            sides: &[Slug::Down],
+            body: [tol(17.90, 0.10), tol(7.50, 0.10), tol(10.30, 0.20)],
+            high: [r(2.35, 2.65), r(0.00, 0.10)],
+            lead: [r(0.22, 0.38), r(0.23, 0.32), r(0.40, 1.27)],
+            slug: [tol(4.60, 0.20), tol(4.60, 0.20)],
+        },
+        // Power transistors cooled from the top.
+        Sop {
+            kind: "HDSOP",
+            pins: 10,
+            e: 1.14,
+            standard: "Common use (typical)",
+            names: [
+                &[],
+                &["DDPAK-10", "PG-HDSOP-10-1", "INFINEON_PG-HDSOP-10-1"],
+            ],
+            sides: &[Slug::Up],
+            body: [tol(6.50, 0.10), tol(15.40, 0.10), tol(20.96, 0.15)],
+            high: [r(2.20, 2.35), r(0.01, 0.16)],
+            lead: [r(0.51, 0.71), r(0.46, 0.58), r(1.00, 1.40)],
+            slug: [tol(8.00, 0.30), tol(5.20, 0.20)],
+        },
+        Sop {
+            kind: "HDSOP",
+            pins: 22,
+            e: 1.14,
+            standard: "Common use (typical)",
+            names: [&[], &["QDPAK", "PG-HDSOP-22-1"]],
+            sides: &[Slug::Up],
+            body: [tol(15.00, 0.10), tol(15.40, 0.10), tol(20.96, 0.15)],
+            high: [r(2.20, 2.35), r(0.01, 0.16)],
+            lead: [r(0.51, 0.71), r(0.46, 0.58), r(1.00, 1.40)],
+            slug: [tol(8.00, 0.30), tol(13.20, 0.20)],
+        },
+        Sop {
+            kind: "HDSOP",
+            pins: 16,
+            e: 1.20,
+            standard: "Common use (typical)",
+            names: [&[], &["TOLT", "TOLT-16", "PG-HDSOP-16"]],
+            sides: &[Slug::Up],
+            body: [tol(9.90, 0.10), tol(10.10, 0.10), tol(15.00, 0.20)],
+            high: [r(2.20, 2.35), r(0.01, 0.16)],
+            lead: [r(0.60, 0.80), r(0.40, 0.60), r(1.00, 1.60)],
+            slug: [tol(5.60, 0.30), tol(8.20, 0.20)],
+        },
+    ];
+    all.iter().flat_map(Sop::outlines).collect()
+}
+
+impl Sop {
+    fn outlines(&self) -> impl Iterator<Item = Outline> {
+        self.sides.iter().map(|side| self.outline(*side))
+    }
+
+    fn outline(&self, side: Slug) -> Outline {
+        let id = format!("{}-{}", self.kind, self.pins);
+        let ([d, e1, e], [across, along]) = (self.body, self.slug);
+        let (words, names, metal) = match side {
+            Slug::Down => (
+                "metal below",
+                self.names[0],
+                [("E2", across), ("D2", along)],
+            ),
+            Slug::Up => (
+                "metal on top",
+                self.names[1],
+                [("E3", across), ("D3", along)],
+            ),
+        };
+        let mut rows = vec![
+            ("A", self.high[0]),
+            ("A1", self.high[1]),
+            ("b", self.lead[0]),
+            ("c", self.lead[1]),
+            ("D", d),
+            ("E", e),
+            ("E1", e1),
+            ("e", bsc(self.e)),
+            ("L", self.lead[2]),
+        ];
+        rows.extend(metal);
+        let what = format!(
+            "{id}, {} mm body, {} mm pitch, {words}",
+            e1.nominal(),
+            self.e
+        );
+        let id = match side {
+            Slug::Down => id,
+            Slug::Up => format!("{id}-UP"),
+        };
+        outline(
+            id,
+            self.standard,
+            what,
+            Family::GullWingDual { pins: self.pins },
+            rows,
+        )
+        .names(names)
+        .classes(match self.kind {
+            "PowerSSO" => &["POWERSSO", "PSSO"],
+            "HSSOP" => &["HSSOP"],
+            "HTSSOP" => &["HTSSOP"],
+            "HDSOP" => &["HDSOP"],
+            _ => &["HSOP", "PSOP", "POWERSO"],
+        })
+        .typical(if self.standard.contains("typical") {
+            &["*"]
+        } else {
+            &["D2", "E2", "D3", "E3"]
+        })
+    }
+}

@@ -23,7 +23,7 @@ anything is made from it, and what is made before it is drawn. For `explicit`, s
 
 - **FP-VAL-2.1** Every number of a spec is finite and at most 1000 in size, millimetres or degrees.
 - **FP-VAL-2.2** The rows a family can read ascend from minimum over nominal to maximum and are at least
-  0.001 mm. `A1` may be 0, except on a BGA, and so may the offsets `Q`, `F` and `e1`.
+  0.001 mm. `A1` may be 0, except on a BGA, and so may the offsets `Q`, `F`, `e1` and `e2`.
 - **FP-VAL-2.3** Drills, lead heights and widths, marking heights, the pin 1 dot, paste windows and
   bottom terminals are at least 0.001 mm.
 - **FP-VAL-2.4** Radii, chamfers, `mask_defined`, `silk_width`, `silk_clearance` and `draft` are not
@@ -44,7 +44,7 @@ anything is made from it, and what is made before it is drawn. For `explicit`, s
 ## 4. Results
 
 - **FP-VAL-4.1** The body has a height above 0, and a draft that leaves a top face.
-- **FP-VAL-4.2** `pin1_chamfer` is at most half the shorter side of the body.
+- **FP-VAL-4.2** `pin1_chamfer` is at most half the shorter side of the body, and `cut_corner` is 1 to 4.
 - **FP-VAL-4.3** Every land has a size above 0 after the pin map.
 - **FP-VAL-4.4** A pin map that names a position the package lacks is an error that names it.
 - **FP-VAL-4.5** The plated hole of an extra pad leaves a ring in its copper.

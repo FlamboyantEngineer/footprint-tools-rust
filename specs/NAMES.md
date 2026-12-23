@@ -48,8 +48,10 @@ where the datasheet differs and generated. It needs no feature.
   be built in.
 - **FP-NAME-3.4** Names of the KiCad libraries for passive and through-hole parts, such as
   `CP_Radial_D8.0mm_P3.50mm`, `C_Disc_D5.0mm_W2.5mm_P5.00mm`, `R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm`,
-  `PinHeader_2x05_P2.54mm_Vertical`, `DIP-8_W7.62mm`, `TO-220-3_Horizontal` and
-  `Crystal_SMD_3225-4Pin_3.2x2.5mm`. The sizes in the name replace those of the outline.
+  `PinHeader_2x05_P2.54mm_Vertical`, `IDC-Header_2x05_P2.54mm_Vertical`, `DIP-8_W7.62mm`,
+  `TO-220-3_Horizontal` and `Crystal_SMD_3225-4Pin_3.2x2.5mm`. The sizes in the name replace those of
+  the outline. `TabUp` and `TabDown` say how a flange lies, `P3.4x3.7mm_StaggerOdd` how its leads are
+  bent, `Lead3.8mm` how long they are, and `Window` and `Lens` what is in the top of a can.
 - **FP-NAME-3.3** Chip sizes: `0603`, `C0603`, `1608M` and `R_0603_1608Metric`. A size without a kind
   gives a resistor, a capacitor and an inductor, and after them the same as a metric code. The height of
   a chip other than a resistor is assumed.
