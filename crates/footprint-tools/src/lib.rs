@@ -321,6 +321,21 @@ fn notes(spec: &Spec, family: &spec::Family, shortened: bool) -> Vec<String> {
             unused.join(", ")
         ));
     }
+    let grid = matches!(
+        family,
+        spec::Family::Bga { .. } | spec::Family::GridArray { .. }
+    );
+    let bare: Vec<&str> = (spec.pins.extra.iter())
+        .filter(|p| p.drill.is_none() && p.lead_height.is_none() && p.terminals.is_empty())
+        .map(|p| p.number.trim())
+        .filter(|n| !n.is_empty())
+        .collect();
+    if grid && !bare.is_empty() {
+        out.push(format!(
+            "extra pads without a contact in the 3D model: {}",
+            bare.join(", ")
+        ));
+    }
     if !family.takes_drawn_lands() && spec.footprint.drawn.is_some() {
         out.push("footprint.drawn is not used by this family".into());
     }
@@ -760,6 +775,7 @@ fn resistance_code(
 
 fn palette(spec: &Spec, family: &spec::Family, own: Option<&jedec::Outline>) -> model::Palette {
     let c = |o: &Option<spec::Color>| o.as_ref().and_then(spec::Color::rgba);
+    let form = own.and_then(|o| o.form);
     let own = own.and_then(|o| o.color);
     let own = own.and_then(|text| spec::Color::Hex(text.to_owned()).rgba());
     let body_default = own.unwrap_or(match family {
@@ -778,6 +794,9 @@ fn palette(spec: &Spec, family: &spec::Family, own: Option<&jedec::Outline>) -> 
             model::colors::DARK_CERAMIC
         }
         spec::Family::ChipCarrier { prefix, .. } if prefix.starts_with("LCC") => {
+            model::colors::DARK_CERAMIC
+        }
+        _ if family::is_ceramic_grid(family, spec.body.form.or(form)) => {
             model::colors::DARK_CERAMIC
         }
         spec::Family::Chip { .. } => model::colors::RESISTOR,

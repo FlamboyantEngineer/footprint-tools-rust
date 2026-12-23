@@ -68,7 +68,8 @@ rows with a label for a form.
   marks. It has no effect on `chip`.
 - **FP-FAM-2.6** A BGA body starts at `A1` and ends at `A`, at least 0.2 mm above. Its lower 35 %, at
   most 0.36 mm, is the substrate. From 18.5 mm up it is seen all around the mold cap, 5 % of the
-  shorter side wide.
+  shorter side wide. With `body.form = "ceramic"` it is one piece of dark ceramic with a metal lid on
+  it, a fifth of the height but at most 0.6 mm, which leaves 19 % of the shorter side free all around.
 - **FP-FAM-2.7** A chip is a ceramic bar between two metal end caps of the length `t`, `T` high.
   With `b` the terminals are `b` wide on top and under it, and thin metal covers all of the ends;
   the lands are for `b`.
@@ -135,6 +136,10 @@ rows with a label for a form.
 - **FP-FAM-7.10** `grid_array` has round contacts, or square ones with `square`. `BGAS` has balls, `CGA`
   columns, `PCGA` square pillars, `LGA` flat lands and `PGA` pins through the board. `staggered` leaves
   out every other position. Positions are named as those of a BGA.
+  Columns and pillars have the ceramic body of 2.6, the others with `body.form = "ceramic"`, and
+  otherwise a laminate with a mold cap. `A` is measured from the board, for `PGA` too: a table that
+  measures it from the underside of the body, as those of pin grid arrays do, needs the standoff
+  (`Q` there, `A1` here) added to it. `L` is the length of the pins below the board's surface.
 - **FP-FAM-7.11** The standoff `A1` is by default 0.05 mm for flat and inward leads and `LGA`, 0.6 mm for
   J-leads and `DIPB`, 1 mm for columns and pins, 0.02 mm for a tab or ceramic body.
 - **FP-FAM-7.12** `LEDSOL`, `LEDSOFL` and `LEDM` are LEDs in a white housing that is open at the top,

@@ -585,10 +585,13 @@ fn curved_silk(
         .collect()
 }
 
-/// The land of pin 1: that of pad `1`, else of `A1`, else the first one listed. `None` for a BGA,
+/// The land of pin 1: that of pad `1`, else of `A1`, else the first one listed. `None` for a grid,
 /// whose ball A1 is always at the top left, whether it is there or not.
 fn pin1_land(pkg: &Package) -> Option<&Land> {
-    if matches!(pkg.body.kind, BodyKind::Bga { .. }) {
+    if matches!(
+        pkg.body.kind,
+        BodyKind::Bga { .. } | BodyKind::Ceramic { .. }
+    ) {
         return None;
     }
     let named = |number: &str| pkg.lands().find(|l| l.number.trim() == number);

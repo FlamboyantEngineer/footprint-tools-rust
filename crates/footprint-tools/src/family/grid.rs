@@ -16,6 +16,16 @@ pub(super) struct Grid<'a> {
     pub cols: usize,
     pub staggered: bool,
     pub square: bool,
+    pub ceramic: bool,
+}
+
+/// The body of a ceramic grid array: its lid is a fifth of the height and leaves a fifth of the
+/// shorter side free all around.
+pub(super) fn ceramic_kind(size: [f64; 2], high: f64) -> BodyKind {
+    BodyKind::Ceramic {
+        lid: (0.2 * high).min(0.6),
+        rim: 0.19 * size[0].min(size[1]),
+    }
 }
 
 pub(super) fn grid_array(d: &Dims, pick: Pick, o: &Options, g: Grid) -> Result<Raw, Error> {
@@ -25,6 +35,7 @@ pub(super) fn grid_array(d: &Dims, pick: Pick, o: &Options, g: Grid) -> Result<R
         cols,
         staggered,
         square,
+        ceramic,
     } = g;
     if rows == 0 || cols == 0 {
         return Err(Error::Invalid("a grid array needs rows and columns".into()));
@@ -142,9 +153,13 @@ pub(super) fn grid_array(d: &Dims, pick: Pick, o: &Options, g: Grid) -> Result<R
             [bx.pick(pick), by.pick(pick)],
             z0,
             z1,
-            BodyKind::Bga {
-                substrate: (0.35 * (z1 - z0)).min(0.6),
-                ledge: 0.0,
+            if ceramic {
+                ceramic_kind([bx.pick(pick), by.pick(pick)], z1 - z0)
+            } else {
+                BodyKind::Bga {
+                    substrate: (0.35 * (z1 - z0)).min(0.6),
+                    ledge: 0.0,
+                }
             },
         )
     };

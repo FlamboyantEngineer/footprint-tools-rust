@@ -15,7 +15,7 @@ Main tests: the tests of [`src/model.rs`](../crates/footprint-tools/src/model.rs
 - **FP-BODY-1.3** Each solid has a material: body, metal, substrate or marking.
 - **FP-BODY-1.4** Default colours: black mold compound; tan for chips with a `CAP` prefix; near black
   for other chips; white ceramic for resistor arrays and tan for `CAP` ones; dark ceramic for bodies with
-  a metal lid and for `CDIP`; metal for cans, lids and flanges; red for
+  a metal lid, ceramic grid arrays and `CDIP`; metal for cans, lids and flanges; red for
   `LED` lenses; matte tin for leads, gold for those of headers and of ceramic bodies with a lid; solder for balls. `body.color`, `body.lead_color` and
   `body.marking_color` replace them, given as `#rrggbb`, `[r, g, b]`, `[r, g, b, a]` or a name: the
   colours of the resistor code, `amber`, and `clear`. A colour that
@@ -69,7 +69,7 @@ Main tests: the tests of [`src/model.rs`](../crates/footprint-tools/src/model.rs
 - **FP-BODY-3.1** `pin1 = { kind = "dot" }` is a disc 0.01 mm high on the body top, with an optional
   `diameter` (12 % of the shorter side, 0.25 to 1 mm, but at most 60 % of the flat top) and
   centre `at` (near the corner of the body where [pin 1](FOOTPRINT.md#1-drawing) is, as on the
-  silkscreen). `{ kind = "none" }` leaves it out.
+  silkscreen). It stands on the body: `A` and the other heights are without it. `{ kind = "none" }` leaves it out.
 - **FP-BODY-3.2** Without `pin1` there is a dot, except on parts without polarity, on the
   [outlines](OUTLINES.md) that have none, and on cans, cylinders, headers and flange-mounted parts,
   which show it by a band, a stripe, a tab, their shape or the square pad. The dot of a dipped array is

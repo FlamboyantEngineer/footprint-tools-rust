@@ -453,6 +453,26 @@ pub enum Outline {
 }
 
 impl Lead {
+    /// Moves a contact that belongs to no row, such as a ball or a pin of a grid. Others stay: only
+    /// their land moves.
+    pub(crate) fn shift(&mut self, by: [f64; 2]) {
+        let moved = |p: [f64; 2]| [p[0] + by[0], p[1] + by[1]];
+        match self {
+            Lead::Ball { at, .. } => *at = moved(*at),
+            Lead::Formed {
+                side: None,
+                seat,
+                shapes,
+            } => {
+                seat.center = moved(seat.center);
+                for s in shapes {
+                    s.shift(by);
+                }
+            }
+            _ => {}
+        }
+    }
+
     /// Side of a row lead.
     pub fn side(&self) -> Option<Side> {
         match self {
@@ -619,6 +639,13 @@ pub enum BodyKind {
         /// 0 when the package is sawn through both.
         ledge: f64,
     },
+    /// One piece of ceramic with a metal lid on it.
+    Ceramic {
+        /// Height of the lid.
+        lid: f64,
+        /// How much of the ceramic is seen around it.
+        rim: f64,
+    },
     /// Made of [`Body::parts`].
     Parts,
 }
@@ -674,6 +701,7 @@ impl Body {
             BodyKind::Bga { substrate, ledge } if ledge > 0.0 => {
                 ledge + 0.5 * (self.z1 - self.z0 - substrate)
             }
+            BodyKind::Ceramic { rim, .. } => rim,
             _ => 0.0,
         }
     }

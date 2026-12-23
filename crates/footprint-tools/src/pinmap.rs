@@ -218,6 +218,9 @@ pub fn apply(
                     l.shape = shape_of(s);
                 }
             }
+            for l in &mut p.leads {
+                l.shift(o.offset.unwrap_or_default());
+            }
             if o.lead_width.is_some() || o.lead_offset.is_some() {
                 let turned = |l: &Lead| {
                     let sign = l.side().map_or(1.0, |s| s.along()[0] + s.along()[1]);

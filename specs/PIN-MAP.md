@@ -30,7 +30,8 @@ Main tests: [`tests/rules.rs`](../crates/footprint-tools/tests/rules.rs),
   wide as the group, when they all leave the same side; otherwise they stay separate.
 - **FP-PIN-2.4** A position in two groups is an error. Members that are missing are left out.
 - **FP-PIN-2.5** `overrides` changes one pin: `size` of its land, `offset` of its centre, `shape`,
-  `land_width` along the row, and `lead_width` of the 3D lead.
+  `land_width` along the row, and `lead_width` of the 3D lead. A ball, column,
+  land or pin of a grid moves with the `offset`; the lead of a row stays.
 - **FP-PIN-2.6** With `lead_width` and neither `size` nor `land_width`, the land's width changes by the
   difference to the nominal lead width, which keeps the side fillets.
 - **FP-PIN-2.7** `rename`, `overrides` and `no_lead` of a merged pin go by its first position. Entries
@@ -64,7 +65,8 @@ Main tests: [`tests/rules.rs`](../crates/footprint-tools/tests/rules.rs),
   `edge` (`left`, `bottom`, `right`, `top`), the centre `at` along it, `width` and `length` as
   dimension rows, and optionally `setback` from the edge and the `radius` of the inner end. They
   follow the pick and are as thick as `A3`, by default 0.2 mm, at most 90 % of the body's top.
-- **FP-PIN-3.10** `lead_height` draws a box of that height over the land's bounds in the 3D model.
+- **FP-PIN-3.10** `lead_height` draws a box of that height over the land's bounds in the 3D model. A
+  note lists the numbered extra pads of a grid that have neither it, terminals nor a hole.
 
 ## 4. The exposed pad
 
