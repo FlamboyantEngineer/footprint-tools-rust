@@ -1,6 +1,8 @@
 //! Conversion to `ecad-model`: a board holding the footprint as one component at the origin,
 //! the form the KiCad and Altium writers and the viewers take.
 
+use std::collections::BTreeSet;
+
 use ecad_model::board::{
     Board, Component, Drill, Graphic, Model3d, ModelFormat, ModelSource, Pad, PadCopper, PadKind,
     PadShape, TextRole,
@@ -133,6 +135,34 @@ pub fn pads(l: &Land) -> Vec<Pad> {
         }
     }
     out
+}
+
+/// Indices in `board.pads` for the physical pin numbers of a single footprint.
+///
+/// A pin can have several lands or share its number with thermal vias. Return every
+/// matching copper pad in board order, skipping unplated holes and apertures.
+/// Numbers match exactly, including case and leading zeroes. Blank numbers are ignored.
+/// The indices also apply after [`mounted`] adds the preview board outline.
+pub fn pads_for_pins(board: &Board, numbers: &[String]) -> BTreeSet<usize> {
+    let wanted: BTreeSet<&str> = numbers
+        .iter()
+        .map(String::as_str)
+        .filter(|n| !n.trim().is_empty())
+        .collect();
+    if wanted.is_empty() {
+        return BTreeSet::new();
+    }
+    board
+        .pads
+        .iter()
+        .enumerate()
+        .filter(|(_, pad)| {
+            pad.kind != PadKind::NonPlated
+                && pad.copper.is_some()
+                && wanted.contains(pad.number.as_str())
+        })
+        .map(|(index, _)| index)
+        .collect()
 }
 
 fn contour(points: &[[f64; 2]]) -> Contour {
@@ -353,4 +383,75 @@ pub fn mounted(mut board: Board, margin_mm: f64) -> Board {
     }
     board.thickness = mm(1.6);
     board
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Pick, Spec, generate};
+    use std::collections::BTreeMap;
+
+    /// FP-FILE-3.7. Four paste windows lie between the exposed pad and its thermal via.
+    #[test]
+    fn pads_for_pins_keep_their_indices_across_previews() {
+        let spec = Spec::from_toml(
+            r#"
+            jedec = "QFN-32-5x5-0.5"
+            [pins.exposed]
+            paste_grid = [2, 2]
+            vias = { drill = 0.3, diameter = 0.6, positions = [[0.0, 0.0]] }
+            "#,
+        )
+        .unwrap();
+        let made = generate(&spec, Pick::Nom, &BTreeMap::new()).unwrap();
+        let board = library_board(&made);
+        let numbers = ["33".to_owned()];
+        let indices = pads_for_pins(&board, &numbers);
+        assert_eq!(indices, BTreeSet::from([32, 37]));
+        assert_eq!(board.pads[32].kind, PadKind::Smd);
+        assert_eq!(board.pads[37].kind, PadKind::ThroughHole);
+        for preview in [
+            mounted(board, 1.0),
+            preview_board(&made.footprint, Vec::new(), 1.0),
+        ] {
+            assert_eq!(pads_for_pins(&preview, &numbers), indices);
+        }
+    }
+
+    /// FP-FILE-3.7. A stack can name several pads and a split land can repeat a number.
+    #[test]
+    fn pads_for_pins_match_exact_numbers_on_electrical_pads() {
+        let pad = |number: &str| Pad {
+            number: number.to_owned(),
+            ..Pad::default()
+        };
+        let board = Board {
+            pads: vec![
+                pad("1"),
+                pad("01"),
+                pad("a1"),
+                pad("A1"),
+                pad(""),
+                pad(" "),
+                Pad {
+                    kind: PadKind::NonPlated,
+                    ..pad("01")
+                },
+                Pad {
+                    copper: None,
+                    paste: [true, false],
+                    ..pad("A1")
+                },
+                Pad {
+                    kind: PadKind::Connector,
+                    ..pad("A1")
+                },
+            ],
+            ..Board::default()
+        };
+        let pins = ["A1", "01", "A1", "", " ", "missing"].map(String::from);
+        assert_eq!(pads_for_pins(&board, &pins), BTreeSet::from([1, 3, 8]));
+        assert!(pads_for_pins(&board, &[]).is_empty());
+        assert!(pads_for_pins(&board, &["A1 ".into()]).is_empty());
+    }
 }

@@ -143,6 +143,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
+To highlight a pin in a footprint preview, pass its physical pad numbers to
+`ecad::pads_for_pins(&board, pin.pad_numbers())`. The returned indices into `board.pads`
+include split lands and thermal vias and stay the same after `ecad::mounted`.
+
 Draft a spec from a table copied out of a datasheet. With the feature `pdf`, `pdf::pages` gives the
 pages of a file instead:
 

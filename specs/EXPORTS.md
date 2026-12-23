@@ -1,8 +1,9 @@
 # Exports
 
-Main tests: the tests of [`src/export/step.rs`](../crates/footprint-tools/src/export/step.rs) and
-[`src/export/wrl.rs`](../crates/footprint-tools/src/export/wrl.rs), and
-[`tests/settings.rs`](../crates/footprint-tools/tests/settings.rs).
+The main tests are in [`src/export/step.rs`](../crates/footprint-tools/src/export/step.rs),
+[`src/export/wrl.rs`](../crates/footprint-tools/src/export/wrl.rs),
+[`tests/settings.rs`](../crates/footprint-tools/tests/settings.rs) and
+[`src/ecad.rs`](../crates/footprint-tools/src/ecad.rs).
 
 All writers return bytes or text and cannot fail. Heights are measured from the board's surface.
 
@@ -59,6 +60,11 @@ All writers return bytes or text and cannot fail. Heights are measured from the 
   [CLI.md](CLI.md#3-libraries).
 - **FP-FILE-3.6** The board shows the designator, `REF**`, where the footprint has `${REFERENCE}`, as the
   board that `kicad_tools` reads back does. The `.kicad_mod` has `${REFERENCE}`.
+- **FP-FILE-3.7** For a board containing one footprint, `ecad::pads_for_pins` gives the zero-based
+  indices in `Board::pads` of every copper pad matching any supplied physical pin number. It
+  compares nonblank strings exactly, preserving case and leading zeroes. Each index occurs once
+  in board order, including split lands and thermal vias sharing a number. Unplated holes and
+  pads without copper are excluded. `ecad::mounted` preserves these indices.
 
 ## Tested with
 
@@ -74,4 +80,5 @@ Windows 11, 22 December 2026. The editor and board rule checks remain open.
 
 - Mask margins that a package does not state are left to the board's design rules.
 - An Altium library does not get the reference text of the fabrication layer.
-- Schematic symbols and pin names are not generated.
+- Package exports contain the footprint. The optional [symbol API](SYMBOLS.md) builds the
+  schematic symbol separately.
