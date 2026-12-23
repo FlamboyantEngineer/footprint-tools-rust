@@ -510,7 +510,16 @@ pub fn generate_with(
     if let Some(j) = &spec.jedec {
         tags.push(jedec::find(j).map_or_else(|| j.clone(), |o| o.id));
     }
+    let smallest;
     let draw = footprint::DrawOptions {
+        silk: match settings.silkscreen {
+            spec::Silkscreen::Outer => footprint::SilkOutline::Outer,
+            spec::Silkscreen::Edge => footprint::SilkOutline::Edge,
+            spec::Silkscreen::Under => {
+                smallest = family::generate(&family, &dims, Pick::Min, &opts)?.body;
+                footprint::SilkOutline::Under(&smallest)
+            }
+        },
         silk_width: spec.footprint.silk_width.unwrap_or(0.12),
         silk_clearance: spec.footprint.silk_clearance.unwrap_or(0.2),
         pin1_corner: settings.silk_pin1_corner,

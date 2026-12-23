@@ -9,7 +9,7 @@ Main tests: [`tests/settings.rs`](../crates/footprint-tools/tests/settings.rs),
 - **FP-ART-1.1** The fabrication layer has the body at its maximum, 0.1 mm wide, with an angled pin 1
   corner of a quarter of the shorter side, at most 1 mm. A chip's outline includes its end caps. A
   round or half-round body, and the flange of a TO-3, have their own outline.
-- **FP-ART-1.2** The silkscreen is the body outline moved out by half the pen, `footprint.silk_width`
+- **FP-ART-1.2** The silkscreen, by default, is the body outline moved out by half the pen, `footprint.silk_width`
   wide (0.12 mm). It is cut wherever it would come within `footprint.silk_clearance` (0.2 mm) of the
   bounds of a land or a hole. Pieces up to 0.4 mm, or twice the pen, are left out.
 - **FP-ART-1.3** The silkscreen's pin 1 corner is angled, as large as the fabrication outline's or as
@@ -34,6 +34,14 @@ Main tests: [`tests/settings.rs`](../crates/footprint-tools/tests/settings.rs),
 - **FP-ART-1.10** The silkscreen does not cross the courtyard line. Where the courtyard excess leaves
   less room beside the body than the pen is wide, as at density level C, the outline of 1.2 is moved
   in to end at the courtyard. The courtyard itself follows IPC-7352 and does not grow for it.
+- **FP-ART-1.11** The setting `silkscreen` chooses where the outline goes. `edge` is that of 1.2, which
+  stays in sight beside the package.
+- **FP-ART-1.12** `outer` is a closed box around everything: the silkscreen clearance from the bounds of
+  the lands and holes, and half the pen from the largest body. The dot of 1.4 stands beside it. The
+  courtyard reaches at least the middle of its line, so that the boxes of two parts side by side can
+  share one line.
+- **FP-ART-1.13** `under` is the outline of the smallest body moved in by half the pen, so that the
+  package hides it. The lands and holes cut it as in 1.2. The dot stays in sight.
 
 ## 2. Names
 
@@ -102,6 +110,7 @@ Main tests: [`tests/settings.rs`](../crates/footprint-tools/tests/settings.rs),
 | `exposed_pads` | `rounded`, `square` | `rounded` |
 | `paste` | `rounded`, `square` | `rounded` |
 | `exposed_pin1_corner` | true, false | false |
+| `silkscreen` | `outer`, `edge`, `under` | `edge` |
 | `silk_pin1_corner` | true, false | true |
 | `markings` | `along`, `across` | `along` |
 | `vias` | `package`, `always`, `never` | `package` |

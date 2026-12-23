@@ -101,9 +101,22 @@ pub struct Footprint {
     pub height: f64,
 }
 
+/// Where the silkscreen outline goes.
+#[derive(Debug, Clone, Copy)]
+pub enum SilkOutline<'a> {
+    /// A box around the lands and the body.
+    Outer,
+    /// Along the edge of the largest body.
+    Edge,
+    /// Under this body, the smallest one, which hides it.
+    Under(&'a Body),
+}
+
 /// Silkscreen and other drawing parameters.
 #[derive(Debug, Clone, Copy)]
-pub struct DrawOptions {
+pub struct DrawOptions<'a> {
+    /// Where the silkscreen outline goes.
+    pub silk: SilkOutline<'a>,
     /// Silkscreen width.
     pub silk_width: f64,
     /// Silkscreen to land clearance.
@@ -114,9 +127,10 @@ pub struct DrawOptions {
     pub polarized: bool,
 }
 
-impl Default for DrawOptions {
+impl Default for DrawOptions<'_> {
     fn default() -> Self {
         DrawOptions {
+            silk: SilkOutline::Edge,
             silk_width: 0.12,
             silk_clearance: 0.2,
             pin1_corner: true,
@@ -140,7 +154,7 @@ pub fn build(
     pkg: &Package,
     holes: &[MountingHole],
     body_max: &Body,
-    opt: DrawOptions,
+    opt: DrawOptions<'_>,
 ) -> Footprint {
     let pads: Vec<Land> = pkg.lands().cloned().collect();
     // The drawing keeps clear of holes as it does of lands.
@@ -201,12 +215,21 @@ pub fn build(
         }
     }
 
-    // Silkscreen: the body outline, moved out by half the pen or as far as the courtyard leaves
-    // room for, cut where it would come within the clearance of a land.
+    // Silkscreen: the outline of a body or a box around everything, cut where it would come within
+    // the clearance of a land.
     let w = opt.silk_width;
-    let [sx, sy] = [(bx, 0), (by, 1)]
-        .map(|(half, k)| (half + w / 2.0).min((hi[k] - mid[k]).min(mid[k] - lo[k]) + ex - w / 2.0));
     let keep = opt.silk_clearance + w / 2.0;
+    let drawn = silk_outline(body_max, &lands, [lo, hi], ex, &opt);
+    let (mid, [sx, sy]) = (drawn.middle, drawn.half);
+    let place = |p: [f64; 2]| [mid[0] + p[0] * mirror[0], mid[1] + p[1] * mirror[1]];
+    let boxed = matches!(opt.silk, SilkOutline::Outer);
+    if boxed {
+        // Parts side by side share the line between them.
+        for k in 0..2 {
+            lo[k] = lo[k].min(mid[k] - drawn.half[k] + ex);
+            hi[k] = hi[k].max(mid[k] + drawn.half[k] - ex);
+        }
+    }
     let mut line = |a, b| {
         draws.push(Draw::Line {
             layer: Layer::Silk,
@@ -217,7 +240,7 @@ pub fn build(
     };
     // The angled pin 1 corner: as large as the fabrication outline's, or as the lands leave
     // room for.
-    let square = body_max.outline == Outline::Rect;
+    let square = drawn.shape.is_none();
     let leg = if opt.pin1_corner && opt.polarized && square {
         pin1_leg(place([-sx, sy]), ch, &lands, keep)
     } else {
@@ -233,8 +256,10 @@ pub fn build(
         ([sx, -sy], [-sx, -sy]),
         ([-sx, -sy], left),
     ];
+    // The box is clear of them already.
+    let cutting = if boxed { &[] } else { lands.as_slice() };
     for (a, b) in sides.into_iter().filter(|_| square) {
-        for (p, q) in clip_segment(place(a), place(b), &lands, keep) {
+        for (p, q) in clip_segment(place(a), place(b), cutting, keep) {
             // A stub that joins the angled corner is part of it, however short.
             let joined =
                 leg > 0.0 && (same(p, place(top)) || same(q, place(left))) && dist(p, q) > 0.02;
@@ -243,7 +268,9 @@ pub fn build(
             }
         }
     }
-    draws.extend(curved_silk(body_max, [sx - bx, sy - by], w, &lands, keep));
+    if let Some(ring) = drawn.shape {
+        draws.extend(curved_silk(&ring, mid, w, &lands, keep));
+    }
     // Pin 1 mark: a dot beyond the toe of pin 1's land, or past the body corner when pin 1
     // has no row land or something is in the way there.
     let dot_r = (w * 1.2).max(0.1);
@@ -269,6 +296,17 @@ pub fn build(
                     l.center[1]
                 },
             ];
+            if boxed {
+                // Beside the box.
+                let s = 1.5 * w + dot_r;
+                return [0, 1].map(|k| {
+                    if o[k] == 0.0 {
+                        toe[k]
+                    } else {
+                        mid[k] + o[k] * (drawn.half[k] + s)
+                    }
+                });
+            }
             let s = opt.silk_clearance + dot_r;
             [toe[0] + o[0] * s, toe[1] + o[1] * s]
         })
@@ -277,6 +315,9 @@ pub fn build(
             lands.iter().all(|l| distance(*at, l.bounds()) >= clear)
         });
     let dot = toe.unwrap_or_else(|| {
+        if boxed {
+            return place([-sx - 1.5 * w - dot_r, sy - dot_r]);
+        }
         let lb = bbox(&lands).unwrap_or([[mid[0] - bx, mid[1] - by], [mid[0] + bx, mid[1] + by]]);
         let s = opt.silk_clearance + dot_r;
         let x = if mirror[0] > 0.0 {
@@ -342,7 +383,7 @@ pub fn build(
         Field {
             layer: Layer::Fab,
             text: "${REFERENCE}".into(),
-            at: mid,
+            at: body_max.at,
             height: fab_h,
             role: FieldRole::FabReference,
         },
@@ -360,28 +401,97 @@ pub fn build(
     }
 }
 
-/// The silkscreen of a body that is not a rectangle: its outline moved out by the
-/// smaller of `out`, as a circle or as the edges that stay `keep` away from the lands.
-fn curved_silk(body: &Body, out: [f64; 2], width: f64, lands: &[Land], keep: f64) -> Vec<Draw> {
-    let mid = body.at;
-    let out = out[0].min(out[1]);
-    let radius = body.x / 2.0 + out;
-    let ring: Vec<[f64; 2]> = match &body.outline {
-        Outline::Rect => return Vec::new(),
-        Outline::Circle => (0..64)
-            .map(|k| {
-                let (s, c) = (std::f64::consts::TAU * f64::from(k) / 64.0).sin_cos();
-                [radius * c, radius * s]
-            })
-            .collect(),
-        // Its corners would stand out further than its sides.
-        Outline::Ring(ring) => (crate::plan::grow(ring, out).iter())
-            .map(|p| {
-                let most = [radius, body.y / 2.0 + out];
-                [0, 1].map(|k| p[k].clamp(-most[k], most[k]))
-            })
-            .collect(),
+/// The middle of the pen's way around a package.
+struct Outlined {
+    middle: [f64; 2],
+    /// Half its size.
+    half: [f64; 2],
+    /// Its corners about the middle, when it is not a rectangle.
+    shape: Option<Vec<[f64; 2]>>,
+}
+
+/// Where the silkscreen outline goes, before the lands cut it. The lands and the body are within
+/// `lo` and `hi`, and the courtyard is `excess` around those.
+fn silk_outline(
+    largest: &Body,
+    lands: &[Land],
+    [lo, hi]: [[f64; 2]; 2],
+    excess: f64,
+    opt: &DrawOptions<'_>,
+) -> Outlined {
+    let pen = opt.silk_width / 2.0;
+    let (body, out) = match opt.silk {
+        SilkOutline::Outer => {
+            let [mut lo, mut hi] = largest.envelope();
+            if let Some(b) = bbox(lands) {
+                for k in 0..2 {
+                    lo[k] = lo[k].min(b[0][k] - opt.silk_clearance);
+                    hi[k] = hi[k].max(b[1][k] + opt.silk_clearance);
+                }
+            }
+            return Outlined {
+                middle: [0, 1].map(|k| f64::midpoint(lo[k], hi[k])),
+                half: [0, 1].map(|k| (hi[k] - lo[k]) / 2.0 + pen),
+                shape: None,
+            };
+        }
+        SilkOutline::Edge => (largest, pen),
+        SilkOutline::Under(smallest) => (smallest, -pen),
     };
+    if let (SilkOutline::Under(_), Outline::Rect) = (opt.silk, &body.outline) {
+        // The middle of a body can move with its size: only where both are.
+        let edge = |b: &Body, k: usize, to: f64| b.at[k] + to * [b.x, b.y][k] / 2.0;
+        let low = [0, 1].map(|k| edge(body, k, -1.0).max(edge(largest, k, -1.0)));
+        let high = [0, 1].map(|k| edge(body, k, 1.0).min(edge(largest, k, 1.0)));
+        return Outlined {
+            middle: [0, 1].map(|k| f64::midpoint(low[k], high[k])),
+            half: [0, 1].map(|k| ((high[k] - low[k]) / 2.0 - pen).max(0.0)),
+            shape: None,
+        };
+    }
+    let middle = body.at;
+    // As far out as the courtyard leaves room for, and nothing where the pen is wider than the body.
+    let half = [(body.x / 2.0, 0), (body.y / 2.0, 1)].map(|(half, k)| {
+        let room = (hi[k] - middle[k]).min(middle[k] - lo[k]) + excess - pen;
+        (half + out).min(room).max(0.0)
+    });
+    let out = (half[0] - body.x / 2.0).min(half[1] - body.y / 2.0);
+    let most = [body.x / 2.0 + out, body.y / 2.0 + out];
+    let shape = match &body.outline {
+        Outline::Rect => None,
+        Outline::Circle => Some(
+            (0..64)
+                .map(|k| {
+                    let (s, c) = (std::f64::consts::TAU * f64::from(k) / 64.0).sin_cos();
+                    [most[0] * c, most[0] * s]
+                })
+                .collect(),
+        ),
+        // Its corners would stand out further than its sides.
+        Outline::Ring(ring) => Some(
+            (crate::plan::grow(ring, out).iter())
+                .map(|p| [0, 1].map(|k| p[k].clamp(-most[k], most[k])))
+                .collect(),
+        ),
+    };
+    Outlined {
+        middle,
+        half,
+        shape,
+    }
+}
+
+/// The silkscreen of a body that is not a rectangle: the edges of `ring`, about `mid`, that stay
+/// `keep` away from the lands.
+fn curved_silk(
+    ring: &[[f64; 2]],
+    mid: [f64; 2],
+    width: f64,
+    lands: &[Land],
+    keep: f64,
+) -> Vec<Draw> {
+    let radius = ring.first().map_or(0.0, |p| p[0]);
+    let circle = (ring.iter()).all(|p| (p[0].hypot(p[1]) - radius).abs() < 1e-9);
     let ring: Vec<[f64; 2]> = (ring.iter())
         .map(|p| [mid[0] + p[0], mid[1] + p[1]])
         .collect();
@@ -392,7 +502,7 @@ fn curved_silk(body: &Body, out: [f64; 2], width: f64, lands: &[Land], keep: f64
     }
     let whole = kept.len() == ring.len()
         && (kept.iter().zip(&ring)).all(|((p, q), a)| same(*p, *a) && dist(*p, *q) > 0.0);
-    if whole && body.outline == Outline::Circle {
+    if whole && circle {
         return vec![Draw::Circle {
             layer: Layer::Silk,
             center: mid,

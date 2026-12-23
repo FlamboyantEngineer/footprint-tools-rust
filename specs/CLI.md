@@ -42,6 +42,7 @@ fptool extract <datasheet.pdf|table.txt> [--out spec.toml] [--page N] [--dump]
 | `--naming ipc\|kicad` | Style of generated names | `ipc` |
 | `--pads`, `--exposed-pads`, `--paste` | Corners: `rounded` or `square` | `rounded` |
 | `--exposed-pin1-corner yes\|no` | Angled corner of the exposed pad | `no` |
+| `--silkscreen outer\|edge\|under` | Where the silkscreen outline goes | `edge` |
 | `--silk-pin1-corner yes\|no` | Angled corner of the silkscreen outline | `yes` |
 | `--markings along\|across` | Reading direction on two-row packages | `along` |
 | `--vias package\|always\|never` | Thermal vias | `package` |

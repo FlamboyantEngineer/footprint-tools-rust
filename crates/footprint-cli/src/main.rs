@@ -31,7 +31,7 @@ use footprint_tools::export::{self, safe_name};
 use footprint_tools::footprint::Footprint;
 use footprint_tools::ipc::{Density, Heels};
 use footprint_tools::lookup::{self, Origin};
-use footprint_tools::spec::{Corners, MarkingDirection, Naming, SuppliedModel, Vias};
+use footprint_tools::spec::{Corners, MarkingDirection, Naming, Silkscreen, SuppliedModel, Vias};
 use footprint_tools::supplied::{Fit, ModelFile};
 use footprint_tools::{Generated, Pick, Settings, Spec, generate_with, jedec};
 
@@ -39,7 +39,7 @@ const USAGE: &str = "usage:
   fptool list
   fptool find NAME [--out FILE]
   fptool parts <spec.toml|spec.json> | --jedec ID [--model FILE]
-  fptool generate <spec.toml|spec.json>... [--jedec ID]... [--out DIR] [--pick min|nom|max|all] [--format step,wrl,glb,stl,svg,json] [--set KEY=VALUE]... [--kicad DIR] [--embed] [--altium DIR] [--model FILE] [--lib NAME] [--density A|B|C|all] [--heels goals|equation] [--naming ipc|kicad] [--pads rounded|square] [--exposed-pads rounded|square] [--paste rounded|square] [--exposed-pin1-corner yes|no] [--silk-pin1-corner yes|no] [--markings along|across] [--vias package|always|never] [--via-drill MM] [--via-diameter MM]
+  fptool generate <spec.toml|spec.json>... [--jedec ID]... [--out DIR] [--pick min|nom|max|all] [--format step,wrl,glb,stl,svg,json] [--set KEY=VALUE]... [--kicad DIR] [--embed] [--altium DIR] [--model FILE] [--lib NAME] [--density A|B|C|all] [--heels goals|equation] [--naming ipc|kicad] [--pads rounded|square] [--exposed-pads rounded|square] [--paste rounded|square] [--exposed-pin1-corner yes|no] [--silkscreen outer|edge|under] [--silk-pin1-corner yes|no] [--markings along|across] [--vias package|always|never] [--via-drill MM] [--via-diameter MM]
   fptool extract <datasheet.pdf|table.txt> [--out spec.toml] [--page N] [--dump]";
 
 fn main() -> ExitCode {
@@ -396,6 +396,18 @@ fn run_generate(args: &[String]) -> Result<(), String> {
                 };
             }
             "--exposed-pin1-corner" => settings.exposed_pin1_corner = yes_no(a, &next()?)?,
+            "--silkscreen" => {
+                settings.silkscreen = match next()?.as_str() {
+                    "outer" => Silkscreen::Outer,
+                    "edge" => Silkscreen::Edge,
+                    "under" => Silkscreen::Under,
+                    v => {
+                        return Err(format!(
+                            "--silkscreen takes outer, edge or under, not {v:?}"
+                        ));
+                    }
+                };
+            }
             "--silk-pin1-corner" => settings.silk_pin1_corner = yes_no(a, &next()?)?,
             "--format" => {
                 formats = next()?

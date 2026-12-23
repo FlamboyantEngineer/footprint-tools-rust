@@ -2,9 +2,10 @@
 
 use std::collections::BTreeMap;
 
+use footprint_tools::footprint::Footprint;
 use footprint_tools::footprint::{Draw, Layer};
 use footprint_tools::package::LandShape;
-use footprint_tools::spec::{Corners, MarkingDirection, Naming, Vias};
+use footprint_tools::spec::{Corners, MarkingDirection, Naming, Silkscreen, Vias};
 use footprint_tools::{Generated, Pick, Settings, Spec, generate_with};
 
 fn spec(text: &str) -> Spec {
@@ -309,4 +310,69 @@ fn vias_are_optional_and_resizable() {
     ));
     let bad = with(Vias::Package, Some(0.5), Some(0.4));
     assert!(generate_with(&spec(ti), Pick::Nom, &BTreeMap::new(), &bad).is_err());
+}
+
+/// The silkscreen lines of a footprint.
+fn silk(f: &Footprint) -> Vec<[[f64; 2]; 2]> {
+    let lines = f.draws.iter().filter_map(|d| match d {
+        Draw::Line {
+            layer: Layer::Silk,
+            a,
+            b,
+            ..
+        } => Some([*a, *b]),
+        _ => None,
+    });
+    lines.collect()
+}
+
+/// FP-ART-1.11 to 1.13: for every outline the box is closed, around all pads and in the courtyard;
+/// the other two keep their distance from the pads, inside and outside of the body.
+#[test]
+fn the_silkscreen_has_three_places() {
+    let pen = 0.12;
+    for o in footprint_tools::jedec::all() {
+        let s = spec(&format!("jedec = \"{}\"", o.id));
+        let [outer, edge, under] =
+            [Silkscreen::Outer, Silkscreen::Edge, Silkscreen::Under].map(|silkscreen| {
+                let settings = Settings {
+                    silkscreen,
+                    ..Settings::default()
+                };
+                make(&s, settings)
+            });
+        let name = &o.id;
+        assert_eq!(edge, make(&s, Settings::default()), "{name}");
+
+        let lines = silk(&outer.footprint);
+        assert!(lines.len() == 4 || lines.len() == 5, "{name}: {lines:?}");
+        let same = |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).hypot(a[1] - b[1]) < 1e-9;
+        for l in &lines {
+            for end in l {
+                let met = lines.iter().flatten().filter(|p| same(**p, *end)).count();
+                assert_eq!(met, 2, "{name}: {end:?} is open");
+            }
+        }
+        let ends = || lines.iter().flatten();
+        let [low, high] = outer.footprint.courtyard;
+        for k in 0..2 {
+            let lo = ends().map(|p| p[k]).fold(f64::MAX, f64::min);
+            let hi = ends().map(|p| p[k]).fold(f64::MIN, f64::max);
+            assert!(lo > low[k] - 1e-9 && hi < high[k] + 1e-9, "{name}");
+            for l in &outer.footprint.lands {
+                let [a, b] = l.bounds();
+                let far = 0.2 + pen / 2.0 - 1e-9;
+                assert!(a[k] - lo > far && hi - b[k] > far, "{name} {}", l.number);
+            }
+        }
+
+        let body = &under.package.body;
+        let half = [body.x / 2.0, body.y / 2.0];
+        for p in silk(&under.footprint).iter().flatten() {
+            for k in 0..2 {
+                let out = (p[k] - body.at[k]).abs() + pen / 2.0;
+                assert!(out < half[k] + 1e-9, "{name}: {p:?} is in sight");
+            }
+        }
+    }
 }
