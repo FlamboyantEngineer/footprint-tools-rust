@@ -62,34 +62,29 @@ jobs:
           cargo deny --config ../pcb-viewer-rust/deny.toml --locked check
           cargo machete
       # Each feature alone, as a caller of the library may take it, then everything together.
-      - name: Lint
-        working-directory: footprint-tools-rust
-        run: |
-          for features in "" pdf models step; do
-            cargo clippy --locked -p footprint-tools --all-targets --features "$features" -- -D warnings
-          done
-          cargo clippy --locked --workspace --all-features --all-targets -- -D warnings
-      # `step` brings `models` in, so its refusal of STEP files is tested without it.
-      - name: Test
-        working-directory: footprint-tools-rust
-        run: |
-          cargo test --locked --workspace --all-features
-          cargo test --locked -p footprint-tools --features models --test supplied
-      # Every public item is documented and every link in the documentation resolves.
-      - name: Document
+      # One lease and one cold start. The models-only test exercises STEP refusal.
+      - name: Check features, tests, documentation and web
         working-directory: footprint-tools-rust
         env:
           RUSTDOCFLAGS: -D warnings
-        run: cargo doc --locked --workspace --all-features --no-deps
-      - name: Lint the web previewer
-        working-directory: footprint-tools-rust
-        env:
-          RUSTFLAGS: --cfg getrandom_backend="wasm_js"
-        run: cargo clippy --locked --target wasm32-unknown-unknown -p footprint-viewer --lib -- -D warnings
+          CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS: --cfg getrandom_backend="wasm_js"
+        run: >-
+          python3 scripts/clean-build.py
+          clippy --locked -p footprint-tools --all-targets -- -D warnings :::
+          clippy --locked -p footprint-tools --all-targets --features pdf -- -D warnings :::
+          clippy --locked -p footprint-tools --all-targets --features models -- -D warnings :::
+          clippy --locked -p footprint-tools --all-targets --features step -- -D warnings :::
+          clippy --locked --workspace --all-features --all-targets -- -D warnings :::
+          test --locked --workspace --all-features :::
+          test --locked -p footprint-tools --features models --test supplied :::
+          doc --locked --workspace --all-features --no-deps :::
+          clippy --locked --target wasm32-unknown-unknown -p footprint-viewer --lib -- -D warnings
       # The `rust-version` of the workspace.
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.95.0
       - name: Check with the oldest supported Rust
         working-directory: footprint-tools-rust
-        run: cargo +1.95.0 check --locked --workspace --all-features
+        env:
+          RUSTUP_TOOLCHAIN: 1.95.0
+        run: python3 scripts/clean-build.py check --locked --workspace --all-features

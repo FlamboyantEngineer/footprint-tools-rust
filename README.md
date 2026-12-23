@@ -48,9 +48,13 @@ for repo in footprint-tools-rust pcb-viewer-rust rusty-components kicad-tools-ru
   git clone https://github.com/FlamboyantEngineer/$repo
 done
 cd footprint-tools-rust
-cargo install --locked --path crates/footprint-cli       # fptool
-cargo install --locked --path crates/footprint-viewer    # fpview
+# Standalone checkout without the optional parent launcher
+python scripts/clean-build.py build --locked --release -p fptool -p footprint-viewer
 ```
+
+With the parent launcher, run the tool with `python ../pcb-dev.py footprint run --release -p fptool -- list`.
+For a system installation, install the built binary on your PATH. The examples below
+assume `fptool` is on PATH.
 
 As a library:
 
@@ -263,18 +267,28 @@ See [specs/SUPPLIED-MODELS.md](specs/SUPPLIED-MODELS.md).
 a spec, a datasheet or a 3D model on it. `scripts/build-web.sh` builds the web version into
 `dist/web`; on Windows, `scripts\demo-web.cmd` builds, serves and opens it. See
 [specs/PREVIEWER.md](specs/PREVIEWER.md).
+Install the `wasm32-unknown-unknown` target and the exact wasm-bindgen CLI version in
+`Cargo.lock` first. Use `python scripts/package.py --verify` to validate without publishing.
+Add `--debug` for dev outputs or `--cold` for the standalone path. The wrapper keeps the lease through wasm-bindgen
+and reads the WASM from the actual Cargo output directory.
 
 ## Documentation
 
 - [specs/](specs/README.md): what everything does, with units, defaults, limits and known gaps.
-- API: `cargo doc -p footprint-tools --all-features --no-deps --open`
+- API: `python ../pcb-dev.py footprint doc -p footprint-tools --all-features --no-deps --open`
 - [docs/ipc-sources.md](docs/ipc-sources.md): which IPC table or section each land pattern value comes from.
 
 ## Build and test
 
+Use Python 3.11+ and check `python ../pcb-dev.py --help` for `footprint` before local builds.
+The launcher reuses validated shared outputs. For CI or standalone work with the sibling
+viewer available, replace `python ../pcb-dev.py footprint` with `python scripts/clean-build.py`
+and pass `--locked` to each stage. This explicitly cleans the private target once per
+invocation. Chain stages with `:::` to reuse intermediates. See [AGENTS.md](AGENTS.md).
+
 ```sh
-cargo test --workspace --all-features
-cargo clippy --workspace --all-features --all-targets -- -D warnings
+python ../pcb-dev.py footprint test --workspace --all-features
+python ../pcb-dev.py footprint clippy --workspace --all-features --all-targets -- -D warnings
 ```
 
 [AGENTS.md](AGENTS.md) lists every check that CI runs. [docs/images](docs/images/README.md) says how
