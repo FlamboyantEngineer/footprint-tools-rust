@@ -28,8 +28,8 @@ rows with a label for a form.
 | `chip_carrier` | `prefix` (`PLCC`), `pins_x`, `pins_y` | J-leads: `e` `b` `E` `E1` `D` `D1` [`E2` `D2` `A` `A1` `A2` `c`]; `LCC`: `e` `b` `L` `E` `D` [`L1` `A` `A1` `A2`]; `CQFP`: as `gull_wing_quad` |
 | `tab` | `prefix` (`TO`), `pins` | `e` `b` `L` `E` `E1` `D` `E2` `D2` [`L3` `A` `A1` `A2` `c`] |
 | `grid_array` | `prefix`, `rows`, `cols`, `staggered`, `square` | `A` `b` `D` `E` and `e`, or `eD` and `eE` [`A1`, and `L` for `PGA`] |
-| `axial` | `prefix` (`RESAD`), `vertical` | `b` `L`, `D` or `W` and `T` [`e` `A1`] |
-| `radial` | `prefix` (`CAPRD`), `pins` 2 to 4 | `b` `e` `A`, `D` or `L` and `W` [`c` `A1` `e1` `b1`], and for a round lamp [`D1` `A2` `L` `W`] |
+| `axial` | `prefix` (`RESAD`), `vertical` | `b` `L`, `D` or `W` and `T` [`e` `A1` `L2`] |
+| `radial` | `prefix` (`CAPRD`), `pins` 2 to 4 | `b` `e` `A`, `D` or `L` and `W` [`c` `A1` `e1` `b1` `L2`], and for a round lamp [`D1` `A2` `L` `W`] |
 | `dual_in_line` | `prefix` (`DIP`), `pins` | `e` `eA` `b` `E1` `D` `A` [`A1` `A2` `b1` `c` `L`] |
 | `single_in_line` | `prefix` (`SIP`), `pins` | `e` `b` `D` `E1` `A` [`A1` `c` `Q` `e1` `e2` `L`] |
 | `flange` | `prefix` (`TO`), `pins`, `lying`, `face_down` | `e` `b` `D` `A` `H` [`H1` `A2` `S` `P` `Q1` `Q` `L1` `b1` `b2` `e1` `e2` `c` `L`] |
@@ -133,8 +133,8 @@ rows with a label for a form.
 ## 8. Through-hole forms
 
 Holes and pads are those of [LANDS.md](LANDS.md#6-through-holes). `b` is the lead's width, or its
-diameter when the row `c` is absent. `L` is the length below the board's surface, 3.3 mm by default,
-except for `axial`: its `L` is the length of the body, and its leads are 3.3 mm long.
+diameter when the row `c` is absent. `L` is the length below the board's surface, 3.3 mm by default. It
+is `L2` for `axial` and `radial`, whose `L` is the length of the body.
 
 - **FP-FAM-8.1** `axial` lies on the board, or stands on pin 1 with `vertical`. The body is round with
   `D`, or a box of `W` by `T`. Without `e`, the holes are on the least multiple of 2.54 mm that leaves

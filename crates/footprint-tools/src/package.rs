@@ -721,6 +721,8 @@ pub struct Package {
     pub reads_down: bool,
     /// Pitch, for the summary.
     pub pitch: Option<f64>,
+    /// Where pin 1 of a header would be that has been removed: its side still counts.
+    pub removed_pin1: Option<[f64; 2]>,
 }
 
 impl Package {

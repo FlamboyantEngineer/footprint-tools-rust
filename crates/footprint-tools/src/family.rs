@@ -1051,8 +1051,10 @@ fn chip(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Raw, Error> {
     }
     let shape = land_shape(o);
     let (lp, wp, tp, bp) = (l.pick(pick), w.pick(pick), t.pick(pick), band.pick(pick));
-    // The barrel-finished edges of a chip, seen as slightly rounded.
     let lamp = prefix.starts_with("LED");
+    // The ceramic between them always shows.
+    let bp = if lamp { bp } else { bp.min(0.45 * lp) };
+    // The barrel-finished edges of a chip, seen as slightly rounded.
     let radius = if lamp {
         0.0
     } else {
@@ -1087,18 +1089,15 @@ fn chip(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Raw, Error> {
             }),
         });
     }
-    let inset = (0.02 * wp).min(0.02);
     let body = if lamp {
         lamps::chip([lp, wp, tp], bp, o)
     } else {
+        // The plating has no thickness: body and terminals are one bar, cut in three.
         Body::new(
-            [(lp - 2.0 * bp).max(0.05), wp - 2.0 * inset],
-            inset,
-            tp - inset,
-            BodyKind::Chip {
-                radius: (radius - inset).max(0.0),
-                cap: bp,
-            },
+            [lp - 2.0 * bp, wp],
+            0.0,
+            tp,
+            BodyKind::Chip { radius, cap: bp },
         )
     };
     let stem = format!(

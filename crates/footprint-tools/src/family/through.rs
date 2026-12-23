@@ -90,6 +90,17 @@ pub(super) struct Plated {
 /// for none. Where the pitch leaves no ring around the usual hole, that for a fixed amount of
 /// solder is used.
 pub(super) fn plated(o: &Options, pin: Pin, pitch: [f64; 2], notes: &mut Vec<String>) -> Plated {
+    plated_within(o, pin, pitch, f64::INFINITY, notes)
+}
+
+/// The same with a hole of `most` at the usual, for a pin that goes through one.
+pub(super) fn plated_within(
+    o: &Options,
+    pin: Pin,
+    pitch: [f64; 2],
+    most: f64,
+    notes: &mut Vec<String>,
+) -> Plated {
     let flat = matches!(pin, Pin::Flat(..));
     let across = pin.across();
     let step = |v: f64| (v / DRILL_STEP - 1e-6).ceil() * DRILL_STEP;
@@ -97,7 +108,13 @@ pub(super) fn plated(o: &Options, pin: Pin, pitch: [f64; 2], notes: &mut Vec<Str
     let room = pitch.map(|p| p - PAD_GAP);
     let least = room[0].min(room[1]);
     let paste = step(ipc::hole_for_paste(across, flat));
+    let paste = if across < most {
+        paste.min(most)
+    } else {
+        paste
+    };
     let flow = step(ipc::hole_for_lead(across, flat) + t.board.map_or(0.0, ipc::hole_for_board));
+    let flow = if across < most { flow.min(most) } else { flow };
     let tight = t.solder == Solder::Flow && t.hole.is_none() && least < flow + 2.0 * LEAST_RING;
     let drill = t.hole.unwrap_or(if tight || t.solder == Solder::Paste {
         paste
@@ -168,6 +185,11 @@ pub(super) fn below(d: &Dims, pick: Pick) -> f64 {
     d.or("L", Dim::basic(BELOW)).pick(pick)
 }
 
+/// The same where `L` is the length of the body.
+fn tails(d: &Dims, pick: Pick) -> f64 {
+    d.or("L2", Dim::basic(BELOW)).pick(pick)
+}
+
 /// Slots for two leads on the X axis.
 fn two(
     o: &Options,
@@ -213,7 +235,12 @@ pub(super) fn axial(
     let wire = b.pick(pick);
     // `L` is the body of all but a jumper.
     let jumper = prefix.starts_with("JUMP");
-    let down = 0.2 - if jumper { below(d, pick) } else { BELOW };
+    let down = 0.2
+        - if jumper {
+            below(d, pick)
+        } else {
+            tails(d, pick)
+        };
     let round = Section::Round(wire);
     let (width, code) = (hundredths(b.nominal()), |v: Dim| hundredths(v.nominal()));
     let mut notes = Vec::new();
@@ -444,9 +471,9 @@ pub(super) fn radial(
     let s = e.nominal();
     let pin = Pin::of(b, d.get("c"));
     let top = a.pick(pick);
-    // With a width, `L` is the length of the body.
-    let down = -(if d.get("W").is_some() {
-        BELOW
+    // Without a width, `L` can be the length of the leads as well.
+    let down = -(if d.get("W").is_some() || d.get("L2").is_some() {
+        tails(d, pick)
     } else {
         below(d, pick)
     });

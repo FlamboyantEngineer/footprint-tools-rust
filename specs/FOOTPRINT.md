@@ -18,16 +18,18 @@ Main tests: [`tests/settings.rs`](../crates/footprint-tools/tests/settings.rs),
   stands beyond the toe of pin 1's land, or beyond the corner of the lands where pin 1 is when that
   land belongs to no side or another land or a hole is within the silkscreen clearance there. Pin 1
   is pad `1`, else `A1`, else the first pad, whatever the order of the pads. A BGA has its mark at the
-  top left, whether ball A1 is there or not. The angled corners of 1.1 and 1.3 are at the corner of
+  top left, whether ball A1 is there or not. A header whose first pin is removed keeps its angled
+  corner, and its dot beyond that corner, on the side where that pin would be. The angled corners of 1.1 and 1.3 are at the corner of
   the body where pin 1 is.
 - **FP-ART-1.5** A part without polarity has no dot and no angled corner on any layer.
 - **FP-ART-1.6** Every generated footprint has a courtyard, on the courtyard layer of the KiCad and
   Altium libraries too. It is a rectangle around the lands, holes, the largest body and the dot,
   larger by the [courtyard excess](LANDS.md#2-fillet-goals) on every side and rounded outward to
   0.01 mm. Its line is 0.05 mm wide.
-- **FP-ART-1.7** Three texts are placed: `REF**` on the silkscreen 0.6 mm above the courtyard, the
-  footprint's name on the fabrication layer 0.6 mm below it, both 1 mm high, and `${REFERENCE}` at
-  the centre of the fabrication layer, a quarter of the body's shorter side high, 0.2 to 1 mm.
+- **FP-ART-1.7** Three texts are placed: `REF**` on the silkscreen, 0.7 x 0.7 mm with lines of 0.1 mm,
+  0.1 mm above the courtyard; the footprint's name on the fabrication layer, 1 mm high, its middle
+  0.6 mm below the courtyard; and `${REFERENCE}` at the centre of the fabrication layer, a quarter of
+  the body's shorter side high, 0.2 to 1 mm. The lines of the last two are 15 % of their height.
 - **FP-ART-1.8** `footprint.holes` adds unplated round holes for pegs and screws, open to the mask.
 - **FP-ART-1.9** The footprint's height is the top of the body, or of a chip's end caps, at the
   maximum.

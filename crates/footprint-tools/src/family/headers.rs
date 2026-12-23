@@ -4,7 +4,7 @@
 
 use super::forms::{PARTS, Place, bent, block, body, part, rod, tipped};
 use super::surface::land_of;
-use super::through::{Pin, boxed, courtyard, invalid, plated};
+use super::through::{Pin, boxed, courtyard, invalid, plated_within};
 use super::{Dims, Options, Raw, Slot, along_positions, hundredths};
 use crate::Error;
 use crate::dim::{Dim, Pick};
@@ -13,6 +13,10 @@ use crate::package::{Body, Part, PlateAxis, Shape, Side};
 use crate::panel::Panel;
 use crate::solid::Material;
 use crate::spec::Face;
+
+/// The usual hole of a header, which its usual pin of 0.64 mm goes through, mm. Thinner pins get
+/// no larger one.
+const DRILL: f64 = 1.0;
 
 /// What the prefix of a header says.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -446,7 +450,8 @@ impl House<'_> {
         let [e, across] = self.sizes.pitch;
         let down = -self.at("L");
         let one = |n: usize, p: f64| if n > 1 { p } else { f64::INFINITY };
-        let hole = plated(o, pin, [one(rows, across), one(pins, e)], notes);
+        let pitch = [one(rows, across), one(pins, e)];
+        let hole = plated_within(o, pin, pitch, DRILL, notes);
         (self.places().enumerate())
             .map(|(i, (row, at))| {
                 let id = (i + 1).to_string();

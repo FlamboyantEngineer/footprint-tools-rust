@@ -20,6 +20,7 @@
 mod fields;
 mod house;
 mod lab;
+mod legend;
 mod list;
 mod params;
 
@@ -27,7 +28,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::sync::Arc;
 
-use ecad_draw::LayerKind;
 use ecad_draw::board::{BoardOptions, board_drawing};
 use ecad_egui::{DrawingView, Highlight, Projection, Scene3dData, Scene3dView};
 use ecad_model::board::{Model3d, ModelFormat, ModelSource};
@@ -37,7 +37,7 @@ use footprint_tools::footprint::Footprint;
 use footprint_tools::ipc::Density;
 use footprint_tools::spec::{Marking, SuppliedModel};
 use footprint_tools::supplied::ModelFile;
-use footprint_tools::{Pick, Settings, Spec, export, generate_with};
+use footprint_tools::{Generated, Pick, Settings, Spec, export, generate_with};
 use list::{Asked, List};
 use pcb_scene3d::loaders::{LoadedModel, ModelLoader, load_bytes};
 use rusty_components::{
@@ -177,7 +177,7 @@ pub struct ViewerApp {
     /// Fit the views to the next footprint: another one was chosen.
     refit: bool,
     /// Layers over the 2D view that start hidden: kind, label, shown.
-    extra_layers: [(LayerKind, &'static str, bool); 4],
+    layers: legend::Layers,
     /// Show the spec's text next: a draft was read that needs checking.
     show_text: bool,
     list: List,
@@ -216,12 +216,7 @@ impl ViewerApp {
             not_found: None,
             typed: None,
             refit: true,
-            extra_layers: [
-                (LayerKind::SolderMask, "Solder mask", false),
-                (LayerKind::SolderPaste, "Solder paste", false),
-                (LayerKind::Fabrication, "Fabrication", false),
-                (LayerKind::Courtyard, "Courtyard", true),
-            ],
+            layers: legend::Layers::new(),
             show_text: false,
             list: List::new(),
             params: params::Params::default(),
@@ -266,9 +261,8 @@ impl ViewerApp {
             return;
         }
         let why = self.not_found.take();
-        let first = (self.list.items().first())
-            .filter(|_| !self.list.filter.trim().is_empty())
-            .map(|(_, items)| items[0].what.to_owned());
+        let filtered = !self.list.filter.trim().is_empty();
+        let first = (self.list.items().into_iter().next()).filter(|_| filtered);
         if !first.is_some_and(|what| self.open_listed(&what)) {
             self.not_found = why;
         }
@@ -354,12 +348,14 @@ impl ViewerApp {
         } else {
             let mut v = DrawingView::new(drawing);
             v.set_gpu(true);
+            legend::first_layers(&mut v);
             // The generator puts the footprint's origin at the board's.
             v.origin = Some([0.0, 0.0]);
             self.view2d = Some(v);
         }
         let scene = pcb_scene3d::build_scene(&board, &pcb_scene3d::SceneOptions::default());
-        let data = Arc::new(Scene3dData::from_scene(&scene, &board, &mut self.model));
+        let whole = Scene3dData::from_scene(&scene, &board, &mut self.model);
+        let data = self.layers.follow(&scene, whole);
         if let Some(v) = &mut self.view3d {
             v.set_data(data);
         } else {
@@ -399,6 +395,9 @@ impl ViewerApp {
         } else {
             Vec::new()
         };
+        let first = g.footprint.lands.first();
+        self.params.hole = first.and_then(|l| Some([l.drill?, l.size[0].max(l.size[1])]));
+        self.params.places = self.pins_of(&spec, &g);
         self.params.faces = b.panels().iter().map(|p| p.face).collect();
         self.status = Ok(Shown {
             name: g.footprint.name.clone(),
@@ -406,6 +405,21 @@ impl ViewerApp {
             pads: g.footprint.lands.len(),
             body: [b.x, b.y, b.z1 - b.z0],
         });
+    }
+
+    /// The pins of a header with the places of their pads, also of those that are removed.
+    fn pins_of(&self, spec: &Spec, made: &Generated) -> Vec<(String, [f64; 2])> {
+        let places = |g: &Generated| {
+            let lands = g.footprint.lands.iter();
+            lands.map(|l| (l.number.clone(), l.center)).collect()
+        };
+        if spec.pins.missing.is_empty() {
+            return places(made);
+        }
+        let mut whole = spec.clone();
+        whole.pins.missing.clear();
+        generate_with(&whole, self.pick, &self.edited, &self.settings)
+            .map_or_else(|_| places(made), |g| places(&g))
     }
 
     /// The supplied model on the footprint; `None` without one.
@@ -716,20 +730,11 @@ impl ViewerApp {
 
     fn footprint_view(&mut self, ui: &mut egui::Ui) {
         let Some(v) = &mut self.view2d else { return };
-        for (kind, _, shown) in &self.extra_layers {
-            let layers = v.drawing().layers.iter().filter(|l| l.kind == *kind);
-            let keys: Vec<String> = layers.map(|l| l.key.clone()).collect();
-            v.visible.extend(keys.into_iter().map(|k| (k, *shown)));
-        }
         let rect = ui.max_rect();
         ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
             v.show(ui, &Highlight::default(), &[]);
         });
-        over(ui, rect, |ui| {
-            for (_, label, shown) in &mut self.extra_layers {
-                ui.add(Checkbox::new(shown, *label).size(Size::Sm));
-            }
-        });
+        legend::drawing(ui, rect, v);
     }
 
     fn model_view(&mut self, ui: &mut egui::Ui) {
@@ -745,25 +750,12 @@ impl ViewerApp {
             ];
             let mode = SegmentedChoice::new(&mut v.camera.projection, modes).label("Projection");
             ui.add(mode.size(Size::Sm).equal(false));
-            for (shown, label, about) in [
-                (
-                    &mut v.show_board,
-                    "PCB",
-                    "Laminate, solder mask, paste and silkscreen",
-                ),
-                (&mut v.show_copper, "Footprint", "Pads and plated holes"),
-                (&mut v.show_components, "Package", "The 3D model"),
-                (
-                    &mut v.wireframe,
-                    "Wireframe",
-                    "The package as the edges of its triangles",
-                ),
-            ] {
-                ui.add(Checkbox::new(shown, label).size(Size::Sm))
-                    .on_hover_text(about);
-            }
+            let wireframe = Checkbox::new(&mut v.wireframe, "Wireframe").size(Size::Sm);
+            ui.add(wireframe)
+                .on_hover_text("The package as the edges of its triangles");
         });
-        let count = model_triangles(v.data());
+        self.layers.show(ui, rect, v);
+        let count = model_triangles(self.layers.whole());
         if count > 0 {
             let corner = rect.shrink2(egui::vec2(10.0, 8.0));
             let layout = egui::Layout::left_to_right(egui::Align::Max);
@@ -794,8 +786,7 @@ impl ViewerApp {
             .default_size(270.0)
             .size_range(200.0..=480.0)
             .min_main_size(480.0)
-            .pane(DockPane::new("types", "Types").glyph(Glyph::CircuitBoard))
-            .pane(DockPane::new("outlines", "Outlines").glyph(Glyph::ListBullet))
+            .pane(DockPane::new("packages", "Packages").glyph(Glyph::CircuitBoard))
             .show(ui, |pane| asked = self.list.show(pane));
         match asked {
             Some(Asked::Open(what)) => {
@@ -862,7 +853,7 @@ impl ViewerApp {
 }
 
 /// The name of the solid of the first lead.
-fn first_lead(g: &footprint_tools::Generated) -> String {
+fn first_lead(g: &Generated) -> String {
     let names = g.model.solids.iter().map(|s| &s.name);
     let mut leads = names.filter(|n| n.starts_with("pin_"));
     leads.next().cloned().unwrap_or_default()
@@ -1079,23 +1070,25 @@ mod tests {
     fn the_list_is_walked() {
         let mut app = ViewerApp::open(None);
         assert_eq!(app.list.open.as_deref(), Some(FIRST));
+        let first = app.list.items().into_iter().take(3).collect::<Vec<_>>();
+        assert_eq!(first, ["01005", "0201", "0402"]);
+        assert_eq!(app.list.step(-1).as_deref(), Some("0402"));
+        app.list.opened(&first[0]);
         assert_eq!(app.list.step(-1), None);
-        let mut seen = BTreeSet::from([FIRST.to_owned()]);
+        let mut seen = BTreeSet::from([first[0].clone()]);
         while let Some(next) = app.list.step(1) {
-            assert!(app.open_listed(&next), "{next}: {:?}", app.not_found);
+            app.list.opened(&next);
             assert!(seen.insert(next.clone()), "{next} is there twice");
         }
-        let listed: usize = lab::KINDS.iter().map(|(_, all)| all.len()).sum();
-        assert_eq!(seen.len(), listed + EXAMPLES.len());
+        for o in footprint_tools::jedec::all() {
+            assert!(seen.contains(&o.id), "{} is not listed", o.id);
+        }
+        for (title, _) in EXAMPLES {
+            assert!(seen.contains(*title), "{title}");
+        }
         app.list.filter = "pinsocket RIGHT".into();
         let first = app.list.step(1).expect("a socket");
         assert!(first.starts_with("PinSocket_1x06"), "{first}");
-        app.list.outlines = true;
-        app.list.filter.clear();
-        assert_eq!(
-            app.list.items()[0].1.len(),
-            footprint_tools::jedec::all().len()
-        );
         app.list.filter = "no such package".into();
         assert!(app.list.items().is_empty() && app.list.step(1).is_none());
     }
@@ -1198,6 +1191,79 @@ mod tests {
         assert_eq!(pads(&h), Some(8));
     }
 
+    /// FP-VIEW-2.9: the buttons stand as the pins do, and one that is removed keeps its place.
+    #[test]
+    fn pin_buttons_stand_as_the_pins_do() {
+        let mut h = window([1500.0, 2400.0], "PinHeader_2x05_P2.54mm_Vertical");
+        let at = |h: &Harness<'_, ViewerApp>, n: &str| {
+            let button = h.get_by_role_and_label(egui::accesskit::Role::Button, n);
+            button.rect().center()
+        };
+        let [one, two, three] = ["1", "2", "3"].map(|n| at(&h, n));
+        assert!(two.x > one.x && (two.y - one.y).abs() < 1.0);
+        assert!(three.y > one.y && (three.x - one.x).abs() < 1.0);
+        h.get_by_role_and_label(egui::accesskit::Role::Button, "2")
+            .click();
+        h.run_steps(4);
+        assert!((at(&h, "2") - two).length() < 1.0);
+    }
+
+    /// FP-VIEW-2.11: the drill and the pad of the pins are there to change; FP-LAND-6.1: a header
+    /// has a drill of 1 mm.
+    #[test]
+    fn the_holes_of_pins_are_changed() {
+        let mut h = window([1500.0, 2400.0], "PinHeader_2x05_P2.54mm_Vertical");
+        let hole = |h: &Harness<'_, ViewerApp>| h.state().params.hole.expect("a hole")[0];
+        assert!((hole(&h) - 1.0).abs() < 1e-9);
+        for (typed, drill) in [("1.1", 1.1), ("", 1.0)] {
+            h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Pin drill")
+                .click();
+            h.run_steps(2);
+            h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+            h.key_press(egui::Key::Backspace);
+            h.event(egui::Event::Text(typed.into()));
+            h.run_steps(4);
+            name(h.state());
+            assert!((hole(&h) - drill).abs() < 1e-9, "{typed}: {}", hole(&h));
+        }
+        assert!(h.state_mut().open_listed("0603"));
+        h.run_steps(4);
+        assert!(h.query_by_label("Pin drill").is_none());
+    }
+
+    /// FP-VIEW-3.7: the eyes of both lists hide layers, also of the next package.
+    #[test]
+    fn layers_are_hidden() {
+        let mut h = window([1500.0, 1300.0], "0603");
+        let copper = |h: &Harness<'_, ViewerApp>| {
+            let view = h.state().view2d.as_ref().expect("a 2D view");
+            let mut layers = view.drawing().layers.iter();
+            let top = layers.find(|l| l.name == "Top copper").expect("copper");
+            view.is_visible(&top.key)
+        };
+        let models = |h: &Harness<'_, ViewerApp>| {
+            let view = h.state().view3d.as_ref().expect("a 3D view");
+            view.data().meshes.iter().any(|m| m.component.is_some())
+        };
+        assert!(copper(&h) && models(&h));
+        click(&mut h, "Package visibility");
+        assert!(copper(&h) && !models(&h));
+        assert!(h.state_mut().open_listed("MS-012-AA"));
+        h.run_steps(4);
+        assert!(!models(&h));
+        click(&mut h, "Package visibility");
+        assert!(models(&h));
+        let first = |h: &mut Harness<'_, ViewerApp>, label: &str| {
+            let all: Vec<_> = h.get_all_by_label(label).collect();
+            all[0].click();
+            h.run_steps(4);
+        };
+        first(&mut h, "Hide all");
+        assert!(!copper(&h) && models(&h));
+        first(&mut h, "Show all");
+        assert!(copper(&h));
+    }
+
     /// Whether the model of the spec as it stands has text on it.
     fn inked(h: &Harness<'_, ViewerApp>) -> bool {
         let spec = Spec::from_toml(&h.state().spec_text).expect("a spec");
@@ -1270,13 +1336,21 @@ mod tests {
     #[test]
     fn packages_are_chosen_in_the_dock() {
         let mut h = window([1500.0, 950.0], "0603");
+        // The type of the open package is unfolded; a click folds it, and unfolds another.
+        click(&mut h, "Resistor");
+        assert!(h.query_by_label("0805 (2012 metric)").is_none());
         click(&mut h, "Ferrite bead");
+        click(&mut h, "0805 (2012 metric)");
         let bead = h.state().list.open.clone().expect("a package");
         assert!(name(h.state()).starts_with("BEAD"), "{bead}");
         // The focused row walks on by itself.
         h.key_press(egui::Key::ArrowDown);
         h.run_steps(4);
-        assert!(name(h.state()).starts_with("FUS"), "{}", name(h.state()));
+        assert!(
+            name(h.state()).starts_with("BEADC3216"),
+            "{}",
+            name(h.state())
+        );
         click(&mut h, "Previous package");
         assert_eq!(h.state().list.open.as_ref(), Some(&bead));
 
@@ -1294,8 +1368,18 @@ mod tests {
             let name = name(h.state());
             assert!(name.starts_with(opened), "{typed}: {name}");
         }
-        click(&mut h, "Outlines");
-        assert!(h.state().list.outlines);
+    }
+
+    /// The open package is in sight in the list, from the start and after a jump.
+    #[test]
+    fn the_open_package_is_in_sight() {
+        let mut h = window([1500.0, 950.0], "DIN0207");
+        let rows = |h: &Harness<'_, ViewerApp>, name: &str| h.query_all_by_label(name).count();
+        h.run_steps(4);
+        assert!(rows(&h, "DIN0204") > 0);
+        assert!(h.state_mut().open_listed("TO-220-3"));
+        h.run_steps(8);
+        assert!(rows(&h, "TO-220-2") > 0);
     }
 
     /// FP-VIEW-3.5: on a phone the docks open over the views, and a chosen package closes them.
@@ -1303,8 +1387,10 @@ mod tests {
     fn docks_are_drawers_on_a_phone() {
         let mut h = window([390.0, 780.0], "0603");
         assert!(h.query_by_label("Capacitor").is_none());
-        click(&mut h, "Types");
+        click(&mut h, "Packages");
+        click(&mut h, "Resistor");
         click(&mut h, "Capacitor");
+        click(&mut h, "0805 (2012 metric)");
         h.run_steps(4);
         assert!(name(h.state()).starts_with("CAPC"), "{}", name(h.state()));
         assert!(h.query_by_label("Capacitor").is_none());
@@ -1328,7 +1414,7 @@ mod tests {
         let label = h.get_by_label(&small).rect();
         let window = h.ctx.content_rect();
         assert!(label.bottom() > window.bottom() - 30.0, "{label}");
-        click(&mut h, "PCB");
+        click(&mut h, "Package visibility");
         assert!(h.query_by_label(&small).is_some());
         assert!(h.state_mut().open_listed("MS-012-AA"));
         h.run_steps(4);

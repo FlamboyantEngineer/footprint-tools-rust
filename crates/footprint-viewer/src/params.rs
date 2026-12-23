@@ -23,6 +23,10 @@ pub(crate) struct Params {
     pub made: [[u8; 3]; 2],
     /// The lines that the generator prints on its own, where the spec has none.
     pub automatic: Vec<Marking>,
+    /// The pins of a header by number, removed ones too, and where their pads are.
+    pub places: Vec<(String, [f64; 2])>,
+    /// The drill of the pins and their pads, on a part with pins through the board.
+    pub hole: Option<[f64; 2]>,
     /// The color of the text on it.
     pub ink: [u8; 3],
     /// The sides of the body that take markings, the usual one first.
@@ -45,8 +49,8 @@ struct Line<'a> {
 /// The most lines of markings that the panel offers to add.
 const LINES: usize = 4;
 
-/// The least width of the button of a pin.
-const PIN: f32 = 32.0;
+/// The greatest width of the button of a pin.
+const PIN: f32 = 40.0;
 
 /// The room between the fields of a dimension.
 const GAP: f32 = 4.0;
@@ -92,7 +96,13 @@ impl Params {
             PropertySection::new("Pins")
                 .count(count - spec.pins.missing.len().min(count))
                 .description("Click a pin to remove it with its pad, or to put it back. The hole of a socket is closed.")
-                .show(ui, |ui| pins_kept(ui, &spec, count, &mut changed));
+                .show(ui, |ui| pins_kept(ui, &spec, &self.places, &mut changed));
+        }
+        if let Some(made) = self.hole {
+            PropertySection::new("Holes")
+                .meta("mm")
+                .description("An emptied field has the size for the pin again.")
+                .show(ui, |ui| self.holes(ui, &spec, made, &mut changed));
         }
         PropertySection::new("Dimensions")
             .meta("mm")
@@ -138,6 +148,38 @@ impl Params {
         }
         self.drafts.insert(line.key.to_owned(), text.clone());
         Some(text)
+    }
+
+    /// The drill and the pad of the pins, as they were `made`.
+    fn holes(
+        &mut self,
+        ui: &mut egui::Ui,
+        spec: &Spec,
+        made: [f64; 2],
+        changed: &mut Option<Spec>,
+    ) {
+        let own = [spec.footprint.through.hole, spec.footprint.through.pad];
+        let mut next = own;
+        for (k, label) in ["Pin drill", "Pad diameter"].into_iter().enumerate() {
+            let field = Line {
+                key: label,
+                label,
+                hint: "mm",
+                width: None,
+            };
+            let now = number(own[k].unwrap_or(made[k]));
+            let text = PropertyRow::new(label)
+                .overridden(own[k].is_some())
+                .show(ui, |ui| self.text(ui, field, &now, |t| read(t).is_ok()));
+            if let Some(Ok(v)) = text.inner.as_deref().map(read) {
+                next[k] = v;
+            }
+        }
+        if next != own {
+            let mut s = spec.clone();
+            [s.footprint.through.hole, s.footprint.through.pad] = next;
+            *changed = Some(s);
+        }
     }
 
     fn dimensions(
@@ -412,43 +454,60 @@ fn drop_empty(lines: &mut Vec<Marking>) {
     }
 }
 
-/// A button for each of the `count` pins of a header, in for those that it has.
-fn pins_kept(ui: &mut egui::Ui, spec: &Spec, count: usize, changed: &mut Option<Spec>) {
-    // Even, so that each row of a header with two stays in its own columns.
-    let across = ((ui.available_width() + GAP) / (2.0 * (PIN + GAP))).floor() as usize * 2;
-    let across = across.max(2);
-    let wide = (ui.available_width() + GAP) / across as f32 - GAP;
+/// A button for each pin of a header, in for those that it has, laid out as the pins are.
+fn pins_kept(
+    ui: &mut egui::Ui,
+    spec: &Spec,
+    places: &[(String, [f64; 2])],
+    changed: &mut Option<Spec>,
+) {
+    // Columns from the left and rows from the top, as in the 2D view.
+    let lines = |axis: usize| {
+        let mut all: Vec<i64> = places.iter().map(|(_, at)| line_of(at[axis])).collect();
+        all.sort_unstable();
+        all.dedup();
+        all
+    };
+    let (columns, rows) = (lines(0), lines(1));
+    let across = columns.len().max(1) as f32;
+    let wide = ((ui.available_width() + GAP) / across - GAP).min(PIN);
+    let size = egui::vec2(wide, ui.spacing().interact_size.y);
     ui.spacing_mut().item_spacing = egui::vec2(GAP, GAP);
-    for from in (1..=count).step_by(across) {
+    for y in rows.into_iter().rev() {
         ui.horizontal(|ui| {
-            for n in from..=count.min(from + across - 1) {
-                let id = n.to_string();
-                let mut kept = !spec.pins.missing.contains(&id);
-                let size = egui::vec2(wide, ui.spacing().interact_size.y);
+            for x in &columns {
+                let here =
+                    |(_, at): &&(String, [f64; 2])| [line_of(at[0]), line_of(at[1])] == [*x, y];
+                let Some((id, _)) = places.iter().find(here) else {
+                    ui.allocate_space(size);
+                    continue;
+                };
+                let mut kept = !spec.pins.missing.contains(id);
+                let what = if kept { "Remove" } else { "Put back" };
+                let look = |b: Button| {
+                    (b.size(Size::Sm).full_width(true)).tooltip(format!("{what} pin {id}"))
+                };
                 let pressed = ui.allocate_ui(size, |ui| {
-                    let look = |b: Button| {
-                        let what = if spec.pins.missing.contains(&id) {
-                            "Put back"
-                        } else {
-                            "Remove"
-                        };
-                        (b.size(Size::Sm).full_width(true)).tooltip(format!("{what} pin {id}"))
-                    };
-                    ui.add(ToggleButton::new(&mut kept, &id).button(look))
+                    ui.add(ToggleButton::new(&mut kept, id).button(look))
                         .clicked()
                 });
                 if pressed.inner {
                     let mut s = spec.clone();
                     if kept {
-                        s.pins.missing.retain(|m| *m != id);
+                        s.pins.missing.retain(|m| m != id);
                     } else {
-                        s.pins.missing.push(id);
+                        s.pins.missing.push(id.clone());
                     }
                     *changed = Some(s);
                 }
             }
         });
     }
+}
+
+/// A place in hundredths of a millimetre, to tell the pins of one line.
+fn line_of(at: f64) -> i64 {
+    (at * 100.0).round() as i64
 }
 
 /// The text with a capital in front.

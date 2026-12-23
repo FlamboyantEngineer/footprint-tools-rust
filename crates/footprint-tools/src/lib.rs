@@ -470,6 +470,7 @@ pub fn generate_with(
             && spec.body.marking_direction.unwrap_or(settings.markings)
                 == spec::MarkingDirection::Along,
         pitch: raw.pitch,
+        removed_pin1: removed_pin1(&family, &raw, &pinmap),
     };
     model::check(&package)?;
     let mut notes = notes(spec, &family, raw.shortened);
@@ -646,6 +647,14 @@ const USUAL_VALUES: [(&str, &str); 2] = [("resistance", "10k"), ("tolerance", "1
 fn has_bands(family: &spec::Family) -> bool {
     matches!(family, spec::Family::Axial { prefix, .. } | spec::Family::Melf { prefix }
         if prefix.starts_with("RES") && !prefix.starts_with("RESAR"))
+}
+
+/// The place of pin 1 of a header that does not have it.
+fn removed_pin1(family: &spec::Family, raw: &family::Raw, pins: &spec::PinMap) -> Option<[f64; 2]> {
+    let first = raw.slots.first()?;
+    let header = matches!(family, spec::Family::Header { .. });
+    let gone = pinmap::present(raw, pins).next().is_none_or(|(i, _)| i > 0);
+    (header && gone).then_some(first.land.center)
 }
 
 /// The colour bands of a resistor: those of the spec, or those of the values `resistance`,

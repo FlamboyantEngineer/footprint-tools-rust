@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 
+use footprint_tools::footprint::{Draw, Layer};
 use footprint_tools::package::Shape;
 use footprint_tools::spec::{Face, Marking};
 use footprint_tools::{Error, Generated, Pick, Spec, generate, jedec, lookup};
@@ -201,5 +202,36 @@ fn any_pin_of_a_header_can_be_removed() {
                 );
             }
         }
+    }
+}
+
+/// Where the filled silkscreen dot of pin 1 is.
+fn dot(g: &Generated) -> [f64; 2] {
+    let dots = g.footprint.draws.iter().filter_map(|d| match d {
+        Draw::Circle {
+            layer: Layer::Silk,
+            center,
+            filled: true,
+            ..
+        } => Some(*center),
+        _ => None,
+    });
+    dots.last().expect("a dot")
+}
+
+/// FP-ART-1.4: the side of pin 1 stays marked when that pin is removed.
+#[test]
+fn the_mark_of_a_removed_pin_1_stays_on_its_side() {
+    for name in [
+        "PinHeader_2x05_P2.54mm_Vertical",
+        "PinSocket_2x05_P2.54mm_Vertical",
+        "PinSocket_1x06_P2.54mm_Vertical",
+    ] {
+        let mut spec = package(name);
+        let whole = dot(&make(&spec).expect(name));
+        spec.pins.missing = vec!["1".into()];
+        let less = dot(&make(&spec).expect(name));
+        assert_eq!(whole[0] > 0.0, less[0] > 0.0, "{name}: {whole:?} {less:?}");
+        assert!(less[1] > 0.0, "{name}: {less:?}");
     }
 }

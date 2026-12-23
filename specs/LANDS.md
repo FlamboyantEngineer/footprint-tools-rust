@@ -130,7 +130,8 @@ What the symbols of each family are:
 - **FP-LAND-6.1** The finished hole for a lead is 0.40 mm over the largest measure across a round or
   square lead, 0.35 mm over a flat one's (table 4-2, `ipc::hole_for_lead`). With
   `footprint.through.solder = "paste"`, a fixed amount of solder, it is 0.15 and 0.10 mm (table 4-1).
-  It is rounded up to 0.05 mm.
+  It is rounded up to 0.05 mm. The hole of a header or socket is 1.00 mm at most, unless a pin does
+  not go through that.
 - **FP-LAND-6.2** The pad adds 0.50 mm to a hole up to 1.00 mm, 0.75 up to 1.25, 1.00 up to 1.75, 1.25
   up to 2.25, and 1.50 above (table 4-4, `ipc::pad_for_hole`).
 - **FP-LAND-6.3** `footprint.through.board`, the board's thickness, changes the hole for flowing solder:

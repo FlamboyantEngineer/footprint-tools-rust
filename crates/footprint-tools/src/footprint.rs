@@ -52,6 +52,9 @@ pub enum Draw {
     },
 }
 
+/// Height of the designator on the silkscreen.
+const DESIGNATOR_HEIGHT: f64 = 0.7;
+
 /// A text field.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Field {
@@ -61,8 +64,10 @@ pub struct Field {
     pub text: String,
     /// Position.
     pub at: [f64; 2],
-    /// Cap height.
+    /// Cap height, which is also the width of a letter's box.
     pub height: f64,
+    /// Width of the lines.
+    pub line: f64,
     /// Role.
     pub role: FieldRole,
 }
@@ -164,7 +169,7 @@ pub fn build(
     let (bx, by) = (body_max.x / 2.0, body_max.y / 2.0);
     let mid = body_max.at;
     let mut draws = Vec::new();
-    let first = pin1_land(pkg);
+    let first = pin1_land(pkg).filter(|_| pkg.removed_pin1.is_none());
     // The body corner that marks pin 1: the top left one, unless pin 1 is elsewhere. The corner
     // is drawn at the top left and mirrored to its place.
     let mirror = pin1_mirror(pkg);
@@ -369,8 +374,12 @@ pub fn build(
         Field {
             layer: Layer::Silk,
             text: "REF**".into(),
-            at: [f64::midpoint(cy[0][0], cy[1][0]), cy[1][1] + 0.6],
-            height: 1.0,
+            at: [
+                f64::midpoint(cy[0][0], cy[1][0]),
+                cy[1][1] + DESIGNATOR_HEIGHT / 2.0 + 0.1,
+            ],
+            height: DESIGNATOR_HEIGHT,
+            line: 0.1,
             role: FieldRole::Reference,
         },
         Field {
@@ -378,6 +387,7 @@ pub fn build(
             text: name.into(),
             at: [f64::midpoint(cy[0][0], cy[1][0]), cy[0][1] - 0.6],
             height: 1.0,
+            line: 0.15,
             role: FieldRole::Value,
         },
         Field {
@@ -385,6 +395,7 @@ pub fn build(
             text: "${REFERENCE}".into(),
             at: body_max.at,
             height: fab_h,
+            line: 0.15 * fab_h,
             role: FieldRole::FabReference,
         },
     ];
@@ -536,14 +547,15 @@ fn pin1_land(pkg: &Package) -> Option<&Land> {
 
 /// What the top left corner is multiplied by to get the corner of the body where pin 1 is.
 pub(crate) fn pin1_mirror(pkg: &Package) -> [f64; 2] {
-    match pin1_land(pkg) {
-        Some(l) => [
-            if l.center[0] - pkg.body.at[0] > 1e-6 {
+    let at = pkg.removed_pin1;
+    match at.or_else(|| pin1_land(pkg).map(|l| l.center)) {
+        Some(at) => [
+            if at[0] - pkg.body.at[0] > 1e-6 {
                 -1.0
             } else {
                 1.0
             },
-            if l.center[1] - pkg.body.at[1] < -1e-6 {
+            if at[1] - pkg.body.at[1] < -1e-6 {
                 -1.0
             } else {
                 1.0

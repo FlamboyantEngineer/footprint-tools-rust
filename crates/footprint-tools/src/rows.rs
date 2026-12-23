@@ -314,6 +314,8 @@ const PIN_GRID: &[Row] = &[
     may("eD", "Pitch along Y, if it differs"),
     PINS,
 ];
+/// Where `L` is the length of the body.
+const TAILS: Row = may("L2", "Lead length below the board's surface");
 const WIRE: Row = need("b", "Lead diameter");
 const JUMP: &[Row] = &[WIRE, need("e", "Distance between the holes"), PINS];
 const AXIAL: &[Row] = &[
@@ -324,6 +326,7 @@ const AXIAL: &[Row] = &[
     may("T", "Body height, if it is not round"),
     may("e", "Distance between the holes"),
     A1,
+    TAILS,
 ];
 const RADIAL: &[Row] = &[
     WIRE,
@@ -339,6 +342,7 @@ const RADIAL: &[Row] = &[
     ),
     may("b1", "Width of the stops on its leads"),
     A1,
+    TAILS,
 ];
 const ROUND_LAMP: &[Row] = &[
     WIRE,
@@ -356,7 +360,7 @@ const ROUND_LAMP: &[Row] = &[
     ),
     may("b1", "Width of the stops on its leads"),
     A1,
-    PINS,
+    TAILS,
 ];
 const DUAL_IN_LINE: &[Row] = &[
     PITCH,
