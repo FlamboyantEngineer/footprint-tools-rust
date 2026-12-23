@@ -237,6 +237,7 @@ impl Spec {
                     own.shape = own.shape.or(v.shape);
                     own.land_width = own.land_width.or(v.land_width);
                     own.lead_width = own.lead_width.or(v.lead_width);
+                    own.lead_offset = own.lead_offset.or(v.lead_offset);
                 }
             }
             if family.is_none() {
@@ -408,6 +409,8 @@ pub fn generate_with(
     let mut body = spec.body.clone();
     let cut = built_in.as_ref().and_then(|o| o.chamfer);
     body.pin1_chamfer = body.pin1_chamfer.or(cut);
+    let exit = built_in.as_ref().and_then(|o| o.lead_exit);
+    body.lead_exit = body.lead_exit.or(exit);
     let corner = built_in.as_ref().and_then(|o| o.cut_corner);
     body.cut_corner = body.cut_corner.or(corner);
     let opts = family::Options {

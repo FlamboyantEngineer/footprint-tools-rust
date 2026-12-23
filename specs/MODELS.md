@@ -29,7 +29,9 @@ Main tests: the tests of [`src/model.rs`](../crates/footprint-tools/src/model.rs
 - **FP-BODY-2.1** A gull-wing lead leaves the body at the parting line, runs level, slopes down through
   two bends, and has a foot of the picked length that ends at half the picked span. No part of the
   lead goes beyond the span. The foot is measured from the corner where the undersides of slope and
-  foot meet, drawn sharp. The slope gets as steep as the room asks for. The foot differs from the
+  foot meet, drawn sharp. The slope is 8 degrees from upright, so that the foot is as long at the
+  gauge plane, and the rest of the room is level; it leans more only where the foot is too short for
+  its bend. The foot differs from the
   picked `L` in two cases:
   - More than stands out of the body, `(E - E1) / 2` at the pick, is cut to that without a note. Some
     built-in outlines have such a foot at `Max`.
@@ -44,13 +46,14 @@ Main tests: the tests of [`src/model.rs`](../crates/footprint-tools/src/model.rs
 - **FP-BODY-2.3** A no-lead terminal is a box from the body edge inward, `A3` thick, at most 90 % of the
   height. It stands out of the side by 0.005 mm so that it shows. It goes on up to a body that stands
   higher than that.
-- **FP-BODY-2.4** A ball is a sphere cut flat at the board and where it meets the body. One with `A1`
-  above 0.95 `b` is up to 5 % wider so that it reaches the body, and one with `A1` above `b` is a
-  column of the diameter `b`.
+- **FP-BODY-2.4** A ball is a sphere that touches the board and is cut flat where it meets the body, at
+  `A1`. One with `A1` above 0.985 `b` is wider so that it reaches the body, and one with `A1` above
+  1.15 `b` is a column of the diameter `b`.
 - **FP-BODY-2.5** End caps and the ceramic between them have rounded edges: 12 % of the shorter of width
   and height, at most 0.1 mm.
 - **FP-BODY-2.6** An exposed pad is a box, or a prism with a cut corner when it has a `chamfer`. On a
-  gull-wing package it ends 0.01 mm above the bottom of the body.
+  gull-wing package it is flush with the bottom of the body, 0.005 mm out of it, but never more than
+  0.095 mm above the board, and goes 0.1 mm into the body.
 - **FP-BODY-2.7** The lead of a molded flat package is a bar on the board. Under a body whose `A1` is
   above the lead's thickness it also rises, one thickness wide, just inside the body's side into its
   bottom.

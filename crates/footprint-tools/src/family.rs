@@ -405,6 +405,9 @@ fn polarity_band(x: f64, draft: f64, from_edge: bool) -> [f64; 2] {
 
 /// How far metal in the top of a body stands out of it, so that it is seen.
 const SHOWN: f64 = 0.005;
+/// Highest that the underside of an exposed pad is above the board, so that solder reaches it: the
+/// pad stands out of a body that is higher.
+const HIGHEST_PAD: f64 = 0.095;
 
 pub(crate) use surface::has_lid;
 
@@ -439,6 +442,9 @@ fn slant([x, y]: [f64; 2], [z0, parting, top]: [f64; 3]) -> f64 {
     (0.16 * high).min(0.08 * x.min(y))
 }
 
+/// Where leads leave a molded body, as a share of its height.
+const LEAD_EXIT: f64 = 0.4;
+
 fn molded_body(d: &Dims, pick: Pick, o: &Options, x: f64, y: f64, z0: f64) -> Body {
     let top = match (d.get("A2"), d.get("A")) {
         (Some(a2), a) => {
@@ -449,9 +455,12 @@ fn molded_body(d: &Dims, pick: Pick, o: &Options, x: f64, y: f64, z0: f64) -> Bo
         (None, None) => z0 + 1.0,
     };
     // Not `clamp`, which panics on a body without height, refused later with a message.
-    let parting = (o.body.parting.unwrap_or(z0 + (top - z0) * 0.4))
-        .min(top)
-        .max(z0);
+    let parting = (o
+        .body
+        .parting
+        .unwrap_or(z0 + (top - z0) * o.body.lead_exit.unwrap_or(LEAD_EXIT)))
+    .min(top)
+    .max(z0);
     let draft = (o.body.draft).unwrap_or_else(|| slant([x, y], [z0, parting, top]));
     // Metal that shows in the top, for a heat sink.
     let metal = d.get("D3").zip(d.get("E3")).map(|(along, across)| {
@@ -887,10 +896,17 @@ fn exposed_pad(
         side: None,
     };
     let (px, py) = (e2.pick(pick) / 2.0, d2.pick(pick) / 2.0);
-    let z1 = if no_lead {
-        d.or("A3", Dim::basic(0.2)).pick(pick).min(body.z1 * 0.9)
+    // Under a leaded body the metal is flush with the plastic, and stands out just enough to show.
+    let (z0, z1) = if no_lead {
+        (
+            0.0,
+            d.or("A3", Dim::basic(0.2)).pick(pick).min(body.z1 * 0.9),
+        )
     } else {
-        body.z0 + 0.01
+        (
+            (body.z0 - SHOWN).clamp(0.0, HIGHEST_PAD),
+            body.z0 + (0.1 * (body.z1 - body.z0)).min(0.1),
+        )
     };
     let lead = if chamfer > 0.0 {
         Lead::Prism {
@@ -903,12 +919,12 @@ fn exposed_pad(
             ]
             .map(|p| [p[0] + center[0], p[1] + center[1]])
             .to_vec(),
-            z0: 0.0,
+            z0,
             z1,
         }
     } else {
         Lead::Box {
-            min: [center[0] - px, center[1] - py, 0.0],
+            min: [center[0] - px, center[1] - py, z0],
             max: [center[0] + px, center[1] + py, z1],
         }
     };

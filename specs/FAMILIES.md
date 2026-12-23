@@ -59,7 +59,7 @@ rows with a label for a form.
   high.
 - **FP-FAM-2.2** A molded body is `E1` by `D` (two rows), `E1` by `D1` (four sides), or `D` by `E` for
   `molded_flat`, whose length runs along X. No-lead and custom bodies are `E` by `D`.
-- **FP-FAM-2.3** A molded body has a parting line at 40 % of its height, or `body.parting`, and draws
+- **FP-FAM-2.3** A molded body has a parting line at 40 % of its height, or `body.lead_exit`, another share of it, or `body.parting`, and draws
   in above and below it by `body.draft`. By default the sides lean 9 degrees over the higher of the
   two halves, but not by more than 8 % of the shorter side.
 - **FP-FAM-2.4** No-lead bodies have upright sides. `body.parting` and `body.draft` do not apply. They

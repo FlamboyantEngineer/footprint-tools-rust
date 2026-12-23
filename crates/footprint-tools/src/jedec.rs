@@ -49,6 +49,8 @@ pub struct Outline {
     pub(crate) color: Option<&'static str>,
     /// Cut of the body's corner at pin 1.
     pub(crate) chamfer: Option<f64>,
+    /// Where its leads leave the body, as a share of its height, when it is not the usual one.
+    pub(crate) lead_exit: Option<f64>,
     /// The corner of an LED that is cut, when it is not the one at pin 1.
     pub(crate) cut_corner: Option<u8>,
     /// The body carries a pin 1 mark. Three leads, or a tab, tell the orientation without.
@@ -68,7 +70,8 @@ impl Outline {
             && self.numbers == other.numbers
             && self.overrides == other.overrides
             && (self.form, self.color, self.chamfer) == (other.form, other.color, other.chamfer)
-            && (self.cut_corner, self.pin1_mark) == (other.cut_corner, other.pin1_mark)
+            && (self.cut_corner, self.pin1_mark, self.lead_exit)
+                == (other.cut_corner, other.pin1_mark, other.lead_exit)
     }
 
     /// The family.
@@ -98,6 +101,12 @@ impl Outline {
 
     fn color(mut self, color: &'static str) -> Self {
         self.color = Some(color);
+        self
+    }
+
+    /// Has the leads leave the body at a share of its height, from its bottom.
+    fn lead_exit(mut self, share: f64) -> Self {
+        self.lead_exit = Some(share);
         self
     }
 
@@ -191,6 +200,7 @@ fn outline(
         form: None,
         color: None,
         chamfer: None,
+        lead_exit: None,
         cut_corner: None,
     }
 }

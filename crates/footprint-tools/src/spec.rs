@@ -908,6 +908,9 @@ pub struct BodyOptions {
     pub cut_corner: Option<u8>,
     /// Height of the parting line (where gull-wing leads leave the body) above the board.
     pub parting: Option<f64>,
+    /// The same as a share of the body's height, from 0 to 1, which holds at every pick: 0.4 when
+    /// both are absent.
+    pub lead_exit: Option<f64>,
     /// How many spacers are stacked under the housing of an upright header or socket through the
     /// board, each as high as its `A3`: none when absent.
     pub spacers: Option<u8>,

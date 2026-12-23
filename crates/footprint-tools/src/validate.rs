@@ -152,6 +152,12 @@ pub(crate) fn spec(
     least("footprint.through.pad", t.pad, 0.02)?;
     least("footprint.ipc.courtyard", f.ipc.courtyard, 0.0)?;
     least("body.draft", spec.body.draft, 0.0)?;
+    least("body.lead_exit", spec.body.lead_exit, 0.0)?;
+    if let Some(share) = spec.body.lead_exit
+        && share > 1.0
+    {
+        return invalid(format!("body.lead_exit is at most 1, not {share}"));
+    }
     least("body.pin1_chamfer", spec.body.pin1_chamfer, 0.0)?;
     if let Some(corner) = spec.body.cut_corner
         && !(1..=4).contains(&corner)
