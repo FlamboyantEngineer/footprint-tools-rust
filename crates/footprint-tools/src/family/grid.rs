@@ -144,6 +144,7 @@ pub(super) fn grid_array(d: &Dims, pick: Pick, o: &Options, g: Grid) -> Result<R
             z1,
             BodyKind::Bga {
                 substrate: (0.35 * (z1 - z0)).min(0.6),
+                ledge: 0.0,
             },
         )
     };

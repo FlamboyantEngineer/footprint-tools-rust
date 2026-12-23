@@ -10,15 +10,15 @@ use crate::solid::{Material, Rgba};
 use crate::spec::Finish;
 
 /// The colour of a filling or resin: what the spec says, seen through as its finish says.
-fn resin(o: &Options) -> Rgba {
+fn resin(o: &Options, usual: Rgba) -> Rgba {
     let alpha = match o.body.finish {
         Some(Finish::Clear) => 0.35,
-        Some(Finish::Opaque) => return o.color().unwrap_or(colors::WHITE),
+        Some(Finish::Opaque) => return o.color().unwrap_or(colors::LED_HOUSING),
         Some(Finish::Diffused) | None => 0.75,
     };
     match o.color() {
         Some(c) => rounds::see_through(c, alpha),
-        None => colors::CLEAR,
+        None => usual,
     }
 }
 
@@ -78,6 +78,40 @@ fn chips(pins: usize, z: f64, reach: f64) -> Vec<Part> {
         .collect()
 }
 
+/// The wall of a body, `x` by `y`, around a rectangular opening, in two halves. The corner that is
+/// cut belongs to the left one.
+pub(super) fn around_opening(
+    [x, y]: [f64; 2],
+    [across, along]: [f64; 2],
+    cut: f64,
+) -> [Vec<[f64; 2]>; 2] {
+    let (hx, hy) = (across / 2.0, along / 2.0);
+    let (ex, ey) = (x / 2.0, y / 2.0);
+    let c = cut.min(ex - 0.01);
+    let left = vec![
+        [0.0, hy],
+        [0.0, ey],
+        [c - ex, ey],
+        [-ex, ey - c],
+        [-ex, -ey],
+        [0.0, -ey],
+        [0.0, -hy],
+        [-hx, -hy],
+        [-hx, hy],
+    ];
+    let right = vec![
+        [0.0, -hy],
+        [0.0, -ey],
+        [ex, -ey],
+        [ex, ey],
+        [0.0, ey],
+        [0.0, hy],
+        [hx, hy],
+        [hx, -hy],
+    ];
+    [left, right]
+}
+
 /// A white housing, `x` by `y`, open at the top over a reflector that is filled with resin: the
 /// opening is round (`D1`) or a rectangle (`E3` by `D3`).
 pub(super) fn housing(
@@ -90,7 +124,7 @@ pub(super) fn housing(
 ) -> Body {
     let small = x.min(y);
     let cut = o.body.pin1_chamfer.unwrap_or(0.1 * small).min(0.4 * small);
-    let white = |name, shape| part(name, Some(colors::WHITE), Material::Body, shape);
+    let white = |name, shape| part(name, Some(colors::LED_HOUSING), Material::Body, shape);
     let high = top - z0;
     let (floor, ledge, full) = (z0 + 0.45 * high, z0 + 0.72 * high, top - 0.04 * high);
     let corner = o.body.cut_corner.unwrap_or(1);
@@ -99,45 +133,18 @@ pub(super) fn housing(
         "body",
         plate(outline.clone(), Vec::new(), [z0, floor]),
     )];
-    let glass = resin(o);
+    let glass = resin(o, colors::PHOSPHOR);
     let rectangle = d.get("E3").zip(d.get("D3")).map(|(across, along)| {
         let within = |v: f64, size: f64| v.min(size - 0.1).max(0.1);
         [within(across.pick(pick), x), within(along.pick(pick), y)]
     });
     let reach = if let Some([across, along]) = rectangle {
         let (hx, hy) = (across / 2.0, along / 2.0);
-        // Two halves around the opening. The corner that is cut belongs to the left one.
-        let (ex, ey) = (x / 2.0, y / 2.0);
-        let c = cut.min(ex - 0.01);
-        let left = vec![
-            [0.0, hy],
-            [0.0, ey],
-            [c - ex, ey],
-            [-ex, ey - c],
-            [-ex, -ey],
-            [0.0, -ey],
-            [0.0, -hy],
-            [-hx, -hy],
-            [-hx, hy],
-        ];
-        let right = vec![
-            [0.0, -hy],
-            [0.0, -ey],
-            [ex, -ey],
-            [ex, ey],
-            [0.0, ey],
-            [0.0, hy],
-            [hx, hy],
-            [hx, -hy],
-        ];
-        parts.push(white(
-            "wall_1",
-            plate(cut_at(corner, left), Vec::new(), [floor, top]),
-        ));
-        parts.push(white(
-            "wall_2",
-            plate(cut_at(corner, right), Vec::new(), [floor, top]),
-        ));
+        let walls = around_opening([x, y], [across, along], cut);
+        for (name, ring) in ["wall_1", "wall_2"].into_iter().zip(walls) {
+            let shape = plate(cut_at(corner, ring), Vec::new(), [floor, top]);
+            parts.push(white(name, shape));
+        }
         let filling = block([-hx, -hy, floor], [hx, hy, full]);
         parts.push(part("window", Some(glass), Material::Body, filling));
         0.5 * across.min(along)
@@ -196,12 +203,12 @@ pub(super) fn chip([l, w, high]: [f64; 3], band: f64, o: &Options) -> Body {
         to: 0.98 * y,
         facing: PlateAxis::Front,
     };
-    let glass = resin(o);
+    let glass = resin(o, colors::CLEAR);
     let edge = 0.01;
     let mut parts = vec![
         part(
             "base",
-            Some(colors::WHITE),
+            Some(colors::LED_HOUSING),
             Material::Body,
             block([band - x, edge - y, edge], [x - band, y - edge, base]),
         ),

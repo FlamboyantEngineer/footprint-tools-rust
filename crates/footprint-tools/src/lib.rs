@@ -418,7 +418,10 @@ pub fn generate_with(
         through: &spec.footprint.through,
         polarized,
     };
-    let raw = family::generate(&family, &dims, pick, &opts)?;
+    let mut raw = family::generate(&family, &dims, pick, &opts)?;
+    if matches!(family, spec::Family::Tab { .. }) {
+        family::cut_leads(&mut raw, &pinmap);
+    }
     // Bottom terminals are inside the body, as those of a no-lead family are.
     let terminal = (dims.get("A3").map_or(0.2, |a3| a3.pick(pick))).min(raw.body.z1 * 0.9);
     let pins = pinmap::apply(&raw, &pinmap, pick, terminal, settings)?;
@@ -682,15 +685,24 @@ fn resistance_code(
 fn palette(spec: &Spec, family: &spec::Family) -> model::Palette {
     let c = |o: &Option<spec::Color>| o.as_ref().and_then(spec::Color::rgba);
     let body_default = match family {
-        spec::Family::Chip { prefix } if prefix.starts_with("CAP") => model::colors::CERAMIC,
+        spec::Family::Chip { prefix } | spec::Family::ChipArray { prefix, .. }
+            if prefix.starts_with("CAP") =>
+        {
+            model::colors::CERAMIC
+        }
+        spec::Family::DualInLine { prefix, .. }
+            if prefix.starts_with("CDIP") || prefix.starts_with("DIPC") =>
+        {
+            model::colors::DARK_CERAMIC
+        }
+        spec::Family::ChipCarrier { prefix, .. } if prefix.starts_with("LCC") => {
+            model::colors::DARK_CERAMIC
+        }
         spec::Family::Chip { .. } => model::colors::RESISTOR,
         spec::Family::Melf { .. } => model::colors::LACQUER,
         spec::Family::ChipArray { .. }
         | spec::Family::CornerConcave { .. }
         | spec::Family::TestPoint { .. } => model::colors::WHITE,
-        spec::Family::ChipCarrier { prefix, .. } if prefix.starts_with("LCC") => {
-            model::colors::WHITE
-        }
         spec::Family::Header { .. } => model::colors::HOUSING,
         spec::Family::MoldedFlat { prefix } if prefix.starts_with("CAPM") => {
             model::colors::TANTALUM
@@ -701,6 +713,14 @@ fn palette(spec: &Spec, family: &spec::Family) -> model::Palette {
         body: c(&spec.body.color).unwrap_or(body_default),
         lead: c(&spec.body.lead_color).unwrap_or(match family {
             spec::Family::Header { .. } => model::colors::GOLD,
+            spec::Family::Dfn { prefix, .. }
+            | spec::Family::ChipCarrier { prefix, .. }
+            | spec::Family::CornerConcave { prefix }
+            | spec::Family::ChipArray { prefix, .. }
+                if family::has_lid(prefix) =>
+            {
+                model::colors::GOLD
+            }
             _ => model::colors::TIN,
         }),
         mark: c(&spec.body.marking_color).unwrap_or(match family {

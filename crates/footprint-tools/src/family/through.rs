@@ -3,7 +3,6 @@
 use super::forms::{PARTS, bar, bent, block, body, part, rod};
 use super::lamps;
 use super::rounds::{self, Axis, Foot};
-use super::surface::stadium;
 use super::{Dims, Options, Raw, Slot, along_positions, corners, hundredths, land_shape};
 use crate::Error;
 use crate::dim::{Dim, Pick};
@@ -482,7 +481,15 @@ pub(super) fn radial(
         let dia = lp.min(top - z0);
         let z = top - dia / 2.0;
         enter = z;
-        let color = color.or(Some(colors::CERAMIC));
+        let color = color.or(Some(if prefix.starts_with("VAR") {
+            colors::VARISTOR
+        } else if prefix.starts_with("THRM") {
+            colors::MOLD
+        } else if prefix.starts_with("FUS") {
+            colors::POLYFUSE
+        } else {
+            colors::CERAMIC
+        }));
         parts = body(rounds::disc(z, dia, wp));
         // The coating runs down the leads.
         for (name, x) in ["coating_1", "coating_2", "coating_3", "coating_4"]
@@ -564,17 +571,14 @@ pub(super) fn radial(
         look = Outline::Circle;
         if prefix.starts_with("CAPP") {
             parts = rounds::wound(color, [z0, top], lp);
+        } else if prefix.starts_with("IND") {
+            parts = body(rounds::drum([z0, top], lp));
         } else {
             parts = body(rounds::standing_round([z0, top], lp));
         }
     } else if prefix.starts_with("XTAL") {
-        parts = body(Shape::Prism {
-            ring: stadium([0.0; 2], lp, wp),
-            z0,
-            z1: top,
-        });
-        parts[0].color = color.or(Some(colors::CAN));
-        parts[0].material = Material::Metal;
+        let color = color.unwrap_or(colors::CAN);
+        parts = super::surface::crystal_can([lp, wp], [z0, top], color).into();
     } else {
         parts = body(rounds::rounded_box(size, [z0, top], 0.08 * wp));
         if lamp {
@@ -662,6 +666,51 @@ pub(super) fn boxed(x: f64, y: f64, z0: f64, z1: f64) -> Body {
     }
 }
 
+/// Makes the body of a socket for a dual-in-line package its open frame: a rail with contacts under
+/// each row of `count`, and bars between the two.
+fn open_frame(body: &mut Body, [row, e]: [f64; 2], count: usize) {
+    let (hx, hy) = (body.x / 2.0, body.y / 2.0);
+    // A rail reaches as far inside its row as outside it.
+    let inner = row - hx;
+    let deep = 0.7 * (body.z1 - body.z0);
+    if hx <= row / 2.0 + 0.3 || inner < 0.5 {
+        return;
+    }
+    let mut parts = Vec::new();
+    for (name, k) in [("body", -1.0), ("rail_2", 1.0)] {
+        let sides = [k * inner, k * hx];
+        let shape = Shape::Socket {
+            min: [sides[0].min(sides[1]), -hy, body.z0],
+            max: [sides[0].max(sides[1]), hy, body.z1],
+            front: None,
+            openings: along_positions(count, e)
+                .map(|y| [k * row / 2.0, y])
+                .collect(),
+            wide: [0.6 * e, 0.3 * e],
+            deep: [0.2 * e, deep],
+        };
+        parts.push(part(name, None, Material::Body, shape));
+    }
+    let low = body.z1 - 0.35 * (body.z1 - body.z0);
+    let bar = (0.8 * e).min(0.3 * hy);
+    let middle = if count > 6 {
+        &[1.0, -1.0, 0.0][..]
+    } else {
+        &[1.0, -1.0]
+    };
+    for (name, k) in ["bar_1", "bar_2", "bar_3"].into_iter().zip(middle) {
+        let y = k * (hy - bar / 2.0);
+        let shape = block(
+            [-inner, y - bar / 2.0, body.z0],
+            [inner, y + bar / 2.0, low],
+        );
+        parts.push(part(name, None, Material::Body, shape));
+    }
+    body.parts = parts;
+    // On the rail, between its end and the first opening.
+    body.mark = Some([-(row / 2.0 + inner) / 2.0, hy - 0.2 * e]);
+}
+
 pub(super) fn dual_in_line(
     d: &Dims,
     pick: Pick,
@@ -698,6 +747,9 @@ pub(super) fn dual_in_line(
             b.parts[0].material = Material::Metal;
         }
         b.mark = Some(in_corner([0.0; 2], [x, y], 1.0));
+        if socket {
+            open_frame(&mut b, [row, e], pins / 2);
+        }
         b
     } else {
         let mut b = super::molded_body(d, pick, o, x, y, z0);
@@ -828,9 +880,11 @@ pub(super) fn single_in_line(
     let stagger = d.get("e1").map_or(0.0, |v| v.nominal());
     // From the flat front to the pins as they leave the body.
     let depth = by.nominal();
+    // A flat one narrows to its front, where it is marked, and has its pins near its back.
+    let thin = half_round && depth < 0.45 * bx.nominal();
     let front = d.get("Q").map_or(
         if half_round {
-            0.36 * depth
+            if thin { depth - 0.55 } else { 0.36 * depth }
         } else {
             depth / 2.0
         },
@@ -839,7 +893,19 @@ pub(super) fn single_in_line(
     let mut package = boxed(x, y, z0, top);
     package.at = [0.0, y / 2.0 - front];
     if half_round {
-        let ring = half_disc(x, y);
+        let ring = if thin {
+            let (hx, hy, cut) = (x / 2.0, y / 2.0, y / 2.0);
+            vec![
+                [cut - hx, -hy],
+                [hx - cut, -hy],
+                [hx, cut - hy],
+                [hx, hy],
+                [-hx, hy],
+                [-hx, cut - hy],
+            ]
+        } else {
+            half_disc(x, y)
+        };
         package.parts = body(Shape::Prism {
             ring: ring.clone(),
             z0,

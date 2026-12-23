@@ -10,12 +10,13 @@ Main tests: the tests of [`src/model.rs`](../crates/footprint-tools/src/model.rs
 - **FP-BODY-1.1** A model is a list of named, coloured solids. Every one is closed and faces outward,
   except the marking ink, which is a flat sheet.
 - **FP-BODY-1.2** The names are `body`, `substrate` (BGA), `base`, `top`, `lid`, `flange`, `back`, `tab` and
-  `heatsink` for other pieces of a body, those of section 6, `polarity_band`, `polarity_stripe` and `polarity_mark`, `pin_<number>` for every lead with its pad's
+  `heatsink`, `seam`, `glaze`, `stub`, `rail_2`, `bar_1` onwards and `corner_1` onwards for other pieces of a body, those of section 6, `polarity_band`, `polarity_stripe` and `polarity_mark`, `pin_<number>` for every lead with its pad's
   number, `pin1_mark`, and `marking_<name>`. Several leads of one pad share a name.
 - **FP-BODY-1.3** Each solid has a material: body, metal, substrate or marking.
 - **FP-BODY-1.4** Default colours: black mold compound; tan for chips with a `CAP` prefix; near black
-  for other chips; white ceramic for castellated bodies; metal for cans, lids and flanges; red for
-  `LED` lenses; matte tin for leads, gold for those of headers; solder for balls. `body.color`, `body.lead_color` and
+  for other chips; white ceramic for resistor arrays and tan for `CAP` ones; dark ceramic for bodies with
+  a metal lid and for `CDIP`; metal for cans, lids and flanges; red for
+  `LED` lenses; matte tin for leads, gold for those of headers and of ceramic bodies with a lid; solder for balls. `body.color`, `body.lead_color` and
   `body.marking_color` replace them, given as `#rrggbb`, `[r, g, b]`, `[r, g, b, a]` or a name: the
   colours of the resistor code, `amber`, and `clear`. A colour that
   does not read, here or in `markings`, is an error: a component outside 0 to 1, or a text that is
@@ -134,10 +135,12 @@ files have the true surfaces: cylinders, balls and tori.
   through show the lead frame, `frame_1` onwards, with the `chip` on pin 1.
 - **FP-BODY-6.5** `CAPPRD` has a sleeve rolled in around the seal, a metal `top` inside its edge, with
   the score lines of a `vent` above 6 mm, and a stripe with minus signs, `minus_1` onwards, over pin 2.
-  The can of a `CAPAE` is bare. Discs have rounded edges and a `coating` down their leads. A film
+  The can of a `CAPAE` is bare. Discs have rounded edges and a `coating` down their leads,
+  blue for `VAR`, black for `THRM`, yellow for `FUS` and tan for others. `INDRD` is a drum with a waist. A film
   capacitor (`CAPRR`) is a box with rounded edges on small feet, `foot_1` onwards.
 - **FP-BODY-6.6** The housing of an LED on the board has a wall in steps, `wall_1` and `wall_2`, around
-  the `filling`, the `chip_1` onwards and a `window` of clear resin.
+  the `filling`, the `chip_1` onwards and a `window` of resin, yellow with phosphor unless
+  `body.color` says otherwise.
 
 ## Known gaps
 

@@ -572,6 +572,9 @@ pub enum BodyKind {
     Bga {
         /// Substrate thickness.
         substrate: f64,
+        /// How much of the substrate is seen around the mold cap, which then has slanted sides.
+        /// 0 when the package is sawn through both.
+        ledge: f64,
     },
     /// Made of [`Body::parts`].
     Parts,

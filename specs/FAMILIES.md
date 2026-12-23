@@ -60,13 +60,15 @@ rows with a label for a form.
 - **FP-FAM-2.2** A molded body is `E1` by `D` (two rows), `E1` by `D1` (four sides), or `D` by `E` for
   `molded_flat`, whose length runs along X. No-lead and custom bodies are `E` by `D`.
 - **FP-FAM-2.3** A molded body has a parting line at 40 % of its height, or `body.parting`, and draws
-  in above and below it by `body.draft`: 4 % of its shorter side by default, at most 0.08 mm.
+  in above and below it by `body.draft`. By default the sides lean 9 degrees over the higher of the
+  two halves, but not by more than 8 % of the shorter side.
 - **FP-FAM-2.4** No-lead bodies have upright sides. `body.parting` and `body.draft` do not apply. They
   stand at least 0.005 mm above the board.
 - **FP-FAM-2.5** `body.pin1_chamfer` cuts the body's pin 1 corner in plan, the one that the silkscreen
   marks. It has no effect on `chip`.
 - **FP-FAM-2.6** A BGA body starts at `A1` and ends at `A`, at least 0.2 mm above. Its lower 35 %, at
-  most 0.36 mm, is the substrate.
+  most 0.36 mm, is the substrate. From 18.5 mm up it is seen all around the mold cap, 5 % of the
+  shorter side wide.
 - **FP-FAM-2.7** A chip is a ceramic bar between two metal end caps of the length `t`, `T` high.
 - **FP-FAM-2.8** Defaults of missing rows: `c` 0.15 to 0.25 mm (gull wing) or 0.10 to 0.20 mm (molded
   flat); `A1` 0 to 0.10 mm (gull wing), 0 / 0.02 / 0.05 mm (no-lead) or 0; `A3` 0.2 mm.
@@ -93,25 +95,30 @@ rows with a label for a form.
   pin 1, the cathode.
 - **FP-FAM-7.2** `can` stands on a base with two flat leads under it. `CAPAE` is a round can of the
   diameter `D1`, with the corners of the base cut at pin 1, the positive lead, and a dark half moon at
-  the other. `XTAL` is an oblong one.
+  the other. The other corners of the base stand up around the can. `XTAL` is an oblong can on a flange.
 - **FP-FAM-7.3** `dfn` has its terminals wholly under the body, `e` apart along X from centre to centre
   and `e1` along Y. Numbers run counter-clockwise from the top left. With three, the single terminal
-  is 3, on the right, and `L1` by `b1`.
+  is 3, on the right, and `L1` by `b1`. `XTAL` and `OSC` are dark ceramic under a metal lid with a
+  golden seam and have gold terminals, here, in 7.4 with concave ones and in 7.5, as `LCC` in 7.7.
 - **FP-FAM-7.4** `chip_array` has concave terminals up the sides of a ceramic body. They are flat end
   caps when the prefix ends in `CAF`, `SF`, `CAXE` or `CAXS`. `b1` is the width of those in the
-  corners, which grow towards the end of the body. With two terminals `e` is not read.
+  corners, which grow towards the end of the body. With two terminals `e` is not read. Terminals that
+  reach past the end of the body are an error. `RES` has a black glaze between its terminals.
 - **FP-FAM-7.5** `corner_concave` has a terminal in every corner, `L` along X and `b` along Y.
 - **FP-FAM-7.6** `small_outline` has J-leads (`SOJ`, `OSCJ`), flat leads (`SOTFL`), leads bent under the
   body (`SOL`, `OSCL`), leads that stand on their ends (`DIPB`), or gull wings (`CFP`). `LEDSOL` and
   `LEDSOFL` are `SOL` and `SOTFL` for LEDs, see 7.12.
-- **FP-FAM-7.7** `chip_carrier` has J-leads (`PLCC`, and `PLCCS` for a socket), castellations (`LCC`,
+- **FP-FAM-7.7** `chip_carrier` has J-leads (`PLCC`, and `PLCCS` for a socket, which is open at
+  the top), castellations (`LCC`,
   `LCCS`) or gull wings (`CQFP`). Pin 1 is in the middle of the top side for `PLCC`, `PLCCS` and `LCC`,
   and at the top left for the others. `L1` lengthens terminal 1 of an `LCC`.
 - **FP-FAM-7.8** J-leads touch the board at the span `E2`, and `D2` across Y. Without it the span is
   1.65 to 2.4 mm less than the overall one, but not below half of it.
 - **FP-FAM-7.9** `tab` has `pins` leads on the left and a metal tab on the right, one number higher. `E`
   is measured from the lead tips to the end of the tab, and the footprint's origin is its middle. `L3`
-  is how far the tab sticks out of the body, `E2` by `D2` its solderable metal.
+  is how far the tab sticks out of the body, `E2` by `D2` its solderable metal. The leads are flat, in
+  one plane with the tab, when `A1` is 0, as of an SOT-89. A lead that the pin map leaves out keeps a
+  stub at the body.
 - **FP-FAM-7.10** `grid_array` has round contacts, or square ones with `square`. `BGAS` has balls, `CGA`
   columns, `PCGA` square pillars, `LGA` flat lands and `PGA` pins through the board. `staggered` leaves
   out every other position. Positions are named as those of a BGA.
@@ -119,7 +126,7 @@ rows with a label for a form.
   J-leads and `DIPB`, 1 mm for columns and pins, 0.02 mm for a tab or ceramic body.
 - **FP-FAM-7.12** `LEDSOL`, `LEDSOFL` and `LEDM` are LEDs in a white housing that is open at the top,
   round with the diameter `D1` or a rectangle of `E3` by `D3`, and by default round over most of the
-  body. The opening shows the chips and a clear or phosphor-coloured filling. The corner at pin 1 is
+  body. The opening shows the chips and a filling, yellow with phosphor by default. The corner at pin 1 is
   cut, or that at `body.cut_corner`, 1 to 4 counter-clockwise from there. `LEDC` is a chip on a thin
   board under a resin lens, with a green stripe at the cathode.
 
@@ -142,11 +149,12 @@ except for `axial`: its `L` is the length of the body, and its leads are 3.3 mm 
   and `-3` or `-4` at the end of its name. `b1` is the width of the stops on the leads of a lamp. With
   four `pins`, `e1` puts them in a square: 1 and 2 on the left, 3 and 4 on the right, `e1` apart.
 - **FP-FAM-8.3** `dual_in_line` has rows `eA` apart, bent down beside the body or straight under one as
-  wide as the row. `CDIP` and `DIPC` have upright sides, `DIPS` is a socket and `OSC` a metal can.
+  wide as the row. `CDIP` and `DIPC` have upright sides, `DIPS` is a socket, an open
+  frame with a contact for each pin, and `OSC` a metal can.
 - **FP-FAM-8.4** `single_in_line` has its pins along X, 1 on the left, behind the front of the body by
   `Q`, half its depth by default. `e1` sets every second pin back, as in a `ZIP`. `e2` is the pitch
   where the pins leave the body, when they are bent apart to `e` below it. `TO` is the half-round body
-  of a TO-92.
+  of a TO-92, or, less than 0.45 as deep as wide, one that narrows to its front as a TO-92S.
 - **FP-FAM-8.5** `flange` is a transistor with a hole in its flange, standing, or with `lying` on its
   back with the leads bent down. `H` is the length of body and flange, `H1` that of the bare flange, `Q`
   from the back of the flange to the leads, `L1` the lead between the body and the board, or the bend.

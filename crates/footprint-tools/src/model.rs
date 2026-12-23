@@ -16,7 +16,7 @@ use crate::spec::{Marking, Pin1Mark};
 pub mod colors {
     use crate::solid::Rgba;
     /// Black epoxy mold compound.
-    pub const MOLD: Rgba = [0.09, 0.09, 0.10, 1.0];
+    pub const MOLD: Rgba = [0.15, 0.15, 0.16, 1.0];
     /// Matte tin leads.
     pub const TIN: Rgba = [0.80, 0.80, 0.82, 1.0];
     /// Solder balls.
@@ -60,7 +60,17 @@ pub mod colors {
     /// Score lines of a vent.
     pub const SCORE: Rgba = [0.52, 0.53, 0.55, 1.0];
     /// Case of a film capacitor.
-    pub const FILM: Rgba = [0.16, 0.33, 0.55, 1.0];
+    pub const FILM: Rgba = [0.10, 0.35, 0.66, 1.0];
+    /// Coating of a varistor.
+    pub const VARISTOR: Rgba = [0.12, 0.30, 0.62, 1.0];
+    /// Coating of a resettable fuse.
+    pub const POLYFUSE: Rgba = [0.90, 0.66, 0.12, 1.0];
+    /// Dark ceramic of crystals, oscillators and carriers with a metal lid.
+    pub const DARK_CERAMIC: Rgba = [0.25, 0.23, 0.22, 1.0];
+    /// Housing of a surface-mount LED.
+    pub const LED_HOUSING: Rgba = [0.95, 0.95, 0.93, 1.0];
+    /// Resin with the phosphor of a white LED.
+    pub const PHOSPHOR: Rgba = [0.96, 0.82, 0.22, 0.95];
     /// Housing of a header.
     pub const HOUSING: Rgba = [0.20, 0.20, 0.21, 1.0];
     /// Gold-plated contacts of a header.
@@ -253,6 +263,9 @@ pub fn build(
 fn draft_of(b: &Body) -> f64 {
     match b.kind {
         BodyKind::Molded { draft, .. } => draft,
+        BodyKind::Bga { substrate, ledge } if ledge > 0.0 => {
+            ledge + 0.5 * (b.z1 - b.z0 - substrate)
+        }
         _ => 0.0,
     }
 }
@@ -592,7 +605,7 @@ fn body_solids(b: &Body, palette: Palette, mirror: [f64; 2]) -> Vec<Solid> {
             radius,
             [false, false],
         )],
-        BodyKind::Bga { substrate } => {
+        BodyKind::Bga { substrate, ledge } => {
             let mid = b.z0 + substrate;
             vec![
                 Solid::prism(
@@ -603,7 +616,15 @@ fn body_solids(b: &Body, palette: Palette, mirror: [f64; 2]) -> Vec<Solid> {
                     b.z0,
                     mid,
                 ),
-                Solid::prism("body", color, Material::Body, &ring, mid, b.z1),
+                if ledge > 0.0 {
+                    let foot = placed(inset(b.x, b.y, chamfer, ledge));
+                    let slant = ledge + 0.5 * (b.z1 - mid);
+                    let top = placed(inset(b.x, b.y, chamfer, slant));
+                    let sections: [(&[[f64; 2]], f64); 2] = [(&foot, mid), (&top, b.z1)];
+                    Solid::loft("body", color, Material::Body, &sections)
+                } else {
+                    Solid::prism("body", color, Material::Body, &ring, mid, b.z1)
+                },
             ]
         }
         BodyKind::Parts => Vec::new(),
@@ -868,7 +889,7 @@ fn lead_solid(name: &str, color: Rgba, lead: &Lead, body: &Body) -> Option<Solid
             edge,
             body_bottom,
         } => {
-            let s0 = (tip - foot).min(edge - 0.2 * edge.min(*foot));
+            let s0 = (tip - foot).min(edge - (0.2 * edge.min(*foot)).min(0.1));
             // The bottom of the body, which its draft makes smaller, ends here.
             let rise = tip.min(edge - draft_of(body));
             if body_bottom > thickness && rise > 0.0 {

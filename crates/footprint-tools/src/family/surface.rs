@@ -12,8 +12,8 @@ use crate::Error;
 use crate::dim::{Dim, Pick};
 use crate::ipc::{Ipc, LandPair, LeadFamily};
 use crate::model::colors;
-use crate::package::{Body, BodyKind, Land, LandShape, Lead, Seat, Shape, Side};
-use crate::solid::Material;
+use crate::package::{Body, BodyKind, Land, LandShape, Lead, Part, Seat, Shape, Side};
+use crate::solid::{Material, Rgba};
 use crate::spec::Form;
 
 /// Tenths of a millimetre, as in the names of chips.
@@ -169,17 +169,7 @@ pub(super) fn can(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Raw
             Material::Body,
             block([-hx, -hy, z0], [hx, hy, base]),
         ));
-        let ring = stadium([0.0; 2], 0.93 * x, 0.93 * y);
-        parts.push(part(
-            "body",
-            Some(colors::CAN),
-            Material::Metal,
-            Shape::Prism {
-                ring,
-                z0: base,
-                z1: top,
-            },
-        ));
+        parts.extend(crystal_can([0.96 * x, 0.96 * y], [base, top], colors::CAN));
     } else {
         // The corners of the positive end are cut.
         let cut = 0.18 * x.min(y);
@@ -198,6 +188,37 @@ pub(super) fn can(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Raw
             Shape::Prism { ring, z0, z1: base },
         ));
         let around = (d.get("D1")).map_or(0.96 * x.min(y), |v| v.pick(pick));
+        // The base holds the can between its corners, which stand higher.
+        let rim = base + (0.08 * (top - z0)).min(0.6);
+        let near = 0.72 * around;
+        for (name, [sx, sy]) in [
+            ("corner_1", [-1.0, 1.0]),
+            ("corner_2", [-1.0, -1.0]),
+            ("corner_3", [1.0, -1.0]),
+            ("corner_4", [1.0, 1.0]),
+        ] {
+            let cut = if sx < 0.0 { cut } else { 0.0 };
+            let mut ring = vec![[hx, near - hx], [hx, hy - cut], [hx - cut, hy]];
+            if cut <= 0.0 {
+                ring.pop();
+            }
+            ring.push([near - hy, hy]);
+            if near - hx >= hy - cut {
+                continue;
+            }
+            for p in &mut ring {
+                *p = [p[0] * sx, p[1] * sy];
+            }
+            if sx * sy < 0.0 {
+                ring.reverse();
+            }
+            let shape = Shape::Prism {
+                ring,
+                z0: base,
+                z1: rim,
+            };
+            parts.push(part(name, Some(colors::MOLD), Material::Body, shape));
+        }
         parts.push(part(
             "body",
             Some(colors::CAN),
@@ -255,6 +276,25 @@ pub(super) fn stadium(at: [f64; 2], x: f64, y: f64) -> Vec<[f64; 2]> {
     ring
 }
 
+/// The can of a crystal: oblong, `size` over the flange that seals it at its foot.
+pub(super) fn crystal_can([x, y]: [f64; 2], [z0, z1]: [f64; 2], color: Rgba) -> [Part; 2] {
+    let edge = (0.09 * x.min(y)).min(0.45);
+    let foot = z0 + (0.12 * (z1 - z0)).min(0.45);
+    let metal = |name, [x, y]: [f64; 2], [z0, z1]: [f64; 2]| {
+        let ring = stadium([0.0; 2], x, y);
+        part(
+            name,
+            Some(color),
+            Material::Metal,
+            Shape::Prism { ring, z0, z1 },
+        )
+    };
+    [
+        metal("body", [x - 2.0 * edge, y - 2.0 * edge], [foot, z1]),
+        metal("flange", [x, y], [z0, foot]),
+    ]
+}
+
 /// Moves the facing edges of the lands of a small body apart to [`LandPair::LEAST_GAP`]. Says
 /// whether that changed any.
 fn part_terminals(slots: &mut [Slot]) -> bool {
@@ -280,12 +320,18 @@ fn part_terminals(slots: &mut [Slot]) -> bool {
     changed
 }
 
+/// Whether a leadless body of this kind is ceramic under a metal lid, with gold terminals.
+pub(crate) fn has_lid(prefix: &str) -> bool {
+    ["XTAL", "OSC", "LCC"].iter().any(|p| prefix.starts_with(p))
+}
+
 /// Makes a plain body the ceramic one of a crystal, with a metal lid on it.
 fn lidded(body: &mut Body, o: &Options) {
     let (hx, hy) = (body.x / 2.0, body.y / 2.0);
     let rim = 0.06 * body.x.min(body.y);
-    let edge = body.z1 - 0.3 * (body.z1 - body.z0);
-    let ceramic = o.body.color.is_none().then_some(colors::WHITE);
+    let high = body.z1 - body.z0;
+    let (edge, seam) = (body.z1 - 0.3 * high, body.z1 - 0.22 * high);
+    let ceramic = o.body.color.is_none().then_some(colors::DARK_CERAMIC);
     body.parts = vec![
         part(
             "body",
@@ -294,10 +340,19 @@ fn lidded(body: &mut Body, o: &Options) {
             block([-hx, -hy, body.z0], [hx, hy, edge]),
         ),
         part(
+            "seam",
+            Some(colors::GOLD),
+            Material::Metal,
+            block(
+                [0.7 * rim - hx, 0.7 * rim - hy, edge],
+                [hx - 0.7 * rim, hy - 0.7 * rim, seam],
+            ),
+        ),
+        part(
             "lid",
             Some(colors::CAN),
             Material::Metal,
-            block([rim - hx, rim - hy, edge], [hx - rim, hy - rim, body.z1]),
+            block([rim - hx, rim - hy, seam], [hx - rim, hy - rim, body.z1]),
         ),
     ];
     body.kind = PARTS;
@@ -372,7 +427,7 @@ pub(super) fn dfn(
         parting: body.z0,
         draft: 0.0,
     };
-    if prefix.starts_with("XTAL") || prefix.starts_with("OSC") {
+    if has_lid(prefix) {
         lidded(&mut body, o);
     }
     let height = d.get("A").map_or(body.z1, |a| a.maximum());
@@ -396,6 +451,35 @@ pub(super) fn dfn(
         notes,
         ..Raw::new(slots, body, ipc.goals.courtyard, stem)
     })
+}
+
+/// Makes the body of a carrier its socket: a wall around the well that takes the carrier.
+fn open_socket(body: &mut Body) {
+    let [x, y] = [body.x, body.y];
+    let wall = (0.12 * x.min(y)).min(2.2);
+    let well = [x - 2.0 * wall, y - 2.0 * wall];
+    let floor = body.z0 + 0.35 * (body.z1 - body.z0);
+    let mut parts = vec![part(
+        "body",
+        None,
+        Material::Body,
+        block(
+            [-well[0] / 2.0, -well[1] / 2.0, body.z0],
+            [well[0] / 2.0, well[1] / 2.0, floor],
+        ),
+    )];
+    let walls = lamps::around_opening([x, y], well, body.pin1_chamfer);
+    for (name, ring) in ["wall_1", "wall_2"].into_iter().zip(walls) {
+        let shape = Shape::Prism {
+            ring,
+            z0: body.z0,
+            z1: body.z1,
+        };
+        parts.push(part(name, None, Material::Body, shape));
+    }
+    body.parts = parts;
+    body.kind = PARTS;
+    body.mark = body.mark.map(|[x, _]| [x, (y - wall) / 2.0]);
 }
 
 /// The forms of the terminals on the sides of a ceramic body.
@@ -442,14 +526,38 @@ pub(super) fn chip_array(
     };
     let mut body = ceramic_body(d, pick, o, bx.pick(pick), by.pick(pick));
     let edge = body.x / 2.0;
+    let lid = concave && has_lid(prefix);
+    if lid {
+        lidded(&mut body, o);
+    }
     if !concave {
         // Between the caps, which reach over the top.
         let small = body.x.min(body.y);
         let x = (l.pick(pick) + 0.12 * small - edge).min(0.0);
         body.mark = Some([x, body.y / 2.0 - 0.14 * small]);
     }
+    if prefix.starts_with("RES") {
+        // The glaze over the resistors, as far as the terminals.
+        let half = edge - 0.8 * l.pick(pick);
+        if half > 0.0 {
+            let top = [body.z1 - 0.01, body.z1 + 0.02];
+            let glaze = block(
+                [-half, 0.02 - body.y / 2.0, top[0]],
+                [half, body.y / 2.0 - 0.02, top[1]],
+            );
+            let color = Some(colors::RESISTOR);
+            (body.parts).push(part("glaze", color, Material::Body, glaze));
+        }
+    }
     let mut slots = Vec::new();
     let last = pins / 2 - 1;
+    let ends = pitch * last as f64 / 2.0 + b.nominal() / 2.0;
+    if ends > by.nominal() / 2.0 + 0.05 {
+        return Err(Error::Invalid(format!(
+            "the terminals reach {ends:.2} mm from the middle, past the end of the body (D {:.2} mm)",
+            by.nominal()
+        )));
+    }
     for (i, (side, along)) in dual(pins, pitch).into_iter().enumerate() {
         let id = (i + 1).to_string();
         let k = i % (last + 1);
@@ -465,7 +573,7 @@ pub(super) fn chip_array(
             width: w.pick(pick),
         };
         let lead = if concave {
-            place.castellation(edge, l.pick(pick), 0.9 * body.z1)
+            place.castellation(edge, l.pick(pick), if lid { 0.6 } else { 0.9 } * body.z1)
         } else {
             Lead::NoLead {
                 side,
@@ -515,7 +623,11 @@ pub(super) fn corner_concave(
     let ipc = Ipc::new(LeadFamily::CornerConcave, o.ipc);
     let across = ipc.pair(&bx, &l, &b);
     let down = ipc.pair(&by, &b, &l);
-    let body = ceramic_body(d, pick, o, bx.pick(pick), by.pick(pick));
+    let mut body = ceramic_body(d, pick, o, bx.pick(pick), by.pick(pick));
+    let lid = has_lid(prefix);
+    if lid {
+        lidded(&mut body, o);
+    }
     let (lp, bp) = (l.pick(pick), b.pick(pick));
     let size = [across.length(), down.length()];
     let center = [across.pitch() / 2.0, down.pitch() / 2.0];
@@ -530,7 +642,7 @@ pub(super) fn corner_concave(
                 let (y0, y1) = (y * (ey - deep[1]), y * ey);
                 block([x0.min(x1), y0.min(y1), 0.0], [x0.max(x1), y0.max(y1), z])
             };
-            let up = 0.8 * body.z1;
+            let up = if lid { 0.6 } else { 0.8 } * body.z1;
             let shapes = vec![box_of([lp, bp], 0.03), box_of([0.4 * lp.min(bp); 2], up)];
             Slot {
                 land: free_land(&id, [x * center[0], y * center[1]], size, land_shape(o), o),
@@ -633,9 +745,11 @@ pub(super) fn small_outline(
     let (t, tip) = (c.pick(pick), e.pick(pick) / 2.0);
     let edge = body.x / 2.0;
     if flat && body.kind != PARTS {
+        let parting = (body.z0 + t).min(body.z1);
+        let slant = || super::slant([body.x, body.y], [body.z0, parting, body.z1]);
         body.kind = BodyKind::Molded {
-            parting: (body.z0 + t).min(body.z1),
-            draft: (0.04 * body.x.min(body.y)).min(0.08),
+            parting,
+            draft: o.body.draft.unwrap_or_else(slant),
         };
     }
     let exit = f64::midpoint(body.z0, body.z1).max(t);
@@ -813,11 +927,17 @@ pub(super) fn chip_carrier(
             id,
         });
     }
+    if leadless {
+        lidded(&mut body, o);
+    }
     if from_top {
         let first = slots.first().map_or(0.0, |s| s.land.center[0]);
         body.mark = Some([first, body.y / 2.0 - 0.14 * body.y.min(8.0)]);
         if !leadless && o.body.pin1_chamfer.is_none() {
             body.pin1_chamfer = 1.14_f64.min(0.15 * body.x.min(body.y));
+        }
+        if prefix == "PLCCS" {
+            open_socket(&mut body);
         }
     }
     let height = d.get("A").map_or(body.z1, |a| a.maximum());
@@ -834,6 +954,31 @@ pub(super) fn chip_carrier(
         notes,
         ..Raw::new(slots, body, ipc.goals.courtyard, stem)
     })
+}
+
+/// Leaves the stub of each lead that is cut off a package with a tab, one of `absent`.
+pub(super) fn cut_leads(body: &mut Body, absent: &[&Slot]) {
+    for lead in absent.iter().filter_map(|s| s.lead.as_ref()) {
+        if let Lead::GullWing {
+            along,
+            width,
+            tip,
+            thickness,
+            exit_z,
+            edge,
+            ..
+        } = *lead
+        {
+            let (w, t) = (0.8 * width, thickness / 2.0);
+            let out = edge + (0.35 * (tip - edge)).min(1.0);
+            // The left side counts its leads downwards.
+            let shape = block(
+                [-out, -along - w, exit_z - t],
+                [0.3 - edge, -along + w, exit_z + t],
+            );
+            (body.parts).push(part("stub", Some(colors::TIN), Material::Metal, shape));
+        }
+    }
 }
 
 pub(super) fn tab(
@@ -876,6 +1021,8 @@ pub(super) fn tab(
     body.at = [tip - out.pick(pick) - body.x / 2.0, 0.0];
     let t = c.pick(pick);
     let edge = body.x / 2.0 - body.at[0];
+    // A body that stands on the board has its leads in one plane with the tab.
+    let flat = d.get("A1").is_some_and(|v| v.maximum() <= 0.0);
     let BodyKind::Molded { parting, .. } = body.kind else {
         return Err(Error::Invalid("a tabbed package is molded".into()));
     };
@@ -887,9 +1034,19 @@ pub(super) fn tab(
             along,
             width: b.pick(pick),
         };
-        slots.push(Slot {
-            land: land_of(&id, place, pair, o),
-            lead: Some(Lead::GullWing {
+        let lead = if flat {
+            Lead::Flat {
+                side: Side::Left,
+                along,
+                width: b.pick(pick),
+                tip,
+                foot: l.pick(pick),
+                thickness: t,
+                edge,
+                body_bottom: body.z0,
+            }
+        } else {
+            Lead::GullWing {
                 side: Side::Left,
                 along,
                 width: b.pick(pick),
@@ -898,7 +1055,11 @@ pub(super) fn tab(
                 thickness: t,
                 exit_z: parting.max(t / 2.0 + 0.01),
                 edge,
-            }),
+            }
+        };
+        slots.push(Slot {
+            land: land_of(&id, place, pair, o),
+            lead: Some(lead),
             id,
         });
     }
