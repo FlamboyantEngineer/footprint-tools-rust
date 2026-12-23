@@ -158,18 +158,22 @@ Holes and pads are those of [LANDS.md](LANDS.md#6-through-holes). `b` is the lea
 diameter when the row `c` is absent. `L` is the length below the board's surface, 3.3 mm by default. It
 is `L2` for `axial` and `radial`, whose `L` is the length of the body.
 
-- **FP-FAM-8.1** `axial` lies on the board, or stands on pin 1 with `vertical`. The body is round with
-  `D`, or a box of `W` by `T`. Without `e`, the holes are on the least multiple of 2.54 mm that leaves
-  a straight end and a bend at each side of the body, after J-STD-001. A `DIO` prefix gives a band at
-  pin 1. `JUMP` is a bare wire and reads `b`, `e` and `L` only.
+- **FP-FAM-8.1** `axial` lies on the board, or stands on pin 1 with `vertical`. The body is round
+  with `D`, or a box of `W` by `T`. Without `e`, the holes are on the least multiple of 2.54 mm that
+  leaves a straight end and a bend at each side of the body, after J-STD-001. A `DIO` prefix gives a
+  band at pin 1. Its leads and body have 12 sides. `JUMP` is a bare wire and reads `b`, `e` and `L`
+  only.
 - **FP-FAM-8.2** `radial` is a cylinder with `D`. With `L` and `W` it is a box, or an oblong can for
-  `XTAL`. A prefix ending in `RB` is a disc on edge, `D` by `W`. `CAPPRD` has a stripe at pin 2, the
-  negative lead. `LEDRD` is a round lamp on a flange of the diameter `D1`, by default 0.7 mm and 4 %
-  wider than the lens, or on a block of `L` by `W`. `A2` is how high the flange or block is. The
-  outline, the silkscreen and the courtyard go around it. `LEDRR` is a rectangular lamp. A lamp of
-  several colours has 3 or 4 `pins` in a row, bent in above the board to a body too narrow for them,
-  and `-3` or `-4` at the end of its name. `b1` is the width of the stops on the leads of a lamp. With
-  four `pins`, `e1` puts them in a square: 1 and 2 on the left, 3 and 4 on the right, `e1` apart.
+  `XTAL`. A prefix ending in `RB` is a disc on edge, `D` by `W`. A box of the prefix `CAPRR` stands
+  on a foot in each corner, unless `body.feet` is false, and its leads go up to the case between
+  them. Leads have 12 sides and round bodies 24, but for lamps. `L` is never the length of the
+  leads: that is `L2`. `CAPPRD` has a stripe at pin 2, the negative lead. `LEDRD` is a round lamp on
+  a flange of the diameter `D1`, by default 0.7 mm and 4 % wider than the lens, or on a block of `L`
+  by `W`. `A2` is how high the flange or block is. The outline, the silkscreen and the courtyard go
+  around it. `LEDRR` is a rectangular lamp. A lamp of several colours has 3 or 4 `pins` in a row,
+  bent in above the board to a body too narrow for them, and `-3` or `-4` at the end of its name.
+  `b1` is the width of the stops on the leads of a lamp. With four `pins`, `e1` puts them in a
+  square: 1 and 2 on the left, 3 and 4 on the right, `e1` apart.
 - **FP-FAM-8.3** `dual_in_line` has rows `eA` apart, bent down beside the body or straight under one as
   wide as the row. `CDIP` and `DIPC` have upright sides, `DIPS` is a socket, an open
   frame with a contact for each pin, and `OSC` a metal can with rounded edges on a plate, whose corner

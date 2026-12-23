@@ -1231,6 +1231,33 @@ mod tests {
         assert!(h.query_by_label("Pin drill").is_none());
     }
 
+    /// FP-BODY-6.2: resistors and inductors take a count of bands, a film capacitor no feet.
+    #[test]
+    fn bands_and_feet_are_chosen() {
+        let count = |h: &Harness<'_, ViewerApp>, start: &str| {
+            let solids = made(h).solids;
+            solids.iter().filter(|s| s.name.starts_with(start)).count()
+        };
+        let mut h = window([1500.0, 2400.0], "DIN0207");
+        assert_eq!(count(&h, "band_"), 5);
+        for (choice, bands) in [("6", 6), ("3", 3), ("By value", 5)] {
+            click(&mut h, choice);
+            assert_eq!(count(&h, "band_"), bands, "{choice}");
+        }
+        let mut h = window([1500.0, 2400.0], "INDAD1200W60L900D350B");
+        assert_eq!(count(&h, "band_"), 0);
+        click(&mut h, "4");
+        assert_eq!(count(&h, "band_"), 4);
+        let mut h = window([1500.0, 2400.0], "CAP-FILM-7.2x2.5x6.5");
+        assert_eq!(count(&h, "foot_"), 4);
+        // The choice for the vias, further down, has a "None" too.
+        let none: Vec<_> = h.get_all_by_label("None").collect();
+        none.first().expect("a choice without feet").click();
+        drop(none);
+        h.run_steps(4);
+        assert_eq!(count(&h, "foot_"), 0);
+    }
+
     /// FP-VIEW-3.7: the eyes of both lists hide layers, also of the next package.
     #[test]
     fn layers_are_hidden() {
@@ -1264,11 +1291,16 @@ mod tests {
         assert!(copper(&h));
     }
 
-    /// Whether the model of the spec as it stands has text on it.
-    fn inked(h: &Harness<'_, ViewerApp>) -> bool {
+    /// The model of the spec as it stands.
+    fn made(h: &Harness<'_, ViewerApp>) -> footprint_tools::model::Model {
         let spec = Spec::from_toml(&h.state().spec_text).expect("a spec");
         let made = generate_with(&spec, Pick::Nom, &BTreeMap::new(), &Settings::default());
-        let solids = made.expect("generates").model.solids;
+        made.expect("generates").model
+    }
+
+    /// Whether that model has text on it.
+    fn inked(h: &Harness<'_, ViewerApp>) -> bool {
+        let solids = made(h).solids;
         solids.iter().any(|s| s.name.starts_with("marking_"))
     }
 

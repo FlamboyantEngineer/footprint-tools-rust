@@ -228,11 +228,15 @@ fn generated_models_fit_their_footprints() {
         let off = g.package.body.z0;
         let [x, y, z] = f.offset;
         assert!(x.abs().max(y.abs()) < 0.2, "{}: {f:?}", o.id);
-        // Leads that are bent on their way to the board show their bend.
-        let bent = matches!(
-            o.family(),
-            Family::SingleInLine { .. } | Family::Flange { .. }
-        ) && ["e1", "e2"].iter().any(|r| o.table().get(r).is_some());
+        // Leads that are bent on their way to the board show their bend: those of some transistors,
+        // and those of an LED with three or four, which spread below the lens.
+        let bent = match o.family() {
+            Family::SingleInLine { .. } | Family::Flange { .. } => {
+                ["e1", "e2"].iter().any(|r| o.table().get(r).is_some())
+            }
+            Family::Radial { pins, .. } => pins > 2,
+            _ => false,
+        };
         if bent {
             assert!((-off..=0.0).contains(&z), "{}: {f:?}", o.id);
         } else {

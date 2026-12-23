@@ -8,7 +8,7 @@ Main tests: the tests of [`src/model.rs`](../crates/footprint-tools/src/model.rs
 ## 1. Solids
 
 - **FP-BODY-1.1** A model is a list of named, coloured solids. Every one is closed and faces outward,
-  except the marking ink, which is a flat sheet.
+  except the marking ink, which is a sheet: flat, or around a body for the bands of an axial or MELF part.
 - **FP-BODY-1.2** The names are `body`, `substrate` (BGA), `base`, `top`, `lid`, `flange`, `back`, `tab` and
   `heatsink`, `seam`, `glaze`, `stub`, `rail_2`, `bar_1` onwards and `corner_1` onwards for other pieces of a body, those of section 6, `polarity_band`, `polarity_stripe` and `polarity_mark`, `pin_<number>` for every lead with its pad's
   number, `pin1_mark`, and `marking_<name>`. Several leads of one pad share a name.
@@ -40,6 +40,7 @@ Main tests: the tests of [`src/model.rs`](../crates/footprint-tools/src/model.rs
   dimensions, and so does generating at that pick.
 - **FP-BODY-2.2** Bends are arcs of a 16-sided circle with a centre-line radius of up to 1.25 times the
   thickness. Where there is no room the corner is plain.
+  The bends of round leads and of square pins shade smoothly.
 - **FP-BODY-2.3** A no-lead terminal is a box from the body edge inward, `A3` thick, at most 90 % of the
   height. It stands out of the side by 0.005 mm so that it shows. It goes on up to a body that stands
   higher than that.
@@ -152,11 +153,12 @@ files have the true surfaces: cylinders, balls and tori.
   | `window`, `lens` | none | Glass flush in the top of a round can, or a dome of it |
 
 - **FP-BODY-6.2** A round resistor has the colour bands of IEC 60062 for the values `resistance`
-  (default `10k`), `tolerance` (default `1`) and, for a sixth band, `tempco` in ppm/K. Looser than 2 %
-  there are two digits where they are enough, else three. Zero is one black band, and an empty
+  (default `10k`), `tolerance` (default `1`) and, for a sixth band, `tempco` in ppm/K. Looser than 2
+  % there are two digits where they are enough, else three. Zero is one black band, and an empty
   `resistance` gives none. A value without a code is an error. `body.bands` lists up to 6 colours
-  instead, or none with `[]`. The lacquer is blue with five bands and more, beige with fewer. The
-  solids are `band_1` to `band_6` from pin 1.
+  instead, or none with `[]`. An inductor can have such a list too, and has no bands without it. The
+  lacquer is blue with five bands and more, beige with fewer. The solids are `band_1` to `band_6`
+  from pin 1.
 - **FP-BODY-6.3** A glass body shows `stud_1`, `stud_2` and `chip`. `body.color` tints the glass.
 - **FP-BODY-6.4** A lamp is `diffused`, or `clear` or `opaque` with `body.finish`. The alpha of a
   `body.color` with one wins. A clear lamp without a colour is water-clear. Lenses that light goes

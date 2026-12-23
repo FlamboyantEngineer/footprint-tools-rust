@@ -377,6 +377,29 @@ const RADIAL: &[Row] = &[
     A1,
     TAILS,
 ];
+const RADIAL_ROUND: &[Row] = &[
+    WIRE,
+    need("e", "Lead spacing"),
+    need("A", "Overall height"),
+    need("D", "Body diameter"),
+    may("c", "Lead thickness, if it is flat"),
+    A1,
+    TAILS,
+];
+const RADIAL_BOX: &[Row] = &[
+    WIRE,
+    need("e", "Lead spacing"),
+    need("A", "Overall height"),
+    need("L", "Body length"),
+    need("W", "Body width"),
+    may("c", "Lead thickness, if it is flat"),
+    may(
+        "e1",
+        "Distance between two rows, if it has four leads in a square",
+    ),
+    A1,
+    TAILS,
+];
 const ROUND_LAMP: &[Row] = &[
     WIRE,
     need("e", "Lead spacing"),
@@ -653,6 +676,9 @@ pub(crate) fn of(family: &Family) -> &'static [Row] {
         Family::Axial { prefix, .. } if prefix.starts_with("JUMP") => JUMP,
         Family::Axial { .. } => AXIAL,
         Family::Radial { prefix, .. } if prefix.starts_with("LEDRD") => ROUND_LAMP,
+        Family::Radial { prefix, .. } if prefix.starts_with("LED") => RADIAL,
+        Family::Radial { prefix, .. } if prefix.ends_with("RD") => RADIAL_ROUND,
+        Family::Radial { prefix, .. } if prefix.ends_with("RR") => RADIAL_BOX,
         Family::Radial { .. } => RADIAL,
         Family::DualInLine { .. } => DUAL_IN_LINE,
         Family::SingleInLine { .. } => SINGLE_IN_LINE,

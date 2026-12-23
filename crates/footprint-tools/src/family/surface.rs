@@ -279,8 +279,8 @@ pub(super) fn stadium(at: [f64; 2], x: f64, y: f64) -> Vec<[f64; 2]> {
     let square = [[1.0, 1.0], [-1.0, 1.0], [-1.0, -1.0], [1.0, -1.0]];
     let mut ring: Vec<[f64; 2]> = Vec::new();
     for (q, c) in square.iter().enumerate() {
-        for k in 0..=4 {
-            let (s, o) = ((q as f64 + f64::from(k) / 4.0) * std::f64::consts::FRAC_PI_2).sin_cos();
+        for k in 0..=3 {
+            let (s, o) = ((q as f64 + f64::from(k) / 3.0) * std::f64::consts::FRAC_PI_2).sin_cos();
             let p = [
                 at[0] + c[0] * (x / 2.0 - r) + r * o,
                 at[1] + c[1] * (y / 2.0 - r) + r * s,
@@ -435,7 +435,7 @@ fn lidded(body: &mut Body, o: &Options, notched: bool) {
     let base = Shape::Prism { ring, z0, z1 };
     let round = |inset: f64, radius: f64| {
         let ring = plan::rect([inset - hx, inset - hy, hx - inset, hy - inset]);
-        plan::round(&ring, &[radius; 4])
+        plan::round_in(&ring, &[radius; 4], 3)
     };
     let top = body.z1 - seam;
     body.parts = vec![

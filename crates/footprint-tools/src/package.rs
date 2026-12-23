@@ -410,7 +410,8 @@ pub enum Shape {
         outline: Vec<Turn>,
         /// Only a skin over it.
         skin: Option<Skin>,
-        /// The diameter of the body it lies on, whose facets it shares.
+        /// The diameter of the body it is printed on, whose facets it shares. It is a surface around
+        /// that, without ends.
         on: Option<f64>,
     },
 }
@@ -657,6 +658,12 @@ pub struct Body {
     /// Where it takes markings, the usual place first. `None` is all of its flat top, and an empty
     /// list nowhere, as on a lens.
     pub panels: Option<Vec<Panel>>,
+    /// How many sides the round leads and the round parts of the body have, where it is not the
+    /// usual count for their size.
+    pub sides: Option<[usize; 2]>,
+    /// Where the band of the cathode is on a body that lies: its two ends along X. The silkscreen
+    /// has a line as wide there.
+    pub cathode: Option<[f64; 2]>,
 }
 
 impl Body {
@@ -707,6 +714,8 @@ impl Body {
             band: None,
             front_mark: None,
             panels: None,
+            sides: None,
+            cathode: None,
         }
     }
 

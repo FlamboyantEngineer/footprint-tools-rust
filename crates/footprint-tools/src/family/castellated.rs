@@ -93,8 +93,8 @@ fn quarter(
 ) -> impl DoubleEndedIterator<Item = [f64; 2]> {
     let [sx, sy] = CORNERS[corner % 4];
     let first = (corner as f64 + 1.0) * std::f64::consts::FRAC_PI_2;
-    (0..=QUARTER).map(move |k| {
-        let (s, c) = (first - k as f64 / QUARTER as f64 * std::f64::consts::FRAC_PI_2).sin_cos();
+    (0..=3).map(move |k| {
+        let (s, c) = (first - f64::from(k) / 3.0 * std::f64::consts::FRAC_PI_2).sin_cos();
         [sx * hx + radius * c, sy * hy + radius * s]
     })
 }

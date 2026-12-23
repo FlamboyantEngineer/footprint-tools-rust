@@ -204,7 +204,7 @@ pub fn build(
         if let Lead::Formed { shapes, .. } = lead {
             let made = shapes
                 .iter()
-                .map(|s| shape_solid(&name, color, Material::Metal, s));
+                .map(|s| shape_solid(&name, color, Material::Metal, s, b.sides.map(|s| s[0])));
             solids.extend(made.filter(|s| !s.faces.is_empty()));
         } else if let Some(s) = lead_solid(&name, color, lead, b) {
             solids.push(s);
@@ -486,16 +486,26 @@ fn rect_ring(x: f64, y: f64, chamfer: f64) -> Vec<[f64; 2]> {
 
 /// Segments of a round section: those of a body, large and seen from close, are finer.
 pub(crate) fn circle(diameter: f64) -> Vec<[f64; 2]> {
-    let n = if diameter > 2.0 { 32 } else { 16 };
+    circle_of(diameter, if diameter > 2.0 { 32 } else { 16 })
+}
+
+fn circle_of(diameter: f64, n: usize) -> Vec<[f64; 2]> {
     (0..n)
         .map(|k| {
-            let (s, c) = (std::f64::consts::TAU * f64::from(k) / f64::from(n)).sin_cos();
+            let (s, c) = (std::f64::consts::TAU * k as f64 / n as f64).sin_cos();
             [c * diameter / 2.0, s * diameter / 2.0]
         })
         .collect()
 }
 
-fn shape_solid(name: &str, color: Rgba, material: Material, shape: &Shape) -> Solid {
+/// The solid of a shape, whose round parts have `around` sides or the usual count for their size.
+fn shape_solid(
+    name: &str,
+    color: Rgba,
+    material: Material,
+    shape: &Shape,
+    around: Option<usize>,
+) -> Solid {
     match shape {
         Shape::Prism { ring, z0, z1 } => Solid::prism(name, color, material, ring, *z0, *z1),
         Shape::Rod {
@@ -505,7 +515,10 @@ fn shape_solid(name: &str, color: Rgba, material: Material, shape: &Shape) -> So
             tips,
         } => {
             let (ring, round) = match section {
-                Section::Round(d) => (circle(*d), Some(d / 2.0)),
+                Section::Round(d) => {
+                    let n = around.unwrap_or_else(|| sides(*d));
+                    (circle_of(*d, n), Some(d / 2.0))
+                }
                 Section::Flat { width, thickness } => (
                     crate::plan::rect([
                         -width / 2.0,
@@ -570,12 +583,30 @@ fn shape_solid(name: &str, color: Rgba, material: Material, shape: &Shape) -> So
         } => {
             if let Some(k) = skin {
                 return Solid::turned_skin(
-                    name, color, material, *base, *axis, k.zero, *from, outline, k.layer, k.angles,
+                    name,
+                    color,
+                    material,
+                    *base,
+                    *axis,
+                    k.zero,
+                    *from,
+                    outline,
+                    k.layer,
+                    k.angles,
+                    around.unwrap_or(32),
                 );
             }
             let widest = (outline.iter()).fold(from[1], |m, t| m.max(t.end()[1]));
-            let sides = sides(on.unwrap_or(2.0 * widest));
-            Solid::turned(name, color, material, *base, *axis, *from, outline, sides)
+            let sides = around.unwrap_or_else(|| sides(on.unwrap_or(2.0 * widest)));
+            let mut made =
+                Solid::turned(name, color, material, *base, *axis, *from, outline, sides);
+            if on.is_some() {
+                // Ink: only what is seen of it, without its ends.
+                made.retain_faces(|f| f.len() <= 4);
+                made.drop_unused();
+                made.sheet = true;
+            }
+            made
         }
     }
 }
@@ -671,7 +702,10 @@ fn body_solids(b: &Body, palette: Palette, mirror: [f64; 2]) -> Vec<Solid> {
     };
     solids.extend(
         (b.parts.iter())
-            .map(|p| shape_solid(p.name, p.color.unwrap_or(color), p.material, &p.shape))
+            .map(|p| {
+                let color = p.color.unwrap_or(color);
+                shape_solid(p.name, color, p.material, &p.shape, b.sides.map(|s| s[1]))
+            })
             .filter(|s| !s.faces.is_empty()),
     );
     solids

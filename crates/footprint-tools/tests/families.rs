@@ -173,7 +173,7 @@ fn every_form_is_a_whole_package() {
         for pick in Pick::ALL {
             let g = made(spec, pick, Density::B).unwrap_or_else(|e| panic!("{name}: {e}"));
             for s in &g.model.solids {
-                if !s.is_closed() {
+                if !s.sheet && !s.is_closed() {
                     fails(format!("{name}: {} is open", s.name));
                 }
             }

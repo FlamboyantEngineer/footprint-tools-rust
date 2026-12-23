@@ -23,10 +23,15 @@ pub(crate) enum Kind {
     /// The built-in outlines with these ids, or whose ids start with what is before a `*`. One
     /// that fits several goes to the closest.
     Outlines(&'static [&'static str]),
+    /// The same, and more packages with their titles.
+    More(
+        &'static [&'static str],
+        &'static [(&'static str, &'static str)],
+    ),
     /// Every chip size, for a part with this letter in names, and more packages with their titles.
     Chips(&'static str, &'static [(&'static str, &'static str)]),
 }
-use Kind::{Chips, One, Outlines};
+use Kind::{Chips, More, One, Outlines};
 
 /// The types of packages by group: at least one for every family, form and name prefix.
 pub(crate) const KINDS: &[(&str, &[(&str, Kind)])] = &[
@@ -135,8 +140,10 @@ pub(crate) const KINDS: &[(&str, &[(&str, Kind)])] = &[
         "SOIC, SOP and SOT",
         &[
             (
-                "SOIC and HSOP",
-                Outlines(&["MS-012-*", "MS-013-*", "MO-119-*", "MO-155-*", "HSOP-*"]),
+                "SOIC, SOP and HSOP",
+                Outlines(&[
+                    "SOP-4*", "LSOP-4", "MS-012-*", "MS-013-*", "MO-119-*", "MO-155-*", "HSOP-*",
+                ]),
             ),
             (
                 "SSOP, HSSOP and PowerSSO",
@@ -167,7 +174,6 @@ pub(crate) const KINDS: &[(&str, &[(&str, Kind)])] = &[
                 Outlines(&["SOT-5*", "SOT-6*", "SOT-7*", "SOT-9*"]),
             ),
             ("HDSOP: DDPAK, QDPAK, TOLT", Outlines(&["HDSOP-*"])),
-            ("SOP with 4 leads", Outlines(&["SOP-4*", "LSOP-4"])),
             ("SMDIP", Outlines(&["SMDIP-*"])),
             ("SOJ", Outlines(&["MS-023-*", "MS-027-*"])),
             ("SOL, leads bent in", One("SOL127P900X380-26N")),
@@ -226,32 +232,37 @@ pub(crate) const KINDS: &[(&str, &[(&str, Kind)])] = &[
     (
         "Axial parts",
         &[
-            ("Carbon or metal film resistor", Outlines(&["DIN0*"])),
-            ("Glass diode", Outlines(&["DO-34", "DO-35"])),
+            (
+                "Resistor with bands",
+                More(
+                    &["DIN0*"],
+                    &[
+                        ("Standing, 6.4 x 2.4 mm", "RESADV300W55L640D240B"),
+                        (
+                            "Plain cylinder, no bands",
+                            "jedec = \"DIN0617\"\n\n[body]\nform = \"cylinder\"\nbands = []\n",
+                        ),
+                    ],
+                ),
+            ),
+            (
+                "Glass diode",
+                More(
+                    &["DO-34", "DO-35"],
+                    &[(
+                        "DO-41, glass",
+                        "jedec = \"DO-41\"\n\n[body]\nform = \"glass\"\n",
+                    )],
+                ),
+            ),
             (
                 "Diode",
                 Outlines(&["DO-41", "DO-15", "DO-201*", "A-405", "P600"]),
             ),
-            (
-                "Resistor, six bands",
-                One(
-                    "jedec = \"DIN0207\"\n\n[values]\nresistance = \"4.99k\"\ntolerance = \"0.1\"\ntempco = \"25\"\n",
-                ),
-            ),
-            (
-                "Resistor, plain cylinder",
-                One("jedec = \"DIN0617\"\n\n[body]\nform = \"cylinder\"\nbands = []\n"),
-            ),
-            ("Resistor, any size", One("RESAD900W55L640D240B")),
-            ("Resistor, standing", One("RESADV300W55L640D240B")),
             ("Resistor, rectangular", One("RESAR900W55L640T240H240B")),
             (
                 "Resistor, rectangular, standing",
                 One("RESARV300W55L640T240H240B"),
-            ),
-            (
-                "Glass diode DO-41",
-                One("jedec = \"DO-41\"\n\n[body]\nform = \"glass\"\n"),
             ),
             ("Diode, standing", One("DIOADV300W55L640D240B")),
             ("Electrolytic capacitor", One("CAPPAD1500W70L1000D450B")),
@@ -266,7 +277,6 @@ pub(crate) const KINDS: &[(&str, &[(&str, Kind)])] = &[
             ("Electrolytic capacitor", Outlines(&["CAP-RADIAL-*"])),
             ("Film capacitor", Outlines(&["CAP-FILM-*"])),
             ("Disc capacitor", One("CAPRB500W50L620T300H900B")),
-            ("Film capacitor, any size", One("CAPRR500W50L720T250H700B")),
             ("Varistor", One("VARRB500W60L700T400H1000B")),
             ("Resettable fuse", One("FUSRB500W50L750T310H1200B")),
             ("Inductor", One("INDRD500W60D800H1000B")),
@@ -446,6 +456,21 @@ pub(crate) fn packages() -> Vec<Vec<Vec<Package>>> {
         let id = is_chip(&l.outline).then(|| l.outline.id.clone());
         (id.is_none(), id)
     });
+    let built_in = |g: usize, k: usize| {
+        let own = listed.iter().filter(move |l| l.kind == Some((g, k)));
+        own.map(|l| Package {
+            title: title(&l.outline),
+            what: l.outline.id.clone(),
+            about: l.outline.description.clone(),
+        })
+    };
+    let others = |more: &'static [(&'static str, &'static str)]| {
+        more.iter().map(|(title, what)| Package {
+            title: (*title).to_owned(),
+            what: (*what).to_owned(),
+            about: String::new(),
+        })
+    };
     let of_kind = |g: usize, k: usize, kind: Kind| -> Vec<Package> {
         match kind {
             One(what) => vec![Package {
@@ -453,14 +478,8 @@ pub(crate) fn packages() -> Vec<Vec<Vec<Package>>> {
                 what: what.to_owned(),
                 about: String::new(),
             }],
-            Outlines(_) => (listed.iter())
-                .filter(|l| l.kind == Some((g, k)))
-                .map(|l| Package {
-                    title: title(&l.outline),
-                    what: l.outline.id.clone(),
-                    about: l.outline.description.clone(),
-                })
-                .collect(),
+            Outlines(_) => built_in(g, k).collect(),
+            More(_, more) => built_in(g, k).chain(others(more)).collect(),
             Chips(letter, more) => (listed.iter())
                 .filter(|l| is_chip(&l.outline))
                 .map(|l| Package {
@@ -468,11 +487,7 @@ pub(crate) fn packages() -> Vec<Vec<Vec<Package>>> {
                     what: format!("{letter}{}", l.outline.id),
                     about: String::new(),
                 })
-                .chain(more.iter().map(|(title, what)| Package {
-                    title: (*title).to_owned(),
-                    what: (*what).to_owned(),
-                    about: String::new(),
-                }))
+                .chain(others(more))
                 .collect(),
         }
     };
@@ -495,7 +510,9 @@ fn closest(o: &Outline) -> Option<(usize, usize)> {
     let mut best: Option<(usize, (usize, usize))> = None;
     for (g, (_, kinds)) in KINDS.iter().enumerate() {
         for (k, (_, kind)) in kinds.iter().enumerate() {
-            let Outlines(patterns) = kind else { continue };
+            let (Outlines(patterns) | More(patterns, _)) = kind else {
+                continue;
+            };
             for p in *patterns {
                 let fits = match p.strip_suffix('*') {
                     Some(start) => o.id.starts_with(start),

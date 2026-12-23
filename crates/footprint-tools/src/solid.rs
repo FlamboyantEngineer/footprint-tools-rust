@@ -737,7 +737,7 @@ impl Solid {
     /// A section that follows a line in an upright plane, with mitred joints. `across` is the
     /// level unit vector square to that plane; the section is a convex polygon,
     /// counter-clockwise, its first axis along `across`. A `round` one of this radius shades
-    /// smoothly, and so do the bends of a rectangular one. Points on the same place count once; a
+    /// smoothly, and so do the bends of either. Points on the same place count once; a
     /// line without length gives no faces.
     pub fn tube(
         name: &str,
@@ -765,11 +765,9 @@ impl Solid {
             .collect();
         let up = |run: P3| cross(run, across);
         let n = section.len();
-        let bends = if round.is_none() {
-            bends(&line, &runs, across)
-        } else {
-            Vec::new()
-        };
+        let mut bends = bends(&line, &runs, across);
+        // A round section does not turn about a line that it reaches over.
+        bends.retain(|bend| round.is_none_or(|r| bend.radius > 1.01 * r));
         for (i, p) in line.iter().enumerate() {
             let (a, b) = (
                 up(runs[i.saturating_sub(1)]),
@@ -798,14 +796,26 @@ impl Solid {
         }
         s.faces.push((0..n).map(|i| at(runs.len(), i)).collect());
         if let Some(radius) = round {
-            s.curves = (runs.iter().zip(&line))
-                .map(|(run, p)| Curve {
-                    shape: CurveShape::Cylinder(*run),
-                    center: *p,
+            let straight = |k: &usize| !bends.iter().any(|b| (b.first..b.last).contains(k));
+            s.curves = (0..runs.len())
+                .filter(straight)
+                .map(|k| Curve {
+                    shape: CurveShape::Cylinder(runs[k]),
+                    center: line[k],
                     radius,
                     concave: false,
                 })
                 .collect();
+            s.curves.extend(bends.iter().map(|bend| Curve {
+                shape: CurveShape::Torus {
+                    axis: across,
+                    major: bend.radius,
+                },
+                center: bend.center,
+                radius,
+                concave: false,
+            }));
+            return s;
         }
         let half = section.iter().fold(0.0_f64, |m, q| m.max(q[1].abs()));
         for bend in &bends {
@@ -942,7 +952,8 @@ impl Solid {
     }
 
     /// A skin over part of a solid of revolution: between its outline moved out by `out` and in by
-    /// `depth`, from one angle to another (radians, from the direction of `zero` about `axis`).
+    /// `depth`, from one angle to another (radians, from the direction of `zero` about `axis`), with as
+    /// many facets as one all around has `sides`.
     #[expect(
         clippy::too_many_arguments,
         reason = "the look, the frame, the outline and the piece of it"
@@ -958,11 +969,12 @@ impl Solid {
         outline: &[Turn],
         [out, depth]: [f64; 2],
         [start, end]: [f64; 2],
+        sides: usize,
     ) -> Self {
         let mut s = Solid::new(name, color, material);
         let v = cross(axis, zero);
-        let steps =
-            (((end - start).abs() / (std::f64::consts::PI / 16.0) - 1e-6).ceil() as usize).max(2);
+        let step = std::f64::consts::TAU / sides as f64;
+        let steps = (((end - start).abs() / step - 1e-6).ceil() as usize).max(2);
         let mut layer = |by: f64| -> Vec<Vec<u32>> {
             let (from, outline) = moved(from, outline, by);
             let (line, curves) = turned_line(base, axis, from, &outline);

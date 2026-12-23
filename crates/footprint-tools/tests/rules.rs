@@ -255,7 +255,15 @@ fn the_silkscreen_stays_inside_the_courtyard() {
                 } => (vec![*a, *b], width / 2.0),
                 _ => continue,
             };
-            // The marks of pin 1 can be outside: the dot, and the lines at the land of a DFN.
+            // The marks of pin 1 can be outside: the dot, the lines at the land of a DFN, and the plus
+            // sign of a capacitor.
+            let long = (points[0][0] - points[1][0]).hypot(points[0][1] - points[1][1]);
+            let plus = text.contains("CAP-RADIAL")
+                && (long - 1.0).abs() < 1e-9
+                && points.iter().all(|p| p[0] < 0.0 && p[1] > 0.0);
+            if plus {
+                continue;
+            }
             if f.lands
                 .first()
                 .is_some_and(|l| marks(l, a_dfn(text), &points))

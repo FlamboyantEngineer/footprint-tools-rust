@@ -524,13 +524,22 @@ pub fn generate_with(
         },
         silk_width: spec.footprint.silk_width.unwrap_or(0.12),
         silk_clearance: spec.footprint.silk_clearance.unwrap_or(0.2),
-        pin1_corner: settings.silk_pin1_corner,
+        pin1_corner: settings.silk_pin1_corner && largest.body.cathode.is_none(),
         polarized,
-        mark: match family {
+        mark: match &family {
             // The corner of the outline alone tells the first pin.
             spec::Family::Header { .. } => footprint::Pin1Silk::Bare,
             spec::Family::Dfn { .. } | spec::Family::NoLeadDual { .. } => {
                 footprint::Pin1Silk::Corner
+            }
+            spec::Family::Axial { .. } if largest.body.cathode.is_some() => {
+                footprint::Pin1Silk::Bare
+            }
+            spec::Family::Radial { prefix, .. } if prefix.starts_with("CAPPRD") => {
+                match settings.silk_polarity {
+                    spec::SilkPolarity::Plus => footprint::Pin1Silk::Plus,
+                    spec::SilkPolarity::Half => footprint::Pin1Silk::Half,
+                }
             }
             _ => footprint::Pin1Silk::Dot,
         },

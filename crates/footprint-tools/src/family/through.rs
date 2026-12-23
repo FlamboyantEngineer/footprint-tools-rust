@@ -267,6 +267,7 @@ pub(super) fn axial(
         let body = Body {
             parts,
             panels: Some(Vec::new()),
+            sides: Some([12, 12]),
             ..Body::new([s, wire], 0.0, z + wire / 2.0, PARTS)
         };
         let stem = format!("{prefix}{}W{width}{{f}}", hundredths(s));
@@ -406,10 +407,12 @@ pub(super) fn axial(
         let body = Body {
             parts,
             panels: panels.or_else(|| Some(boxed(lp, wp, z0, z0 + tp).panels_first(Face::Top))),
+            cathode: rounds::cathode(form, polar && is_round, lp),
             ..Body::new([lp, wp], z0, z0 + tp, PARTS)
         };
         (body, leads)
     };
+    body.sides = Some([12, 12]);
     if let Some(p) = body.parts.first_mut().filter(|_| !is_round) {
         p.color = color.or(Some(colors::MOLD));
     }
@@ -472,12 +475,7 @@ pub(super) fn radial(
     let s = e.nominal();
     let pin = Pin::of(b, d.get("c"));
     let top = a.pick(pick);
-    // Without a width, `L` can be the length of the leads as well.
-    let down = -(if d.get("W").is_some() || d.get("L2").is_some() {
-        tails(d, pick)
-    } else {
-        below(d, pick)
-    });
+    let down = -tails(d, pick);
     let disc = prefix.ends_with("RB");
     let z0 = d
         .or("A1", Dim::basic(if disc { 1.0 } else { 0.0 }))
@@ -636,7 +634,9 @@ pub(super) fn radial(
             // Not over the stripe at the negative lead.
             let print = rounds::sleeve(top - z0, lp).map(|z| z0 + z);
             let sides = Panel::around([0.0; 2], lp / 2.0, print);
-            panels.extend(sides.into_iter().filter(|p| p.face != Face::Right));
+            let sides = sides.into_iter().filter(|p| p.face != Face::Right);
+            // Read from the side, up the can.
+            panels.extend(sides.map(|p| p.turned(90.0)));
             let lid = top - 0.5 * rounds::lip(top - z0, lp);
             panels.push(flat_top(0.8 * lp, lid));
         } else if prefix.starts_with("IND") {
@@ -676,7 +676,13 @@ pub(super) fn radial(
             panels = boxed(lp, wp, z0, top).panels_first(Face::Front);
             if prefix.starts_with("CAP") {
                 let color = color.or(Some(colors::FILM));
-                parts = rounds::cased(color, size, [z0, top]);
+                if o.body.feet == Some(false) {
+                    parts[0].color = color;
+                } else {
+                    parts = rounds::cased(color, size, [z0, top]);
+                    // Up to the case, over the gap that the feet leave.
+                    enter += rounds::film_foot([z0, top]);
+                }
             }
         }
     }
@@ -712,6 +718,7 @@ pub(super) fn radial(
         outline: look,
         at: [middle, 0.0],
         reach,
+        sides: (!lamp).then_some([12, 24]),
         ..Body::new(size, z0, top, PARTS)
     };
     let size = if round.is_some() {
@@ -819,7 +826,7 @@ fn metal_case(b: &mut Body, o: &Options) {
     let ring = |inset: f64| {
         let (hx, hy) = (b.x / 2.0 - inset, b.y / 2.0 - inset);
         let r = 0.12 * small - inset;
-        plan::round(&plan::rect([-hx, -hy, hx, hy]), &[r, r, r, 0.45 * r])
+        plan::round_in(&plan::rect([-hx, -hy, hx, hy]), &[r, r, r, 0.45 * r], 3)
     };
     // No more than the sharper corner has.
     let radius = 0.45 * (0.12 * small - rim);

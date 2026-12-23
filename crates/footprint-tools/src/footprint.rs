@@ -143,6 +143,10 @@ pub enum Pin1Silk {
     Dot,
     /// Two lines around the outer corner of its land.
     Corner,
+    /// A plus sign beside a round body, on the side of the first lead.
+    Plus,
+    /// The other half of a round body, filled.
+    Half,
 }
 
 impl Default for DrawOptions<'_> {
@@ -298,6 +302,25 @@ pub fn build(
     }
     if let Some(ring) = drawn.shape {
         draws.extend(curved_silk(&ring, mid, w, &lands, keep));
+    }
+    if let Some(band) = body_max.cathode {
+        let half = if boxed { body_max.y / 2.0 } else { sy };
+        let ends = band.map(|x| body_max.at[0] + x);
+        draws.extend(filled(ends, w, |_| half, body_max.at[1], &lands, keep));
+    }
+    match opt.mark {
+        _ if !opt.polarized => {}
+        Pin1Silk::Plus => draws.extend(plus(body_max, boxed.then_some(sx), w, opt.silk_clearance)),
+        Pin1Silk::Half => {
+            let [x, y] = body_max.at;
+            let r = body_max.x / 2.0;
+            // A wider pen on a large one, for fewer lines.
+            let pen = w.max(r / 25.0);
+            let half = |to: f64| (r * r - (to - x).powi(2)).max(0.0).sqrt();
+            let keep = opt.silk_clearance + pen / 2.0;
+            draws.extend(filled([x, x + r], pen, half, y, &lands, keep));
+        }
+        Pin1Silk::Bare | Pin1Silk::Dot | Pin1Silk::Corner => {}
     }
     if cornered {
         for (a, b) in land_corner(first, &lands, mirror, keep) {
@@ -659,6 +682,55 @@ fn land_corner(
     };
     let middle = [0, 1].map(|k| f64::midpoint(lo[k], hi[k]));
     vec![([x, middle[1]], [x, y]), ([x, y], [middle[0], y])]
+}
+
+/// A plus sign at the upper left of a round body, or beside the box around it, `out` from its middle.
+fn plus(body: &Body, out: Option<f64>, pen: f64, clearance: f64) -> [Draw; 2] {
+    /// Half its size, mm.
+    const ARM: f64 = 0.5;
+    let far = ARM + pen + clearance;
+    let [x, y] = match out {
+        Some(half) => [-half - far, 0.0],
+        None => [-1.0, 1.0].map(|k| k * (body.x / 2.0 + far) * std::f64::consts::FRAC_1_SQRT_2),
+    };
+    let at = [body.at[0] + x, body.at[1] + y];
+    [[ARM, 0.0], [0.0, ARM]].map(|[u, v]| Draw::Line {
+        layer: Layer::Silk,
+        a: [at[0] - u, at[1] - v],
+        b: [at[0] + u, at[1] + v],
+        width: pen,
+    })
+}
+
+/// Lines along Y side by side that fill an area from one place along X to another. It reaches as far
+/// up and down from `middle` as `half` says for the farther side of a line. The lands cut it.
+fn filled(
+    [from, to]: [f64; 2],
+    pen: f64,
+    half: impl Fn(f64) -> f64,
+    middle: f64,
+    lands: &[Land],
+    keep: f64,
+) -> Vec<Draw> {
+    let room = (to - from - pen).max(0.0);
+    let count = (room / (0.8 * pen)).ceil();
+    let step = if count > 0.0 { room / count } else { 0.0 };
+    let mut out = Vec::new();
+    for k in 0..=count as usize {
+        let x = from + pen / 2.0 + k as f64 * step;
+        let y = half(x + pen / 2.0) - pen / 2.0;
+        if y <= 0.0 {
+            continue;
+        }
+        let pieces = clip_segment([x, middle - y], [x, middle + y], lands, keep);
+        out.extend(pieces.into_iter().map(|(a, b)| Draw::Line {
+            layer: Layer::Silk,
+            a,
+            b,
+            width: pen,
+        }));
+    }
+    out
 }
 
 /// Whether two points are the same place.

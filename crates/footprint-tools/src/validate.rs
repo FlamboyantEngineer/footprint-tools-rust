@@ -184,6 +184,10 @@ pub(crate) fn spec(
     {
         return invalid("body.form is not one that a body of this family can have".into());
     }
+    let on_feet = matches!(family, Family::Radial { prefix, .. } if prefix == "CAPRR");
+    if spec.body.feet.is_some() && !on_feet {
+        return invalid("body.feet is for film capacitors in a box (CAPRR)".into());
+    }
     let bands = spec.body.bands.as_deref().unwrap_or_default();
     if bands.len() > crate::family::MAX_BANDS || bands.iter().any(|c| c.rgba().is_none()) {
         return invalid(format!(

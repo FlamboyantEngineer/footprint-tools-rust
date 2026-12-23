@@ -428,8 +428,23 @@ impl Params {
                 *now = own.map(Color::Hex);
             }
         }
-        if matches!(family, Family::Axial { prefix, .. } | Family::Melf { prefix } if prefix.starts_with("RES"))
+        if let Family::Radial { prefix, .. } = family
+            && prefix == "CAPRR"
         {
+            let all = [(None, "Four"), (Some(false), "None")];
+            let row = PropertyRow::new("Feet").hint("Without them it stands flat on the board.");
+            choice(ui, row, &mut body.feet, None, &all);
+        }
+        if let Family::Axial { prefix, .. } | Family::Melf { prefix } = family
+            && let Some(kind) = Banded::of(prefix)
+        {
+            let mut count = body.bands.as_ref().map(Vec::len);
+            let before = count;
+            let row = PropertyRow::new("Number of bands");
+            choice(ui, row, &mut count, None, kind.counts());
+            if count != before {
+                body.bands = count.map(|n| kind.colors(n));
+            }
             let now = match &body.bands {
                 None => String::new(),
                 Some(all) if all.is_empty() => "none".to_owned(),
@@ -441,14 +456,14 @@ impl Params {
                     .collect::<Vec<_>>()
                     .join(", "),
             };
-            let row = PropertyRow::new("Bands")
+            let row = PropertyRow::new("Band colors")
                 .hint("Colors such as red, violet, gold, or none.")
                 .overridden(body.bands.is_some());
             let shown = row.show(ui, |ui| {
                 let field = Line {
                     key: "bands",
-                    label: "Bands",
-                    hint: "From the resistance",
+                    label: "Band colors",
+                    hint: kind.usual(),
                     width: None,
                 };
                 self.text(ui, field, &now, |_| true)
@@ -561,6 +576,60 @@ fn set(spec: &mut Spec, symbol: &str, [min, nom, max]: [Option<f64>; 3]) {
         qualifier,
     };
     spec.dims.set(symbol, dim);
+}
+
+/// The parts whose value can be told by bands.
+#[derive(Clone, Copy)]
+enum Banded {
+    Resistor,
+    Inductor,
+}
+
+impl Banded {
+    fn of(prefix: &str) -> Option<Self> {
+        match prefix {
+            // Rectangular ones have their value in text.
+            p if p.starts_with("RESAR") => None,
+            p if p.starts_with("RES") => Some(Banded::Resistor),
+            p if p.starts_with("IND") => Some(Banded::Inductor),
+            _ => None,
+        }
+    }
+
+    /// How many bands there can be, and what that is called.
+    fn counts(self) -> &'static [(Option<usize>, &'static str)] {
+        match self {
+            Banded::Resistor => &[
+                (None, "By value"),
+                (Some(0), "None"),
+                (Some(3), "3"),
+                (Some(4), "4"),
+                (Some(5), "5"),
+                (Some(6), "6"),
+            ],
+            Banded::Inductor => &[(None, "None"), (Some(3), "3"), (Some(4), "4")],
+        }
+    }
+
+    /// What it has without colors of its own.
+    fn usual(self) -> &'static str {
+        match self {
+            Banded::Resistor => "From the resistance",
+            Banded::Inductor => "None",
+        }
+    }
+
+    /// So many bands to begin with: 4.7 kilohms, or 47 microhenries.
+    fn colors(self, count: usize) -> Vec<Color> {
+        let all: &[&str] = match (self, count) {
+            (Banded::Resistor, 3 | 4) => &["yellow", "violet", "red", "gold"],
+            (Banded::Resistor, _) => &["yellow", "violet", "black", "brown", "brown", "red"],
+            (Banded::Inductor, _) => &["yellow", "violet", "black", "silver"],
+        };
+        (all.iter().take(count))
+            .map(|c| Color::Hex((*c).to_owned()))
+            .collect()
+    }
 }
 
 fn bands(text: &str) -> Option<Vec<Color>> {

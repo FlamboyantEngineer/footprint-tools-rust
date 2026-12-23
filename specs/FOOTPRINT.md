@@ -22,6 +22,12 @@ Main tests: [`tests/settings.rs`](../crates/footprint-tools/tests/settings.rs),
   shows pin 1, also where the first pin is removed. A DFN or `dfn` has two lines around the outer
   corner of pin 1's land in place of the dot and of the angled corner. In the box of 1.12 it keeps
   the angled one. The angled corners of 1.1 and 1.3 are at the corner of the body where pin 1 is.
+- **FP-ART-1.14** A diode that lies on the board with a band at its cathode has a filled area as wide as
+  that band, at its place and across the body, in place of the dot and the angled corner.
+- **FP-ART-1.15** A radial electrolytic capacitor has a plus sign, 1 mm wide, in place of the dot: at the
+  upper left of the can, or left of the box of 1.12. With the setting `silk_polarity` at `half`, the
+  half of the can on the side of the negative lead is filled instead. The lands cut both this and the
+  area of 1.14.
 - **FP-ART-1.5** A part without polarity has no dot and no angled corner on any layer.
 - **FP-ART-1.6** Every generated footprint has a courtyard, on the courtyard layer of the KiCad and
   Altium libraries too. It is a rectangle around the lands, holes and the part at its largest, with
@@ -116,6 +122,7 @@ Main tests: [`tests/settings.rs`](../crates/footprint-tools/tests/settings.rs),
 | `exposed_pin1_corner` | true, false | false |
 | `silkscreen` | `outer`, `edge`, `under` | `edge` |
 | `silk_pin1_corner` | true, false | true |
+| `silk_polarity` | `plus`, `half` | `plus` |
 | `markings` | `along`, `across` | `along` |
 | `vias` | `package`, `always`, `never` | `package` |
 | `via_drill`, `via_diameter` | millimetres | the spec's |
