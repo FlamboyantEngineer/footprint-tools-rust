@@ -183,6 +183,20 @@ pub fn corner(out: &mut Ring, a: [f64; 2], b: [f64; 2], c: [f64; 2], radius: f64
     out.push(end);
 }
 
+/// Whether a point is inside a ring.
+pub(crate) fn contains(ring: &[[f64; 2]], p: [f64; 2]) -> bool {
+    let mut inside = false;
+    for i in 0..ring.len() {
+        let (a, b) = (ring[i], ring[(i + 1) % ring.len()]);
+        if (a[1] > p[1]) != (b[1] > p[1])
+            && p[0] < (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0]
+        {
+            inside = !inside;
+        }
+    }
+    inside
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

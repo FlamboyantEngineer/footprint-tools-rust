@@ -9,8 +9,9 @@ use ecad_model::geometry::{HAlign, VAlign};
 use crate::Error;
 use crate::footprint::pin1_mirror;
 use crate::package::{Body, BodyKind, Lead, Outline, Package, PlateAxis, Section, Shape, Side};
+use crate::panel::Panel;
 use crate::solid::{Material, Rgba, Solid};
-use crate::spec::{Marking, Pin1Mark};
+use crate::spec::{Face, Marking, Pin1Mark};
 
 /// Default colours.
 pub mod colors {
@@ -37,6 +38,8 @@ pub mod colors {
     pub const DARK_MARK: Rgba = [0.33, 0.16, 0.09, 1.0];
     /// White ceramic of leadless carriers, oscillators and arrays.
     pub const WHITE: Rgba = [0.88, 0.87, 0.83, 1.0];
+    /// Text on light surfaces.
+    pub const PRINT: Rgba = [0.09, 0.09, 0.10, 1.0];
     /// Glass and lacquer of diodes and film resistors.
     pub const LACQUER: Rgba = [0.55, 0.68, 0.72, 1.0];
     /// Sleeve of an electrolytic capacitor.
@@ -97,7 +100,9 @@ pub struct PlacedMarking {
     pub template: String,
     /// Text after the parameters were filled in.
     pub text: String,
-    /// Centre on the body top.
+    /// The side of the body it is on.
+    pub face: Face,
+    /// Its centre: from the footprint's origin on the top, from the middle of any other side.
     pub at: [f64; 2],
     /// Cap height.
     pub height: f64,
@@ -139,8 +144,10 @@ pub struct Palette {
     pub body: Rgba,
     /// Leads.
     pub lead: Rgba,
-    /// Markings.
+    /// The polarity band and, where it shows on the surface, text.
     pub mark: Rgba,
+    /// Text, where the spec gives a color.
+    pub ink: Option<Rgba>,
 }
 
 /// Fills `{name}` fields from `values`; unknown fields stay as written.
@@ -204,7 +211,7 @@ pub fn build(
         }
     );
     if let (true, Some([from, to])) = (usual, b.band) {
-        let half = b.y / 2.0 - draft_of(b);
+        let half = b.y / 2.0 - b.inset();
         solids.push(Solid::cuboid(
             "pin1_mark",
             palette.mark,
@@ -217,7 +224,7 @@ pub fn build(
         // What slopes or curves down around the flat of the top.
         let rim = match b.kind {
             BodyKind::Chip { radius, .. } => radius,
-            _ => draft_of(b),
+            _ => b.inset(),
         };
         let d = diameter.unwrap_or_else(|| {
             let most = 0.6 * (short - 2.0 * rim);
@@ -244,15 +251,19 @@ pub fn build(
         ));
     }
     let placed = place_markings(pkg, markings, values);
-    for (m, spec) in placed.iter().zip(markings) {
-        let color = spec
-            .color
-            .as_ref()
-            .and_then(crate::spec::Color::rgba)
-            .unwrap_or(palette.mark);
-        if let Some(s) = marking_solid(m, spec.bold, color, top) {
-            solids.push(s);
-        }
+    for (m, spec) in placed
+        .iter()
+        .zip(markings.iter().filter(|m| b.takes(m.face)))
+    {
+        let Some(panel) = b.panels().into_iter().find(|p| p.face == m.face) else {
+            continue;
+        };
+        let asked = spec.color.as_ref().and_then(crate::spec::Color::rgba);
+        let color = asked
+            .or(palette.ink)
+            .unwrap_or_else(|| panel.ink_color(palette.mark, &solids));
+        let name = format!("marking_{}", m.name);
+        solids.extend(panel.ink(&name, color, &marking_outline(m, spec.bold)));
     }
     Model {
         solids,
@@ -260,14 +271,9 @@ pub fn build(
     }
 }
 
-fn draft_of(b: &Body) -> f64 {
-    match b.kind {
-        BodyKind::Molded { draft, .. } => draft,
-        BodyKind::Bga { substrate, ledge } if ledge > 0.0 => {
-            ledge + 0.5 * (b.z1 - b.z0 - substrate)
-        }
-        _ => 0.0,
-    }
+/// How many sides the round parts of a body have.
+pub(crate) fn sides(diameter: f64) -> usize {
+    circle(diameter).len()
 }
 
 fn place_markings(
@@ -275,44 +281,64 @@ fn place_markings(
     markings: &[Marking],
     values: &BTreeMap<String, String>,
 ) -> Vec<PlacedMarking> {
-    let b = &pkg.body;
-    let default_rot = if pkg.reads_down { 270.0 } else { 0.0 };
-    let filled: Vec<(String, Vec<String>)> =
-        markings.iter().map(|m| fill(&m.text, values)).collect();
-    // Lines with a place of their own take no part in the stack.
-    let n = markings.iter().filter(|m| m.at.is_none()).count().max(1) as f64;
-    // The room along the text and across the lines, in the direction the markings read.
-    let rotation = markings
-        .iter()
-        .find_map(|m| m.rotation)
-        .unwrap_or(default_rot);
-    let (run, across) = if rotation.to_radians().sin().abs() > 0.5 {
-        (b.y, b.x)
+    let mut placed: Vec<Option<PlacedMarking>> = vec![None; markings.len()];
+    for (k, panel) in pkg.body.panels().iter().enumerate() {
+        let on_it = |m: &Marking| m.face.map_or(k == 0, |f| f == panel.face);
+        let own: Vec<(usize, &Marking)> = (markings.iter().enumerate())
+            .filter(|(_, m)| on_it(m))
+            .collect();
+        for (i, m) in place_on(pkg, panel, &own, values) {
+            placed[i] = Some(m);
+        }
+    }
+    placed.into_iter().flatten().collect()
+}
+
+/// Places the lines of one side, given with their numbers.
+fn place_on(
+    pkg: &Package,
+    panel: &Panel,
+    own: &[(usize, &Marking)],
+    values: &BTreeMap<String, String>,
+) -> Vec<(usize, PlacedMarking)> {
+    let usual = if pkg.reads_down && panel.face == Face::Top {
+        270.0
     } else {
-        (b.x, b.y)
+        panel.turn
     };
-    let usable_run = (run - 2.0 * draft_of(b)) * 0.8;
+    let filled: Vec<(String, Vec<String>)> =
+        own.iter().map(|(_, m)| fill(&m.text, values)).collect();
+    // Lines with a place of their own take no part in the stack.
+    let n = own.iter().filter(|(_, m)| m.at.is_none()).count().max(1) as f64;
+    // The room along the text and across the lines, in the direction the markings read.
+    let rotation = own.iter().find_map(|(_, m)| m.rotation).unwrap_or(usual);
+    let [wide, high] = panel.size;
+    let (run, across) = if rotation.to_radians().sin().abs() > 0.5 {
+        (high, wide)
+    } else {
+        (wide, high)
+    };
     let widest = filled
         .iter()
-        .zip(markings)
-        .filter(|(_, m)| m.height.is_none())
+        .zip(own)
+        .filter(|(_, (_, m))| m.height.is_none())
         .map(|((t, _), _)| f64::from(font::line_width(t, &style(1.0, 0.0, false))))
         .fold(0.0, f64::max)
         .max(0.5);
     // A chip's single line is printed large; molded bodies leave room around theirs.
-    let fill = if matches!(b.kind, BodyKind::Chip { .. }) {
+    let fill = if matches!(pkg.body.kind, BodyKind::Chip { .. }) {
         0.8
     } else {
         0.55
     };
     let auto_h = (across * fill / (n * 1.6))
-        .min(usable_run / widest)
+        .min(0.8 * run / widest)
         .clamp(0.1, 1.2);
     // The stack, down from the centre of its first line: 1.6 heights from line to line, the mean
     // of two that differ.
-    let stacked: Vec<f64> = (markings.iter())
-        .filter(|m| m.at.is_none())
-        .map(|m| m.height.unwrap_or(auto_h))
+    let stacked: Vec<f64> = (own.iter())
+        .filter(|(_, m)| m.at.is_none())
+        .map(|(_, m)| m.height.unwrap_or(auto_h))
         .collect();
     let mut down = vec![0.0];
     for pair in stacked.windows(2) {
@@ -322,18 +348,17 @@ fn place_markings(
     let ends = stacked.last().unwrap_or(&0.0) - stacked.first().unwrap_or(&0.0);
     let middle = down[down.len() - 1] / 2.0 + ends / 4.0;
     let mut free = down.into_iter().map(|d| middle - d);
-    markings
-        .iter()
+    let origin = panel.origin();
+    own.iter()
         .zip(filled)
-        .enumerate()
-        .map(|(i, (m, (text, parameters)))| {
-            let rotation = m.rotation.unwrap_or(default_rot);
+        .map(|((i, m), (text, parameters))| {
+            let rotation = m.rotation.unwrap_or(usual);
             let (s, c) = rotation.to_radians().sin_cos();
             let at = m.at.unwrap_or_else(|| {
                 let y = free.next().unwrap_or(0.0);
-                [b.at[0] - y * s, b.at[1] + y * c]
+                [origin[0] - y * s, origin[1] + y * c]
             });
-            PlacedMarking {
+            let placed = PlacedMarking {
                 name: if m.name.is_empty() {
                     format!("line_{}", i + 1)
                 } else {
@@ -341,11 +366,13 @@ fn place_markings(
                 },
                 template: m.text.clone(),
                 text,
+                face: panel.face,
                 at,
                 height: m.height.unwrap_or(auto_h),
                 rotation,
                 parameters,
-            }
+            };
+            (*i, placed)
         })
         .collect()
 }
@@ -383,21 +410,6 @@ pub fn marking_strokes(m: &PlacedMarking, bold: bool) -> (Vec<Vec<[f64; 2]>>, f6
         })
         .collect();
     (strokes, f64::from(laid.pen))
-}
-
-fn marking_solid(m: &PlacedMarking, bold: bool, color: Rgba, top: f64) -> Option<Solid> {
-    let polygons = marking_outline(m, bold);
-    if polygons.is_empty() {
-        return None;
-    }
-    let name = format!("marking_{}", m.name);
-    Some(Solid::region_face(
-        &name,
-        color,
-        Material::Marking,
-        &polygons,
-        top + MARK_LIFT,
-    ))
 }
 
 /// The ink of a placed marking as clean polygons (outline then holes): every stroke drawn
@@ -527,6 +539,7 @@ fn shape_solid(name: &str, color: Rgba, material: Material, shape: &Shape) -> So
             from,
             outline,
             skin,
+            on,
         } => {
             if let Some(k) = skin {
                 return Solid::turned_skin(
@@ -534,7 +547,7 @@ fn shape_solid(name: &str, color: Rgba, material: Material, shape: &Shape) -> So
                 );
             }
             let widest = (outline.iter()).fold(from[1], |m, t| m.max(t.end()[1]));
-            let sides = circle(2.0 * widest).len();
+            let sides = sides(on.unwrap_or(2.0 * widest));
             Solid::turned(name, color, material, *base, *axis, *from, outline, sides)
         }
     }
@@ -891,7 +904,7 @@ fn lead_solid(name: &str, color: Rgba, lead: &Lead, body: &Body) -> Option<Solid
         } => {
             let s0 = (tip - foot).min(edge - (0.2 * edge.min(*foot)).min(0.1));
             // The bottom of the body, which its draft makes smaller, ends here.
-            let rise = tip.min(edge - draft_of(body));
+            let rise = tip.min(edge - body.inset());
             if body_bottom > thickness && rise > 0.0 {
                 // The body stands higher: the lead goes up to it, just inside its side.
                 let top = body_bottom + overlap(body);
@@ -992,6 +1005,7 @@ mod tests {
             name: "part".into(),
             template: "O8".into(),
             text: "O8".into(),
+            face: Face::Top,
             at: [0.0, 0.0],
             height: 1.0,
             rotation: 0.0,
@@ -1003,7 +1017,8 @@ mod tests {
         let mut holes: Vec<usize> = ink.iter().map(|p| p.len() - 1).collect();
         holes.sort_unstable();
         assert_eq!(holes, [1, 2]);
-        let solid = marking_solid(&m, false, [1.0; 4], 1.0).expect("ink");
+        let panel = Panel::flat(Face::Top, [0.0, 0.0, 1.0], [2.0, 2.0]);
+        let solid = panel.ink("marking_part", [1.0; 4], &ink).expect("ink");
         assert!(solid.sheet);
         assert_eq!(solid.faces.len(), 2);
         // A pen end is a half circle: 8 segments, 16 to the full circle.

@@ -1053,7 +1053,7 @@ impl Default for Pin1Mark {
     }
 }
 
-/// One marking line on the body top.
+/// One marking line on the body.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Marking {
@@ -1074,6 +1074,25 @@ pub struct Marking {
     pub bold: bool,
     /// Colour override.
     pub color: Option<Color>,
+    /// The side of the body that it is on; the one that such parts are usually printed on when
+    /// absent. A place `at` on another side than the top is measured from the middle of the side.
+    pub face: Option<Face>,
+}
+
+/// A side of a body.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Face {
+    /// Seen from above.
+    Top,
+    /// Towards -Y.
+    Front,
+    /// Towards +Y.
+    Back,
+    /// Towards -X.
+    Left,
+    /// Towards +X.
+    Right,
 }
 
 /// Footprint options.
@@ -1177,6 +1196,19 @@ pub enum Corners {
     Square,
 }
 
+/// Where the silkscreen outline of a footprint goes. The pads cut it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Silkscreen {
+    /// A box around the pads and the package.
+    Outer,
+    /// Along the edge of the package, in sight.
+    #[default]
+    Edge,
+    /// Along the edge, under the package, which hides it.
+    Under,
+}
+
 /// Whether exposed pads get thermal vias.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -1210,6 +1242,8 @@ pub struct Settings {
     pub paste: Corners,
     /// Angled corner at pin 1 on the exposed pad's land.
     pub exposed_pin1_corner: bool,
+    /// Where the silkscreen outline goes.
+    pub silkscreen: Silkscreen,
     /// Angled corner at pin 1 on the silkscreen outline.
     pub silk_pin1_corner: bool,
     /// Reading direction of markings on two-row packages.
@@ -1233,6 +1267,7 @@ impl Default for Settings {
             exposed_pads: Corners::Rounded,
             paste: Corners::Rounded,
             exposed_pin1_corner: false,
+            silkscreen: Silkscreen::Edge,
             silk_pin1_corner: true,
             markings: MarkingDirection::Along,
             vias: Vias::Package,

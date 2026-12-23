@@ -71,7 +71,7 @@ Main tests: the tests of [`src/model.rs`](../crates/footprint-tools/src/model.rs
 ## 4. Markings
 
 - **FP-BODY-4.1** `markings` lists lines of text, each with a `name`, a `text`, and optionally `at`,
-  `height` (of capitals), `rotation`, `bold` and `color`.
+  `height` (of capitals), `rotation`, `bold`, `color` and `face`.
 - **FP-BODY-4.2** `{key}` in a text is filled from `values`. `values` passed to the generator win over
   the spec's. A key without a value stays as written: `{YYWW}`.
 - **FP-BODY-4.3** `part` is the footprint's name when it has no value.
@@ -82,10 +82,34 @@ Main tests: the tests of [`src/model.rs`](../crates/footprint-tools/src/model.rs
 - **FP-BODY-4.5** On two-row gull-wing packages, and two-row no-lead ones longer than wide, text reads
   along the rows of pins, turned by 270 degrees. `body.marking_direction = "across"`, or the setting
   `markings`, turns it to 0. Every other package reads along X.
-- **FP-BODY-4.6** The ink lies 0.012 mm above the body top, over the pin 1 mark. Letters are
+- **FP-BODY-4.6** The ink lies 0.012 mm above the surface, over the pin 1 mark. Letters are
   strokes with round ends, 14 % of the height wide, or 20 % in bold, merged into outlines with holes.
-- **FP-BODY-4.7** The model reports each line as placed: name, template, text, centre, height, rotation
-  and the keys it uses.
+- **FP-BODY-4.7** The model reports each line as placed: name, template, text, side, centre, height,
+  rotation and the keys it uses.
+- **FP-BODY-4.8** `face` is the side of the body a line is on: `top`, `front` (-Y), `back`, `left` (-X)
+  or `right`. Lines of the same side are stacked together (4.4), on the part of the side that is free
+  of holes, slopes and stripes. `at` counts from the middle of that part, or on the top from the
+  footprint's origin.
+- **FP-BODY-4.9** Without `face` a line is where such parts are usually printed:
+
+  | Body | Usual side | Other sides |
+  |---|---|---|
+  | Flat on the board, and a round part lying on it | top | front and back when round |
+  | Capacitor in a sleeve | front | top, back, left; the stripe is on the right |
+  | Aluminum capacitor on the board, metal can, drum choke, round bridge | top | all around |
+  | Round part standing on one lead | front | all around |
+  | Disc, box on radial leads, `single_in_line` | front | back of a disc; every side and the top of a box |
+  | `flange`, standing | front, below the hole and the tab | none |
+  | `flange`, lying | top: the plastic, or the metal of one on its face | none |
+  | Socket, box header | right, or the top when it opens sideways | left of a socket |
+  | Pin header | top between two rows or behind right-angle pins, else right | right and left when straight |
+  | Socket for a dual-in-line package | right | every other side, not the top |
+
+- **FP-BODY-4.10** Text on a round side is wrapped around it, up to the opposite side.
+- **FP-BODY-4.11** Text is light, or near-black where the surface under the middle of its side is about
+  as light. `body.marking_color` and a line's `color` win.
+- **FP-BODY-4.12** Lamps, LED housings and wire jumpers take no markings. A line on such a body, or on a
+  side that the body does not offer, is an error that names the sides there are.
 
 ## 5. Resistance codes
 
@@ -146,6 +170,5 @@ files have the true surfaces: cylinders, balls and tori.
 
 - Logos and images cannot be marked. Text uses the glyphs of one stroke font.
 - Bodies are boxes with draft. Notches and ejector marks are not drawn.
-- Text on the side of a round body is not drawn.
 - Leads of `custom` through-hole parts are not generated, apart from `lead_height`. Use a
   [supplied model](SUPPLIED-MODELS.md).

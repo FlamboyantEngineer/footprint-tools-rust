@@ -4,9 +4,9 @@ use std::collections::BTreeMap;
 
 use eframe::egui;
 use footprint_tools::dim::{Dim, Qualifier};
-use footprint_tools::spec::{Color, Family, Finish, Form};
+use footprint_tools::spec::{Color, Face, Family, Finish, Form, Marking};
 use footprint_tools::{Spec, Table};
-use rusty_components::{Input, PropertyRow, PropertySection, Size};
+use rusty_components::{Button, Input, PropertyRow, PropertySection, Size, ToggleButton};
 
 use crate::fields::{choice, color, count, number};
 
@@ -21,6 +21,10 @@ pub(crate) struct Params {
     drafts: BTreeMap<String, String>,
     /// Colours of the generated body and leads.
     pub made: [[u8; 3]; 2],
+    /// The color of the text on it.
+    pub ink: [u8; 3],
+    /// The sides of the body that take markings, the usual one first.
+    pub faces: Vec<Face>,
 }
 
 /// The fields of a dimension: what is in an empty one, and what it is.
@@ -35,6 +39,12 @@ struct Line<'a> {
     hint: &'a str,
     width: Option<f32>,
 }
+
+/// The most lines of markings that the panel offers to add.
+const LINES: usize = 4;
+
+/// The least width of the button of a pin.
+const PIN: f32 = 32.0;
 
 /// The room between the fields of a dimension.
 const GAP: f32 = 4.0;
@@ -72,6 +82,16 @@ impl Params {
     pub fn show(&mut self, ui: &mut egui::Ui) -> Option<Spec> {
         let (spec, family, table) = self.now.clone()?;
         let mut changed = None;
+        PropertySection::new("Markings").show(ui, |ui| {
+            self.markings(ui, &spec, &mut changed);
+        });
+        if matches!(family, Family::Header { .. }) {
+            let count = family.positions();
+            PropertySection::new("Pins")
+                .count(count - spec.pins.missing.len().min(count))
+                .description("Click a pin to remove it with its pad, or to put it back. The hole of a socket is closed.")
+                .show(ui, |ui| pins_kept(ui, &spec, count, &mut changed));
+        }
         PropertySection::new("Dimensions")
             .meta("mm")
             .description("Least, nominal and greatest. An emptied row has its usual values again.")
@@ -222,7 +242,78 @@ impl Params {
         next.insert("type".to_owned(), name);
         if let Ok(family) = serde_json::from_value(serde_json::Value::Object(next)) {
             let mut s = spec.clone();
+            // Pins that a shorter header does not have cannot be removed from it.
+            if matches!(family, Family::Header { .. }) {
+                let count = family.positions();
+                let has = |id: &String| id.parse::<usize>().is_ok_and(|n| n <= count);
+                s.pins.missing.retain(has);
+            }
             s.family = Some(family);
+            *changed = Some(s);
+        }
+    }
+
+    /// The text on the body, line by line, the side it is on and its color.
+    fn markings(&mut self, ui: &mut egui::Ui, spec: &Spec, changed: &mut Option<Spec>) {
+        let mut lines = spec.markings.clone();
+        if self.faces.is_empty() && lines.is_empty() {
+            ui.add(egui::Label::new("Nothing is printed on this package.").wrap());
+            return;
+        }
+        let first = lines.first();
+        let (mut face, before) = (first.and_then(|m| m.face), first.and_then(|m| m.face));
+        let hue = |m: &Marking| Some(hex(bytes(m.color.as_ref()?.rgba()?)));
+        let hue_before = first.and_then(hue);
+        let mut own_hue = hue_before.clone();
+        for k in 0..(lines.len() + 1).min(LINES.max(lines.len())) {
+            let now = lines.get(k).map_or("", |m| m.text.as_str()).to_owned();
+            let label = format!("Line {}", k + 1);
+            let shown = PropertyRow::new(&label).show(ui, |ui| {
+                let field = Line {
+                    key: &format!("marking {k}"),
+                    label: &label,
+                    hint: "Text, or {value}",
+                    width: None,
+                };
+                self.text(ui, field, &now, |_| true)
+            });
+            let Some(text) = shown.inner else { continue };
+            match lines.get_mut(k) {
+                Some(line) => line.text = text,
+                None => lines.push(Marking {
+                    name: format!("line_{}", k + 1),
+                    text,
+                    face,
+                    color: own_hue.clone().map(Color::Hex),
+                    ..Marking::default()
+                }),
+            }
+        }
+        // An emptied line is gone, unless one after it would move up under the cursor.
+        while lines.last().is_some_and(|m| m.text.trim().is_empty()) {
+            lines.pop();
+        }
+        if !lines.is_empty() {
+            if self.faces.len() > 1 || face.is_some() {
+                let all: Vec<(Option<Face>, String)> = std::iter::once((None, "Usual".to_owned()))
+                    .chain(self.faces.iter().map(|f| (Some(*f), capital(f.name()))))
+                    .collect();
+                let all: Vec<_> = all.iter().map(|(f, name)| (*f, name.as_str())).collect();
+                choice(ui, PropertyRow::new("Side"), &mut face, None, &all);
+            }
+            color(ui, "Text color", &mut own_hue, &hex(self.ink));
+        }
+        for line in &mut lines {
+            if face != before {
+                line.face = face;
+            }
+            if own_hue != hue_before {
+                line.color = own_hue.clone().map(Color::Hex);
+            }
+        }
+        if lines != spec.markings {
+            let mut s = spec.clone();
+            s.markings = lines;
             *changed = Some(s);
         }
     }
@@ -298,6 +389,45 @@ impl Params {
             s.body = body;
             *changed = Some(s);
         }
+    }
+}
+
+/// A button for each of the `count` pins of a header, in for those that it has.
+fn pins_kept(ui: &mut egui::Ui, spec: &Spec, count: usize, changed: &mut Option<Spec>) {
+    // Even, so that each row of a header with two stays in its own columns.
+    let across = ((ui.available_width() + GAP) / (2.0 * (PIN + GAP))).floor() as usize * 2;
+    let across = across.max(2);
+    let wide = (ui.available_width() + GAP) / across as f32 - GAP;
+    ui.spacing_mut().item_spacing = egui::vec2(GAP, GAP);
+    for from in (1..=count).step_by(across) {
+        ui.horizontal(|ui| {
+            for n in from..=count.min(from + across - 1) {
+                let id = n.to_string();
+                let mut kept = !spec.pins.missing.contains(&id);
+                let size = egui::vec2(wide, ui.spacing().interact_size.y);
+                let pressed = ui.allocate_ui(size, |ui| {
+                    let look = |b: Button| {
+                        let what = if spec.pins.missing.contains(&id) {
+                            "Put back"
+                        } else {
+                            "Remove"
+                        };
+                        (b.size(Size::Sm).full_width(true)).tooltip(format!("{what} pin {id}"))
+                    };
+                    ui.add(ToggleButton::new(&mut kept, &id).button(look))
+                        .clicked()
+                });
+                if pressed.inner {
+                    let mut s = spec.clone();
+                    if kept {
+                        s.pins.missing.retain(|m| *m != id);
+                    } else {
+                        s.pins.missing.push(id);
+                    }
+                    *changed = Some(s);
+                }
+            }
+        });
     }
 }
 

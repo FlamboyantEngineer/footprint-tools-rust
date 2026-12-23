@@ -3,7 +3,7 @@
 use eframe::egui;
 use footprint_tools::Settings;
 use footprint_tools::ipc::{Density, Heels};
-use footprint_tools::spec::{Corners, MarkingDirection, Naming, Vias};
+use footprint_tools::spec::{Corners, MarkingDirection, Naming, Silkscreen, Vias};
 use rusty_components::{PropertyGroup, PropertyRow, PropertySection};
 
 use crate::fields::{choice, length};
@@ -83,6 +83,17 @@ pub(crate) fn show(ui: &mut egui::Ui, s: &mut Settings, fixed_lands: Option<&str
                     &[
                         (MarkingDirection::Along, "Along"),
                         (MarkingDirection::Across, "Across"),
+                    ],
+                );
+                choice(
+                    ui,
+                    PropertyRow::new("Silkscreen").keywords(["outline", "box"]),
+                    &mut s.silkscreen,
+                    usual.silkscreen,
+                    &[
+                        (Silkscreen::Outer, "Outer box"),
+                        (Silkscreen::Edge, "Edge"),
+                        (Silkscreen::Under, "Under"),
                     ],
                 );
                 choice(

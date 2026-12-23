@@ -174,6 +174,7 @@ pub(super) fn housing(
     Body {
         parts,
         pin1_chamfer: if corner == 1 { cut } else { 0.0 },
+        panels: Some(Vec::new()),
         ..Body::new([x, y], z0, top, PARTS)
     }
 }
@@ -228,6 +229,7 @@ pub(super) fn chip([l, w, high]: [f64; 3], band: f64, o: &Options) -> Body {
     }
     Body {
         parts,
+        panels: Some(Vec::new()),
         ..Body::new([l, w], 0.0, high, PARTS)
     }
 }

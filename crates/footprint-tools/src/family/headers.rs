@@ -10,7 +10,9 @@ use crate::Error;
 use crate::dim::{Dim, Pick};
 use crate::ipc::{Ipc, LeadFamily};
 use crate::package::{Body, Part, PlateAxis, Shape, Side};
+use crate::panel::Panel;
 use crate::solid::Material;
+use crate::spec::Face;
 
 /// What the prefix of a header says.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -534,6 +536,7 @@ impl House<'_> {
         } else {
             package.parts = body(self.strip([z0, package.z1]));
         }
+        package.panels = Some(self.panels(package.z1));
         if right_angle {
             let half_pin = self.sizes.get("b").maximum() / 2.0;
             package.at = [self.way * (self.near + x / 2.0), 0.0];
@@ -543,6 +546,9 @@ impl House<'_> {
             }
             if let Some(m) = &mut package.mark {
                 *m = [m[0] + at[0], m[1]];
+            }
+            for p in package.panels.iter_mut().flatten() {
+                p.center[0] += at[0];
             }
             let half = (self.sizes.count[1] as f64 - 1.0) / 2.0 * self.sizes.pitch[0] + half_pin;
             let (start, far) = (-self.last - half_pin, self.ends()[1]);
@@ -555,6 +561,62 @@ impl House<'_> {
             package.z1 = top;
         }
         Ok(package)
+    }
+
+    /// Where the housing, which ends at `top`, takes markings: between its pins or beside them, and
+    /// clear of the cuts of a strip and of the opening for a key.
+    fn panels(&self, top: f64) -> Vec<Panel> {
+        let [x, y] = self.size;
+        let [z0, _] = self.z;
+        let Kind {
+            socket,
+            shrouded,
+            right_angle,
+            on_board,
+            ..
+        } = self.kind;
+        // Along the rows.
+        let above = |middle: f64, size: [f64; 2]| {
+            Panel::flat(Face::Top, [0.0, middle, top], size).turned(270.0)
+        };
+        let base = if socket && !right_angle && !on_board {
+            top - self.own()
+        } else {
+            z0
+        };
+        let sides = |long: f64, middle: f64| {
+            Panel::sides([0.0, middle], [x, long], [base, top])
+                .into_iter()
+                .filter(|p| matches!(p.face, Face::Left | Face::Right))
+        };
+        if socket {
+            return if right_angle {
+                vec![above(0.0, [x, y])]
+            } else {
+                sides(y, 0.0).collect()
+            };
+        }
+        if shrouded {
+            let free = (y - self.at("N")) / 2.0;
+            return if right_angle {
+                vec![above(-(y - free) / 2.0, [x, free])]
+            } else {
+                sides(y, 0.0).filter(|p| p.face == Face::Right).collect()
+            };
+        }
+        // One pin of a strip, between two cuts.
+        let ([rows, pins], [e, across]) = (self.sizes.count, self.sizes.pitch);
+        let one = 0.76 * e;
+        let middle = if pins.is_multiple_of(2) { e / 2.0 } else { 0.0 };
+        if right_angle {
+            return vec![above(middle, [x, one])];
+        }
+        let mut all: Vec<Panel> = sides(one, middle).collect();
+        let between = across - 1.4 * self.at("b");
+        if rows == 2 && between > 0.4 {
+            all.insert(0, above(0.0, [between, y]));
+        }
+        all
     }
 
     /// The housing of a header between two heights: a strip with a cut between neighbouring pins on

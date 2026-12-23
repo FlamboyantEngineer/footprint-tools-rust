@@ -3,7 +3,9 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::panel::Panel;
 use crate::solid::{Material, Rgba, Turn};
+use crate::spec::Face;
 
 /// Side of the body a lead leaves from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -381,6 +383,8 @@ pub enum Shape {
         outline: Vec<Turn>,
         /// Only a skin over it.
         skin: Option<Skin>,
+        /// The diameter of the body it lies on, whose facets it shares.
+        on: Option<f64>,
     },
 }
 
@@ -609,9 +613,42 @@ pub struct Body {
     pub mark: Option<[f64; 2]>,
     /// Where the mark of pin 1 is a band across the top, as on diodes: its two ends along X.
     pub band: Option<[f64; 2]>,
+    /// Where it takes markings, the usual place first. `None` is all of its flat top, and an empty
+    /// list nowhere, as on a lens.
+    pub panels: Option<Vec<Panel>>,
 }
 
 impl Body {
+    /// How far its top is drawn in from its outline.
+    pub fn inset(&self) -> f64 {
+        match self.kind {
+            BodyKind::Molded { draft, .. } => draft,
+            BodyKind::Bga { substrate, ledge } if ledge > 0.0 => {
+                ledge + 0.5 * (self.z1 - self.z0 - substrate)
+            }
+            _ => 0.0,
+        }
+    }
+
+    /// Where it takes markings, the usual place first.
+    pub fn panels(&self) -> Vec<Panel> {
+        if let Some(own) = &self.panels {
+            return own.clone();
+        }
+        let draft = self.inset();
+        let [mut from, to] = [draft - self.x / 2.0, self.x / 2.0 - draft];
+        // Beside the band of the cathode.
+        if let Some([_, end]) = self.band {
+            from = end.clamp(from, to);
+        }
+        let center = [self.at[0] + f64::midpoint(from, to), self.at[1], self.z1];
+        let mut size = [to - from, self.y - 2.0 * draft];
+        if self.outline == Outline::Circle {
+            size = [0.8 * size[0], 0.6 * size[1]];
+        }
+        vec![Panel::flat(Face::Top, center, size)]
+    }
+
     /// A body of `kind` about the origin, `size` in plan, between two heights.
     pub fn new(size: [f64; 2], z0: f64, z1: f64, kind: BodyKind) -> Self {
         Body {
@@ -627,7 +664,14 @@ impl Body {
             reach: None,
             mark: None,
             band: None,
+            panels: None,
         }
+    }
+
+    /// Whether it can be marked on this side, or on its usual one.
+    pub fn takes(&self, face: Option<Face>) -> bool {
+        let all = self.panels();
+        face.map_or(!all.is_empty(), |f| all.iter().any(|p| p.face == f))
     }
 
     /// Whether its top has a pin 1 mark by default. One made of parts has it only where `mark` says.

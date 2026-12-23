@@ -1193,6 +1193,11 @@ impl Solid {
         normalize(newell(&self.vertices, face))
     }
 
+    /// The area of a face.
+    pub fn face_area(&self, face: &[u32]) -> f64 {
+        polygon_area3(&self.vertices, face)
+    }
+
     /// The curve that face `i` is a facet of, as an index into `curves`: all its corners lie
     /// on the surface and it faces the same way.
     pub fn face_curve(&self, i: usize) -> Option<usize> {

@@ -14,7 +14,7 @@ use i_overlay::float::slice::FloatSlice;
 
 use crate::dim::{Dim, Qualifier, Table};
 use crate::package::Side;
-use crate::plan::{self, Ring};
+use crate::plan::{self, Ring, contains};
 use crate::solid::signed_area;
 use crate::spec::{CustomPad, Family, Marking, Source, Spec, Terminal, ViaGrid};
 use crate::table::{Page, Stroke, Word};
@@ -475,19 +475,6 @@ fn round(v: f64) -> f64 {
     let v = (v * 200.0).round() / 200.0;
     // Not -0.
     v + 0.0
-}
-
-fn contains(ring: &[P2], p: P2) -> bool {
-    let mut inside = false;
-    for i in 0..ring.len() {
-        let (a, b) = (ring[i], ring[(i + 1) % ring.len()]);
-        if (a[1] > p[1]) != (b[1] > p[1])
-            && p[0] < (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0]
-        {
-            inside = !inside;
-        }
-    }
-    inside
 }
 
 fn overlap(a: &Ring, b: &Ring) -> f64 {

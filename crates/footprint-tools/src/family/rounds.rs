@@ -75,6 +75,7 @@ impl Profile {
             from: self.from,
             outline: self.line,
             skin: None,
+            on: None,
         }
     }
 }
@@ -112,10 +113,19 @@ fn rounded(length: f64, diameter: f64, radius: f64) -> Profile {
         .mirrored(length)
 }
 
-/// A round band from one place along the axis to another.
-fn band(name: &'static str, color: Rgba, on: Axis, [from, to]: [f64; 2], diameter: f64) -> Part {
+/// A band of ink where a body of the diameter `body` is `diameter` across.
+fn band(
+    name: &'static str,
+    color: Rgba,
+    axis: Axis,
+    [from, to]: [f64; 2],
+    [diameter, body]: [f64; 2],
+) -> Part {
     let r = diameter / 2.0 + INK;
-    let shape = Profile::new([from, r]).to(to, r).shape(on);
+    let mut shape = Profile::new([from, r]).to(to, r).shape(axis);
+    if let Shape::Turned { on, .. } = &mut shape {
+        *on = Some(body);
+    }
     part(name, Some(color), Material::Marking, shape)
 }
 
@@ -151,7 +161,7 @@ pub(super) fn axial(
             let mut parts = vec![part("body", color, Material::Body, shape)];
             if polar {
                 let place = [0.10 * l, 0.24 * l];
-                parts.push(band("polarity_band", colors::MARK, on, place, d));
+                parts.push(band("polarity_band", colors::MARK, on, place, [d, d]));
             }
             let place = |k: usize| {
                 let pitch = 0.8 * l / bands.len() as f64;
@@ -159,7 +169,7 @@ pub(super) fn axial(
                 [middle - 0.3 * pitch, middle + 0.3 * pitch]
             };
             for (k, c) in bands.iter().enumerate() {
-                parts.push(band(BANDS[k], *c, on, place(k), d));
+                parts.push(band(BANDS[k], *c, on, place(k), [d, d]));
             }
             parts
         }
@@ -175,17 +185,21 @@ pub(crate) const BANDS: [&str; 6] = ["band_1", "band_2", "band_3", "band_4", "ba
 /// 89 % of one of 4.5 mm.
 fn dog_bone(color: Option<Rgba>, bands: &[Rgba], [l, d]: [f64; 2], on: Axis) -> Vec<Part> {
     let r = d / 2.0;
-    let down = (0.1 * d).min(0.25);
-    // The end: a flat around the lead, a large ball and a rounded edge.
-    let (flat, ball, edge) = (0.12 * d, 0.6 * d, 0.24 * d);
-    let middle = (ball * ball - flat * flat).sqrt();
-    let back = ((ball - edge).powi(2) - (r - edge).powi(2)).sqrt();
+    let bone = Bone::of([l, d]);
+    let inner = bone.inner(l);
+    let Bone {
+        flat,
+        ball,
+        edge,
+        middle,
+        back,
+        crown,
+        shoulder,
+        run,
+        down,
+        waisted,
+    } = bone;
     let k = ball / (ball - edge);
-    let crown = middle - back;
-    let run = (0.2 * d).min(0.1 * l);
-    let shoulder = (0.3 * l - run).max(crown);
-    // A body too short for a waist has none.
-    let waisted = shoulder + run < 0.42 * l;
     let start = Profile::new([0.0, flat])
         .arc([middle - k * back, k * (r - edge)], [middle, 0.0])
         .arc([crown, r], [crown, r - edge]);
@@ -198,11 +212,6 @@ fn dog_bone(color: Option<Rgba>, bands: &[Rgba], [l, d]: [f64; 2], on: Axis) -> 
     let mut parts = vec![part("body", color, Material::Body, shape)];
     let n = bands.len();
     let last = n.saturating_sub(1);
-    let inner = if waisted {
-        [shoulder + run, l - shoulder - run]
-    } else {
-        [crown, l - crown]
-    };
     for (i, c) in bands.iter().enumerate() {
         // The first and the last lie on the thick ends, the others between them.
         let end = waisted && n > 1 && (i == 0 || i == last);
@@ -221,7 +230,7 @@ fn dog_bone(color: Option<Rgba>, bands: &[Rgba], [l, d]: [f64; 2], on: Axis) -> 
             (pitch, at, if waisted { d - 2.0 * down } else { d })
         };
         let half = (0.035 * l).min(if end { 0.5 } else { 0.32 } * room);
-        parts.push(band(BANDS[i], *c, on, [at - half, at + half], thick));
+        parts.push(band(BANDS[i], *c, on, [at - half, at + half], [thick, d]));
     }
     parts
 }
@@ -253,7 +262,7 @@ pub(super) fn glass(tint: Option<Rgba>, [l, d]: [f64; 2], on: Axis, inside: f64)
     let chip = bar(half - gap, half + gap, 0.36 * d);
     parts.push(part("chip", Some(colors::MOLD), Material::Body, chip));
     let place = [0.10 * l, 0.28 * l];
-    parts.push(band("polarity_band", colors::MOLD, on, place, d));
+    parts.push(band("polarity_band", colors::MOLD, on, place, [d, d]));
     parts
 }
 
@@ -289,9 +298,91 @@ fn can(height: f64, diameter: f64, lip: f64) -> Profile {
     p
 }
 
+/// The straight part of the side of a wound capacitor, from its seal.
+pub(super) fn sleeve(height: f64, diameter: f64) -> [f64; 2] {
+    let rolled = 0.382 * diameter;
+    let from = if rolled < 0.6 * height {
+        rolled
+    } else {
+        0.05 * diameter
+    };
+    [from, height - (0.08 * diameter).min(0.2 * height)]
+}
+
+/// The part of the body of an axial part, `l` long, that takes markings, and its radius there: past
+/// the band of a cathode, and in the waist of one that has it.
+pub(super) fn printable(form: Form, polar: bool, [l, d]: [f64; 2]) -> ([f64; 2], f64) {
+    let r = d / 2.0;
+    match form {
+        Form::DogBone => {
+            let bone = Bone::of([l, d]);
+            let down = if bone.waisted { bone.down } else { 0.0 };
+            (bone.inner(l), r - down)
+        }
+        Form::Can => (sleeve(l, d), r),
+        _ if polar => ([0.31 * l, 0.9 * l], r),
+        _ => ([0.12 * l, 0.88 * l], r),
+    }
+}
+
+/// The sizes of a dog bone. Its end is a flat around the lead, a large ball and a rounded edge.
+struct Bone {
+    flat: f64,
+    ball: f64,
+    edge: f64,
+    /// Where the middles of the ball and of the edge are along it.
+    middle: f64,
+    back: f64,
+    crown: f64,
+    /// Where the slope to the waist begins, how long and how deep it is.
+    shoulder: f64,
+    run: f64,
+    down: f64,
+    /// A body too short for a waist has none.
+    waisted: bool,
+}
+
+impl Bone {
+    fn of([l, d]: [f64; 2]) -> Self {
+        let (flat, ball, edge) = (0.12 * d, 0.6 * d, 0.24 * d);
+        let middle = (ball * ball - flat * flat).sqrt();
+        let back = ((ball - edge).powi(2) - (d / 2.0 - edge).powi(2)).sqrt();
+        let crown = middle - back;
+        let run = (0.2 * d).min(0.1 * l);
+        let shoulder = (0.3 * l - run).max(crown);
+        Bone {
+            flat,
+            ball,
+            edge,
+            middle,
+            back,
+            crown,
+            shoulder,
+            run,
+            down: (0.1 * d).min(0.25),
+            waisted: shoulder + run < 0.42 * l,
+        }
+    }
+
+    /// Its straight part between the slopes or the ends.
+    fn inner(&self, l: f64) -> [f64; 2] {
+        let from = if self.waisted {
+            self.shoulder + self.run
+        } else {
+            self.crown
+        };
+        [from, l - from]
+    }
+}
+
 /// The can of a surface-mount capacitor, bare metal.
 pub(super) fn bare_can(at: [f64; 2], [z0, z1]: [f64; 2], diameter: f64) -> Shape {
     can(z1 - z0, diameter, 0.0).shape(Axis::standing(at, z0))
+}
+
+/// How far the edge of the sleeve of a standing capacitor is over its metal top.
+pub(super) fn lip(height: f64, diameter: f64) -> f64 {
+    (0.02 * diameter).min(0.2 * height)
 }
 
 /// A standing capacitor: the sleeve, the metal top with the score lines of its vent, and the
@@ -299,7 +390,7 @@ pub(super) fn bare_can(at: [f64; 2], [z0, z1]: [f64; 2], diameter: f64) -> Shape
 pub(super) fn wound(color: Option<Rgba>, [z0, z1]: [f64; 2], d: f64) -> Vec<Part> {
     let on = Axis::standing([0.0; 2], z0);
     let (h, r) = (z1 - z0, d / 2.0);
-    let lip = (0.02 * d).min(0.2 * h);
+    let lip = lip(h, d);
     let sleeve = can(h, d, lip);
     let mut parts = vec![part(
         "body",
@@ -328,6 +419,7 @@ pub(super) fn wound(color: Option<Rgba>, [z0, z1]: [f64; 2], d: f64) -> Vec<Part
         axis: on.along,
         from,
         outline,
+        on: None,
         skin: Some(Skin {
             zero: [1.0, 0.0, 0.0],
             angles: [-half, half],
@@ -389,17 +481,20 @@ pub(super) fn standing_round([z0, z1]: [f64; 2], d: f64) -> Shape {
     rounded(z1 - z0, d, 0.06 * d).shape(Axis::standing([0.0; 2], z0))
 }
 
-/// The drum core of a radial choke in its sleeve: two flanges with a waist between them.
-pub(super) fn drum([z0, z1]: [f64; 2], d: f64) -> Shape {
+/// The drum core of a radial choke in its sleeve: two flanges with a waist between them. Also the
+/// heights and the radius of the waist.
+pub(super) fn drum([z0, z1]: [f64; 2], d: f64) -> (Shape, [f64; 2], f64) {
     let (high, r, edge) = (z1 - z0, d / 2.0, 0.04 * d);
     let run = (0.12 * d).min(0.12 * high);
     let flange = (0.16 * high).max(edge);
-    Profile::new([0.0, r - edge])
+    let shape = Profile::new([0.0, r - edge])
         .arc([edge, r], [edge, r - edge])
         .to(flange, r)
         .step(0.07 * d, run)
         .mirrored(high)
-        .shape(Axis::standing([0.0; 2], z0))
+        .shape(Axis::standing([0.0; 2], z0));
+    let from = flange + run;
+    (shape, [z0 + from, z1 - from], r - 0.07 * d)
 }
 
 /// The part of a ball that stands `rise` high on a circle of radius `r` at `z`.

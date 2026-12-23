@@ -12,8 +12,8 @@ Main tests: [`tests/rules.rs`](../crates/footprint-tools/tests/rules.rs),
   `no_lead`, whatever their order in the file.
 - **FP-PIN-1.3** `numbers` gives a pad number for every position in default order. Its length must be
   the count of positions. An empty string or `-` removes the position.
-- **FP-PIN-1.4** `missing` removes positions: no land and no lead. `"C3:F6"` is a rectangle of BGA rows
-  and columns, its corners in any order. An entry must remove at least one position.
+- **FP-PIN-1.4** `missing` removes positions: no land and no lead, and the opening of a socket for
+  that pin is closed. `"C3:F6"` is a rectangle of BGA rows and columns, its corners in any order. An entry must remove at least one position.
 - **FP-PIN-1.5** `no_lead` keeps the land and leaves the lead out of the 3D model.
 - **FP-PIN-1.6** `rename` changes the number of a pad. Two pads may share a number; that joins them. A
   blank number is an error.

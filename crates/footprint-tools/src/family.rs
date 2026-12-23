@@ -403,6 +403,21 @@ const SHOWN: f64 = 0.005;
 
 pub(crate) use surface::has_lid;
 
+/// Closes the openings of a socket for the pins that its pin map leaves out.
+pub(crate) fn block_openings(raw: &mut Raw, map: &crate::spec::PinMap) {
+    let kept: Vec<usize> = crate::pinmap::present(raw, map).map(|(i, _)| i).collect();
+    // An opening for each pin, in the order of their numbers.
+    let mut i = 0;
+    for part in &mut raw.body.parts {
+        if let crate::package::Shape::Socket { openings, .. } = &mut part.shape {
+            openings.retain(|_| {
+                i += 1;
+                kept.contains(&(i - 1))
+            });
+        }
+    }
+}
+
 /// Leaves the stubs of the leads of a package with a tab that its pin map cuts off.
 pub(crate) fn cut_leads(raw: &mut Raw, map: &crate::spec::PinMap) {
     let kept: Vec<usize> = crate::pinmap::present(raw, map).map(|(i, _)| i).collect();

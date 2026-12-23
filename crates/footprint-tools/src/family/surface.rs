@@ -13,8 +13,9 @@ use crate::dim::{Dim, Pick};
 use crate::ipc::{Ipc, LandPair, LeadFamily};
 use crate::model::colors;
 use crate::package::{Body, BodyKind, Land, LandShape, Lead, Part, Seat, Shape, Side};
+use crate::panel::Panel;
 use crate::solid::{Material, Rgba};
-use crate::spec::Form;
+use crate::spec::{Face, Form};
 
 /// Tenths of a millimetre, as in the names of chips.
 fn tenths(v: f64) -> String {
@@ -121,8 +122,10 @@ pub(super) fn melf(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Ra
         });
         rounds::axial(form, color, o.bands, polar, [long, thick], on)
     };
+    let (print, radius) = rounds::printable(form, polar, [long, thick]);
     let body = Body {
         parts,
+        panels: Some(Panel::along(radius, axis, print.map(|x| x - long / 2.0)).to_vec()),
         ..Body::new([lp, dp], 0.0, dp, PARTS)
     };
     let stem = format!("{prefix}{}{}{{s}}", tenths(l.nominal()), tenths(diameter));
@@ -162,7 +165,9 @@ pub(super) fn can(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Raw
     let base = z0 + (0.12 * (top - z0)).clamp(0.1, 1.0).min(0.5 * (top - z0));
     let (hx, hy) = (x / 2.0, y / 2.0);
     let mut parts = Vec::new();
+    let panels;
     if crystal {
+        panels = crystal_panels([0.96 * x, 0.96 * y], [base, top]);
         parts.push(part(
             "base",
             Some(colors::MOLD),
@@ -227,6 +232,11 @@ pub(super) fn can(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Raw
         ));
         // The black half moon on the negative side of the top.
         let r = 0.41 * around;
+        let center = [-0.09 * r, 0.0, top];
+        let mut all = vec![Panel::flat(Face::Top, center, [1.35 * r, 1.3 * r])];
+        let straight = rounds::sleeve(top - base, around).map(|z| base + z);
+        all.extend(Panel::around([0.0; 2], around / 2.0, straight));
+        panels = all;
         let half = (0..=12)
             .map(|k| (f64::from(k) / 12.0 * 100.0 - 50.0).to_radians().sin_cos())
             .map(|(s, c)| [r * c, r * s])
@@ -244,6 +254,7 @@ pub(super) fn can(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Raw
     }
     let body = Body {
         parts,
+        panels: Some(panels),
         ..Body::new([x, y], z0, top, PARTS)
     };
     let size = if crystal || (bx.nominal() - by.nominal()).abs() > 0.05 {
@@ -278,7 +289,7 @@ pub(super) fn stadium(at: [f64; 2], x: f64, y: f64) -> Vec<[f64; 2]> {
 
 /// The can of a crystal: oblong, `size` over the flange that seals it at its foot.
 pub(super) fn crystal_can([x, y]: [f64; 2], [z0, z1]: [f64; 2], color: Rgba) -> [Part; 2] {
-    let edge = (0.09 * x.min(y)).min(0.45);
+    let edge = crystal_edge([x, y]);
     let foot = z0 + (0.12 * (z1 - z0)).min(0.45);
     let metal = |name, [x, y]: [f64; 2], [z0, z1]: [f64; 2]| {
         let ring = stadium([0.0; 2], x, y);
@@ -293,6 +304,27 @@ pub(super) fn crystal_can([x, y]: [f64; 2], [z0, z1]: [f64; 2], color: Rgba) -> 
         metal("body", [x - 2.0 * edge, y - 2.0 * edge], [foot, z1]),
         metal("flange", [x, y], [z0, foot]),
     ]
+}
+
+/// How far the can of a crystal is within its flange.
+fn crystal_edge([x, y]: [f64; 2]) -> f64 {
+    (0.09 * x.min(y)).min(0.45)
+}
+
+/// Where the can of a crystal takes markings: its top, and its flat sides.
+pub(super) fn crystal_panels([x, y]: [f64; 2], [z0, z1]: [f64; 2]) -> Vec<Panel> {
+    let edge = crystal_edge([x, y]);
+    let (long, deep) = (x - 2.0 * edge, y - 2.0 * edge);
+    let foot = z0 + (0.12 * (z1 - z0)).min(0.45);
+    let top = Panel::flat(Face::Top, [0.0, 0.0, z1], [long - 0.3 * deep, deep]);
+    let sides = Panel::sides([0.0; 2], [long, deep], [foot, z1]);
+    let flat = (sides.into_iter())
+        .filter(|p| matches!(p.face, Face::Front | Face::Back) && long > deep + 0.5)
+        .map(|p| Panel {
+            size: [long - deep, p.size[1]],
+            ..p
+        });
+    std::iter::once(top).chain(flat).collect()
 }
 
 /// Moves the facing edges of the lands of a small body apart to [`LandPair::LEAST_GAP`]. Says
@@ -479,6 +511,7 @@ fn open_socket(body: &mut Body) {
     }
     body.parts = parts;
     body.kind = PARTS;
+    body.panels = Some(vec![Panel::flat(Face::Top, [0.0, 0.0, floor], well)]);
     body.mark = body.mark.map(|[x, _]| [x, (y - wall) / 2.0]);
 }
 
@@ -547,6 +580,8 @@ pub(super) fn chip_array(
             );
             let color = Some(colors::RESISTOR);
             (body.parts).push(part("glaze", color, Material::Body, glaze));
+            let on_it = [0.0, 0.0, body.z1 + 0.02];
+            body.panels = Some(vec![Panel::flat(Face::Top, on_it, [2.0 * half, body.y])]);
         }
     }
     let mut slots = Vec::new();
