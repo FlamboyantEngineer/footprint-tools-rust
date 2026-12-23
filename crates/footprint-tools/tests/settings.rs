@@ -1,4 +1,4 @@
-//! House style settings, and the TI VMA0023A example with free-form pads.
+//! House style settings, and the LQFN example with free-form pads.
 
 use std::collections::BTreeMap;
 
@@ -81,7 +81,7 @@ fn kicad_names() {
 
 #[test]
 fn free_form_pads_of_the_ti_example() {
-    let text = include_str!("../../../examples/specs/ti-vma0023a.toml");
+    let text = include_str!("../../../examples/specs/lqfn-clip.toml");
     let s = spec(text);
     let g = make(&s, Settings::default());
     assert_eq!(g.footprint.name, "QFN50P600X500X150-24T340X235N");
@@ -239,7 +239,7 @@ fn paste_corners_are_their_own_setting() {
         ..Settings::default()
     };
     let g = make(
-        &spec(include_str!("../../../examples/specs/ti-vma0023a.toml")),
+        &spec(include_str!("../../../examples/specs/lqfn-clip.toml")),
         s,
     );
     let comb = g.footprint.lands.iter().find(|l| l.number == "7");
@@ -277,7 +277,7 @@ fn vias_are_optional_and_resizable() {
             .filter_map(|l| l.drill.map(|d| (d, l.size[0])))
             .collect()
     };
-    let ti = include_str!("../../../examples/specs/ti-vma0023a.toml");
+    let ti = include_str!("../../../examples/specs/lqfn-clip.toml");
     let plain = "jedec = \"QFN-32-5x5-0.5\"";
     let with = |vias, via_drill, via_diameter| Settings {
         vias,

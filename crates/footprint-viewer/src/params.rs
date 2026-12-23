@@ -52,6 +52,9 @@ const LINES: usize = 4;
 /// The greatest width of the button of a pin.
 const PIN: f32 = 40.0;
 
+/// The most spacers that a header takes.
+const SPACERS: i64 = 8;
+
 /// The room between the fields of a dimension.
 const GAP: f32 = 4.0;
 
@@ -97,6 +100,21 @@ impl Params {
                 .count(count - spec.pins.missing.len().min(count))
                 .description("Click a pin to remove it with its pad, or to put it back. The hole of a socket is closed.")
                 .show(ui, |ui| pins_kept(ui, &spec, &self.places, &mut changed));
+        }
+        if let Family::Header { prefix, .. } = &family
+            && ["HDRV", "HDRSV"].contains(&prefix.as_str())
+        {
+            PropertySection::new("Spacers")
+                .description("Stacked under the housing. Dimension L is how far the pins reach below the board's surface, A3 the height of a spacer.")
+                .show(ui, |ui| {
+                    let now = spec.body.spacers.unwrap_or(0);
+                    let new = count(ui, "Spacers", now.into(), [0, SPACERS]);
+                    if let Some(new) = new.and_then(|v| u8::try_from(v).ok()) {
+                        let mut s = spec.clone();
+                        s.body.spacers = (new > 0).then_some(new);
+                        changed = Some(s);
+                    }
+                });
         }
         if let Some(made) = self.hole {
             PropertySection::new("Holes")
@@ -271,7 +289,8 @@ impl Params {
                         Some(on.into())
                     }
                     serde_json::Value::Number(now) => {
-                        count(ui, &label, now.as_u64().unwrap_or_default()).map(Into::into)
+                        count(ui, &label, now.as_u64().unwrap_or_default(), [1, 2500])
+                            .map(Into::into)
                     }
                     _ => None,
                 };
@@ -571,6 +590,10 @@ fn form(f: Form) -> &'static str {
         Form::FullPack => "Full plastic",
         Form::Window => "Window",
         Form::Lens => "Lens",
+        Form::Shielded => "Square",
+        Form::Tower => "Tower",
+        Form::Corner => "Corner",
+        Form::Base => "Base",
     }
 }
 

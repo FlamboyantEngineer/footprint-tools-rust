@@ -4,16 +4,18 @@
 //! datasheet draws them, and do not depend on the pick. Leads and the body use the picked values,
 //! so the min, nominal and max models share one footprint.
 
+mod castellated;
 mod flanges;
 mod forms;
 mod grid;
 mod headers;
+mod inductors;
 mod lamps;
 mod rounds;
 mod surface;
 mod through;
 
-pub(crate) use headers::{Kind as HeaderKind, usual as usual_header};
+pub(crate) use headers::{Kind as HeaderKind, MOST_SPACERS, usual as usual_header};
 
 use crate::Error;
 use crate::dim::{Dim, Pick, Table};
@@ -262,6 +264,9 @@ fn lay_out(family: &Family, d: &Dims, pick: Pick, o: &Options) -> Result<Raw, Er
         ),
         Family::Bga { rows, cols } => bga(d, pick, o, *rows, *cols),
         Family::Melf { prefix } => surface::melf(d, pick, o, prefix),
+        Family::Can { prefix } if prefix.starts_with("IND") => {
+            inductors::shielded(d, pick, o, prefix)
+        }
         Family::Can { prefix } => surface::can(d, pick, o, prefix),
         Family::Dfn { prefix, pins } => surface::dfn(d, pick, o, prefix, *pins),
         Family::ChipArray { prefix, pins } => surface::chip_array(d, pick, o, prefix, *pins),
@@ -1093,12 +1098,16 @@ fn chip(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Raw, Error> {
         lamps::chip([lp, wp, tp], bp, o)
     } else {
         // The plating has no thickness: body and terminals are one bar, cut in three.
-        Body::new(
+        let mut body = Body::new(
             [lp - 2.0 * bp, wp],
             0.0,
             tp,
             BodyKind::Chip { radius, cap: bp },
-        )
+        );
+        if o.polarized {
+            body.band = Some(polarity_band(body.x, radius, false));
+        }
+        body
     };
     let stem = format!(
         "{prefix}{:02}{:02}X{}",
@@ -1160,8 +1169,12 @@ fn molded_flat(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Raw, E
     if lamp {
         body = lamps::housing(d, pick, o, [body.x, body.y], [low, body.z1], 2);
     }
+    let powder = prefix.starts_with("IND");
+    if powder {
+        body = inductors::molded([body.x, body.y], [z0, body.z1]);
+    }
     let mut exit = middle;
-    if folded && !lamp {
+    if folded && !lamp && !powder {
         let parting = o.body.parting.unwrap_or(middle).min(body.z1).max(z0);
         let draft = o.body.draft.unwrap_or(0.07 * (body.z1 - low));
         body.kind = BodyKind::Molded { parting, draft };

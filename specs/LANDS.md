@@ -107,8 +107,8 @@ What the symbols of each family are:
   land is an error.
 - **FP-LAND-4.3** The lands of neighbouring leads are at least 0.125 mm apart: a row whose side fillets
   leave less gets narrower lands. The lands beside the corners of a four-sided no-lead package or `LCC`
-  are shortened under it, and the facing ends of a chip's or `dfn`'s lands moved apart, for the same
-  0.125 mm. The facing lands of a `molded_flat` stay 0.2 mm apart, and the leads of a `tab` 0.2 mm from
+  are shortened under it, and the facing ends of a chip's, `chip_array`'s or `dfn`'s lands moved apart, for
+  the same 0.125 mm. The neighbouring lands of a `chip_array` are 0.2 mm apart, for a line of solder mask. The facing lands of a `molded_flat` stay 0.2 mm apart, and the leads of a `tab` 0.2 mm from
   its land. A note says so.
 - **FP-LAND-4.4** Drawn lands and `pins` are not moved. Nothing else is moved for clearance.
   Overlapping lands are not an error.

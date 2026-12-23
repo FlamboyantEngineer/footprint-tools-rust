@@ -60,17 +60,11 @@ fn flat_leads() -> Vec<Outline> {
         (
             "SOT-563",
             "JEDEC MO-293",
-            &["SOT-6L-FLAT", "SC-107C", "TEXAS_R-PDSO-N6_DRL-6"],
+            &["SOT-6L-FLAT", "SC-107C"],
             SIX,
             sot563(),
         ),
-        (
-            "SOT-553",
-            "JEDEC MO-293",
-            &["SC-107BB", "TEXAS_R-PDSO-N5_DRL-5"],
-            FIVE,
-            sot563(),
-        ),
+        ("SOT-553", "JEDEC MO-293", &["SC-107BB"], FIVE, sot563()),
         ("SOT-666", "Common use", &["SOT666"], SIX, sot563()),
         ("SOT-665", "Common use", &["SOT665"], FIVE, sot563()),
         (
@@ -264,12 +258,7 @@ fn gull_wings() -> Vec<Outline> {
             "ABS",
             common,
             "flat bridge rectifier, 4 mm pitch",
-            &[
-                "MBLS",
-                "MBF",
-                "DIODE_BRIDGE_VISHAY_MBLS",
-                "TSSOP-4_4.4X5MM_P4MM",
-            ],
+            &["MBLS", "MBF", "TSSOP-4_4.4X5MM_P4MM"],
             4,
             four,
             two_sides(
@@ -284,7 +273,7 @@ fn gull_wings() -> Vec<Outline> {
             "DFS",
             common,
             "bridge rectifier in a DIP body with gull wings, 5.1 mm pitch",
-            &["DB-S", "SDIP-4", "DIODE_BRIDGE_VISHAY_DFS"],
+            &["DB-S", "SDIP-4"],
             4,
             four,
             two_sides(
@@ -482,13 +471,7 @@ fn wide_tabs() -> Vec<Outline> {
             "TOLL",
             "JEDEC MO-299",
             "eight leads, 1.2 mm pitch, and a tab over the other side",
-            &[
-                "HSOF-8",
-                "PG-HSOF-8-1",
-                "INFINEON_PG-HSOF-8-1",
-                "TO-LL",
-                "MO-299",
-            ],
+            &["HSOF-8", "PG-HSOF-8-1", "TO-LL", "MO-299"],
             8,
             &["1", "2", "3", "4", "5", "6", "7", "8", "9"],
             vec![

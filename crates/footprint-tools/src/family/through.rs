@@ -10,6 +10,7 @@ use crate::ipc::{self, Density};
 use crate::model::colors;
 use crate::package::{Body, Land, LandShape, Lead, Outline, Part, PlateAxis, Seat, Section, Shape};
 use crate::panel::Panel;
+use crate::plan;
 use crate::solid::{Material, Rgba};
 use crate::spec::{Face, Finish, Form, MountingHole, Solder};
 
@@ -978,7 +979,10 @@ pub(super) fn single_in_line(
     );
     let mut package = boxed(x, y, z0, top);
     package.at = [0.0, y / 2.0 - front];
-    if half_round {
+    let dipped = prefix.starts_with("RES");
+    if dipped {
+        dip(&mut package, pins, e);
+    } else if half_round {
         let ring = if thin {
             let (hx, hy, cut) = (x / 2.0, y / 2.0, y / 2.0);
             vec![
@@ -1022,7 +1026,11 @@ pub(super) fn single_in_line(
     let row = (pins, e, [0.0, stagger]);
     // Where the pins leave the body, which can be closer together than the holes.
     let own = d.get("e2").map_or(1.0, |v| v.nominal() / e);
+    let shoulder = (d.get("b1")).map_or((2.2 * b.pick(pick)).min(0.45 * e), |v| v.pick(pick));
     let slots = row_of_pins(o, pick, pin, row, &mut notes, |_, at| {
+        if dipped {
+            return vec![shouldered(at, pin, pick, shoulder, [down, z0 + 0.2])];
+        }
         let to = [at[0] * (own - 1.0), -at[1]];
         let far = to[0].hypot(to[1]);
         if far < 1e-9 {
@@ -1063,6 +1071,83 @@ pub(super) fn single_in_line(
         notes,
         ..Raw::new(slots, package, courtyard(o), stem)
     })
+}
+
+/// Makes the body of a single in line package one dipped in resin, which runs down over the
+/// shoulders of its pins.
+fn dip(body: &mut Body, pins: usize, pitch: f64) {
+    let (half, low, top) = (body.x / 2.0, body.z0, body.z1);
+    let high = top - low;
+    // Between the pins the resin ends higher.
+    let up = low + (0.3 * pitch).min(0.2 * high);
+    let (foot, wide) = (0.24 * pitch, 0.34 * pitch);
+    // At both ends it slopes up to the sides.
+    let side = up + 0.2 * high;
+    let mut ring = vec![[-half, side]];
+    for (i, at) in along_positions(pins, pitch).enumerate() {
+        if i > 0 {
+            ring.push([at - wide, up]);
+        }
+        ring.extend([[at - foot, low], [at + foot, low]]);
+        if i + 1 < pins {
+            ring.push([at + wide, up]);
+        }
+    }
+    ring.push([half, side]);
+    let bends = ring.len();
+    ring.extend([[half, top], [-half, top]]);
+    let radius = (0.35 * body.y).min(0.2 * pitch).min(0.2 * high);
+    let radii: Vec<f64> = (0..ring.len())
+        .map(|i| if i < bends { 0.0 } else { radius })
+        .collect();
+    let front = -body.y / 2.0;
+    body.parts = super::forms::body(Shape::Cushion {
+        ring: plan::round(&ring, &radii),
+        y: [front, -front],
+        radius,
+    });
+    // The first pin has a dot over it, and the text is beside that.
+    let (first, dot) = (-(pins as f64 - 1.0) / 2.0 * pitch, 0.16 * high);
+    let z = [up + 0.5 * radius, top - radius];
+    let middle = f64::midpoint(z[0], z[1]);
+    let from = first.max(radius + dot / 2.0 - half);
+    body.front_mark = Some([from, middle, dot]);
+    let text = [from + dot, half - radius];
+    body.panels = Some(vec![Panel::flat(
+        Face::Front,
+        [
+            body.at[0] + f64::midpoint(text[0], text[1]),
+            body.at[1] + front,
+            middle,
+        ],
+        [text[1] - text[0], z[1] - z[0]],
+    )]);
+}
+
+/// A flat pin with a shoulder that stands on the board and reaches up to `to`.
+fn shouldered(at: [f64; 2], pin: Pin, pick: Pick, wide: f64, [down, to]: [f64; 2]) -> Shape {
+    let (half, thick) = match pin.section(pick) {
+        Section::Flat { width, thickness } => (width / 2.0, thickness / 2.0),
+        Section::Round(d) => (d / 2.0, d / 2.0),
+    };
+    let wide = (wide / 2.0).max(half + 0.01);
+    let ring = [
+        [-half, down],
+        [half, down],
+        [half, 0.0],
+        [wide, 0.0],
+        [wide, to],
+        [-wide, to],
+        [-wide, 0.0],
+        [-half, 0.0],
+    ];
+    Shape::Plate {
+        ring: ring.map(|p| [p[0] + at[0], p[1]]).to_vec(),
+        holes: Vec::new(),
+        from: at[1] - thick,
+        to: at[1] + thick,
+        facing: PlateAxis::Front,
+    }
 }
 
 /// The half-round outline of a TO-92 about the middle of its bounds, flat side down.

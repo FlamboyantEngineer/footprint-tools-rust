@@ -258,46 +258,112 @@ fn electrolytic() -> Vec<Outline> {
 }
 
 /// Chip arrays: how many parts of which chip size stand beside each other.
+/// Chip arrays, with recesses between their terminals or half holes in them.
 fn arrays() -> Vec<Outline> {
-    [
-        ("2X0402", 4, 1.00, 1.00, 0.50, 0.30, 0.20, 0.35),
-        ("4X0402", 8, 1.00, 2.00, 0.50, 0.30, 0.20, 0.45),
-        ("8X0402", 16, 1.60, 4.00, 0.50, 0.30, 0.30, 0.45),
-        ("2X0603", 4, 1.60, 1.60, 0.80, 0.50, 0.30, 0.50),
-        ("4X0603", 8, 1.60, 3.20, 0.80, 0.50, 0.30, 0.50),
-        ("4X0805", 8, 2.00, 5.08, 1.27, 0.80, 0.40, 0.55),
-        ("4X1206", 8, 3.20, 5.08, 1.27, 0.80, 0.50, 0.55),
-    ]
-    .into_iter()
-    .map(|(id, pins, x, y, e, b, l, height)| {
-        let names: &[&str] = match id {
-            "2X0402" => &["ARRAY-2X0402", "R_ARRAY_CONVEX_2X0402"],
-            "4X0402" => &["ARRAY-4X0402", "R_ARRAY_CONVEX_4X0402"],
-            "8X0402" => &["ARRAY-8X0402", "R_ARRAY_CONVEX_8X0402"],
-            "2X0603" => &["ARRAY-2X0603", "R_ARRAY_CONVEX_2X0603"],
-            "4X0603" => &["ARRAY-4X0603", "R_ARRAY_CONVEX_4X0603"],
-            "4X1206" => &["ARRAY-4X1206", "R_ARRAY_CONVEX_4X1206"],
-            _ => &["ARRAY-4X0805", "R_ARRAY_CONVEX_4X0805"],
-        };
-        outline(
-            id,
-            "Common use (typical)",
-            format!("Resistor array {}, {x} x {y} mm", id.to_lowercase()),
-            Family::ChipArray {
-                prefix: "RESCAXE".into(),
-                pins,
-            },
-            vec![
+    type Size = (&'static str, usize, [f64; 6], &'static [&'static str]);
+    // Across the rows, along them, pitch, terminal width and length, height.
+    let sizes: [Size; 11] = [
+        (
+            "2X0402",
+            4,
+            [1.00, 1.00, 0.50, 0.30, 0.20, 0.35],
+            &["ARRAY-2X0402", "R_ARRAY_CONVEX_2X0402"],
+        ),
+        (
+            "4X0402",
+            8,
+            [1.00, 2.00, 0.50, 0.30, 0.20, 0.45],
+            &["ARRAY-4X0402", "R_ARRAY_CONVEX_4X0402"],
+        ),
+        (
+            "8X0402",
+            16,
+            [1.60, 4.00, 0.50, 0.30, 0.30, 0.45],
+            &["ARRAY-8X0402", "R_ARRAY_CONVEX_8X0402"],
+        ),
+        (
+            "2X0603",
+            4,
+            [1.60, 1.60, 0.80, 0.50, 0.30, 0.50],
+            &["ARRAY-2X0603", "R_ARRAY_CONVEX_2X0603"],
+        ),
+        (
+            "4X0603",
+            8,
+            [1.60, 3.20, 0.80, 0.50, 0.30, 0.50],
+            &["ARRAY-4X0603", "R_ARRAY_CONVEX_4X0603"],
+        ),
+        (
+            "4X0805",
+            8,
+            [2.00, 5.08, 1.27, 0.80, 0.40, 0.55],
+            &["ARRAY-4X0805", "R_ARRAY_CONVEX_4X0805"],
+        ),
+        (
+            "4X1206",
+            8,
+            [3.20, 5.08, 1.27, 0.80, 0.50, 0.55],
+            &["ARRAY-4X1206", "R_ARRAY_CONVEX_4X1206"],
+        ),
+        (
+            "2X0402-CONCAVE",
+            4,
+            [1.00, 1.00, 0.50, 0.30, 0.20, 0.35],
+            &["R_ARRAY_CONCAVE_2X0402"],
+        ),
+        (
+            "4X0402-CONCAVE",
+            8,
+            [1.00, 2.00, 0.50, 0.30, 0.20, 0.45],
+            &["R_ARRAY_CONCAVE_4X0402"],
+        ),
+        (
+            "2X0603-CONCAVE",
+            4,
+            [1.60, 1.60, 0.80, 0.50, 0.30, 0.50],
+            &["R_ARRAY_CONCAVE_2X0603"],
+        ),
+        (
+            "4X0603-CONCAVE",
+            8,
+            [1.60, 3.20, 0.80, 0.50, 0.30, 0.50],
+            &["R_ARRAY_CONCAVE_4X0603"],
+        ),
+    ];
+    (sizes.into_iter())
+        .map(|(id, pins, [x, y, e, b, l, height], names)| {
+            let (size, prefix, kind) = match id.strip_suffix("-CONCAVE") {
+                Some(size) => (size, "RESCAV", "concave"),
+                // Its corner terminals are wider.
+                None if id == "4X0603" => (id, "RESCAXS", "convex"),
+                None => (id, "RESCAXE", "convex"),
+            };
+            let mut rows = vec![
                 ("A", max(height)),
                 ("D", tol(y, 0.10)),
                 ("E", tol(x, 0.10)),
                 ("L", tol(l, 0.10)),
                 ("b", tol(b, 0.10)),
                 ("e", super::bsc(e)),
-            ],
-        )
-        .names(names)
-        .typical(&["*"])
-    })
-    .collect()
+            ];
+            if prefix == "RESCAXS" {
+                rows.push(("b1", tol(0.65, 0.10)));
+            }
+            outline(
+                id,
+                "Common use (typical)",
+                format!(
+                    "Resistor array {}, {kind}, {x} x {y} mm",
+                    size.to_lowercase()
+                ),
+                Family::ChipArray {
+                    prefix: prefix.into(),
+                    pins,
+                },
+                rows,
+            )
+            .names(names)
+            .typical(&["*"])
+        })
+        .collect()
 }

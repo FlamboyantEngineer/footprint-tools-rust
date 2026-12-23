@@ -203,6 +203,11 @@ fn complete(n: &Named, fits: impl Fn(&Outline) -> bool) -> Vec<Candidate> {
             Some((off, o))
         })
         .collect();
+    // Sizes for this kind of chip go before those for any.
+    let own = |o: &Outline| o.family() == n.family;
+    if matches!(n.family, Family::Chip { .. }) && found.iter().any(|f| own(&f.1)) {
+        found.retain(|f| own(&f.1));
+    }
     found.sort_by(|a, b| a.0.total_cmp(&b.0));
     // One that fits to the hundredth leaves no doubt about the others.
     let given = !n.given.is_empty() && n.height.is_some();
@@ -232,7 +237,9 @@ fn alike(a: &Family, b: &Family) -> bool {
         // How the leads share the sides is a guess of the name's reader.
         | (Family::GullWingQuad { .. }, Family::GullWingQuad { .. })
         | (Family::NoLeadQuad { .. }, Family::NoLeadQuad { .. })
-        | (Family::Chip { .. }, Family::Chip { .. }) => true,
+        => true,
+        // The sizes of resistors are those of any chip.
+        (Family::Chip { prefix }, Family::Chip { .. }) if prefix == "RESC" => true,
         _ => a == b,
     }
 }
@@ -328,7 +335,7 @@ fn standard(o: &Outline, n: &Named) -> Candidate {
         },
         (_, own) => own,
     };
-    let other_part = matches!(&n.family, Family::Chip { prefix } if prefix != "RESC");
+    let other_part = matches!(n.family, Family::Chip { .. }) && n.family != o.family();
     if other_part && n.height.is_none() {
         let width = table.get("W").map_or(0.5, Dim::nominal);
         table.set("T", assume::chip_height(width));
@@ -428,6 +435,9 @@ fn describe(family: &Family, pins: usize) -> String {
         Family::Melf { .. } => return "Cylindrical part with end caps (MELF)".into(),
         Family::Can { prefix } if prefix.starts_with("XTAL") => {
             return "Surface-mount crystal can".into();
+        }
+        Family::Can { prefix } if prefix.starts_with("IND") => {
+            return "Shielded inductor".into();
         }
         Family::Can { .. } => return "Aluminium electrolytic capacitor".into(),
         Family::Axial { vertical: true, .. } => return "Axial part, standing".into(),

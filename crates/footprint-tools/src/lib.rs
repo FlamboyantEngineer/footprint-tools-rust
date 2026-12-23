@@ -526,6 +526,8 @@ pub fn generate_with(
         silk_clearance: spec.footprint.silk_clearance.unwrap_or(0.2),
         pin1_corner: settings.silk_pin1_corner,
         polarized,
+        // The corner alone tells the first pin of a header.
+        dot: !matches!(family, spec::Family::Header { .. }),
     };
     let holes = &[spec.footprint.holes.as_slice(), &largest.holes].concat();
     if let Some(h) = (holes.iter()).find(|h| !h.diameter.is_finite() || h.diameter <= 0.0) {
@@ -556,12 +558,9 @@ pub fn generate_with(
     for (k, v) in values {
         all_values.insert(k.clone(), v.clone());
     }
-    let palette = palette(spec, &family);
-    let marked = spec
-        .jedec
-        .as_ref()
-        .and_then(|id| jedec::find(id))
-        .is_none_or(|o| o.pin1_mark);
+    let built_in = spec.jedec.as_ref().and_then(|id| jedec::find(id));
+    let palette = palette(spec, &family, built_in.as_ref());
+    let marked = built_in.is_none_or(|o| o.pin1_mark);
     let pin1 = match &spec.pin1 {
         Some(mark) => mark.clone(),
         // Cans, bands, stripes and square pads tell the orientation of the others.
@@ -725,13 +724,20 @@ fn resistance_code(
         .ok_or_else(|| Error::Invalid(format!("no resistor code exists for {text}")))
 }
 
-fn palette(spec: &Spec, family: &spec::Family) -> model::Palette {
+fn palette(spec: &Spec, family: &spec::Family, own: Option<&jedec::Outline>) -> model::Palette {
     let c = |o: &Option<spec::Color>| o.as_ref().and_then(spec::Color::rgba);
-    let body_default = match family {
+    let form = spec.body.form.or(own.and_then(|o| o.form));
+    let own = own.and_then(|o| o.color);
+    let own = own.and_then(|text| spec::Color::Hex(text.to_owned()).rgba());
+    let body_default = own.unwrap_or(match family {
         spec::Family::Chip { prefix } | spec::Family::ChipArray { prefix, .. }
             if prefix.starts_with("CAP") =>
         {
-            model::colors::CERAMIC
+            if family.polarized() {
+                model::colors::TANTALUM
+            } else {
+                model::colors::CERAMIC
+            }
         }
         spec::Family::DualInLine { prefix, .. }
             if prefix.starts_with("CDIP") || prefix.starts_with("DIPC") =>
@@ -743,15 +749,21 @@ fn palette(spec: &Spec, family: &spec::Family) -> model::Palette {
         }
         spec::Family::Chip { .. } => model::colors::RESISTOR,
         spec::Family::Melf { .. } => model::colors::LACQUER,
+        spec::Family::ChipArray { prefix, .. } if prefix.starts_with("DIO") => model::colors::MOLD,
+        spec::Family::ChipArray { prefix, .. } if prefix.starts_with("FUS") => {
+            model::colors::BROWN_LAMINATE
+        }
         spec::Family::ChipArray { .. }
         | spec::Family::CornerConcave { .. }
         | spec::Family::TestPoint { .. } => model::colors::WHITE,
         spec::Family::Header { .. } => model::colors::HOUSING,
+        spec::Family::Can { prefix } if prefix.starts_with("IND") => model::colors::FERRITE,
+        spec::Family::MoldedFlat { prefix } if prefix.starts_with("IND") => model::colors::POWDER,
         spec::Family::MoldedFlat { prefix } if prefix.starts_with("CAPM") => {
             model::colors::TANTALUM
         }
         _ => model::colors::MOLD,
-    };
+    });
     model::Palette {
         body: c(&spec.body.color).unwrap_or(body_default),
         lead: c(&spec.body.lead_color).unwrap_or(match family {
@@ -768,9 +780,16 @@ fn palette(spec: &Spec, family: &spec::Family) -> model::Palette {
         }),
         ink: c(&spec.body.marking_color),
         mark: c(&spec.body.marking_color).unwrap_or(match family {
-            spec::Family::MoldedFlat { prefix } if prefix.starts_with("CAPM") => {
+            spec::Family::MoldedFlat { prefix } | spec::Family::Chip { prefix }
+                if prefix.starts_with("CAPM") || prefix.starts_with("CAPP") =>
+            {
                 model::colors::DARK_MARK
             }
+            // Printed in black on the gray of pressed powder and ground ferrite.
+            spec::Family::MoldedFlat { prefix } if prefix.starts_with("IND") => {
+                model::colors::RESISTOR
+            }
+            spec::Family::Can { .. } if form == Some(spec::Form::Tower) => model::colors::RESISTOR,
             _ => model::colors::MARK,
         }),
     }

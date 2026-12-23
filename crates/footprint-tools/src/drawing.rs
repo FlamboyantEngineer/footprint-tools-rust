@@ -1,6 +1,6 @@
-//! Reads package drawings that dimension the outline itself instead of giving a table, as
-//! Texas Instruments prints them: a package outline, an example board layout and an example
-//! stencil, drawn to scale as coloured lines.
+//! Reads package drawings that dimension the outline itself instead of giving a table: a
+//! package outline, an example board layout and an example stencil, drawn to scale as coloured
+//! lines.
 //!
 //! The lines are exact, so shapes are measured from them. Lands and mask openings come from
 //! the board layout at its printed scale, terminals from the bottom view of the outline, whose

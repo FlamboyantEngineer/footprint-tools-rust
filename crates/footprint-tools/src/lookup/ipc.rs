@@ -112,7 +112,7 @@ impl<'a> Cursor<'a> {
 
 /// The packages of an IPC name, or `None` when the text is not one.
 pub(super) fn read(text: &str) -> Option<Result<Vec<Candidate>, Error>> {
-    // A manufacturer's abbreviation may stand in front: `TI-QFN50P…`.
+    // A manufacturer's abbreviation may stand in front: `XY-QFN50P…`.
     let starts = |t: &str| {
         PREFIXES.iter().find_map(|(p, f)| {
             let rest = t.strip_prefix(p)?;
@@ -180,7 +180,8 @@ fn transistors(text: &str) -> Option<Vec<Candidate>> {
 
 /// The length and width of a chip or molded part, written together. Four digits are tenths, and
 /// six or eight are hundredths. Of
-/// five, the longer number is the width of a `chip`, in tenths, or else the length, in hundredths.
+/// five, those of a `chip` are tenths and split where its sides differ least, and else the length
+/// has three, in hundredths.
 pub(super) fn pair(digits: &str, chip: bool) -> Result<[f64; 2], Error> {
     let scale = match digits.len() {
         4 => 10.0,
@@ -188,8 +189,19 @@ pub(super) fn pair(digits: &str, chip: bool) -> Result<[f64; 2], Error> {
         5 | 6 | 8 => 100.0,
         _ => return unknown(format!("{digits:?} is not a length and a width")),
     };
-    let (a, b) = digits.split_at(digits.len().midpoint(usize::from(!chip)));
     let v = |s: &str| s.parse::<u32>().map_or(0.0, |v| f64::from(v) / scale);
+    let less = digits.len() / 2;
+    let more = digits.len() - less;
+    let ratio = |at: usize| {
+        let [a, b] = [v(&digits[..at]), v(&digits[at..])];
+        a.max(b) / a.min(b)
+    };
+    let at = if chip && ratio(less) < ratio(more) {
+        less
+    } else {
+        more
+    };
+    let (a, b) = digits.split_at(at);
     if v(a) == 0.0 || v(b) == 0.0 {
         return unknown(format!("{digits:?} is not a length and a width"));
     }

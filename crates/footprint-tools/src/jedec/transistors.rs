@@ -483,7 +483,7 @@ fn flanged() -> Vec<Flanged> {
     let gbu = Flanged {
         id: "GBU",
         standard: "Common use (typical)",
-        names: &["DIODE_BRIDGE_VISHAY_GBU", "GBU-4", "RS-6"],
+        names: &["GBU-4", "RS-6"],
         pins: 4,
         e: 5.08,
         lead: [r(1.02, 1.27), r(0.51, 0.66)],
@@ -704,7 +704,7 @@ fn flanged() -> Vec<Flanged> {
         gbu,
         Flanged {
             id: "GBL",
-            names: &["DIODE_BRIDGE_VISHAY_GBL", "GBL-4"],
+            names: &["GBL-4"],
             lead: [r(0.90, 1.10), r(0.41, 0.51)],
             shoulder: r(1.50, 2.00),
             body: [r(20.00, 20.80), r(3.20, 3.60), r(10.60, 11.40)],
@@ -713,7 +713,7 @@ fn flanged() -> Vec<Flanged> {
         },
         Flanged {
             id: "KBP",
-            names: &["DIODE_BRIDGE_VISHAY_KBPM", "KBPM", "KBP-4"],
+            names: &["KBPM", "KBP-4"],
             e: 3.81,
             lead: [r(0.76, 0.86), r(0.56, 0.71)],
             shoulder: r(1.22, 1.42),
@@ -724,7 +724,7 @@ fn flanged() -> Vec<Flanged> {
         },
         Flanged {
             id: "KBL",
-            names: &["DIODE_BRIDGE_VISHAY_KBL"],
+            names: &[],
             lead: [r(1.20, 1.30), r(1.20, 1.30)],
             shoulder: r(1.20, 1.30),
             body: [r(18.50, 19.50), r(5.60, 6.50), r(13.70, 14.70)],
@@ -734,7 +734,7 @@ fn flanged() -> Vec<Flanged> {
         },
         Flanged {
             id: "KBU",
-            names: &["DIODE_BRIDGE_VISHAY_KBU", "RS-8"],
+            names: &["RS-8"],
             lead: [r(1.20, 1.30), r(1.20, 1.30)],
             shoulder: r(1.20, 1.30),
             body: [r(22.70, 23.70), r(6.60, 7.10), r(18.80, 19.30)],
@@ -941,18 +941,8 @@ fn cans() -> Vec<Outline> {
         ),
     ];
     let square: [Square; 5] = [
-        (
-            "KBPC1",
-            [16.20, 10.50, 6.00, 0.80],
-            Some(4.00),
-            &["DIODE_BRIDGE_VISHAY_KBPC1"],
-        ),
-        (
-            "KBPC6",
-            [15.25, 10.40, 4.83, 1.00],
-            Some(3.80),
-            &["DIODE_BRIDGE_VISHAY_KBPC6", "KBPC8"],
-        ),
+        ("KBPC1", [16.20, 10.50, 6.00, 0.80], Some(4.00), &[]),
+        ("KBPC6", [15.25, 10.40, 4.83, 1.00], Some(3.80), &["KBPC8"]),
         (
             "BR-15.2",
             [15.20, 10.90, 6.30, 1.00],

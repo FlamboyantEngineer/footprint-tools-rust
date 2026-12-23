@@ -101,7 +101,7 @@ fn ipc_names_of_other_packages_come_back() {
         "RESCAXE70P180X280X60-8N",
         "CAPCAF70P180X280X60-8N",
         "LEDSC180X120X60-2N",
-        "FUSSC3216X60N",
+        "FUSSC4520X60N",
         "OSCJ508P900X1400X470-4N",
         "SOJ127P900X380-26N",
         "SOL127P900X380-26N",
@@ -255,7 +255,7 @@ fn common_names() {
         ("TO-5-3_Window", "TO-5-3"),
         ("LED_PLCC-2_3.4x3.0mm_AK", "LED-3528-2"),
         ("LED_WS2812B_PLCC4_5.0x5.0mm_P3.2mm", "LED-5050-4"),
-        ("Diode_Bridge_Vishay_GBU", "GBU"),
+        ("GBU-4", "GBU"),
         ("D_DO-201AE_P12.70mm_Horizontal", "DO-201AE"),
         ("SMDIP-6_W9.53mm", "SMDIP-6"),
     ] {

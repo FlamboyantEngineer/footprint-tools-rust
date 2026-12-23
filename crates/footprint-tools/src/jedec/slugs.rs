@@ -99,13 +99,7 @@ pub(super) fn all() -> Vec<Outline> {
                 36,
                 0.65,
                 r(0.22, 0.38),
-                [
-                    &[],
-                    &[
-                        "HSSOP-36_11X15.9MM_P0.65MM_TOPEP5.85X12.65MM",
-                        "TEXAS_DKD0036A",
-                    ],
-                ],
+                [&[], &["HSSOP-36_11X15.9MM_P0.65MM_TOPEP5.85X12.65MM"]],
             )
         },
         power_sso(
@@ -120,13 +114,7 @@ pub(super) fn all() -> Vec<Outline> {
             pins: 32,
             e: 0.65,
             standard: "Common use (typical)",
-            names: [
-                &[],
-                &[
-                    "HTSSOP-32_6.1X11MM_P0.65MM_TOPEP3.71X3.81MM",
-                    "TEXAS_DAD0032A",
-                ],
-            ],
+            names: [&[], &["HTSSOP-32_6.1X11MM_P0.65MM_TOPEP3.71X3.81MM"]],
             sides: &[Slug::Up],
             body: [tol(11.00, 0.10), tol(6.10, 0.10), tol(8.10, 0.20)],
             high: [r(1.00, 1.20), r(0.05, 0.15)],
@@ -138,13 +126,7 @@ pub(super) fn all() -> Vec<Outline> {
             pins: 44,
             e: 0.635,
             standard: "Common use (typical)",
-            names: [
-                &[],
-                &[
-                    "HTSSOP-44_6.1X14MM_P0.635MM_TOPEP4.14X7.01MM",
-                    "TEXAS_DDV0044D",
-                ],
-            ],
+            names: [&[], &["HTSSOP-44_6.1X14MM_P0.635MM_TOPEP4.14X7.01MM"]],
             sides: &[Slug::Up],
             body: [tol(14.00, 0.10), tol(6.10, 0.10), tol(8.10, 0.20)],
             high: [r(1.00, 1.20), r(0.05, 0.15)],
@@ -203,10 +185,7 @@ pub(super) fn all() -> Vec<Outline> {
             pins: 10,
             e: 1.14,
             standard: "Common use (typical)",
-            names: [
-                &[],
-                &["DDPAK-10", "PG-HDSOP-10-1", "INFINEON_PG-HDSOP-10-1"],
-            ],
+            names: [&[], &["DDPAK-10", "PG-HDSOP-10-1"]],
             sides: &[Slug::Up],
             body: [tol(6.50, 0.10), tol(15.40, 0.10), tol(20.96, 0.15)],
             high: [r(2.20, 2.35), r(0.01, 0.16)],

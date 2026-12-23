@@ -225,7 +225,8 @@ pub enum Family {
     /// Symbols: `E` base along X, the way the leads point, `D` base along Y, `A` height, `L` lead
     /// span (tip to tip), `Lp` lead length on the board, `b` lead width, `D1` can diameter.
     Can {
-        /// IPC name prefix: `CAPAE`, or `XTAL` for a crystal, whose can is oblong.
+        /// IPC name prefix: `CAPAE`, `XTAL` for a crystal, whose can is oblong, or `INDS` for an
+        /// inductor with a shield, in one of four [forms](Form::of).
         #[serde(default = "default_can_prefix")]
         prefix: String,
     },
@@ -907,6 +908,9 @@ pub struct BodyOptions {
     pub cut_corner: Option<u8>,
     /// Height of the parting line (where gull-wing leads leave the body) above the board.
     pub parting: Option<f64>,
+    /// How many spacers are stacked under the housing of an upright header or socket through the
+    /// board, each as high as its `A3`: none when absent.
+    pub spacers: Option<u8>,
 }
 
 /// The form of a round body.
@@ -937,6 +941,14 @@ pub enum Form {
     Window,
     /// Round metal can: a glass lens on its top.
     Lens,
+    /// Inductor: a square shield around the core.
+    Shielded,
+    /// Inductor: two flanges with the winding between them.
+    Tower,
+    /// Inductor: a shield with its corners cut, and clips over its sides.
+    Corner,
+    /// Inductor: a round shield on a square base.
+    Base,
 }
 
 impl Form {
@@ -950,6 +962,9 @@ impl Form {
             Family::Radial { prefix, .. } if prefix.starts_with("LEDRR") => &[Form::SideView],
             Family::Radial { prefix, .. } if prefix.starts_with("LED") => {
                 &[Form::Dome, Form::FlatTop]
+            }
+            Family::Can { prefix } if prefix.starts_with("IND") => {
+                &[Form::Shielded, Form::Tower, Form::Corner, Form::Base]
             }
             Family::Flange { .. } => &[Form::OpenTab, Form::MetalBack, Form::FullPack],
             Family::RoundCan { prefix, .. } if prefix.starts_with("TO") => {

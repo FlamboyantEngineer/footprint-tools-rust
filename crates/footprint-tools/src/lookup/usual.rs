@@ -63,6 +63,16 @@ fn two_pin(f: &mut Filler, family: &Family) {
         f.put("t", tol((0.12 * l).clamp(0.2, 0.7), 0.1));
         return;
     }
+    if family.prefix().is_some_and(|p| p.starts_with("IND")) {
+        let (x, y) = (f.get("E").unwrap_or(7.0), f.get("D").unwrap_or(7.0));
+        f.spread("E", 0.2);
+        f.spread("D", 0.2);
+        f.put("A", Dim::max_only(0.6 * x));
+        f.put("L", tol(x, 0.2));
+        f.put("Lp", tol(0.2 * x, 0.15));
+        f.put("b", tol(0.4 * y, 0.15));
+        return;
+    }
     let crystal = family.prefix().is_some_and(|p| p.starts_with("XTAL"));
     // The base is a little wider than the can on it.
     let around = f.get("D1").map(|d| (d * 104.7).round() / 100.0);

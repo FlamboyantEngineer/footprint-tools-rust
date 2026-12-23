@@ -1,5 +1,6 @@
 //! Surface-mount families other than chips, gull wings, no-lead packages and balls.
 
+use super::castellated::{self, Bite};
 use super::forms::{PARTS, Place, bar, block, part};
 use super::lamps;
 use super::rounds::{self, Axis};
@@ -560,18 +561,81 @@ pub(super) fn chip_array(
     let mut body = ceramic_body(d, pick, o, bx.pick(pick), by.pick(pick));
     let edge = body.x / 2.0;
     let lid = concave && has_lid(prefix);
+    let lamp = prefix.starts_with("LED");
+    let (long, wide) = (l.pick(pick), b.pick(pick));
+    // The half hole of a terminal with a side of its own.
+    let hole = (d.get("R"))
+        .map_or_else(|| (0.3 * wide).min(0.6 * long), |r| r.pick(pick))
+        .min(0.8 * long)
+        .min(0.4 * wide)
+        .max(2.0 * castellated::METAL);
+    let through = concave && !lid;
+    let recesses: Vec<Bite> = if through {
+        (dual(pins, pitch).into_iter())
+            .map(|(side, along)| {
+                let place = Place {
+                    side,
+                    along,
+                    width: wide,
+                };
+                Bite::hole(place, hole)
+            })
+            .collect()
+    } else if prefix.contains("CAX") {
+        // Between the terminals, which stand out.
+        [Side::Left, Side::Right]
+            .into_iter()
+            .flat_map(|side| {
+                let half = (pitch - wide) / 2.0;
+                (along_positions((pins / 2).saturating_sub(1), pitch))
+                    .filter(move |_| half > 0.02)
+                    .map(move |along| Bite {
+                        side,
+                        along,
+                        half,
+                        deep: 0.7 * long,
+                    })
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let size = [body.x, body.y];
     if lid {
         lidded(&mut body, o);
-    }
-    if !concave {
-        // Between the caps, which reach over the top.
+    } else if lamp {
+        let high = body.z1;
+        body = lamps::array(size, high, long, pins, &recesses, o);
+    } else {
+        // Metal lies on it, or under it only.
+        let top = body.z1 - if through { castellated::METAL } else { 0.0 };
+        body.z1 = top;
+        let ring = castellated::outline(size, &recesses);
+        body.parts = super::forms::body(Shape::Prism {
+            ring,
+            z0: body.z0,
+            z1: top,
+        });
+        body.kind = PARTS;
+        // Between the terminals, which reach over the top.
+        let free = 2.0 * (edge - long);
         let small = body.x.min(body.y);
-        let x = (l.pick(pick) + 0.12 * small - edge).min(0.0);
-        body.mark = Some([x, body.y / 2.0 - 0.14 * small]);
+        body.mark = Some([
+            (0.12 * small - free / 2.0).min(0.0),
+            body.y / 2.0 - 0.14 * small,
+        ]);
+        let (mut from, to) = (-free / 2.0, free / 2.0);
+        if pins == 2 && o.polarized {
+            let band = [from + 0.02 * size[0], from + 0.09 * size[0]];
+            body.band = Some(band);
+            from = band[1];
+        }
+        let middle = [f64::midpoint(from, to), 0.0, top];
+        body.panels = Some(vec![Panel::flat(Face::Top, middle, [to - from, body.y])]);
     }
     if prefix.starts_with("RES") {
         // The glaze over the resistors, as far as the terminals.
-        let half = edge - 0.8 * l.pick(pick);
+        let half = edge - if through { long } else { 0.8 * long };
         if half > 0.0 {
             let top = [body.z1 - 0.01, body.z1 + 0.02];
             let glaze = block(
@@ -581,7 +645,10 @@ pub(super) fn chip_array(
             let color = Some(colors::RESISTOR);
             (body.parts).push(part("glaze", color, Material::Body, glaze));
             let on_it = [0.0, 0.0, body.z1 + 0.02];
-            body.panels = Some(vec![Panel::flat(Face::Top, on_it, [2.0 * half, body.y])]);
+            // It reads along a long one.
+            let turn = if body.y > body.x { 90.0 } else { 0.0 };
+            let panel = Panel::flat(Face::Top, on_it, [2.0 * half, body.y]);
+            body.panels = Some(vec![panel.turned(turn)]);
         }
     }
     let mut slots = Vec::new();
@@ -593,12 +660,19 @@ pub(super) fn chip_array(
             by.nominal()
         )));
     }
+    let mut narrow = false;
     for (i, (side, along)) in dual(pins, pitch).into_iter().enumerate() {
         let id = (i + 1).to_string();
         let k = i % (last + 1);
         let corner = pins > 2 && (k == 0 || k == last);
         let w = d.get("b1").filter(|_| corner).unwrap_or(b);
-        let pair = o.lands(&ipc(&w), &bx, &l, &w, false);
+        let mut pair = o.lands(&ipc(&w), &bx, &l, &w, false);
+        // The fillets at the sides leave room between the lands.
+        let most = (pitch - LandPair::EXPOSED_CLEARANCE).max(b.nominal());
+        if o.drawn.is_none() && pins > 2 && pair.x > most + (w.nominal() - b.nominal()) {
+            pair.x = most + (w.nominal() - b.nominal());
+            narrow = true;
+        }
         // A wider corner terminal grows towards the end of the body.
         let more = (w.nominal() - b.nominal()) / 2.0 * along.signum();
         let along = along + if corner { more } else { 0.0 };
@@ -607,15 +681,23 @@ pub(super) fn chip_array(
             along,
             width: w.pick(pick),
         };
-        let lead = if concave {
-            place.castellation(edge, l.pick(pick), if lid { 0.6 } else { 0.9 } * body.z1)
+        let base = if lamp {
+            lamps::chip_base(body.z1)
+        } else {
+            body.z1
+        };
+        let lead = if lid {
+            place.castellation(edge, long, 0.6 * body.z1)
+        } else if through {
+            let high = base + if lamp { 0.0 } else { castellated::METAL };
+            castellated::terminal(place, [edge, long], hole, high)
         } else {
             Lead::NoLead {
                 side,
                 along,
                 width: w.pick(pick),
-                length: l.pick(pick),
-                thickness: body.z1 + 0.01,
+                length: long,
+                thickness: base + 0.01,
                 edge,
             }
         };
@@ -625,6 +707,7 @@ pub(super) fn chip_array(
             id,
         });
     }
+    let parted = o.drawn.is_none() && part_terminals(&mut slots);
     let (x, y) = (bx.nominal(), by.nominal());
     let h = hundredths(a.maximum());
     let long = format!("{}X{}X{h}", hundredths(x), hundredths(y));
@@ -643,6 +726,23 @@ pub(super) fn chip_array(
     Ok(Raw {
         pitch: (pins > 2).then_some(pitch),
         lead_width: Some(b.nominal()),
+        notes: [
+            narrow.then(|| {
+                format!(
+                    "the lands are narrower than their fillets ask for, to keep {} mm between them",
+                    LandPair::EXPOSED_CLEARANCE
+                )
+            }),
+            parted.then(|| {
+                format!(
+                    "the lands end {} mm apart under the body",
+                    LandPair::LEAST_GAP
+                )
+            }),
+        ]
+        .into_iter()
+        .flatten()
+        .collect(),
         ..Raw::new(slots, body, ipc(&b).goals.courtyard, stem)
     })
 }

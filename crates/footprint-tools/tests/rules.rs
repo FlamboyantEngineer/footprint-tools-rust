@@ -375,7 +375,8 @@ fn notes_tell_what_the_spec_did_not_get() {
                 "shorter",
                 "smaller",
                 "pitch leaves",
-                "third contact"
+                "third contact",
+                "apart under the body"
             ]
             .iter()
             .any(|k| n.contains(k))),

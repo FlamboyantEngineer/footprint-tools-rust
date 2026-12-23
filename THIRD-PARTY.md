@@ -24,8 +24,8 @@ documents is distributed here, and none of their owners has reviewed this librar
 | Optional fabrication and placement tolerances | `crates/footprint-tools/src/ipc.rs` | IPC-7351B, June 2010 |
 | Largest default corner radius | `crates/footprint-tools/src/package.rs` | IPC-7351C |
 | Resistance codes | `crates/footprint-tools/src/resistance.rs` | IEC 60062 and the EIA-96 table |
-| Dimensions of one package | `examples/specs/ti-vma0023a.toml` | Texas Instruments drawing VMA0023A (4230225/A) |
-| Hole positions of one connector | `examples/specs/molex-43045-0612.toml` | Molex drawing SD-43045-005 |
+| Dimensions of one package | `examples/specs/lqfn-clip.toml` | Texas Instruments drawing VMA0023A (4230225/A) |
+| Hole positions of one connector | `examples/specs/connector-2x3.toml` | Molex drawing SD-43045-005 |
 
 IPC, JEDEC, Texas Instruments, Molex and other names identify the documents and parts. They are
 trademarks of their owners.

@@ -238,7 +238,7 @@ fn on_the_board() -> Vec<Outline> {
     };
     let mut intelligent = plcc(
         "LED-5050-4",
-        "5 x 5 mm with a driver, as the WS2812B, 3.2 mm between its leads",
+        "5 x 5 mm with a driver, 3.2 mm between its leads",
         &[
             "WS2812B",
             "SK6812",
@@ -272,14 +272,7 @@ fn on_the_board() -> Vec<Outline> {
         plcc(
             "LED-3528-2",
             "PLCC-2, 3.2 x 2.8 mm",
-            &[
-                "LED-PLCC-2",
-                "PLCC-2-LED",
-                "LED_PLCC-2",
-                "TOPLED",
-                "LED_EVERLIGHT-SMD3528_3.5X2.8MM_67-21ST",
-                "LED_FOSHAN-NTD3528_3.5X2.8MM",
-            ],
+            &["LED-PLCC-2", "PLCC-2-LED", "LED_PLCC-2", "TOPLED"],
             2,
             2.80,
             [3.50, 3.10, 2.80, 1.80],
@@ -289,12 +282,7 @@ fn on_the_board() -> Vec<Outline> {
         plcc(
             "LED-3528-4",
             "PLCC-4 of several colors, 3.2 x 2.8 mm",
-            &[
-                "LED-PLCC-4",
-                "LED_RGB_WUERTH-PLCC4_3.2X2.8MM_150141M173100",
-                "LED_CREE-PLCC4_3.2X2.8MM_CCW",
-                "LED_AVAGO_PLCC4_3.2X2.8MM_CW",
-            ],
+            &["LED-PLCC-4"],
             4,
             1.40,
             [3.50, 3.20, 2.80, 1.90],
@@ -304,7 +292,7 @@ fn on_the_board() -> Vec<Outline> {
         plcc(
             "LED-3528-6",
             "PLCC-6 of three colors, 3.4 x 2.8 mm",
-            &["LED-PLCC-6", "LED_RGB_PLCC-6", "LED_AVAGO_PLCC6_3X2.8MM"],
+            &["LED-PLCC-6", "LED_RGB_PLCC-6"],
             6,
             0.90,
             [3.50, 3.20, 2.80, 1.80],
@@ -334,7 +322,6 @@ fn on_the_board() -> Vec<Outline> {
                 "WS2812B-2020",
                 "LED-APA102-2020",
                 "LED_WS2812B-2020_PLCC4_2.0X2.0MM",
-                "LED_CREE-PLCC4_2X2MM_CW",
             ],
             4,
             1.10,
@@ -368,7 +355,7 @@ fn on_the_board() -> Vec<Outline> {
         flat(
             "LED-3030",
             "3 x 3 mm for lighting",
-            &["SMD3030", "LED_LUMINUS_MP-3030-1100_3.0X3.0MM"],
+            &["SMD3030"],
             2,
             3.00,
             [3.00, 3.00, 3.00, 0.65],
@@ -379,7 +366,7 @@ fn on_the_board() -> Vec<Outline> {
         flat(
             "LED-5730",
             "5.7 x 3 mm for lighting",
-            &["LED-5630", "SMD5730", "SMD5630", "LED_YUJI_5730"],
+            &["LED-5630", "SMD5730", "SMD5630"],
             2,
             3.00,
             [5.70, 5.00, 3.00, 0.90],

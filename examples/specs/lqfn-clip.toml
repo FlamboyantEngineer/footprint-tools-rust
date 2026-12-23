@@ -1,8 +1,8 @@
-# TI VMA0023A, a 6 x 5 mm LQFN with a copper clip: L-shaped, comb-shaped and long pads and an
+# A 6 x 5 mm LQFN with a copper clip: L-shaped, comb-shaped and long pads and an
 # off-centre exposed pad. Lands, mask-defined pads, vias and stencil follow the drawing's example board
 # layout (pages 2 and 3); terminals and tolerances follow its package outline (page 1), which
 # is a bottom view.
-description = "Texas Instruments VMA0023A, LQFN-CLIP, 23 pins and exposed pad, 6x5 mm"
+description = "LQFN-CLIP, 23 pins and exposed pad, 6x5 mm"
 family = { type = "custom", prefix = "QFN50P" }
 
 [source]

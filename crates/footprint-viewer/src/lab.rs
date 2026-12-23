@@ -5,6 +5,14 @@ use footprint_tools::spec::Family;
 use footprint_tools::{Error, lookup};
 
 const CHIP_SIZES: &[&str] = &["0*", "1*", "2*", "3*"];
+const CHIP_LEDS: &[&str] = &["LED-0201", "LED-0402", "LED-0603", "LED-0805", "LED-1206"];
+const CHIP_LEDS_OF_FOUR: &[&str] = &[
+    "LED-0404-4",
+    "LED-0603-4",
+    "LED-0606-4",
+    "LED-0805-4",
+    "LED-1210-4",
+];
 
 /// What the list has for a type of package.
 #[derive(Debug, Clone, Copy)]
@@ -26,29 +34,39 @@ pub(crate) const KINDS: &[(&str, &[(&str, Kind)])] = &[
         &[
             ("Resistor", Outlines(CHIP_SIZES)),
             ("Capacitor", Chips("C")),
-            ("Capacitor, polarized", Chips("CP")),
-            ("Inductor", Chips("L")),
-            ("Ferrite bead", Chips("FB")),
-            ("Fuse", Chips("F")),
-            ("LED", Chips("LED")),
-            ("Diode", Chips("D")),
-            ("Thermistor", Chips("TH")),
+            ("Capacitor, polarized", Outlines(&["TANTALUM-*"])),
+            ("Inductor and ferrite bead", Chips("L")),
             ("Varistor", Chips("VAR")),
-            ("Diode, no polarity", One("DIONC1608X80N")),
+            ("Diode", Outlines(&["DIODE-*"])),
+            ("Bridge rectifier", Outlines(&["BRIDGE-*"])),
+            (
+                "Fuse, film",
+                Outlines(&["FUSE-0402-*", "FUSE-0603-*", "FUSE-1206-*"]),
+            ),
+            (
+                "Fuse, wire",
+                Outlines(&["FUSE-1206-LAMINATE", "FUSE-2*", "FUSE-3*"]),
+            ),
+            ("LED", Outlines(CHIP_LEDS)),
+            ("LED, four terminals", Outlines(CHIP_LEDS_OF_FOUR)),
         ],
     ),
     (
         "Chip arrays and chips with side terminals",
         &[
-            ("Resistor array", Outlines(&["2X0*", "4X*", "8X*"])),
-            ("Array, convex E", One("RESCAXE70P180X280X60-8N")),
-            ("Array, convex S", One("RESCAXS70P180X280X60-8N")),
-            ("Array, concave", One("RESCAV70P180X280X60-8N")),
+            ("Resistor array, convex", Outlines(&["2X0*", "4X*", "8X*"])),
+            (
+                "Resistor array, concave",
+                Outlines(&[
+                    "2X0402-CONCAVE",
+                    "4X0402-CONCAVE",
+                    "2X0603-CONCAVE",
+                    "4X0603-CONCAVE",
+                ]),
+            ),
             ("Array, flat", One("CAPCAF70P180X280X60-8N")),
-            ("Diode, side concave", One("DIOSC180X120X60-2N")),
             ("LED, side concave", One("LEDSC180X120X60-2N")),
             ("LED, side flat", One("LEDSF180X120X60-2N")),
-            ("Fuse, side concave", One("FUSSC3216X60N")),
         ],
     ),
     (
@@ -64,13 +82,22 @@ pub(crate) const KINDS: &[(&str, &[(&str, Kind)])] = &[
             ("SMP, wide cathode", Outlines(&["SMP", "MICROSMP"])),
             ("Molded capacitor", One("CAPM3216X180N")),
             ("Molded capacitor, polarized", One("CAPPM3216X180N")),
-            ("Molded inductor", One("INDM3225X220N")),
+            ("Molded inductor, any size", One("INDM3225X220N")),
             ("Molded inductor, precision", One("INDPM3225X220N")),
             ("Molded resistor", One("RESM5025X250N")),
             ("Molded fuse", One("FUSM5025X250N")),
             ("Molded LED", One("LEDM3528X190N")),
-            ("Molded diode, no polarity", One("DIONM5226X240N")),
             ("SOD with flat leads, any size", One("SODFL2512X100N")),
+        ],
+    ),
+    (
+        "Power inductors",
+        &[
+            ("Molded", Outlines(&["INDUCTOR-MOLDED-*"])),
+            ("Shielded, standard", Outlines(&["INDUCTOR-SHIELDED-*"])),
+            ("Shielded, tower", Outlines(&["INDUCTOR-TOWER-*"])),
+            ("Shielded, corner", Outlines(&["INDUCTOR-CORNER-*"])),
+            ("Shielded, base", Outlines(&["INDUCTOR-BASE-*"])),
         ],
     ),
     (
@@ -242,7 +269,6 @@ pub(crate) const KINDS: &[(&str, &[(&str, Kind)])] = &[
             ("Disc capacitor", One("CAPRB500W50L620T300H900B")),
             ("Film capacitor, any size", One("CAPRR500W50L720T250H700B")),
             ("Varistor", One("VARRB500W60L700T400H1000B")),
-            ("Thermistor", One("THRMRB500W50L600T350H900B")),
             ("Resettable fuse", One("FUSRB500W50L750T310H1200B")),
             ("Inductor", One("INDRD500W60D800H1000B")),
         ],
@@ -299,6 +325,7 @@ pub(crate) const KINDS: &[(&str, &[(&str, Kind)])] = &[
             ("Side-brazed DIP", One("DIPC762W48P254L1100H500Q8B")),
             ("DIP socket", One("DIPS762W48P254L1100H500Q8B")),
             ("SIP", Outlines(&["SIP-*"])),
+            ("Resistor array SIP", Outlines(&["RESISTOR-SIP-*"])),
             ("ZIP", One("ZIP300W48P127L2100H900Q16B")),
         ],
     ),
@@ -377,27 +404,21 @@ pub(crate) const KINDS: &[(&str, &[(&str, Kind)])] = &[
                 One("BoxHeader_2x05_P1.27mm_Vertical"),
             ),
             (
-                "Shrouded header, on the board",
+                "Shrouded header SMT",
                 One("BoxHeader_2x05_P1.27mm_Vertical_SMD"),
             ),
+            ("Header SMT", One("PinHeader_2x05_P2.54mm_Vertical_SMD")),
             (
-                "Header, on the board",
-                One("PinHeader_2x05_P2.54mm_Vertical_SMD"),
-            ),
-            (
-                "Header, on the board, 1.27 mm",
+                "Header SMT, 1.27 mm",
                 One("PinHeader_2x05_P1.27mm_Vertical_SMD"),
             ),
             (
-                "Header, on the board, one row",
+                "Header SMT, one row",
                 One("PinHeader_1x06_P2.54mm_Vertical_SMD_Pin1Left"),
             ),
             ("Socket, 2 mm", One("PinSocket_2x05_P2.00mm_Vertical")),
             ("Socket, 1.27 mm", One("PinSocket_2x05_P1.27mm_Vertical")),
-            (
-                "Socket, on the board",
-                One("PinSocket_2x05_P2.54mm_Vertical_SMD"),
-            ),
+            ("Socket SMT", One("PinSocket_2x05_P2.54mm_Vertical_SMD")),
             ("Socket, one row", One("PinSocket_1x06_P2.54mm_Vertical")),
             ("Socket, two rows", One("PinSocket_2x05_P2.54mm_Vertical")),
             (
@@ -407,18 +428,6 @@ pub(crate) const KINDS: &[(&str, &[(&str, Kind)])] = &[
             (
                 "Socket, right angle, two rows",
                 One("PinSocket_2x05_P2.54mm_Horizontal"),
-            ),
-            (
-                "Socket on two spacers",
-                One(
-                    "[family]\ntype = \"header\"\nprefix = \"HDRSV\"\nrows = 2\npins = 13\n\n[dims]\ne = 2.54\nA = 13.6\nA2 = 8.5\n",
-                ),
-            ),
-            (
-                "Socket with long pins",
-                One(
-                    "[family]\ntype = \"header\"\nprefix = \"HDRSV\"\nrows = 2\npins = 20\n\n[dims]\ne = 2.54\nA = 8.5\nL = 11\n",
-                ),
             ),
         ],
     ),
@@ -489,8 +498,9 @@ pub(crate) fn packages() -> Vec<Vec<Vec<Package>>> {
         .collect()
 }
 
+/// Whether it is a size for any kind of chip.
 fn is_chip(o: &Outline) -> bool {
-    matches!(o.family(), Family::Chip { .. })
+    matches!(o.family(), Family::Chip { prefix } if prefix == "RESC")
 }
 
 /// The type whose pattern has the most in common with the id.
@@ -581,6 +591,10 @@ mod tests {
                 Err(e) => wrong.push(format!("{what}: {e}")),
             }
         }
+        // Other names of types that are there: beads and thermistors look like inductors and
+        // resistors, parts without polarity like those with it, and diodes with end caps like
+        // other chips.
+        let same = ["BEADC", "THRMC", "THRMRB", "DIOC", "DIONC", "DIONM"];
         for group in lookup::prefixes() {
             let listed = |p: &&str| {
                 // The sizes follow the prefix, those of test points with a letter.
@@ -588,7 +602,7 @@ mod tests {
                     let rest = n.strip_prefix(*p);
                     rest.is_some_and(|r| !r.starts_with(char::is_alphabetic) || p.starts_with("TP"))
                 };
-                names.iter().any(own)
+                same.contains(p) || names.iter().any(own)
             };
             if !group.iter().any(listed) {
                 wrong.push(format!("none of {group:?}"));

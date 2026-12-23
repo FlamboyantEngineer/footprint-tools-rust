@@ -55,6 +55,8 @@ Main tests: the tests of [`src/model.rs`](../crates/footprint-tools/src/model.rs
   bottom.
 - **FP-BODY-2.8** J-leads, inward leads, wires and pins are drawn along their middle line with rounded
   bends, round or flat as the lead is. They end `L` below the board's surface when they go through it.
+  A bend of a square pin is three flat strips that shade as one round surface and are an exact cylinder
+  in STEP.
 - **FP-BODY-2.9** The leads of the forms in [FAMILIES.md](FAMILIES.md#7-surface-mount-forms) follow the
   picked dimensions. Holes, and the pitch and row spacing between them, are nominal at every pick.
 
@@ -66,7 +68,8 @@ Main tests: the tests of [`src/model.rs`](../crates/footprint-tools/src/model.rs
   silkscreen). `{ kind = "none" }` leaves it out.
 - **FP-BODY-3.2** Without `pin1` there is a dot, except on parts without polarity, on the
   [outlines](OUTLINES.md) that have none, and on cans, cylinders, headers and flange-mounted parts,
-  which show it by a band, a stripe, a tab, their shape or the square pad.
+  which show it by a band, a stripe, a tab, their shape or the square pad. The dot of a dipped array is
+  on its front.
 
 ## 4. Markings
 

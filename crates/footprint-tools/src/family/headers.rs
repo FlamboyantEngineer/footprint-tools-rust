@@ -10,9 +10,7 @@ use crate::Error;
 use crate::dim::{Dim, Pick};
 use crate::ipc::{Ipc, LeadFamily};
 use crate::package::{Body, Part, PlateAxis, Shape, Side};
-use crate::panel::Panel;
 use crate::solid::Material;
-use crate::spec::Face;
 
 /// The usual hole of a header, which its usual pin of 0.64 mm goes through, mm. Thinner pins get
 /// no larger one.
@@ -80,7 +78,7 @@ const USUAL: [Usual; 4] = [
         pin: 0.64,
         width: [2.54, 2.54],
         socket_width: [2.54, 2.54],
-        base: 2.54,
+        base: 2.5,
         above: 6.0,
         tail: 3.3,
         depth: [2.54, 2.54],
@@ -314,6 +312,12 @@ pub(super) fn header(
     if kind.on_board && kind.right_angle {
         return invalid("a header on the board has upright pins");
     }
+    let spacers = usize::from(o.body.spacers.unwrap_or(0));
+    if spacers > 0 && (kind.on_board || kind.right_angle || kind.shrouded) {
+        return invalid(
+            "only an upright header or socket through the board, without a shroud, stands on spacers",
+        );
+    }
     let (e, a) = (d.need("e")?.nominal(), d.need("A")?);
     let across = d.get("e1").map_or(e, |v| v.nominal());
     let sizes = Sizes {
@@ -326,11 +330,13 @@ pub(super) fn header(
     let (long, wide) = (sizes.get("D"), sizes.get("E"));
     let mut notes = Vec::new();
     let last = (rows as f64 - 1.0) / 2.0 * across;
-    let top = a.pick(pick);
+    // A counts from the board, or from the top of the spacers.
+    let under = spacers as f64 * sizes.get("A3").nominal();
+    let top = under + a.pick(pick);
     let raise = if kind.on_board {
         sizes.get("A1").pick(pick)
     } else {
-        0.0
+        under
     };
     let house = House {
         kind,
@@ -341,6 +347,7 @@ pub(super) fn header(
         last,
         near: last + sizes.get("F").nominal(),
         way: if kind.socket { -1.0 } else { 1.0 },
+        spacers,
     };
     if top <= raise {
         return invalid("the height A is not above the standoff A1");
@@ -367,7 +374,7 @@ pub(super) fn header(
         hundredths(b.nominal()),
         hundredths(long.nominal()),
         hundredths(wide.nominal()),
-        hundredths(a.maximum())
+        hundredths(under + a.maximum())
     );
     Ok(Raw {
         pitch: Some(e),
@@ -391,6 +398,8 @@ struct House<'a> {
     /// The side that a right-angle one points to, and the first row is away from. A socket is
     /// numbered as the header that goes into it, seen from the other side.
     way: f64,
+    /// How many spacers are stacked under the housing.
+    spacers: usize,
 }
 
 impl House<'_> {
@@ -398,12 +407,14 @@ impl House<'_> {
         self.sizes.get(s).pick(self.pick)
     }
 
-    /// The height of the housing itself. That of a socket is all of it, unless the table gives it a
-    /// height of its own, on spacers.
+    /// The height of the housing itself. That of a socket is all of it.
     fn own(&self) -> f64 {
         let all = self.z[1] - self.z[0];
-        let given = !self.kind.socket || self.sizes.d.get("A2").is_some();
-        if given { self.at("A2").min(all) } else { all }
+        if self.kind.socket {
+            all
+        } else {
+            self.at("A2").min(all)
+        }
     }
 
     /// The height of each row of a right-angle header. The one next to the housing is the lowest.
@@ -520,40 +531,30 @@ impl House<'_> {
             socket,
             shrouded,
             right_angle,
-            on_board,
             ..
         } = self.kind;
         let mut package = boxed(x, y, z0, self.ends()[0]);
         if shrouded {
             self.shroud(&mut package)?;
         } else if socket {
-            let own = self.own();
-            let base = if right_angle || on_board {
-                z0
-            } else {
-                top - own
-            };
-            package.parts = body(self.socket([base, top]));
-            if !right_angle && !on_board {
-                let more = spacers(self.sizes, self.size, base)?;
-                package.parts.extend(more);
-            }
+            package.parts = body(self.socket([z0, top]));
         } else {
             package.parts = body(self.strip([z0, package.z1]));
         }
-        package.panels = Some(self.panels(package.z1));
+        if self.spacers > 0 {
+            package
+                .parts
+                .extend(spacers(self.sizes, self.size, z0, self.spacers));
+            package.z0 = 0.0;
+        }
+        // Headers have neither text nor a mark of the first pin.
+        package.panels = Some(Vec::new());
         if right_angle {
             let half_pin = self.sizes.get("b").maximum() / 2.0;
             package.at = [self.way * (self.near + x / 2.0), 0.0];
             let at = package.at;
             for p in &mut package.parts {
                 p.shape.shift(at);
-            }
-            if let Some(m) = &mut package.mark {
-                *m = [m[0] + at[0], m[1]];
-            }
-            for p in package.panels.iter_mut().flatten() {
-                p.center[0] += at[0];
             }
             let half = (self.sizes.count[1] as f64 - 1.0) / 2.0 * self.sizes.pitch[0] + half_pin;
             let (start, far) = (-self.last - half_pin, self.ends()[1]);
@@ -566,62 +567,6 @@ impl House<'_> {
             package.z1 = top;
         }
         Ok(package)
-    }
-
-    /// Where the housing, which ends at `top`, takes markings: between its pins or beside them, and
-    /// clear of the cuts of a strip and of the opening for a key.
-    fn panels(&self, top: f64) -> Vec<Panel> {
-        let [x, y] = self.size;
-        let [z0, _] = self.z;
-        let Kind {
-            socket,
-            shrouded,
-            right_angle,
-            on_board,
-            ..
-        } = self.kind;
-        // Along the rows.
-        let above = |middle: f64, size: [f64; 2]| {
-            Panel::flat(Face::Top, [0.0, middle, top], size).turned(270.0)
-        };
-        let base = if socket && !right_angle && !on_board {
-            top - self.own()
-        } else {
-            z0
-        };
-        let sides = |long: f64, middle: f64| {
-            Panel::sides([0.0, middle], [x, long], [base, top])
-                .into_iter()
-                .filter(|p| matches!(p.face, Face::Left | Face::Right))
-        };
-        if socket {
-            return if right_angle {
-                vec![above(0.0, [x, y])]
-            } else {
-                sides(y, 0.0).collect()
-            };
-        }
-        if shrouded {
-            let free = (y - self.at("N")) / 2.0;
-            return if right_angle {
-                vec![above(-(y - free) / 2.0, [x, free])]
-            } else {
-                sides(y, 0.0).filter(|p| p.face == Face::Right).collect()
-            };
-        }
-        // One pin of a strip, between two cuts.
-        let ([rows, pins], [e, across]) = (self.sizes.count, self.sizes.pitch);
-        let one = 0.76 * e;
-        let middle = if pins.is_multiple_of(2) { e / 2.0 } else { 0.0 };
-        if right_angle {
-            return vec![above(middle, [x, one])];
-        }
-        let mut all: Vec<Panel> = sides(one, middle).collect();
-        let between = across - 1.4 * self.at("b");
-        if rows == 2 && between > 0.4 {
-            all.insert(0, above(0.0, [between, y]));
-        }
-        all
     }
 
     /// The housing of a header between two heights: a strip with a cut between neighbouring pins on
@@ -737,13 +682,6 @@ impl House<'_> {
             .parts
             .push(part("floor", None, Material::Body, base));
         package.kind = PARTS;
-        // On the wall beside the first pin.
-        let first = (self.sizes.count[1] as f64 - 1.0) / 2.0 * self.sizes.pitch[0];
-        package.mark = Some(if right {
-            [-x / 2.0 + 0.5 * floor.max(wall), first]
-        } else {
-            [-hx + wall / 2.0, first.max(half + wall / 2.0)]
-        });
         Ok(())
     }
 }
@@ -752,21 +690,13 @@ const SPACERS: [&str; 8] = [
     "spacer_1", "spacer_2", "spacer_3", "spacer_4", "spacer_5", "spacer_6", "spacer_7", "spacer_8",
 ];
 
-/// The spacers stacked under the housing of a socket, up to the height `under`: each as high as `A3`
-/// or a pitch, with a notch between neighbouring pins on both long sides.
-fn spacers(sizes: &Sizes, [x, y]: [f64; 2], under: f64) -> Result<Vec<Part>, Error> {
+/// The most spacers under a housing.
+pub(crate) const MOST_SPACERS: usize = SPACERS.len();
+
+/// The `count` spacers stacked under a housing, up to the height `under`, with a notch between
+/// neighbouring pins on both long sides.
+fn spacers(sizes: &Sizes, [x, y]: [f64; 2], under: f64, count: usize) -> Vec<Part> {
     let ([rows, pins], [e, across]) = (sizes.count, sizes.pitch);
-    if under < 0.05 {
-        return Ok(Vec::new());
-    }
-    let each = sizes.get("A3").nominal();
-    let count = (under / each).round().max(1.0);
-    if count > SPACERS.len() as f64 {
-        return invalid(format!(
-            "spacers of {each} mm under a housing {under:.2} mm high: at most {} fit",
-            SPACERS.len()
-        ));
-    }
     let (hx, hy) = (0.46 * x, 0.49 * y);
     let notch = (0.22 * across).min(0.5 * hx / rows as f64);
     let half = 0.2 * e;
@@ -791,10 +721,10 @@ fn spacers(sizes: &Sizes, [x, y]: [f64; 2], under: f64) -> Result<Vec<Part>, Err
             [-hx, g - half],
         ]);
     }
-    let step = under / count;
+    let step = under / count as f64;
     // A fine groove shows where one ends and the next begins.
     let seam = 0.05 * step;
-    Ok((SPACERS.iter().take(count as usize).enumerate())
+    (SPACERS.iter().take(count).enumerate())
         .map(|(k, name)| {
             let shape = Shape::Prism {
                 ring: ring.clone(),
@@ -803,5 +733,5 @@ fn spacers(sizes: &Sizes, [x, y]: [f64; 2], under: f64) -> Result<Vec<Part>, Err
             };
             part(name, None, Material::Body, shape)
         })
-        .collect())
+        .collect()
 }

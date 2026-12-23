@@ -380,6 +380,22 @@ pub(super) fn bare_can(at: [f64; 2], [z0, z1]: [f64; 2], diameter: f64) -> Shape
     can(z1 - z0, diameter, 0.0).shape(Axis::standing(at, z0))
 }
 
+/// A plain round block that stands about `at`.
+pub(super) fn bare_disc(at: [f64; 2], [z0, z1]: [f64; 2], diameter: f64) -> Shape {
+    Shape::Turned {
+        base: [at[0], at[1], z0],
+        axis: [0.0, 0.0, 1.0],
+        from: [0.0, 0.0],
+        outline: vec![
+            Turn::Line([0.0, diameter / 2.0]),
+            Turn::Line([z1 - z0, diameter / 2.0]),
+            Turn::Line([z1 - z0, 0.0]),
+        ],
+        skin: None,
+        on: None,
+    }
+}
+
 /// How far the edge of the sleeve of a standing capacitor is over its metal top.
 pub(super) fn lip(height: f64, diameter: f64) -> f64 {
     (0.02 * diameter).min(0.2 * height)

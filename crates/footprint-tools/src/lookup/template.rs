@@ -18,6 +18,7 @@ const PATTERNS: &[(&[&str], Kind, &str)] = &[
         Kind::Melf,
         "{xy}",
     ),
+    (&["INDS"], Kind::Can, "{E}X{D}X{A}"),
     (&["CAPAE", "XTAL"], Kind::Can, "{E}X{D}X{A}"),
     (&["CAPAE"], Kind::Can, "{E}X{A}"),
     (&["XTALDFN"], Kind::Dfn(4), "{E}X{D}X{A}"),
@@ -36,7 +37,7 @@ const PATTERNS: &[(&[&str], Kind, &str)] = &[
     (
         &[
             "RESCAXE", "RESCAXS", "RESCAV", "RESCAF", "CAPCAV", "CAPCAF", "INDCAV", "INDCAF",
-            "FILCAV", "FILCAF", "OSCSC",
+            "FILCAV", "FILCAF", "OSCSC", "DIOCAV", "DIOCAF", "LEDCAV", "LEDCAF",
         ],
         Kind::Array,
         "{e}P{E}X{D}X{A}-{n}",
@@ -112,7 +113,11 @@ const PATTERNS: &[(&[&str], Kind, &str)] = &[
         Kind::Dip,
         "{eA}W{b}P{e}L{D}H{A}Q{n}",
     ),
-    (&["SIP", "ZIP"], Kind::Sip, "{E1}W{b}P{e}L{D}H{A}Q{n}"),
+    (
+        &["RESSIP", "SIP", "ZIP"],
+        Kind::Sip,
+        "{E1}W{b}P{e}L{D}H{A}Q{n}",
+    ),
     (
         &[
             "SMHDRSVR", "SMHDRSV", "SMHDRBV", "SMHDRVR", "SMHDRV", "HDRSRA", "HDRBRA", "HDRSV",

@@ -160,6 +160,14 @@ pub(crate) fn spec(
             "body.cut_corner is 1 to 4, not {corner}"
         )));
     }
+    if let Some(count) = spec.body.spacers
+        && usize::from(count) > crate::family::MOST_SPACERS
+    {
+        return Err(Error::Invalid(format!(
+            "body.spacers is at most {}, not {count}",
+            crate::family::MOST_SPACERS
+        )));
+    }
     if let Some(Pin1Mark::Dot { diameter, .. }) = &spec.pin1 {
         least("pin1.diameter", *diameter, MIN_LENGTH)?;
     }

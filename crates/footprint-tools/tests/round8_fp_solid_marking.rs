@@ -113,6 +113,10 @@ fn the_dot_lies_on_the_flat_top_under_the_ink() {
             plain
         };
         let b = &g.package.body;
+        // One on the front of a standing part is tested in `chips_and_inductors.rs`.
+        if b.front_mark.is_some() {
+            continue;
+        }
         let rim = match b.kind {
             BodyKind::Molded { draft, .. } => draft,
             BodyKind::Chip { radius, .. } => radius,

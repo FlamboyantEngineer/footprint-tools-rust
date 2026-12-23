@@ -49,8 +49,8 @@ use rusty_components::{
 /// Example specs shipped with the repository.
 pub const EXAMPLES: &[(&str, &str)] = &[
     (
-        "TI VMA0023A, LQFN-CLIP",
-        include_str!("../../../examples/specs/ti-vma0023a.toml"),
+        "LQFN with a clip",
+        include_str!("../../../examples/specs/lqfn-clip.toml"),
     ),
     (
         "QFN-32, odd pinout",
@@ -85,8 +85,8 @@ pub const EXAMPLES: &[(&str, &str)] = &[
         include_str!("../../../examples/specs/dpak-custom.toml"),
     ),
     (
-        "Molex 43045-0612, header",
-        include_str!("../../../examples/specs/molex-43045-0612.toml"),
+        "Connector, 2x3, with pegs",
+        include_str!("../../../examples/specs/connector-2x3.toml"),
     ),
 ];
 
@@ -1339,26 +1339,26 @@ mod tests {
         // The type of the open package is unfolded; a click folds it, and unfolds another.
         click(&mut h, "Resistor");
         assert!(h.query_by_label("0805 (2012 metric)").is_none());
-        click(&mut h, "Ferrite bead");
+        click(&mut h, "Inductor and ferrite bead");
         click(&mut h, "0805 (2012 metric)");
-        let bead = h.state().list.open.clone().expect("a package");
-        assert!(name(h.state()).starts_with("BEAD"), "{bead}");
+        let first = h.state().list.open.clone().expect("a package");
+        assert!(name(h.state()).starts_with("INDC"), "{first}");
         // The focused row walks on by itself.
         h.key_press(egui::Key::ArrowDown);
         h.run_steps(4);
         assert!(
-            name(h.state()).starts_with("BEADC3216"),
+            name(h.state()).starts_with("INDC3216"),
             "{}",
             name(h.state())
         );
         click(&mut h, "Previous package");
-        assert_eq!(h.state().list.open.as_ref(), Some(&bead));
+        assert_eq!(h.state().list.open.as_ref(), Some(&first));
 
         h.get_by_label("Filter the packages").click();
         h.run_steps(2);
         for (typed, opened) in [
             ("SOIC127P600X175-8N", "SOIC127P600X175-8N"),
-            ("tantalum", "CAPMP"),
+            ("tantalum", "CAPPC"),
         ] {
             h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
             h.event(egui::Event::Text(typed.into()));

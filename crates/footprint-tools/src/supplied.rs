@@ -143,6 +143,9 @@ fn search(
     let through = holes.needed > 0;
     let turns = rotation.map_or_else(quarter_turns, |r| vec![r]);
     let mut best: Option<Fit> = None;
+    // Parts can have metal on top that looks like their terminals: one that stands as it is
+    // is not tipped over.
+    let tipped = |f: &Fit| f.rotation[0] != 0.0 || f.rotation[1] != 0.0;
     for rotation in turns {
         // Turning, and sorting by height.
         work.spend(20 * triangles.len())?;
@@ -162,12 +165,24 @@ fn search(
         };
         best = Some(match best {
             None => fit,
-            Some(b) if fit.matched == b.matched && (fit.error - b.error).abs() < JOIN => Fit {
-                alternatives: b.alternatives + 1,
-                ..b
-            },
-            Some(b) if (b.matched, fit.error) < (fit.matched, b.error) => fit,
-            Some(b) if fit.matched > b.matched => fit,
+            Some(b)
+                if fit.matched == b.matched
+                    && ((fit.error - b.error).abs() < JOIN
+                        || tipped(&fit) && !tipped(&b) && fit.error < b.error) =>
+            {
+                Fit {
+                    alternatives: b.alternatives + 1,
+                    ..b
+                }
+            }
+            Some(b) if fit.matched != b.matched => {
+                if fit.matched > b.matched {
+                    fit
+                } else {
+                    b
+                }
+            }
+            Some(b) if fit.error < b.error => fit,
             Some(b) => b,
         });
     }
@@ -624,7 +639,11 @@ fn stand(
                 None => continue,
             },
         };
-        if let Some(error) = cover(&pieces, lands, shift, work)? {
+        let error = match flush(&pieces, lands, shift) {
+            Some(error) => Some(error),
+            None => cover(&pieces, lands, shift, work)?,
+        };
+        if let Some(error) = error {
             return Ok(Some(Match {
                 shift,
                 seat,
@@ -648,6 +667,31 @@ fn centred(pieces: &[Piece], lands: &[Area]) -> Option<[f64; 2]> {
     let from = all(&mut pieces.iter().copied())?.center();
     let to = all(&mut lands.iter().map(|l| Piece(l.bounds)))?.center();
     Some([to[0] - from[0], to[1] - from[1]])
+}
+
+/// The same for a chip that lies flat on both of its lands, body and terminals in one plane: its
+/// one piece reaches onto both and, but for a little, not past them, and takes most of their width.
+/// The distance is from the middle of a land to the chip.
+fn flush(pieces: &[Piece], lands: &[Area], shift: [f64; 2]) -> Option<f64> {
+    let ([piece], [a, b]) = (pieces, lands) else {
+        return None;
+    };
+    let apart = [0, 1].map(|k| (a.at[k] - b.at[k]).abs());
+    let across = usize::from(apart[0] > apart[1]);
+    let width = |ends: &[[f64; 2]; 2]| ends[1][across] - ends[0][across];
+    if width(&piece.0) < 0.6 * width(&a.bounds) {
+        return None;
+    }
+    let on = |k: usize, l: &Area| {
+        let [from, to] = [0, 1].map(|end| piece.0[end][k] + shift[k]);
+        let over = (0.1 * (to - from)).max(0.05);
+        let inside = from >= a.bounds[0][k].min(b.bounds[0][k]) - over
+            && to <= a.bounds[1][k].max(b.bounds[1][k]) + over;
+        let on_it = from < l.bounds[1][k] && to > l.bounds[0][k];
+        (inside && on_it).then(|| (from - l.at[k]).max(l.at[k] - to).max(0.0))
+    };
+    let off = |l: &Area| Some(on(0, l)?.hypot(on(1, l)?));
+    Some(off(a)?.max(off(b)?))
 }
 
 /// The largest distance between a land and what stands on it after the shift, with every piece

@@ -1,6 +1,7 @@
 //! LEDs on the board and those with four leads in a square: housings with a reflector, chips under
 //! resin, and what their leads carry.
 
+use super::castellated::{self, Bite};
 use super::forms::{PARTS, bar, block, part};
 use super::{Dims, Options, rounds};
 use crate::dim::Pick;
@@ -187,6 +188,39 @@ pub(super) fn chip_base(high: f64) -> f64 {
 /// A chip LED: a small board, the resin over its middle, and a green stripe at the cathode.
 pub(super) fn chip([l, w, high]: [f64; 3], band: f64, o: &Options) -> Body {
     let base = chip_base(high);
+    let (x, y) = (l / 2.0 - band, w / 2.0 - EDGE);
+    on_board(
+        block([-x, -y, EDGE], [x, y, base]),
+        [l, w, high],
+        band,
+        2,
+        o,
+    )
+}
+
+/// A chip LED with terminals in rows, `length` long, and recesses in the sides of its board.
+pub(super) fn array(
+    [x, y]: [f64; 2],
+    high: f64,
+    length: f64,
+    pins: usize,
+    recesses: &[Bite],
+    o: &Options,
+) -> Body {
+    let board = Shape::Prism {
+        ring: castellated::outline([x, y], recesses),
+        z0: castellated::METAL,
+        z1: chip_base(high) - castellated::METAL,
+    };
+    on_board(board, [x, y, high], length, pins, o)
+}
+
+/// How far the board of a chip LED is inside its terminals.
+const EDGE: f64 = 0.01;
+
+/// The resin over a small board between terminals `band` long, with the light in it.
+fn on_board(board: Shape, [l, w, high]: [f64; 3], band: f64, pins: usize, o: &Options) -> Body {
+    let base = chip_base(high);
     let (x, y) = (l / 2.0, w / 2.0);
     let inner = (x - band - 0.06 * l).max(0.2 * l);
     // The resin is moulded with a draft at both ends.
@@ -205,27 +239,26 @@ pub(super) fn chip([l, w, high]: [f64; 3], band: f64, o: &Options) -> Body {
         facing: PlateAxis::Front,
     };
     let glass = resin(o, colors::CLEAR);
-    let edge = 0.01;
     let mut parts = vec![
-        part(
-            "base",
-            Some(colors::LED_HOUSING),
-            Material::Body,
-            block([band - x, edge - y, edge], [x - band, y - edge, base]),
-        ),
+        part("base", Some(colors::LED_HOUSING), Material::Body, board),
         part("body", Some(glass), Material::Body, lens),
-        part(
-            "cathode_mark",
-            Some(colors::CATHODE),
-            Material::Body,
-            block(
-                [band - x, edge - y, base - 0.01],
-                [-inner, y - edge, base + 0.01],
-            ),
-        ),
     ];
+    let mark = |to: f64| {
+        block(
+            [(band - x).min(-inner - 0.02), to, base - 0.02],
+            [-inner, y - EDGE, base + 0.01],
+        )
+    };
+    // All along the cathode, or at the first of several terminals.
+    let stripe = mark(if pins == 2 { EDGE - y } else { 0.5 * y });
+    parts.push(part(
+        "cathode_mark",
+        Some(colors::CATHODE),
+        Material::Body,
+        stripe,
+    ));
     if glass[3] < 1.0 {
-        parts.extend(chips(2, base, 0.5 * w));
+        parts.extend(chips(pins, base, 0.5 * w));
     }
     Body {
         parts,

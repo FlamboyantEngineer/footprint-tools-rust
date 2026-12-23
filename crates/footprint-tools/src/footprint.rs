@@ -130,6 +130,8 @@ pub struct DrawOptions<'a> {
     pub pin1_corner: bool,
     /// Mark pin 1: without it the drawings are symmetric.
     pub polarized: bool,
+    /// Mark it on the silkscreen with a dot too, not only with the corner.
+    pub dot: bool,
 }
 
 impl Default for DrawOptions<'_> {
@@ -140,6 +142,7 @@ impl Default for DrawOptions<'_> {
             silk_clearance: 0.2,
             pin1_corner: true,
             polarized: true,
+            dot: true,
         }
     }
 }
@@ -337,7 +340,8 @@ pub fn build(
         };
         [x, y]
     });
-    if opt.polarized {
+    let dotted = opt.polarized && opt.dot;
+    if dotted {
         draws.push(Draw::Circle {
             layer: Layer::Silk,
             center: dot,
@@ -348,7 +352,7 @@ pub fn build(
     }
 
     // Courtyard: lands, body and the pin 1 mark, plus the excess, on a 0.01 mm grid.
-    if opt.polarized {
+    if dotted {
         for k in 0..2 {
             lo[k] = lo[k].min(dot[k] - dot_r);
             hi[k] = hi[k].max(dot[k] + dot_r);

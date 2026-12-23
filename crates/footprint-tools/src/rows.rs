@@ -149,6 +149,17 @@ const CAN: &[Row] = &[
     A1,
     C,
 ];
+const INDUCTOR: &[Row] = &[
+    need("E", "Body length, along the terminals"),
+    need("D", "Body width"),
+    need("A", "Overall height"),
+    need("L", "Span over the terminals"),
+    need("Lp", "Terminal length on the board"),
+    LEAD,
+    may("D1", "Core diameter"),
+    A1,
+    C,
+];
 const DFN: &[Row] = &[
     need("E", "Body size along X"),
     need("D", "Body size along Y"),
@@ -183,12 +194,14 @@ const DFN_4: &[Row] = &[
     A1,
     A2,
 ];
+const HALF_HOLE: Row = may("R", "Radius of the half holes in the terminals");
 const CERAMIC_2: &[Row] = &[
     need("E", "Body size along X"),
     need("D", "Body size along Y"),
     need("A", "Overall height"),
     need("L", "Terminal length, from the edge inward"),
     need("b", "Terminal width"),
+    HALF_HOLE,
     A1,
 ];
 const CHIP_ARRAY: &[Row] = &[
@@ -199,6 +212,7 @@ const CHIP_ARRAY: &[Row] = &[
     need("L", "Terminal length, from the edge inward"),
     need("b", "Terminal width"),
     may("b1", "Width of the corner terminals"),
+    HALF_HOLE,
     A1,
 ];
 const J_LEAD: &[Row] = &[
@@ -382,6 +396,7 @@ const SINGLE_IN_LINE: &[Row] = &[
     need("E1", "Body depth"),
     need("A", "Overall height"),
     A1,
+    may("b1", "Width of the leads' shoulders, on a dipped body"),
     may("c", "Lead thickness, if it is flat"),
     may("Q", "From the front of the body to the pins"),
     may("e1", "Offset of every second pin"),
@@ -447,14 +462,16 @@ const HOUSING_DEPTH: Row = may("E", "Housing depth");
 const TO_HOUSING: Row = may("F", "From the last row to the housing");
 const HEADER_SPAN: Row = may("S", "Span from lead tip to lead tip");
 const HEADER_FOOT: Row = may("Lp", "Length of the leads on the board");
+const SPACER: Row = may("A3", "Height of one spacer");
 const HEADER: &[Row] = &[
     PITCH,
     SQUARE_PIN,
-    need("A", "Overall height"),
+    need("A", "Height to the tips of the pins, without spacers"),
     BETWEEN_ROWS,
     HOUSING_LENGTH,
     HOUSING_WIDTH,
     may("A2", "Housing height"),
+    SPACER,
     PINS,
 ];
 const HEADER_ON_BOARD: &[Row] = &[
@@ -472,12 +489,11 @@ const HEADER_ON_BOARD: &[Row] = &[
 const SOCKET: &[Row] = &[
     PITCH,
     SQUARE_PIN,
-    need("A", "Overall height, with spacers"),
+    need("A", "Housing height, without spacers"),
     BETWEEN_ROWS,
     HOUSING_LENGTH,
     HOUSING_WIDTH,
-    may("A2", "Housing height, without spacers"),
-    may("A3", "Height of one spacer"),
+    SPACER,
     PINS,
 ];
 const SOCKET_ON_BOARD: &[Row] = &[
@@ -592,6 +608,7 @@ pub(crate) fn of(family: &Family) -> &'static [Row] {
         Family::Bga { .. } => BGA,
         Family::Custom { .. } => CUSTOM,
         Family::Melf { .. } => MELF,
+        Family::Can { prefix } if prefix.starts_with("IND") => INDUCTOR,
         Family::Can { .. } => CAN,
         Family::Dfn { pins: 3, .. } => DFN_3,
         Family::Dfn { pins: 4, .. } => DFN_4,

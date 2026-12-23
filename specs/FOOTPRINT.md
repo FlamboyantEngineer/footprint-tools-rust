@@ -18,8 +18,8 @@ Main tests: [`tests/settings.rs`](../crates/footprint-tools/tests/settings.rs),
   stands beyond the toe of pin 1's land, or beyond the corner of the lands where pin 1 is when that
   land belongs to no side or another land or a hole is within the silkscreen clearance there. Pin 1
   is pad `1`, else `A1`, else the first pad, whatever the order of the pads. A BGA has its mark at the
-  top left, whether ball A1 is there or not. A header whose first pin is removed keeps its angled
-  corner, and its dot beyond that corner, on the side where that pin would be. The angled corners of 1.1 and 1.3 are at the corner of
+  top left, whether ball A1 is there or not. A header or socket has no dot: its angled corner shows
+  pin 1, also where the first pin is removed. The angled corners of 1.1 and 1.3 are at the corner of
   the body where pin 1 is.
 - **FP-ART-1.5** A part without polarity has no dot and no angled corner on any layer.
 - **FP-ART-1.6** Every generated footprint has a courtyard, on the courtyard layer of the KiCad and

@@ -30,11 +30,17 @@ pub(crate) fn choice<T: Copy + PartialEq>(
     });
 }
 
-/// A count with buttons for one more and one less; the new one, when it was changed.
-pub(crate) fn count(ui: &mut egui::Ui, label: &str, now: u64) -> Option<u64> {
+/// A count from `least` to `most` with buttons for one more and one less; the new one, when it was
+/// changed.
+pub(crate) fn count(
+    ui: &mut egui::Ui,
+    label: &str,
+    now: u64,
+    [least, most]: [i64; 2],
+) -> Option<u64> {
     let mut value = i64::try_from(now).ok().map(Decimal::from);
     let shown = PropertyRow::new(label).show(ui, |ui| {
-        let field = NumberField::new(label, &mut value).min(1).max(2500).step(1);
+        let field = (NumberField::new(label, &mut value).min(least).max(most)).step(1);
         numbers(ui, field)
     });
     let count = value.and_then(|v| v.to_scaled(0));

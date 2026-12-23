@@ -96,6 +96,7 @@ rows with a label for a form.
 - **FP-FAM-7.2** `can` stands on a base with two flat leads under it. `CAPAE` is a round can of the
   diameter `D1`, with the corners of the base cut at pin 1, the positive lead, and a dark half moon at
   the other. The other corners of the base stand up around the can. `XTAL` is an oblong can on a flange.
+  `INDS` is a shielded inductor, see 7.13.
 - **FP-FAM-7.3** `dfn` has its terminals wholly under the body, `e` apart along X from centre to centre
   and `e1` along Y. Numbers run counter-clockwise from the top left. With three, the single terminal
   is 3, on the right, and `L1` by `b1`. `XTAL` and `OSC` are dark ceramic under a metal lid with a
@@ -104,6 +105,11 @@ rows with a label for a form.
   caps when the prefix ends in `CAF`, `SF`, `CAXE` or `CAXS`. `b1` is the width of those in the
   corners, which grow towards the end of the body. With two terminals `e` is not read. Terminals that
   reach past the end of the body are an error. `RES` has a black glaze between its terminals.
+  A concave terminal is metal under and over the body with a plated half hole between, of the radius
+  `R` or by default a share of its width. Convex terminals (`CAX`) are the parts of the end that stand
+  between round recesses. Diodes, bridges and LEDs on a small board are of this family too: `DIOCAV`,
+  `DIOCAF`, `LEDCAV` and `LEDCAF`. A diode is black with a light band across it at the cathode, an LED
+  has its chip under clear resin.
 - **FP-FAM-7.5** `corner_concave` has a terminal in every corner, `L` along X and `b` along Y.
 - **FP-FAM-7.6** `small_outline` has J-leads (`SOJ`, `OSCJ`), flat leads (`SOTFL`), leads bent under the
   body (`SOL`, `OSCL`), leads that stand on their ends (`DIPB`), or gull wings (`CFP`). `LEDSOL` and
@@ -130,6 +136,14 @@ rows with a label for a form.
   cut, or that at `body.cut_corner`, 1 to 4 counter-clockwise from there. `LEDC` is a chip on a thin
   board under a resin lens, with a green stripe at the cathode.
 
+- **FP-FAM-7.13** The power inductors have two terminals bent under them, `A` high. A `molded_flat` with
+  the prefix `IND` is a block of pressed metal powder. A `can` with the prefix `INDS` has a shield, in
+  the shape that `body.form` names: `shielded` (the default) is a square frame with rounded corners
+  around a round core, with a gap between them; `tower` is a core with a flange at the top and the
+  bottom, the winding between them and metal on its ends; `corner` is a shield with cut corners and
+  the terminals bent over it; `base` is a round shield on a square base with the wires soldered to its
+  terminals. Another form for either, or one of these for another family, is an error.
+
 ## 8. Through-hole forms
 
 Holes and pads are those of [LANDS.md](LANDS.md#6-through-holes). `b` is the lead's width, or its
@@ -155,6 +169,8 @@ is `L2` for `axial` and `radial`, whose `L` is the length of the body.
   `Q`, half its depth by default. `e1` sets every second pin back, as in a `ZIP`. `e2` is the pitch
   where the pins leave the body, when they are bent apart to `e` below it. `TO` is the half-round body
   of a TO-92, or, less than 0.45 as deep as wide, one that narrows to its front as a TO-92S.
+  A prefix that starts with `RES` is a resistor array dipped in resin, with a round lobe over each pin
+  and pins that are `b1` wide where they stand on the board. Its pin 1 dot is on the front.
 - **FP-FAM-8.5** `flange` is a transistor with a hole in its flange, standing, or with `lying` on its
   back with the leads bent down. `H` is the length of body and flange, `H1` that of the bare flange, `Q`
   from the back of the flange to the leads, `L1` the lead between the body and the board, or the bend.
@@ -174,9 +190,10 @@ is `L2` for `axial` and `radial`, whose `L` is the length of the body.
   has 1 and 2 at the top. `HDRRA` has its housing beside the last row, `F` from it, and mating ends of
   the length `L1`. `HDRSV` and `HDRSRA` are sockets, upright and at a right angle, with an opening for
   each pin; `pins.missing` takes out any pin of a header, and closes its opening. They are numbered as the header that goes into them, seen from the other side: pin 1 at
-  the top right, and the housing of `HDRSRA` on the left. The housing is `A2` high and ends at `A`, on
-  stacked spacers of about `A3` each, one pitch by default, where `A` leaves room for them. `L` is
-  the length of the pins below the board.
+  the top right, and the housing of `HDRSRA` on the left. `L` is the length of the pins below the
+  board. `body.spacers` puts 0 to 8 spacers, `A3` high each and by default one pitch, between the board
+  and the housing of an upright header or socket. `A` and `A2` are measured without them, and the
+  pins keep their length below the board.
 - **FP-FAM-8.8** `test_point` is one lead under a round (`TPC`) or square (`TPR`) body.
 - **FP-FAM-8.9** `HDRBV` and `HDRBRA` are box headers: a wall of the thickness `T` around the pins,
   open over `N` on the side of pin 1 for the key of the plug, on a floor `A2` thick. `A3` is from the

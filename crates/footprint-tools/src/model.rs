@@ -80,6 +80,16 @@ pub mod colors {
     pub const GOLD: Rgba = [0.85, 0.68, 0.32, 1.0];
     /// Diffused lens of a light-emitting diode.
     pub const LENS: Rgba = [0.86, 0.09, 0.07, 0.82];
+    /// Fiberglass laminate of fuses with a wire or a film in them.
+    pub const BROWN_LAMINATE: Rgba = [0.33, 0.14, 0.09, 1.0];
+    /// Enamelled copper wire.
+    pub const COPPER: Rgba = [0.60, 0.30, 0.14, 1.0];
+    /// Ferrite, as in the cores and the shields of inductors.
+    pub const FERRITE: Rgba = [0.17, 0.17, 0.18, 1.0];
+    /// The same, ground flat.
+    pub const GROUND_FERRITE: Rgba = [0.56, 0.56, 0.58, 1.0];
+    /// Pressed metal powder.
+    pub const POWDER: Rgba = [0.40, 0.38, 0.37, 1.0];
     /// Pin 1 dimple.
     pub const DIMPLE: Rgba = [0.30, 0.30, 0.32, 1.0];
 }
@@ -203,6 +213,11 @@ pub fn build(
         }
     }
     let top = b.z1;
+    // What slopes or curves down around the flat of the top.
+    let rim = match b.kind {
+        BodyKind::Chip { radius, .. } => radius,
+        _ => b.inset(),
+    };
     let usual = matches!(
         pin1,
         Pin1Mark::Dot {
@@ -211,7 +226,7 @@ pub fn build(
         }
     );
     if let (true, Some([from, to])) = (usual, b.band) {
-        let half = b.y / 2.0 - b.inset();
+        let half = b.y / 2.0 - rim;
         solids.push(Solid::cuboid(
             "pin1_mark",
             palette.mark,
@@ -219,13 +234,16 @@ pub fn build(
             [b.at[0] + from, b.at[1] - half, top],
             [b.at[0] + to, b.at[1] + half, top + MARK_THICKNESS],
         ));
+    } else if let (true, Some([x, z, d])) = (usual, b.front_mark) {
+        let front = b.y / 2.0 - b.at[1];
+        let dot: Vec<[f64; 2]> = (circle(d).into_iter())
+            .map(|p| [x + p[0], z + p[1]])
+            .collect();
+        let (name, by) = ("pin1_mark", front + MARK_THICKNESS);
+        let mark = Solid::prism(name, palette.mark, Material::Marking, &dot, front, by);
+        solids.push(mark.upright());
     } else if let Pin1Mark::Dot { diameter, at } = pin1 {
         let short = b.x.min(b.y);
-        // What slopes or curves down around the flat of the top.
-        let rim = match b.kind {
-            BodyKind::Chip { radius, .. } => radius,
-            _ => b.inset(),
-        };
         let d = diameter.unwrap_or_else(|| {
             let most = 0.6 * (short - 2.0 * rim);
             (0.12 * short).clamp(0.25, 1.0).min(most)
@@ -469,7 +487,7 @@ fn rect_ring(x: f64, y: f64, chamfer: f64) -> Vec<[f64; 2]> {
 }
 
 /// Segments of a round section: those of a body, large and seen from close, are finer.
-fn circle(diameter: f64) -> Vec<[f64; 2]> {
+pub(crate) fn circle(diameter: f64) -> Vec<[f64; 2]> {
     let n = if diameter > 2.0 { 32 } else { 16 };
     (0..n)
         .map(|k| {
@@ -522,6 +540,14 @@ fn shape_solid(name: &str, color: Rgba, material: Material, shape: &Shape) -> So
                 PlateAxis::Front => plate(-to, -from).upright(),
                 PlateAxis::Side => plate(*from, *to).sideways(),
             }
+        }
+        Shape::Frame { ring, hole, z } => {
+            let holes = std::slice::from_ref(hole);
+            Solid::plate(name, color, material, ring, holes, z[0], z[1])
+        }
+        Shape::Cushion { ring, y, radius } => {
+            let z = [-y[1], -y[0]];
+            Solid::cushion(name, color, material, ring, z, *radius).upright()
         }
         Shape::Socket {
             min,
