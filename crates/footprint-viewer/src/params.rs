@@ -6,24 +6,38 @@ use eframe::egui;
 use footprint_tools::dim::{Dim, Qualifier};
 use footprint_tools::spec::{Color, Family, Finish, Form};
 use footprint_tools::{Spec, Table};
+use rusty_components::{Input, PropertyRow, PropertySection, Size};
+
+use crate::fields::{choice, color, count, number};
 
 /// The parameters of a spec that reads.
 #[derive(Default)]
 pub(crate) struct Params {
     /// The spec, with its family and its table after the built-in outline.
     now: Option<(Spec, Family, Table)>,
+    /// The table of the outline alone, to go back to.
+    usual: Option<Table>,
     /// Texts being typed, by field, until they are left.
     drafts: BTreeMap<String, String>,
     /// Colours of the generated body and leads.
     pub made: [[u8; 3]; 2],
 }
 
-const PICKS: [&str; 3] = ["min", "nom", "max"];
+/// The fields of a dimension: what is in an empty one, and what it is.
+const PICKS: [(&str, &str); 3] = [("min", "least"), ("nom", "nominal"), ("max", "greatest")];
 
-fn number(v: f64) -> String {
-    let text = format!("{v:.4}");
-    text.trim_end_matches('0').trim_end_matches('.').to_owned()
+/// A text field: the name of its draft, its label, what an empty one says, and its width unless it
+/// takes the whole row.
+#[derive(Clone, Copy)]
+struct Line<'a> {
+    key: &'a str,
+    label: &'a str,
+    hint: &'a str,
+    width: Option<f32>,
 }
+
+/// The room between the fields of a dimension.
+const GAP: f32 = 4.0;
 
 /// A field, which is empty or a number.
 fn read(text: &str) -> Result<Option<f64>, &'static str> {
@@ -44,24 +58,30 @@ impl Params {
             let (family, table, _) = s.resolved().ok()?;
             Some((s.clone(), family, table))
         });
+        self.usual = spec.filter(|s| s.jedec.is_some()).and_then(|s| {
+            let mut own = s.clone();
+            own.dims = Table::default();
+            Some(own.resolved().ok()?.1)
+        });
         if package {
             self.drafts.clear();
         }
     }
 
-    /// Shows the fields; the changed spec, when one was changed.
+    /// Shows the sections of the package; the changed spec, when something was changed.
     pub fn show(&mut self, ui: &mut egui::Ui) -> Option<Spec> {
         let (spec, family, table) = self.now.clone()?;
         let mut changed = None;
-        ui.label(egui::RichText::new("Dimensions, mm").strong())
-            .on_hover_text("An empty row has its usual value");
-        self.dimensions(ui, &spec, &family, &table, &mut changed);
-        ui.add_space(6.0);
-        ui.label(egui::RichText::new("Type").strong());
+        PropertySection::new("Dimensions")
+            .meta("mm")
+            .description("Least, nominal and greatest. An emptied row has its usual values again.")
+            .show(ui, |ui| {
+                self.dimensions(ui, &spec, &family, &table, &mut changed);
+            });
         self.family(ui, &spec, &family, &mut changed);
-        ui.add_space(6.0);
-        ui.label(egui::RichText::new("Look").strong());
-        self.look(ui, &spec, &family, &mut changed);
+        PropertySection::new("Look").show(ui, |ui| {
+            self.look(ui, &spec, &family, &mut changed);
+        });
         // The next key counts from here, though the footprint waits for a pause.
         if changed.is_some() {
             self.follow(changed.as_ref(), false);
@@ -70,21 +90,31 @@ impl Params {
     }
 
     /// A text field that keeps what is typed, right or wrong, until it is left. The new text.
-    fn text(&mut self, ui: &mut egui::Ui, key: &str, now: &str, width: f32) -> Option<String> {
-        let mut text = self.drafts.get(key).map_or(now, String::as_str).to_owned();
-        let field = ui.add(
-            egui::TextEdit::singleline(&mut text)
-                .id_salt(key)
-                .min_size(egui::vec2(width, 0.0))
-                .desired_width(width),
-        );
+    fn text(
+        &mut self,
+        ui: &mut egui::Ui,
+        line: Line<'_>,
+        now: &str,
+        right: impl Fn(&str) -> bool,
+    ) -> Option<String> {
+        let draft = self.drafts.get(line.key);
+        let mut text = draft.map_or(now, String::as_str).to_owned();
+        let wrong = !right(&text);
+        let input = Input::new(&mut text)
+            .id_salt(line.key)
+            .label(line.label)
+            .placeholder(line.hint)
+            .invalid(wrong)
+            .size(Size::Sm)
+            .width(line.width.unwrap_or_else(|| ui.available_width()));
+        let field = ui.add(input);
         if field.lost_focus() {
-            self.drafts.remove(key);
+            self.drafts.remove(line.key);
         }
         if !field.changed() {
             return None;
         }
-        self.drafts.insert(key.to_owned(), text.clone());
+        self.drafts.insert(line.key.to_owned(), text.clone());
         Some(text)
     }
 
@@ -96,43 +126,51 @@ impl Params {
         table: &Table,
         changed: &mut Option<Spec>,
     ) {
-        egui::Grid::new("dimensions").num_columns(5).show(ui, |ui| {
-            ui.label("");
-            ui.label("");
-            for name in PICKS {
-                ui.weak(name);
-            }
-            ui.end_row();
-            for row in family.rows() {
-                // The spec may have it under the datasheet's symbol.
-                let symbol = (spec.aliases.get(row.symbol)).map_or(row.symbol, String::as_str);
-                let given = table.get(symbol).copied();
-                ui.monospace(symbol).on_hover_text(row.label);
-                ui.scope(|ui| {
-                    ui.set_max_width(108.0);
-                    let label = egui::Label::new(egui::RichText::new(row.label).small()).truncate();
-                    ui.add(label).on_hover_text(row.label);
+        for row in family.rows() {
+            // The spec may have it under the datasheet's symbol.
+            let symbol = (spec.aliases.get(row.symbol)).map_or(row.symbol, String::as_str);
+            let given = table.get(symbol).copied();
+            let values = given.map_or([None; 3], |d| [d.min, d.nom, d.max]);
+            let usual = self.usual.as_ref().and_then(|t| t.get(symbol));
+            let usual = usual.map(|d| [d.min, d.nom, d.max]);
+            let mut next = values;
+            let mut typed = false;
+            let shown = PropertyRow::new(format!("{symbol}, {}", row.label))
+                .overridden(usual.is_some_and(|u| u != values))
+                .resettable(true)
+                .show(ui, |ui| {
+                    let wide = (ui.available_width() - 2.0 * GAP) / 3.0;
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = GAP;
+                        for (k, (hint, which)) in PICKS.into_iter().enumerate() {
+                            let field = Line {
+                                key: &format!("{symbol} {hint}"),
+                                label: &format!("{}, {which}", row.label),
+                                hint,
+                                width: Some(wide),
+                            };
+                            let now = values[k].map(number).unwrap_or_default();
+                            let text = self.text(ui, field, &now, |t| read(t).is_ok());
+                            typed |= text.is_some();
+                            if let Some(Ok(v)) = text.as_deref().map(read) {
+                                next[k] = v;
+                            }
+                        }
+                    });
                 });
-                let values = given.map_or([None; 3], |d| [d.min, d.nom, d.max]);
-                let mut next = values;
-                let mut typed = false;
-                for (k, value) in values.iter().enumerate() {
-                    let key = format!("{symbol} {}", PICKS[k]);
-                    let now = value.map(number).unwrap_or_default();
-                    let text = self.text(ui, &key, &now, 54.0);
-                    typed |= text.is_some();
-                    if let Some(Ok(v)) = text.as_deref().map(read) {
-                        next[k] = v;
-                    }
-                }
-                ui.end_row();
-                if typed && next != values {
-                    let mut s = spec.clone();
-                    set(&mut s, symbol, next);
-                    *changed = Some(s);
-                }
+            if shown.reset {
+                next = [None; 3];
+                self.drafts.retain(|key, _| {
+                    let own = key.rsplit_once(' ').map(|(symbol, _)| symbol);
+                    own != Some(symbol)
+                });
             }
-        });
+            if (typed || shown.reset) && next != values {
+                let mut s = spec.clone();
+                set(&mut s, symbol, next);
+                *changed = Some(s);
+            }
+        }
     }
 
     /// The counts, switches and prefix of the family, whichever it has.
@@ -143,50 +181,54 @@ impl Params {
         family: &Family,
         changed: &mut Option<Spec>,
     ) {
-        let Ok(serde_json::Value::Object(fields)) = serde_json::to_value(family) else {
+        let Ok(serde_json::Value::Object(mut fields)) = serde_json::to_value(family) else {
             return;
         };
+        let name = fields.remove("type").unwrap_or_default();
         let mut next = fields.clone();
-        egui::Grid::new("family").num_columns(2).show(ui, |ui| {
+        let section = PropertySection::new("Type").meta(name.as_str().unwrap_or_default());
+        section.show(ui, |ui| {
             for (name, value) in &fields {
                 let label = match name.as_str() {
-                    "type" => "family".to_owned(),
-                    "pins_x" => "pins, left and right".to_owned(),
-                    "pins_y" => "pins, top and bottom".to_owned(),
-                    "cols" => "columns".to_owned(),
-                    other => other.replace('_', " "),
+                    "pins_x" => "Pins, left and right".to_owned(),
+                    "pins_y" => "Pins, top and bottom".to_owned(),
+                    "cols" => "Columns".to_owned(),
+                    other => capital(&other.replace('_', " ")),
                 };
-                ui.label(label);
-                match value {
-                    serde_json::Value::String(now) if name == "type" => {
-                        ui.monospace(now);
-                    }
-                    serde_json::Value::String(now) => {
-                        if let Some(text) = self.text(ui, name, now, 90.0) {
-                            next.insert(name.clone(), text.trim().into());
-                        }
-                    }
+                let new = match value {
+                    serde_json::Value::String(now) => PropertyRow::new(&label)
+                        .show(ui, |ui| {
+                            let field = Line {
+                                key: name,
+                                label: &label,
+                                hint: "",
+                                width: None,
+                            };
+                            self.text(ui, field, now, |_| true)
+                        })
+                        .inner
+                        .map(|text| text.trim().into()),
                     serde_json::Value::Bool(now) => {
                         let mut on = *now;
-                        if ui.checkbox(&mut on, "").changed() {
-                            next.insert(name.clone(), on.into());
-                        }
+                        let all = [(false, "No"), (true, "Yes")];
+                        choice(ui, PropertyRow::new(&label), &mut on, *now, &all);
+                        Some(on.into())
                     }
                     serde_json::Value::Number(now) => {
-                        let mut count = now.as_u64().unwrap_or_default();
-                        let field = egui::DragValue::new(&mut count).range(1..=2500).speed(0.1);
-                        if ui.add(field).changed() {
-                            next.insert(name.clone(), count.into());
-                        }
+                        count(ui, &label, now.as_u64().unwrap_or_default()).map(Into::into)
                     }
-                    _ => {}
+                    _ => None,
+                };
+                if let Some(new) = new {
+                    next.insert(name.clone(), new);
                 }
-                ui.end_row();
             }
         });
-        if next != fields
-            && let Ok(family) = serde_json::from_value(serde_json::Value::Object(next))
-        {
+        if next == fields {
+            return;
+        }
+        next.insert("type".to_owned(), name);
+        if let Ok(family) = serde_json::from_value(serde_json::Value::Object(next)) {
             let mut s = spec.clone();
             s.family = Some(family);
             *changed = Some(s);
@@ -201,54 +243,86 @@ impl Params {
         changed: &mut Option<Spec>,
     ) {
         let mut body = spec.body.clone();
-        egui::Grid::new("look").num_columns(2).show(ui, |ui| {
-            let forms = Form::of(family);
-            if !forms.is_empty() {
-                let all: Vec<(Form, &str)> = forms.iter().map(|f| (*f, form(*f))).collect();
-                choice(ui, "form", &mut body.form, &all);
+        let forms = Form::of(family);
+        if !forms.is_empty() {
+            let all: Vec<(Option<Form>, &str)> = std::iter::once((None, "Usual"))
+                .chain(forms.iter().map(|f| (Some(*f), form(*f))))
+                .collect();
+            choice(ui, PropertyRow::new("Form"), &mut body.form, None, &all);
+        }
+        if let Family::Radial { prefix, .. } = family
+            && prefix.starts_with("LED")
+        {
+            let all = [
+                (None, "Usual"),
+                (Some(Finish::Diffused), "Diffused"),
+                (Some(Finish::Clear), "Clear"),
+                (Some(Finish::Opaque), "Opaque"),
+            ];
+            choice(ui, PropertyRow::new("Lens"), &mut body.finish, None, &all);
+        }
+        for (label, now, made) in [
+            ("Body color", &mut body.color, self.made[0]),
+            ("Lead color", &mut body.lead_color, self.made[1]),
+        ] {
+            let before = now.as_ref().and_then(Color::rgba).map(|c| hex(bytes(c)));
+            let mut own = before.clone();
+            color(ui, label, &mut own, &hex(made));
+            if own != before {
+                *now = own.map(Color::Hex);
             }
-            if let Family::Radial { prefix, .. } = family
-                && prefix.starts_with("LED")
-            {
-                let all = [
-                    (Finish::Diffused, "diffused"),
-                    (Finish::Clear, "clear"),
-                    (Finish::Opaque, "opaque"),
-                ];
-                choice(ui, "lens", &mut body.finish, &all);
-            }
-            color(ui, "body color", &mut body.color, self.made[0]);
-            color(ui, "lead color", &mut body.lead_color, self.made[1]);
-            if matches!(family, Family::Axial { prefix, .. } | Family::Melf { prefix } if prefix.starts_with("RES"))
-            {
-                ui.label("bands");
-                let now = match &body.bands {
-                    None => String::new(),
-                    Some(all) if all.is_empty() => "none".to_owned(),
-                    Some(all) => (all.iter())
-                        .map(|c| match c {
-                            Color::Hex(name) => name.clone(),
-                            Color::Components(_) => "?".to_owned(),
-                        })
-                        .collect::<Vec<_>>()
-                        .join(", "),
+        }
+        if matches!(family, Family::Axial { prefix, .. } | Family::Melf { prefix } if prefix.starts_with("RES"))
+        {
+            let now = match &body.bands {
+                None => String::new(),
+                Some(all) if all.is_empty() => "none".to_owned(),
+                Some(all) => (all.iter())
+                    .map(|c| match c {
+                        Color::Hex(name) => name.clone(),
+                        Color::Components(_) => "?".to_owned(),
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", "),
+            };
+            let row = PropertyRow::new("Bands")
+                .hint("Colors such as red, violet, gold, or none.")
+                .overridden(body.bands.is_some())
+                .resettable(true);
+            let shown = row.show(ui, |ui| {
+                let field = Line {
+                    key: "bands",
+                    label: "Bands",
+                    hint: "From the resistance",
+                    width: None,
                 };
-                ui.horizontal(|ui| {
-                    if let Some(text) = self.text(ui, "bands", &now, 170.0) {
-                        body.bands = bands(&text);
-                    }
-                })
-                .response
-                .on_hover_text("Empty: from the resistance. \"none\", or colors such as red, violet, gold.");
-                ui.end_row();
+                self.text(ui, field, &now, |_| true)
+            });
+            if let Some(text) = shown.inner {
+                body.bands = bands(&text);
             }
-        });
+            if shown.reset {
+                self.drafts.remove("bands");
+                body.bands = None;
+            }
+        }
         if body != spec.body {
             let mut s = spec.clone();
             s.body = body;
             *changed = Some(s);
         }
     }
+}
+
+/// The text with a capital in front.
+pub(crate) fn capital(text: &str) -> String {
+    let mut rest = text.chars();
+    let first = rest.next().map(|c| c.to_ascii_uppercase());
+    first.into_iter().chain(rest).collect()
+}
+
+fn hex([r, g, b]: [u8; 3]) -> String {
+    format!("#{r:02x}{g:02x}{b:02x}")
 }
 
 /// Gives the row `symbol` of the spec these values in millimetres; without any, the outline's
@@ -289,55 +363,14 @@ fn bands(text: &str) -> Option<Vec<Color>> {
 
 fn form(f: Form) -> &'static str {
     match f {
-        Form::DogBone => "dog bone",
-        Form::Cylinder => "cylinder",
-        Form::Glass => "glass",
-        Form::Can => "can",
-        Form::Dome => "dome",
-        Form::FlatTop => "flat top",
-        Form::SideView => "side view",
+        Form::DogBone => "Dog bone",
+        Form::Cylinder => "Cylinder",
+        Form::Glass => "Glass",
+        Form::Can => "Can",
+        Form::Dome => "Dome",
+        Form::FlatTop => "Flat top",
+        Form::SideView => "Side view",
     }
-}
-
-/// One of several, or the usual one.
-fn choice<T: Copy + PartialEq>(
-    ui: &mut egui::Ui,
-    label: &str,
-    now: &mut Option<T>,
-    all: &[(T, &str)],
-) {
-    ui.label(label);
-    let name = |v: Option<T>| {
-        let own = all.iter().find(|(t, _)| Some(*t) == v);
-        own.map_or("usual", |(_, name)| *name)
-    };
-    egui::ComboBox::from_id_salt(label)
-        .selected_text(name(*now))
-        .show_ui(ui, |ui| {
-            ui.selectable_value(now, None, "usual");
-            for (value, name) in all {
-                ui.selectable_value(now, Some(*value), *name);
-            }
-        });
-    ui.end_row();
-}
-
-/// A colour of its own, or the usual one, which is `made` until then.
-fn color(ui: &mut egui::Ui, label: &str, now: &mut Option<Color>, made: [u8; 3]) {
-    ui.label(label);
-    ui.horizontal(|ui| {
-        let mut rgb = (now.as_ref().and_then(Color::rgba)).map_or(made, bytes);
-        if ui.color_edit_button_srgb(&mut rgb).changed() {
-            *now = Some(Color::Hex(format!(
-                "#{:02x}{:02x}{:02x}",
-                rgb[0], rgb[1], rgb[2]
-            )));
-        }
-        if now.is_some() && ui.small_button("Usual").clicked() {
-            *now = None;
-        }
-    });
-    ui.end_row();
 }
 
 /// The colour in sRGB bytes.

@@ -159,9 +159,12 @@ fn invalid<T>(text: impl Into<String>) -> Result<T, Error> {
     Err(Error::Invalid(text.into()))
 }
 
+/// The usual length of leads below the board's surface, mm.
+const BELOW: f64 = 3.3;
+
 /// Length of the leads below the board's surface.
 fn below(d: &Dims, pick: Pick) -> f64 {
-    d.or("L", Dim::basic(3.3)).pick(pick)
+    d.or("L", Dim::basic(BELOW)).pick(pick)
 }
 
 /// Slots for two leads on the X axis.
@@ -207,11 +210,13 @@ pub(super) fn axial(
     let b = d.need("b")?;
     let pin = Pin::Round(b);
     let wire = b.pick(pick);
-    let down = 0.2 - below(d, pick);
+    // `L` is the body of all but a jumper.
+    let jumper = prefix.starts_with("JUMP");
+    let down = 0.2 - if jumper { below(d, pick) } else { BELOW };
     let round = Section::Round(wire);
     let (width, code) = (hundredths(b.nominal()), |v: Dim| hundredths(v.nominal()));
     let mut notes = Vec::new();
-    if prefix.starts_with("JUMP") {
+    if jumper {
         let s = d.need("e")?.nominal();
         let z = 0.5 + wire / 2.0;
         let legs = [-1.0, 1.0].map(|k| {

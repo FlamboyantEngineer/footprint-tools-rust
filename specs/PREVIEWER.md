@@ -18,26 +18,30 @@ Main tests: the tests of
   opens a package as well.
 - **FP-VIEW-1.4** `scripts\demo-web.cmd` builds and serves the web version on Windows.
 
-## 2. The panel
+The window has the packages in a dock on the left, the properties in a dock on the right and the two
+views between them. The docks and their widgets are those of rusty-components.
 
-- **FP-VIEW-2.1** The field at the top takes any
-  [package name](NAMES.md) and Enter, and opens the likeliest package or says why there is none.
-- **FP-VIEW-2.2** `min`, `nom` and `max` choose the pick of the 3D model.
-- **FP-VIEW-2.3** Settings are those of [FOOTPRINT.md](FOOTPRINT.md#4-house-style). The density level is
-  not offered where it changes nothing: for drawn lands, or a level set by the spec.
+## 2. The properties
+
+- **FP-VIEW-2.1** The dock on the right has "Properties", sections of rows whose filter keeps the rows
+  with its text, and "Spec". One of a few choices is picked from segments, all of them in view. A row
+  that differs from the usual value has a mark and a button that brings the usual value back.
+- **FP-VIEW-2.2** "Sizes" chooses the least, nominal or greatest pick of the 3D model.
+- **FP-VIEW-2.3** "Footprint" has the settings of [FOOTPRINT.md](FOOTPRINT.md#4-house-style). The density
+  level is not offered where it changes nothing: for drawn lands, or a level set by the spec.
 - **FP-VIEW-2.4** Every marking value has a field. A value typed there wins over the spec's text until
   another spec is opened.
-- **FP-VIEW-2.5** Below stand the name, the IPC name when it differs, the pad count (vias included) and
-  the body size.
-- **FP-VIEW-2.6** "Edit spec" opens the spec as TOML. The views follow 0.2 s after the last key. An
-  error is shown in the panel, and the views keep the last footprint that worked.
-- **FP-VIEW-2.7** The [notes](CONVENTIONS.md#3-generation) of the generator stand in the panel.
-
+- **FP-VIEW-2.5** The bar over the views says the name, the IPC name when it differs, the pad count (vias
+  included) and the body size.
+- **FP-VIEW-2.6** "Spec" has the spec as TOML. The views follow 0.2 s after the last key. An error stands
+  in the bar over the views, which keep the last footprint that worked.
+- **FP-VIEW-2.7** The [notes](CONVENTIONS.md#3-generation) of the generator stand first in the
+  properties, and their number is on the tab.
 - **FP-VIEW-2.8** Every dimension that the family reads has fields for its least, nominal and greatest
   value in millimetres, filled with the values used. An emptied row takes the outline's values again.
   The counts, switches and prefix of the family and the form, lens, colors and bands of the body are
-  fields as well. A change is written to the spec, whose comments are then gone, and the views follow
-  as in 2.6. "Reset" opens the package again with the usual values and settings.
+  rows as well. A change is written to the spec, whose comments are then gone, and the views follow
+  as in 2.6. The third button of the bar opens the package again with the usual values and settings.
 
 ## 3. The views
 
@@ -47,31 +51,35 @@ Main tests: the tests of
   footprint and package can be hidden. The projection is perspective or orthographic.
 - **FP-VIEW-3.3** Another package fits both views again. Another setting or pick keeps them.
 - **FP-VIEW-3.4** A cross in the 2D view marks the footprint's origin, at the same size at any zoom.
+- **FP-VIEW-3.5** The views are beside each other, or one above the other where they have more height than
+  width, with a handle between them. In a window under 960 points wide the docks are bars at the
+  edges, whose panes open over the views. Choosing a package closes them.
 
 ## 4. Dropped files
 
 - **FP-VIEW-4.1** A `.toml` or `.json` spec replaces the current one.
-- **FP-VIEW-4.2** A PDF becomes a [draft](EXTRACTION.md), with the editor open and its notes in the panel.
+- **FP-VIEW-4.2** A PDF becomes a [draft](EXTRACTION.md), with "Spec" open and its notes in the
+  properties.
 - **FP-VIEW-4.3** A STEP, VRML or STL file is placed on the footprint shown, in place of the generated
-  model, until "Use the generated model" is pressed or another package is opened. The panel says how
-  it was placed.
+  model, until "Use the generated model" is pressed or another package is opened. The properties say
+  how it was placed.
 - **FP-VIEW-4.4** A spec that names a model file asks for it to be dropped. The previewer does not open
   it by itself. Of files dropped together the models are opened last, so that a spec and its model may
   come in any order.
 - **FP-VIEW-4.5** Any other file, a spec that is not UTF-8 or a JSON spec that does not read leaves the
-  spec, the values and the model as they are, and the panel says why.
+  spec, the values and the model as they are, and the bar over the views says why.
 
-## 5. The list
+## 5. The packages
 
-- **FP-VIEW-5.1** The list beside the panel has one package of every kind that can be made, with its
+- **FP-VIEW-5.1** "Types" in the dock on the left has one package of every kind that can be made, with its
   usual sizes and looks, by group: at least one for each family, each form of [name](NAMES.md) and each
-  kind of outline. The examples follow. "Every outline" lists the [built-in outlines](OUTLINES.md)
-  instead.
-- **FP-VIEW-5.2** "Previous" and "Next", or the up and down arrow keys, open the packages one after the
-  other. The settings and the pick stay.
+  kind of outline. The examples follow. "Outlines" lists the [built-in outlines](OUTLINES.md).
+- **FP-VIEW-5.2** The arrows in the bar over the views, or the up and down arrow keys, open the packages
+  one after the other. The settings and the pick stay.
 - **FP-VIEW-5.3** The filter keeps the packages that have all of its words in their title, name or
   group, and those are the ones walked through.
-- **FP-VIEW-5.4** "List" at the top of the panel hides the list.
+- **FP-VIEW-5.4** Enter in the filter opens the likeliest package for a [name](NAMES.md), or else the first
+  one left in the list. Without either, the bar says why there is none.
 
 ## Known gaps
 
