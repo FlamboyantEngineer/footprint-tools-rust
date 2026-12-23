@@ -743,6 +743,11 @@ impl ViewerApp {
                 ),
                 (&mut v.show_copper, "Footprint", "Pads and plated holes"),
                 (&mut v.show_components, "Package", "The 3D model"),
+                (
+                    &mut v.wireframe,
+                    "Wireframe",
+                    "The package as the edges of its triangles",
+                ),
             ] {
                 ui.add(Checkbox::new(shown, label).size(Size::Sm))
                     .on_hover_text(about);
@@ -1103,8 +1108,8 @@ mod tests {
         h.run_steps(4);
     }
 
-    /// FP-VIEW-2.8: looking at the parameters changes nothing, a dimension typed or reset and a
-    /// segment picked change the spec, and the package can be opened again as it was.
+    /// FP-VIEW-2.8: looking at the parameters changes nothing, a dimension typed and a segment
+    /// picked change the spec, and the package can be opened again as it was.
     #[test]
     fn parameters_follow_the_spec() {
         let mut h = window([1500.0, 2400.0], "0603");
@@ -1126,9 +1131,8 @@ mod tests {
         h.run_steps(4);
         assert_eq!(length(&h).and_then(|d| d.nom), Some(1.65));
         assert!(body(&h).is_some() && body(&h) != before);
-        click(&mut h, "Reset to inherited value");
-        assert_eq!(length(&h), usual);
-        assert_eq!(body(&h), before);
+        // FP-VIEW-2.1: a changed row has no button of its own.
+        assert!(h.query_by_label("Reset to inherited value").is_none());
 
         click(&mut h, "Greatest");
         assert_eq!(h.state().pick, Pick::Max);
@@ -1138,6 +1142,26 @@ mod tests {
         assert_eq!(h.state().pick, Pick::Nom);
         assert_eq!(h.state().settings, Settings::default());
         assert_eq!(h.state().spec_text, text);
+        assert_eq!(length(&h), usual);
+        assert_eq!(body(&h), before);
+    }
+
+    /// FP-VIEW-3.2: the wireframe is switched on for the view and kept for the next package.
+    #[test]
+    fn the_package_is_shown_as_a_wireframe() {
+        let mut h = window([1500.0, 950.0], "0603");
+        let wireframe = |h: &Harness<'_, ViewerApp>| {
+            let view = h.state().view3d.as_ref().expect("a 3D view");
+            view.wireframe
+        };
+        assert!(!wireframe(&h));
+        click(&mut h, "Wireframe");
+        assert!(wireframe(&h));
+        assert!(h.state_mut().open_listed("MS-012-AA"));
+        h.run_steps(4);
+        assert!(wireframe(&h));
+        click(&mut h, "Wireframe");
+        assert!(!wireframe(&h));
     }
 
     /// FP-VIEW-2.9: a pin of a header is removed with its pad and put back; a header made shorter

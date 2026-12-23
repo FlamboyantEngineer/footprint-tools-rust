@@ -11,7 +11,7 @@ pub(crate) fn number(v: f64) -> String {
     text.trim_end_matches('0').trim_end_matches('.').to_owned()
 }
 
-/// One of several. The row offers the way back to the `usual` one.
+/// One of several. The row is marked while it is not the `usual` one.
 pub(crate) fn choice<T: Copy + PartialEq>(
     ui: &mut egui::Ui,
     row: PropertyRow<'_>,
@@ -21,20 +21,13 @@ pub(crate) fn choice<T: Copy + PartialEq>(
 ) {
     // Many names of unlike length do not fit in equal shares.
     let equal = all.len() < 5;
-    let shown = own(row, now, usual).show(ui, |ui| {
+    row.overridden(*now != usual).show(ui, |ui| {
         ui.add(
             SegmentedChoice::new(now, all.iter().copied())
                 .size(Size::Sm)
                 .equal(equal),
         );
     });
-    if shown.reset {
-        *now = usual;
-    }
-}
-
-fn own<'a, T: Copy + PartialEq>(row: PropertyRow<'a>, now: &T, usual: T) -> PropertyRow<'a> {
-    row.overridden(*now != usual).resettable(true)
 }
 
 /// A count with buttons for one more and one less; the new one, when it was changed.
@@ -80,9 +73,7 @@ fn numbers(ui: &mut egui::Ui, field: NumberField<'_>) -> bool {
 /// A color as `#rrggbb`: the `own` one, or else the one `made`.
 pub(crate) fn color(ui: &mut egui::Ui, label: &str, own: &mut Option<String>, made: &str) {
     let mut value = own.clone().or_else(|| Some(made.to_owned()));
-    let row = PropertyRow::new(label)
-        .overridden(own.is_some())
-        .resettable(true);
+    let row = PropertyRow::new(label).overridden(own.is_some());
     let shown = row.show(ui, |ui| {
         ColorField::new(label, &mut value)
             .label_layout(LabelLayout::ControlOnly)
@@ -93,8 +84,5 @@ pub(crate) fn color(ui: &mut egui::Ui, label: &str, own: &mut Option<String>, ma
     });
     if shown.inner {
         *own = value;
-    }
-    if shown.reset {
-        *own = None;
     }
 }

@@ -25,7 +25,7 @@ views between them. The docks and their widgets are those of rusty-components.
 
 - **FP-VIEW-2.1** The dock on the right has "Properties", sections of rows whose filter keeps the rows
   with its text, and "Spec". One of a few choices is picked from segments, all of them in view. A row
-  that differs from the usual value has a mark and a button that brings the usual value back.
+  that differs from the usual value has a mark.
 - **FP-VIEW-2.2** "Sizes" chooses the least, nominal or greatest pick of the 3D model.
 - **FP-VIEW-2.3** "Footprint" has the settings of [FOOTPRINT.md](FOOTPRINT.md#4-house-style). The density
   level is not offered where it changes nothing: for drawn lands, or a level set by the spec.
@@ -53,7 +53,8 @@ views between them. The docks and their widgets are those of rusty-components.
 - **FP-VIEW-3.1** The 2D view shows copper, holes, silkscreen and the courtyard, which can be turned
   off. Solder mask, solder paste and fabrication can be turned on.
 - **FP-VIEW-3.2** The 3D view has the package on a small board, 1 mm larger than the courtyard. Board,
-  footprint and package can be hidden. The projection is perspective or orthographic.
+  footprint and package can be hidden. The projection is perspective or orthographic. "Wireframe"
+  shows the package as the edges of its triangles, seen through, and is off at first.
 - **FP-VIEW-3.3** Another package fits both views again. Another setting or pick keeps them.
 - **FP-VIEW-3.4** A cross in the 2D view marks the footprint's origin, at the same size at any zoom.
 - **FP-VIEW-3.5** The views are beside each other, or one above the other where they have more height than
