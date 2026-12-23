@@ -14,7 +14,7 @@ rows with a label for a form.
 | --- | --- | --- |
 | `chip` | `prefix` (`RESC`) | `L` `W` `T` `t` [`b`] |
 | `molded_flat` | `prefix` (`SODFL`) | `L` `Lp` `b` `D` `E` [`L1` `A` `A1` `A2` `c`] |
-| `gull_wing_dual` | `pins` | `e` `b` `L` `E` `E1` `D` [`A` `A1` `A2` `c` `D2` `E2` `D3` `E3`] |
+| `gull_wing_dual` | `pins` | `e` `b` `L` `E` `E1` `D` [`A` `A1` `A2` `c` `D2` `E2` `D3` `E3` `E4` `D4` `A4`] |
 | `gull_wing_quad` | `pins_x`, `pins_y` | the same, and `D1` |
 | `no_lead_dual` | `pins` | `e` `b` `L` `E` `D` [`A` `A1` `A2` `A3` `D2` `E2`] |
 | `no_lead_quad` | `pins_x`, `pins_y` | the same |
@@ -61,7 +61,8 @@ rows with a label for a form.
   `molded_flat`, whose length runs along X. No-lead and custom bodies are `E` by `D`.
 - **FP-FAM-2.3** A molded body has a parting line at 40 % of its height, or `body.lead_exit`, another share of it, or `body.parting`, and draws
   in above and below it by `body.draft`. By default the sides lean 9 degrees over the higher of the
-  two halves, but not by more than 8 % of the shorter side.
+  two halves, but not by more than 8 % of the shorter side. With gull wings on four sides the line is
+  at 50 % and the sides lean 12 degrees. Outlines of thin two-row packages have 50 % too.
 - **FP-FAM-2.4** No-lead bodies have upright sides. `body.parting` and `body.draft` do not apply. They
   stand at least 0.005 mm above the board.
 - **FP-FAM-2.5** `body.pin1_chamfer` cuts the body's pin 1 corner in plan, the one that the silkscreen
@@ -76,6 +77,11 @@ rows with a label for a form.
   flat); `A1` 0 to 0.10 mm (gull wing), 0 / 0.02 / 0.05 mm (no-lead) or 0; `A3` 0.2 mm.
 - **FP-FAM-2.9** `D3` and `E3` together put metal in the top of a molded body, as of a package that is
   cooled from above. It lies in the surface and has no land. `D2` and `E2` are independent of it.
+- **FP-FAM-2.10** `E4` makes the metal of `D2` and `E2`, or without them of `D3` and `E3`, a heat slug
+  that reaches both ends of the body, `E4` wide there. It is `A4` thick, by default 30 % of the body.
+  `D4` is the depth of a notch as wide in each end of the body, over its whole height, in which the
+  slug shows. `E4` has to be less than the width of the slug, and the notches must not reach its wide
+  part: `Error::Invalid`. The land stays `E2` by `D2`.
 
 ## 3. Lead types
 

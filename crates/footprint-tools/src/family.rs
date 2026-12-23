@@ -12,6 +12,7 @@ mod headers;
 mod inductors;
 mod lamps;
 mod rounds;
+mod slug;
 mod surface;
 mod through;
 
@@ -444,6 +445,23 @@ fn slant([x, y]: [f64; 2], [z0, parting, top]: [f64; 3]) -> f64 {
 
 /// Where leads leave a molded body, as a share of its height.
 const LEAD_EXIT: f64 = 0.4;
+/// The same on four sides, where both halves of the body lean alike.
+const LEAD_EXIT_QUAD: f64 = 0.5;
+/// How far the sides of a quad flat pack lean in for each millimetre up or down: 12 degrees.
+const QUAD_LEAN: f64 = 0.2126;
+
+/// The parting line and the draft of a quad flat pack, unless the spec has its own.
+fn quad_sides(body: &mut Body, o: &Options) {
+    if let BodyKind::Molded { parting, draft } = &mut body.kind {
+        if o.body.parting.is_none() && o.body.lead_exit.is_none() {
+            *parting = body.z0 + LEAD_EXIT_QUAD * (body.z1 - body.z0);
+        }
+        if o.body.draft.is_none() {
+            let high = (body.z1 - *parting).max(*parting - body.z0).max(0.0);
+            *draft = (QUAD_LEAN * high).min(0.08 * body.x.min(body.y));
+        }
+    }
+}
 
 fn molded_body(d: &Dims, pick: Pick, o: &Options, x: f64, y: f64, z0: f64) -> Body {
     let top = match (d.get("A2"), d.get("A")) {
@@ -521,6 +539,10 @@ fn gull_wing(d: &Dims, pick: Pick, o: &Options, sides: &[(Side, usize)]) -> Resu
         body_y.pick(pick),
         a1.pick(pick),
     );
+    if quad {
+        quad_sides(&mut body, o);
+    }
+    slug::ends(d, pick, &mut body)?;
     if let (true, BodyKind::Molded { draft, .. }) = (diode && o.polarized, body.kind) {
         body.band = Some(polarity_band(body.x, draft, false));
     }
@@ -908,7 +930,18 @@ fn exposed_pad(
             body.z0 + (0.1 * (body.z1 - body.z0)).min(0.1),
         )
     };
-    let lead = if chamfer > 0.0 {
+    let tongues = if no_lead {
+        None
+    } else {
+        slug::Tongues::of(d, pick, body)?
+    };
+    let lead = if let Some(t) = tongues {
+        Lead::Prism {
+            ring: t.ring([px, py], center, chamfer),
+            z0,
+            z1: t.top(body, z1),
+        }
+    } else if chamfer > 0.0 {
         Lead::Prism {
             ring: [
                 [-px, -py],

@@ -639,6 +639,22 @@ fn turned(mut ring: Vec<[f64; 2]>, mirror: [f64; 2]) -> Vec<[f64; 2]> {
     ring
 }
 
+/// A ring about the origin with a notch in the middle of each end along Y, `half` as wide as that
+/// from the middle and down to `floor` from it.
+fn notched(ring: &[[f64; 2]], half: f64, floor: f64) -> Vec<[f64; 2]> {
+    let mut out = Vec::with_capacity(ring.len() + 8);
+    for (i, p) in ring.iter().enumerate() {
+        let q = ring[(i + 1) % ring.len()];
+        out.push(*p);
+        // The two sides along X that reach over the middle.
+        if (p[1] - q[1]).abs() < 1e-9 && p[0].min(q[0]) < -half && p[0].max(q[0]) > half {
+            let (x, y) = (half.copysign(q[0] - p[0]), floor.copysign(p[1]));
+            out.extend([[-x, p[1]], [-x, y], [x, y], [x, p[1]]]);
+        }
+    }
+    out
+}
+
 fn body_solids(b: &Body, palette: Palette, mirror: [f64; 2]) -> Vec<Solid> {
     let color = palette.body;
     // A cut of less than a nanometre is no cut.
@@ -656,7 +672,15 @@ fn body_solids(b: &Body, palette: Palette, mirror: [f64; 2]) -> Vec<Solid> {
     let ring = placed(rect_ring(b.x, b.y, chamfer));
     let mut solids = match b.kind {
         BodyKind::Molded { parting, draft } => {
-            let small = placed(inset(b.x, b.y, chamfer, draft));
+            let mut small = inset(b.x, b.y, chamfer, draft);
+            let mut ring = rect_ring(b.x, b.y, chamfer);
+            // A notch that the draft takes away is none.
+            if let Some([width, depth]) = b.notches.filter(|n| n[1] > draft + 0.01) {
+                let floor = b.y / 2.0 - depth;
+                small = notched(&small, width / 2.0, floor);
+                ring = notched(&ring, width / 2.0, floor);
+            }
+            let (small, ring) = (placed(small), placed(ring));
             let mut sections: Vec<(&[[f64; 2]], f64)> = Vec::new();
             if parting > b.z0 + 1e-6 {
                 sections.push((&small, b.z0));
