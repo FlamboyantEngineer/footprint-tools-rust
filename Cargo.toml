@@ -24,6 +24,7 @@ rusty-components = { path = "../rusty-components/crates/components", version = "
 eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+schematic-tools = { path = "../schematic-tools-rust/crates/schematic-tools", version = "0.1.0" }
 toml = { version = "1", default-features = false, features = ["parse", "display", "serde", "std"] }
 
 [profile.dev]

@@ -15,7 +15,7 @@ lock failures. Keep designs, fixtures, exports and evidence outside Cargo output
 For breakpoints set `CARGO_PROFILE_DEV_DEBUG=2` or `CARGO_PROFILE_TEST_DEBUG=2`.
 
 Read [README.md](README.md) first. The ecosystem crates are path dependencies: clone
-`pcb-viewer-rust`, `rusty-components`, `kicad-tools-rust` and `altium-tools-rust` next to this
+`pcb-viewer-rust`, `rusty-components`, `kicad-tools-rust`, `altium-tools-rust` and `schematic-tools-rust` next to this
 repository, on the branch of the same name or `dev`, and do not edit them from here.
 
 Before every commit, all of these pass ([CI](.github/workflows/ci.yml) runs them, and the web
@@ -24,7 +24,7 @@ previewer and the oldest supported Rust besides):
 ```sh
 cargo fmt --all --check
 python3 scripts/check-slop.py
-python ../pcb-dev.py footprint clippy --locked -p footprint-tools --all-targets -- -D warnings   # also with --features pdf, models, step
+python ../pcb-dev.py footprint clippy --locked -p footprint-tools --all-targets -- -D warnings   # also with --features pdf, models, step, symbols
 python ../pcb-dev.py footprint clippy --locked --workspace --all-features --all-targets -- -D warnings
 python ../pcb-dev.py footprint test --locked --workspace --all-features
 RUSTDOCFLAGS="-D warnings" python ../pcb-dev.py footprint doc --locked --workspace --all-features --no-deps

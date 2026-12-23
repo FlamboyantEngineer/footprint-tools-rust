@@ -32,7 +32,7 @@ jobs:
           BRANCH: ${{ github.head_ref || github.ref_name }}
           TOKEN: ${{ secrets.SIBLING_REPO_TOKEN || github.token }}
         run: |
-          for repo in pcb-viewer-rust rusty-components kicad-tools-rust altium-tools-rust; do
+          for repo in pcb-viewer-rust rusty-components kicad-tools-rust altium-tools-rust schematic-tools-rust; do
             url="https://x-access-token:${TOKEN}@github.com/FlamboyantEngineer/${repo}.git"
             git clone --depth 1 --branch "$BRANCH" "$url" "$repo" \
               || git clone --depth 1 --branch dev "$url" "$repo"
@@ -74,6 +74,7 @@ jobs:
           clippy --locked -p footprint-tools --all-targets --features pdf -- -D warnings :::
           clippy --locked -p footprint-tools --all-targets --features models -- -D warnings :::
           clippy --locked -p footprint-tools --all-targets --features step -- -D warnings :::
+          clippy --locked -p footprint-tools --all-targets --features symbols -- -D warnings :::
           clippy --locked --workspace --all-features --all-targets -- -D warnings :::
           test --locked --workspace --all-features :::
           test --locked -p footprint-tools --features models --test supplied :::

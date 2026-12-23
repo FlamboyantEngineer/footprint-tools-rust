@@ -1,5 +1,7 @@
 A package spec is an object with these keys. Unknown keys are errors. `units` (`mm`, `inch` or `mil`) applies to `dims` only; every other length is in millimetres, whatever `units` says.
 
+Schematic symbols have a separate Rust type, `footprint_tools::symbol::SymbolSpec`, with the `symbols` feature. Keep `drawing` and electrical pin names in the symbol spec. The package spec below maps pad numbers. Match them to the symbol's pin numbers.
+
 Orientation: top view, X right, Y up, package centre at the origin, pin 1 at the top left, numbers counter-clockwise. `E`/`E1`/`E2` run along X and `D`/`D1`/`D2` along Y. A drawing turned the other way swaps D and E; a bottom view is mirrored.
 
 - `jedec`: id of a built-in outline. It gives the family and every dimension; rows in `dims` win over it.

@@ -12,6 +12,7 @@ keywords = ["pcb", "footprint", "land-pattern", "step", "jedec"]
 categories = ["science", "graphics"]
 
 [dependencies]
+schematic-tools = { workspace = true, optional = true }
 ecad-model = { workspace = true }
 ecad-draw = { workspace = true }
 serde = { workspace = true }
@@ -25,6 +26,8 @@ pcb-scene3d = { workspace = true, optional = true }
 
 [features]
 default = []
+# Schematic symbol artwork and pin placement.
+symbols = ["dep:schematic-tools"]
 # Reading dimension tables from datasheet PDFs.
 pdf = ["dep:hayro-interpret"]
 # Reading supplied VRML and STL models, to place them on footprints.
