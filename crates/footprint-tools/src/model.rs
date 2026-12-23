@@ -210,7 +210,10 @@ pub fn build(
             solids.push(s);
         }
     }
-    let top = b.z1;
+    // The flat that text goes on, which a terminal over the top can stand above.
+    let top = (b.panels().iter())
+        .find(|p| p.face == Face::Top && p.round.is_none())
+        .map_or(b.z1, |p| p.center[2]);
     // What slopes or curves down around the flat of the top.
     let rim = match b.kind {
         BodyKind::Chip { radius, .. } => radius,
