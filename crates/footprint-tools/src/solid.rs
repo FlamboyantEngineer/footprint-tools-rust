@@ -904,7 +904,7 @@ impl Solid {
     }
 
     /// Leaves out the vertices of no face.
-    fn drop_unused(&mut self) {
+    pub(crate) fn drop_unused(&mut self) {
         let mut to: HashMap<u32, u32> = HashMap::new();
         let mut kept = Vec::new();
         for l in (self.faces.iter_mut()).chain(self.holes.iter_mut().flatten()) {
@@ -1121,7 +1121,7 @@ impl Solid {
     }
 
     /// Keeps the faces (and their holes) for which `keep` is true.
-    fn retain_faces(&mut self, keep: impl Fn(&[u32]) -> bool) {
+    pub(crate) fn retain_faces(&mut self, keep: impl Fn(&[u32]) -> bool) {
         let mut holes = std::mem::take(&mut self.holes);
         holes.resize(self.faces.len(), Vec::new());
         let (faces, holes): (Vec<_>, Vec<_>) = std::mem::take(&mut self.faces)
@@ -1368,7 +1368,7 @@ fn newell(v: &[P3], f: &[u32]) -> P3 {
 }
 
 /// Two unit vectors spanning the plane normal to `n`, right-handed about `n`.
-fn plane_axes(n: P3) -> (P3, P3) {
+pub(crate) fn plane_axes(n: P3) -> (P3, P3) {
     let a = if n[0].abs() < 0.9 {
         [1.0, 0.0, 0.0]
     } else {

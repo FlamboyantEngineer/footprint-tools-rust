@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 
 use crate::model::Model;
 use crate::solid::{Material, Mesh, Rgba};
+use crate::visible::visible;
 
 fn srgb_to_linear(v: f32) -> f32 {
     if v <= 0.04045 {
@@ -27,9 +28,11 @@ pub(crate) struct Part<'a> {
     pub(crate) slot: Option<usize>,
 }
 
-/// Writes the model as GLB, in metres as glTF asks.
+/// Writes the model as GLB, in metres as glTF asks, without the faces that nothing outside can
+/// see.
 pub fn write(model: &Model, name: &str) -> Vec<u8> {
-    let parts = model.solids.iter().map(|s| Part {
+    let solids = visible(model);
+    let parts = solids.iter().map(|s| Part {
         name: &s.name,
         mesh: Cow::Owned(s.mesh()),
         color: s.color,

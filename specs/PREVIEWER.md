@@ -46,7 +46,9 @@ views between them. The docks and their widgets are those of rusty-components.
   (`pins.missing`), or puts it back. A header made shorter forgets the removed pins it no longer has.
 - **FP-VIEW-2.10** "Markings" has the lines of text on the body, one field more than there are lines, up
   to four. An emptied last line is gone. "Side" offers the sides of the body that take text, and "Text
-  color" replaces the usual color. A package that takes no text says so.
+  color" replaces the usual color. The code that a resistor has on its own stands there as
+  `{resistance_code}`. Emptied fields print nothing, on a resistor too. A package that
+  takes no text says so.
 
 ## 3. The views
 

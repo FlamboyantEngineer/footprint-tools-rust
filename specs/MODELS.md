@@ -115,7 +115,8 @@ Main tests: the tests of [`src/model.rs`](../crates/footprint-tools/src/model.rs
 
 - **FP-BODY-5.1** A `chip` whose prefix starts with `RES` and is longer than 1.45 mm, and that has no
   `markings`, carries the code of `resistance` (default `10k`) at `tolerance` percent (default `1`).
-  `{resistance_code}` gives it to a marking of the spec. An empty `resistance` leaves the part blank.
+  `{resistance_code}` gives it to a marking of the spec. A marking with an empty text, or an empty
+  `resistance`, leaves the part blank.
 - **FP-BODY-5.2** A resistance is a number with an optional `m`, `R`, `k`, `M` or `G`, which may stand
   for the decimal point, and an optional ohm sign or word: `4700`, `4.7k`, `4k7`, `0R05`, `10 mΩ`.
   Anything else is an error.

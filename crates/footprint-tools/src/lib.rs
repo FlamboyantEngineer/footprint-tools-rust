@@ -115,6 +115,7 @@ pub mod spec;
 pub mod supplied;
 pub mod table;
 mod validate;
+mod visible;
 
 use std::collections::BTreeMap;
 use std::fmt;

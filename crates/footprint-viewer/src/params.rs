@@ -21,6 +21,8 @@ pub(crate) struct Params {
     drafts: BTreeMap<String, String>,
     /// Colours of the generated body and leads.
     pub made: [[u8; 3]; 2],
+    /// The lines that the generator prints on its own, where the spec has none.
+    pub automatic: Vec<Marking>,
     /// The color of the text on it.
     pub ink: [u8; 3],
     /// The sides of the body that take markings, the usual one first.
@@ -255,7 +257,13 @@ impl Params {
 
     /// The text on the body, line by line, the side it is on and its color.
     fn markings(&mut self, ui: &mut egui::Ui, spec: &Spec, changed: &mut Option<Spec>) {
-        let mut lines = spec.markings.clone();
+        let mut lines = if spec.markings.is_empty() {
+            self.automatic.clone()
+        } else {
+            spec.markings.clone()
+        };
+        drop_empty(&mut lines);
+        let shown_before = lines.clone();
         if self.faces.is_empty() && lines.is_empty() {
             ui.add(egui::Label::new("Nothing is printed on this package.").wrap());
             return;
@@ -289,10 +297,7 @@ impl Params {
                 }),
             }
         }
-        // An emptied line is gone, unless one after it would move up under the cursor.
-        while lines.last().is_some_and(|m| m.text.trim().is_empty()) {
-            lines.pop();
-        }
+        drop_empty(&mut lines);
         if !lines.is_empty() {
             if self.faces.len() > 1 || face.is_some() {
                 let all: Vec<(Option<Face>, String)> = std::iter::once((None, "Usual".to_owned()))
@@ -311,7 +316,14 @@ impl Params {
                 line.color = own_hue.clone().map(Color::Hex);
             }
         }
-        if lines != spec.markings {
+        if lines != shown_before {
+            // Without any line a resistor would have its code again: an empty one keeps it blank.
+            if lines.is_empty() {
+                lines.extend(shown_before.into_iter().next().map(|line| Marking {
+                    text: String::new(),
+                    ..line
+                }));
+            }
             let mut s = spec.clone();
             s.markings = lines;
             *changed = Some(s);
@@ -389,6 +401,14 @@ impl Params {
             s.body = body;
             *changed = Some(s);
         }
+    }
+}
+
+/// Drops the empty lines at the end: one before another line would move that one up under the
+/// cursor.
+fn drop_empty(lines: &mut Vec<Marking>) {
+    while lines.last().is_some_and(|m| m.text.trim().is_empty()) {
+        lines.pop();
     }
 }
 

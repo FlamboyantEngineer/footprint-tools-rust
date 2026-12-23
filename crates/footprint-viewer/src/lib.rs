@@ -35,7 +35,7 @@ use ecad_model::geometry::to_mm;
 use eframe::egui;
 use footprint_tools::footprint::Footprint;
 use footprint_tools::ipc::Density;
-use footprint_tools::spec::SuppliedModel;
+use footprint_tools::spec::{Marking, SuppliedModel};
 use footprint_tools::supplied::ModelFile;
 use footprint_tools::{Pick, Settings, Spec, export, generate_with};
 use list::{Asked, List};
@@ -389,6 +389,16 @@ impl ViewerApp {
             .iter()
             .find(|s| s.name.starts_with("marking_"));
         self.params.ink = printed.map_or([0xD1; 3], |s| params::bytes(s.color));
+        self.params.automatic = if spec.markings.is_empty() {
+            let printed = g.model.markings.iter().map(|m| Marking {
+                name: m.name.clone(),
+                text: m.template.clone(),
+                ..Marking::default()
+            });
+            printed.collect()
+        } else {
+            Vec::new()
+        };
         self.params.faces = b.panels().iter().map(|p| p.face).collect();
         self.status = Ok(Shown {
             name: g.footprint.name.clone(),
@@ -1188,6 +1198,39 @@ mod tests {
         assert_eq!(pads(&h), Some(8));
     }
 
+    /// Whether the model of the spec as it stands has text on it.
+    fn inked(h: &Harness<'_, ViewerApp>) -> bool {
+        let spec = Spec::from_toml(&h.state().spec_text).expect("a spec");
+        let made = generate_with(&spec, Pick::Nom, &BTreeMap::new(), &Settings::default());
+        let solids = made.expect("generates").model.solids;
+        solids.iter().any(|s| s.name.starts_with("marking_"))
+    }
+
+    /// FP-VIEW-2.10: the code of a resistor is a line like others, and an emptied field prints
+    /// nothing.
+    #[test]
+    fn an_empty_marking_prints_nothing() {
+        let mut h = window([1500.0, 2400.0], "0603");
+        assert!(inked(&h));
+        assert_eq!(h.state().params.automatic[0].text, "{resistance_code}");
+        let line = |h: &mut Harness<'_, ViewerApp>| {
+            h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Line 1")
+                .click();
+            h.run_steps(2);
+            h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+        };
+        line(&mut h);
+        h.key_press(egui::Key::Backspace);
+        h.run_steps(4);
+        name(h.state());
+        assert!(!inked(&h));
+        line(&mut h);
+        h.event(egui::Event::Text("7".into()));
+        h.run_steps(4);
+        name(h.state());
+        assert!(inked(&h));
+    }
+
     /// FP-VIEW-2.10: text typed for a can is printed, on the side of the can that is chosen.
     #[test]
     fn markings_are_typed() {
@@ -1216,7 +1259,8 @@ mod tests {
             h.key_press(egui::Key::Backspace);
             h.run_steps(4);
         }
-        assert_eq!(markings(&h).count(), 0);
+        assert!(markings(&h).all(|(text, _)| text.is_empty()));
+        assert!(!inked(&h));
         assert!(h.state_mut().open_listed("LED-5MM"));
         h.run_steps(4);
         h.get_by_label("Nothing is printed on this package.");
