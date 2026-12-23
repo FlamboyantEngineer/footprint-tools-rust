@@ -419,3 +419,20 @@ fn header_pins_have_usual_sizes_and_tips() {
     let (lo, hi) = solid(&g, "pin_1").bounds();
     assert!((hi[1] - lo[1] - 0.5).abs() < 1e-9);
 }
+
+/// FP-FAM-8: a longer body does not lengthen the leads under the board.
+#[test]
+fn leads_of_axial_parts_do_not_follow_the_body() {
+    for vertical in [false, true] {
+        let ends = [6.3, 18.0].map(|l| {
+            let g = make(&format!(
+                "family = {{ type = 'axial', prefix = 'RESAD', vertical = {vertical} }}\n\
+                 dims = {{ b = 0.6, L = {l}, D = 2.5 }}"
+            ));
+            let points = solid(&g, "pin_1").vertices.iter();
+            points.map(|p| p[2]).fold(f64::INFINITY, f64::min)
+        });
+        assert!((ends[0] - ends[1]).abs() < 1e-9, "{ends:?}");
+        assert!((ends[0] + 3.1).abs() < 1e-6, "{ends:?}");
+    }
+}

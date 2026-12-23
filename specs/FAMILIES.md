@@ -118,12 +118,12 @@ rows with a label for a form.
 
 Holes and pads are those of [LANDS.md](LANDS.md#6-through-holes). `b` is the lead's width, or its
 diameter when the row `c` is absent. `L` is the length below the board's surface, 3.3 mm by default,
-except for `axial`, whose `L` is the body.
+except for `axial`: its `L` is the length of the body, and its leads are 3.3 mm long.
 
 - **FP-FAM-8.1** `axial` lies on the board, or stands on pin 1 with `vertical`. The body is round with
   `D`, or a box of `W` by `T`. Without `e`, the holes are on the least multiple of 2.54 mm that leaves
   a straight end and a bend at each side of the body, after J-STD-001. A `DIO` prefix gives a band at
-  pin 1. `JUMP` is a bare wire and reads `b` and `e` only.
+  pin 1. `JUMP` is a bare wire and reads `b`, `e` and `L` only.
 - **FP-FAM-8.2** `radial` is a cylinder with `D`. With `L` and `W` it is a box, or an oblong can for
   `XTAL`. A prefix ending in `RB` is a disc on edge, `D` by `W`. `CAPPRD` has a stripe at pin 2, the
   negative lead. `LEDRD` is a round lamp on a flange of the diameter `D1`, by default 0.7 mm and 4 %

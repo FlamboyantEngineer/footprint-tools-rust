@@ -17,7 +17,10 @@
     )
 )]
 
+mod fields;
+mod house;
 mod lab;
+mod list;
 mod params;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -31,11 +34,17 @@ use ecad_model::board::{Model3d, ModelFormat, ModelSource};
 use ecad_model::geometry::to_mm;
 use eframe::egui;
 use footprint_tools::footprint::Footprint;
-use footprint_tools::ipc::{Density, Heels};
-use footprint_tools::spec::{Corners, MarkingDirection, Naming, SuppliedModel, Vias};
+use footprint_tools::ipc::Density;
+use footprint_tools::spec::SuppliedModel;
 use footprint_tools::supplied::ModelFile;
-use footprint_tools::{Pick, Settings, Spec, export, generate_with, jedec};
+use footprint_tools::{Pick, Settings, Spec, export, generate_with};
+use list::{Asked, List};
 use pcb_scene3d::loaders::{LoadedModel, ModelLoader, load_bytes};
+use rusty_components::{
+    Banner, Button, Checkbox, DockPane, DockPaneUi, DockPanel, DockPosition, Glyph, Input,
+    Orientation, Pane, PropertyPanel, PropertyRow, PropertySection, SegmentedChoice, Size,
+    SplitView, Textarea, Tone,
+};
 
 /// Example specs shipped with the repository.
 pub const EXAMPLES: &[(&str, &str)] = &[
@@ -84,6 +93,13 @@ pub const EXAMPLES: &[(&str, &str)] = &[
 /// What the previewer opens with.
 const FIRST: &str = "0603";
 
+/// The dock with the packages, and the one with the properties.
+const LEFT: &str = "packages";
+const RIGHT: &str = "properties";
+
+/// The width below which the docks open over the views, points.
+const NARROW: f32 = 960.0;
+
 /// A file with its name, and its bytes or why it could not be read.
 type Opened = (String, Result<Vec<u8>, String>);
 
@@ -130,97 +146,6 @@ struct Shown {
     body: [f64; 3],
 }
 
-/// The list of packages.
-struct List {
-    shown: bool,
-    /// Every outline instead of one package of each kind.
-    outlines: bool,
-    /// Only the packages with these words.
-    filter: String,
-    /// The package opened from it.
-    open: Option<String>,
-    /// Bring the open one into view.
-    follow: bool,
-    /// The outlines with their descriptions.
-    all: Vec<(String, String)>,
-}
-
-/// A package of the list: its title, what it opens, and what more to say about it.
-struct Item<'a> {
-    title: &'a str,
-    what: &'a str,
-    hint: &'a str,
-}
-
-impl List {
-    fn new() -> Self {
-        Self {
-            shown: true,
-            outlines: false,
-            filter: String::new(),
-            open: None,
-            follow: false,
-            all: (jedec::all().into_iter())
-                .map(|o| (o.id, o.description))
-                .collect(),
-        }
-    }
-
-    /// The packages to show, by group.
-    fn items(&self) -> Vec<(&str, Vec<Item<'_>>)> {
-        let words: Vec<String> = (self.filter.split_whitespace())
-            .map(str::to_lowercase)
-            .collect();
-        let wanted = |group: &str, i: &Item| {
-            let text = format!("{group} {} {} {}", i.title, i.what, i.hint).to_lowercase();
-            words.iter().all(|w| text.contains(w))
-        };
-        let mut groups: Vec<(&str, Vec<Item>)> = Vec::new();
-        if self.outlines {
-            let all = self.all.iter().map(|(id, about)| Item {
-                title: id,
-                what: id,
-                hint: about,
-            });
-            groups.push(("JEDEC and EIA outlines", all.collect()));
-        } else {
-            for (group, entries) in lab::KINDS {
-                let all = entries.iter().map(|(title, what)| Item {
-                    title,
-                    what,
-                    hint: if what.contains('=') { "" } else { what },
-                });
-                groups.push((group, all.collect()));
-            }
-            let examples = EXAMPLES.iter().map(|(title, _)| Item {
-                title,
-                what: title,
-                hint: "",
-            });
-            groups.push(("Examples", examples.collect()));
-        }
-        for (group, items) in &mut groups {
-            items.retain(|i| wanted(group, i));
-        }
-        groups.retain(|(_, items)| !items.is_empty());
-        groups
-    }
-
-    /// The package `by` places from the open one, or the first.
-    fn step(&self, by: isize) -> Option<String> {
-        let groups = self.items();
-        let all: Vec<&str> = (groups.iter())
-            .flat_map(|(_, items)| items.iter().map(|i| i.what))
-            .collect();
-        let now = all.iter().position(|w| Some(*w) == self.open.as_deref());
-        let next = match now {
-            Some(i) => i.checked_add_signed(by)?,
-            None => 0,
-        };
-        all.get(next).map(|w| (*w).to_owned())
-    }
-}
-
 /// The previewer.
 pub struct ViewerApp {
     source: String,
@@ -245,8 +170,7 @@ pub struct ViewerApp {
     view2d: Option<DrawingView>,
     view3d: Option<Scene3dView>,
     dirty: bool,
-    /// The package name being typed, and why the last one is none.
-    wanted: String,
+    /// Why the last name looked up is none.
     not_found: Option<String>,
     /// When the last key was typed into the spec or a value, until the footprint follows.
     typed: Option<f64>,
@@ -254,7 +178,8 @@ pub struct ViewerApp {
     refit: bool,
     /// Layers over the 2D view that start hidden: kind, label, shown.
     extra_layers: [(LayerKind, &'static str, bool); 4],
-    show_editor: bool,
+    /// Show the spec's text next: a draft was read that needs checking.
+    show_text: bool,
     list: List,
     params: params::Params,
     /// Files read in the background (dropped files on the web).
@@ -288,7 +213,6 @@ impl ViewerApp {
             view2d: None,
             view3d: None,
             dirty: true,
-            wanted: String::new(),
             not_found: None,
             typed: None,
             refit: true,
@@ -298,7 +222,7 @@ impl ViewerApp {
                 (LayerKind::Fabrication, "Fabrication", false),
                 (LayerKind::Courtyard, "Courtyard", true),
             ],
-            show_editor: false,
+            show_text: false,
             list: List::new(),
             params: params::Params::default(),
             inbox: Arc::default(),
@@ -306,8 +230,8 @@ impl ViewerApp {
         let initial = initial.unwrap_or(FIRST);
         if !app.open_listed(initial) {
             app.open_listed(FIRST);
-            initial.clone_into(&mut app.wanted);
-            app.look_up();
+            // Says why there is none.
+            app.look_up(initial);
         }
         app
     }
@@ -323,8 +247,7 @@ impl ViewerApp {
         match spec {
             Ok((name, text)) => {
                 self.load(&name, text);
-                self.list.open = Some(what.to_owned());
-                self.list.follow = true;
+                self.list.opened(what);
                 self.not_found = None;
                 true
             }
@@ -335,12 +258,19 @@ impl ViewerApp {
         }
     }
 
-    /// Opens the package of the name in the name field, or says why there is none.
-    fn look_up(&mut self) {
-        let name = self.wanted.trim().to_owned();
-        self.not_found = None;
-        if !name.is_empty() {
-            self.open_listed(&name);
+    /// Opens the package with the name, else the first that the filter leaves in the list, or says
+    /// why there is none.
+    fn look_up(&mut self, name: &str) {
+        let name = name.trim();
+        if name.is_empty() || self.open_listed(name) {
+            return;
+        }
+        let why = self.not_found.take();
+        let first = (self.list.items().first())
+            .filter(|_| !self.list.filter.trim().is_empty())
+            .map(|(_, items)| items[0].what.to_owned());
+        if !first.is_some_and(|what| self.open_listed(&what)) {
+            self.not_found = why;
         }
     }
 
@@ -572,7 +502,7 @@ impl ViewerApp {
             let text = spec.to_toml().map_err(|e| e.to_string())?;
             self.load(name, text);
             self.notes = notes;
-            self.show_editor = true;
+            self.show_text = true;
             return Ok(());
         }
         let end = std::path::Path::new(name).extension().unwrap_or_default();
@@ -593,270 +523,307 @@ impl ViewerApp {
         Ok(())
     }
 
-    fn settings_panel(&mut self, ui: &mut egui::Ui) {
-        let before = self.settings;
-        let s = &mut self.settings;
-        egui::Grid::new("settings").num_columns(2).show(ui, |ui| {
-            ui.label("Density level");
-            ui.horizontal(|ui| {
-                // A drawing's lands, or a level the spec asks for, do not follow the setting.
-                if let Some(why) = self.fixed_lands {
-                    ui.label(why);
-                    return;
-                }
-                for d in Density::ALL {
-                    let tip = format!("IPC-7352 level {d:?}: {} material", d.name());
-                    ui.selectable_value(&mut s.density, d, format!("{d:?} {}", d.name()))
-                        .on_hover_text(tip);
-                }
-            });
-            ui.end_row();
-            ui.label("Pad inner edges");
-            ui.horizontal(|ui| {
-                ui.selectable_value(&mut s.heels, Heels::Goals, "Heel goals")
-                    .on_hover_text(
-                        "Pads reach past the inner end of every contact by IPC-7352's goal",
-                    );
-                ui.selectable_value(&mut s.heels, Heels::Equation, "Equation 3-6")
-                    .on_hover_text("Shorter pads, exactly by the equation IPC-7352 gives");
-            });
-            ui.end_row();
-            ui.label("Names");
-            ui.horizontal(|ui| {
-                ui.selectable_value(&mut s.naming, Naming::Ipc, "IPC");
-                ui.selectable_value(&mut s.naming, Naming::Kicad, "KiCad");
-            });
-            ui.end_row();
-            for (label, corners) in [
-                ("Pads", &mut s.pads),
-                ("Exposed pads", &mut s.exposed_pads),
-                ("Solder paste", &mut s.paste),
-            ] {
-                ui.label(label);
-                ui.horizontal(|ui| {
-                    ui.selectable_value(corners, Corners::Rounded, "Rounded");
-                    ui.selectable_value(corners, Corners::Square, "Square");
-                });
-                ui.end_row();
-            }
-            ui.label("Markings");
-            ui.horizontal(|ui| {
-                ui.selectable_value(&mut s.markings, MarkingDirection::Along, "Along");
-                ui.selectable_value(&mut s.markings, MarkingDirection::Across, "Across");
-            });
-            ui.end_row();
-            ui.label("Exposed pad vias");
-            ui.horizontal(|ui| {
-                ui.selectable_value(&mut s.vias, Vias::Package, "As drawn");
-                ui.selectable_value(&mut s.vias, Vias::Always, "Always");
-                ui.selectable_value(&mut s.vias, Vias::Never, "None");
-            });
-            ui.end_row();
-            if s.vias != Vias::Never {
-                ui.label("Via size");
-                ui.horizontal(|ui| {
-                    let mut own = s.via_drill.is_some();
-                    if ui.checkbox(&mut own, "Custom").changed() {
-                        (s.via_drill, s.via_diameter) = if own {
-                            (Some(0.3), Some(0.6))
-                        } else {
-                            (None, None)
-                        };
-                    }
-                    if let (Some(drill), Some(diameter)) = (&mut s.via_drill, &mut s.via_diameter) {
-                        let size = |v: &mut f64, least: f64, tip: &str, ui: &mut egui::Ui| {
-                            ui.add(
-                                egui::DragValue::new(v)
-                                    .speed(0.01)
-                                    .range(least..=3.0)
-                                    .fixed_decimals(2),
-                            )
-                            .on_hover_text(tip);
-                        };
-                        size(drill, 0.05, "Drill diameter, mm", ui);
-                        ui.label("in");
-                        size(diameter, *drill + 0.05, "Pad diameter, mm", ui);
-                    }
-                });
-                ui.end_row();
-            }
-            ui.label("Angled pin 1 corner");
-            ui.horizontal(|ui| {
-                ui.checkbox(&mut s.silk_pin1_corner, "Silkscreen");
-                ui.checkbox(&mut s.exposed_pin1_corner, "Exposed pad");
-            });
-            ui.end_row();
-        });
-        self.dirty |= self.settings != before;
-    }
-
-    /// The packages to choose from.
-    fn list_panel(&mut self, ui: &mut egui::Ui) {
-        let mut chosen = None;
-        ui.add(
-            egui::TextEdit::singleline(&mut self.list.filter)
-                .hint_text("Filter the list")
-                .desired_width(f32::INFINITY),
-        );
-        let outlines = self.list.outlines;
-        ui.horizontal(|ui| {
-            ui.selectable_value(&mut self.list.outlines, false, "Every type");
-            ui.selectable_value(&mut self.list.outlines, true, "Every outline");
-        });
-        // An outline can be in both lists.
-        self.list.follow |= self.list.outlines != outlines;
+    /// The bar over the views: the package shown, and the ways to the next ones.
+    fn bar(&mut self, ui: &mut egui::Ui) {
+        // Fields and lists use the arrow keys themselves.
         let typing = ui.ctx().memory(|m| m.focused().is_some());
         let key = |k| !typing && ui.input(|i| i.key_pressed(k));
         let (up, down) = (key(egui::Key::ArrowUp), key(egui::Key::ArrowDown));
+        let mut chosen = None;
         ui.horizontal(|ui| {
-            for (label, by, pressed) in [("Previous", -1, up), ("Next", 1, down)] {
-                let hint = "Also with the up and down arrow keys";
-                if ui.button(label).on_hover_text(hint).clicked() || pressed {
-                    chosen = self.list.step(by);
+            for (glyph, label, by, pressed) in [
+                (Glyph::ChevronLeft, "Previous package", -1, up),
+                (Glyph::ChevronRight, "Next package", 1, down),
+            ] {
+                let next = self.list.step(by);
+                let button = Button::icon(glyph, label)
+                    .size(Size::Sm)
+                    .enabled(next.is_some());
+                if ui.add(button).clicked() || pressed {
+                    chosen = chosen.take().or(next);
                 }
             }
-        });
-        ui.add_space(4.0);
-        let follow = std::mem::take(&mut self.list.follow);
-        egui::ScrollArea::vertical()
-            .auto_shrink(false)
-            .show(ui, |ui| {
-                let groups = self.list.items();
-                if groups.is_empty() {
-                    ui.weak("Nothing in the list has these words.");
-                }
-                for (group, items) in groups {
-                    ui.add_space(6.0);
-                    ui.label(egui::RichText::new(group).strong());
-                    for item in items {
-                        let open = self.list.open.as_deref() == Some(item.what);
-                        let mut row = ui.selectable_label(open, item.title);
-                        if !item.hint.is_empty() {
-                            row = row.on_hover_text(item.hint);
-                        }
-                        if open && follow {
-                            row.scroll_to_me(None);
-                        }
-                        if row.clicked() {
-                            row.surrender_focus();
-                            chosen = Some(item.what.to_owned());
-                        }
+            let open = self.list.open.clone();
+            let reset = Button::icon(Glyph::ArrowPath, "Back to the usual values and settings")
+                .size(Size::Sm)
+                .enabled(open.is_some());
+            if ui.add(reset).clicked() {
+                self.settings = Settings::default();
+                self.pick = Pick::Nom;
+                chosen = open;
+            }
+            ui.add_space(4.0);
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                ui.add(egui::Label::new(egui::RichText::new(&self.source).strong()).truncate());
+                if let Ok(s) = &self.status {
+                    let mut names = s.name.clone();
+                    if s.ipc_name != s.name {
+                        let _ = write!(names, ", {}", s.ipc_name);
                     }
+                    let [x, y, z] = s.body;
+                    let facts =
+                        format!("{names}, {} pads, body {x:.2} x {y:.2} x {z:.2} mm", s.pads);
+                    let facts = egui::RichText::new(facts).small().weak();
+                    ui.add(egui::Label::new(facts).wrap());
                 }
             });
+        });
         if let Some(what) = chosen {
             self.open_listed(&what);
         }
+        if let Some(why) = &self.not_found {
+            let said = Banner::new("not found").tone(Tone::Warning).title(why);
+            if said.dismissible(true).show(ui).dismissed {
+                self.not_found = None;
+            }
+        }
+        if let Err(e) = &self.status
+            && !e.is_empty()
+        {
+            Banner::new("error").tone(Tone::Danger).title(e).show(ui);
+        }
     }
 
-    fn side_panel(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            ui.heading("Package");
-            ui.toggle_value(&mut self.list.shown, "List");
-            let open = self.list.open.clone();
-            let reset = ui.add_enabled(open.is_some(), egui::Button::new("Reset"));
-            if let Some(what) = open
-                && reset
-                    .on_hover_text("Back to the usual values and settings")
-                    .clicked()
-            {
-                self.settings = Settings::default();
-                self.pick = Pick::Nom;
-                self.open_listed(&what);
-            }
-        });
-        let field = ui.add(
-            egui::TextEdit::singleline(&mut self.wanted)
-                .hint_text("IPC, JEDEC or KiCad name, then Enter")
-                .desired_width(f32::INFINITY),
-        );
-        if field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-            self.look_up();
-        }
-        if let Some(why) = &self.not_found {
-            ui.colored_label(ui.visuals().error_fg_color, why);
-        }
-        ui.add_space(6.0);
-        ui.horizontal(|ui| {
-            ui.label("3D model");
-            for pick in Pick::ALL {
-                if ui
-                    .selectable_label(self.pick == pick, pick.name())
-                    .clicked()
-                    && self.pick != pick
-                {
-                    self.pick = pick;
-                    self.dirty = true;
+    /// Everything that can be changed about the package and its footprint.
+    fn properties(&mut self, ui: &mut egui::Ui) {
+        PropertyPanel::new("properties")
+            .label("Properties of the package")
+            .searchable(true)
+            .placeholder("Filter the properties")
+            .show(ui, |ui| {
+                let notes: Vec<&String> = self.notes.iter().chain(&self.made_notes).collect();
+                if !notes.is_empty() {
+                    PropertySection::new("Check")
+                        .count(notes.len())
+                        .show(ui, |ui| {
+                            for note in notes {
+                                ui.add(egui::Label::new(note).wrap());
+                            }
+                        });
                 }
-            }
-        });
-        ui.add_space(6.0);
-        match &self.status {
-            Ok(s) => {
-                ui.label(egui::RichText::new(&s.name).strong());
-                if s.ipc_name != s.name {
-                    ui.label(&s.ipc_name);
-                }
-                ui.label(format!(
-                    "{} pads, body {:.2} x {:.2} x {:.2} mm",
-                    s.pads, s.body[0], s.body[1], s.body[2]
-                ));
-            }
-            Err(e) if !e.is_empty() => {
-                ui.colored_label(ui.visuals().error_fg_color, e);
-            }
-            Err(_) => {}
-        }
-        for n in self.notes.iter().chain(&self.made_notes) {
-            ui.colored_label(ui.visuals().warn_fg_color, format!("Check: {n}"));
-        }
-        ui.add_space(6.0);
-        if let Some(spec) = self.params.show(ui) {
-            match spec.to_toml() {
-                Ok(text) => {
-                    self.spec_text = text;
-                    self.typed = Some(ui.input(|i| i.time));
-                }
-                Err(e) => self.status = Err(e.to_string()),
-            }
-        }
-        if !self.values.is_empty() {
-            ui.add_space(6.0);
-            ui.label(egui::RichText::new("Values").strong());
-            egui::Grid::new("values").num_columns(2).show(ui, |ui| {
-                for (k, v) in &mut self.values {
-                    ui.label(k.as_str());
-                    if ui.text_edit_singleline(v).changed() {
-                        self.edited.insert(k.clone(), v.clone());
-                        self.typed = Some(ui.input(|i| i.time));
+                PropertySection::new("3D model").show(ui, |ui| self.model_rows(ui));
+                if let Some(spec) = self.params.show(ui) {
+                    match spec.to_toml() {
+                        Ok(text) => {
+                            self.spec_text = text;
+                            self.typed = Some(ui.input(|i| i.time));
+                        }
+                        Err(e) => self.status = Err(e.to_string()),
                     }
-                    ui.end_row();
                 }
+                if !self.values.is_empty() {
+                    PropertySection::new("Values").show(ui, |ui| self.value_rows(ui));
+                }
+                let before = self.settings;
+                house::show(ui, &mut self.settings, self.fixed_lands);
+                self.dirty |= self.settings != before;
+            });
+    }
+
+    fn model_rows(&mut self, ui: &mut egui::Ui) {
+        let before = self.pick;
+        let row = PropertyRow::new("Sizes").keywords(["min", "nom", "max"]);
+        let all = [
+            (Pick::Min, "Least"),
+            (Pick::Nom, "Nominal"),
+            (Pick::Max, "Greatest"),
+        ];
+        fields::choice(ui, row, &mut self.pick, Pick::Nom, &all);
+        self.dirty |= self.pick != before;
+        if !self.placed.is_empty() {
+            PropertyRow::new("Supplied model").show(ui, |ui| {
+                ui.add(egui::Label::new(&self.placed).wrap());
             });
         }
-        ui.add_space(6.0);
-        egui::CollapsingHeader::new("Settings")
-            .default_open(true)
-            .show(ui, |ui| self.settings_panel(ui));
-        if !self.placed.is_empty() {
-            ui.add_space(6.0);
-            ui.label(egui::RichText::new("Supplied 3D model").strong());
-            ui.label(&self.placed);
-        }
-        if self.supplied.is_some() && ui.button("Use the generated model").clicked() {
+        if self.supplied.is_some()
+            && ui
+                .add(Button::new("Use the generated model").size(Size::Sm))
+                .clicked()
+        {
             self.supplied = None;
             self.dirty = true;
         }
-        ui.add_space(6.0);
-        ui.checkbox(&mut self.show_editor, "Edit spec");
-        ui.label(
-            egui::RichText::new(
-                "Drop a spec (.toml, .json), a datasheet PDF, or a 3D model for this footprint \
-                 (.step, .wrl, .stl) here.",
-            )
-            .small()
-            .weak(),
-        );
+    }
+
+    /// The values that the markings show.
+    fn value_rows(&mut self, ui: &mut egui::Ui) {
+        for (name, value) in &mut self.values {
+            let label = params::capital(&name.replace('_', " "));
+            let typed = PropertyRow::new(&label).show(ui, |ui| {
+                let field = Input::new(value).label(&label).size(Size::Sm);
+                ui.add(field.width(ui.available_width())).changed()
+            });
+            if typed.inner {
+                self.edited.insert(name.clone(), value.clone());
+                self.typed = Some(ui.input(|i| i.time));
+            }
+        }
+    }
+
+    /// The spec as text.
+    fn text(&mut self, ui: &mut egui::Ui) {
+        let hint = "Drop a spec (.toml, .json), a datasheet PDF, or a 3D model for this \
+                    footprint (.step, .wrl, .stl) anywhere.";
+        ui.add(egui::Label::new(egui::RichText::new(hint).small().weak()).wrap());
+        ui.add_space(4.0);
+        let area = Textarea::new(&mut self.spec_text)
+            .label("The spec as TOML")
+            .monospace(true)
+            .rows(12, None)
+            .size(Size::Sm)
+            .width(ui.available_width())
+            .invalid(self.status.is_err());
+        if ui.add(area).changed() {
+            self.typed = Some(ui.input(|i| i.time));
+        }
+    }
+
+    /// The footprint in 2D and the model in 3D, beside each other or, in a high and narrow place,
+    /// one above the other.
+    fn views(&mut self, ui: &mut egui::Ui, orientation: Orientation) {
+        SplitView::new("views")
+            .orientation(orientation)
+            .pane(Pane::percent("2D").default_size(50.0).min(20.0))
+            .pane(Pane::percent("3D").default_size(50.0).min(20.0))
+            .show(ui, |ui, pane| {
+                let rect = ui.max_rect();
+                if pane == "2D" {
+                    self.footprint_view(ui);
+                } else {
+                    self.model_view(ui);
+                }
+                ui.advance_cursor_after_rect(rect);
+            });
+    }
+
+    fn footprint_view(&mut self, ui: &mut egui::Ui) {
+        let Some(v) = &mut self.view2d else { return };
+        for (kind, _, shown) in &self.extra_layers {
+            let layers = v.drawing().layers.iter().filter(|l| l.kind == *kind);
+            let keys: Vec<String> = layers.map(|l| l.key.clone()).collect();
+            v.visible.extend(keys.into_iter().map(|k| (k, *shown)));
+        }
+        let rect = ui.max_rect();
+        ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
+            v.show(ui, &Highlight::default(), &[]);
+        });
+        over(ui, rect, |ui| {
+            for (_, label, shown) in &mut self.extra_layers {
+                ui.add(Checkbox::new(shown, *label).size(Size::Sm));
+            }
+        });
+    }
+
+    fn model_view(&mut self, ui: &mut egui::Ui) {
+        let Some(v) = &mut self.view3d else { return };
+        let rect = ui.max_rect();
+        ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
+            v.show(ui, &BTreeSet::new());
+        });
+        over(ui, rect, |ui| {
+            let modes = [
+                (Projection::Perspective, "Perspective"),
+                (Projection::Parallel, "Orthographic"),
+            ];
+            let mode = SegmentedChoice::new(&mut v.camera.projection, modes);
+            ui.add(mode.size(Size::Sm).equal(false));
+            for (shown, label, about) in [
+                (
+                    &mut v.show_board,
+                    "PCB",
+                    "Laminate, solder mask, paste and silkscreen",
+                ),
+                (&mut v.show_copper, "Footprint", "Pads and plated holes"),
+                (&mut v.show_components, "Package", "The 3D model"),
+            ] {
+                ui.add(Checkbox::new(shown, label).size(Size::Sm))
+                    .on_hover_text(about);
+            }
+        });
+    }
+
+    /// The docks at the sides and the views between them.
+    fn panels(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        // Where both docks would leave the views too little, they open over them.
+        let narrow = ui.available_width() < NARROW;
+        let dock = |id: &'static str, label: &str| {
+            DockPanel::new(id, label).overlay_below(if narrow { f32::INFINITY } else { 0.0 })
+        };
+        if std::mem::take(&mut self.show_text) {
+            DockPanel::open_pane(&ctx, DockPanel::id_of(RIGHT), "spec");
+        }
+        let mut asked = None;
+        let left = dock(LEFT, "Packages")
+            .position(DockPosition::Start)
+            .default_size(270.0)
+            .size_range(200.0..=480.0)
+            .min_main_size(480.0)
+            .pane(DockPane::new("types", "Types").glyph(Glyph::CircuitBoard))
+            .pane(DockPane::new("outlines", "Outlines").glyph(Glyph::ListBullet))
+            .show(ui, |pane| asked = self.list.show(pane));
+        match asked {
+            Some(Asked::Open(what)) => {
+                self.open_listed(&what);
+                if narrow {
+                    DockPanel::close(&ctx, DockPanel::id_of(LEFT));
+                }
+            }
+            Some(Asked::Name(name)) => self.look_up(&name),
+            None => {}
+        }
+        left.main(ui, |ui| {
+            let notes = self.notes.len() + self.made_notes.len();
+            let properties = DockPane::new("properties", "Properties")
+                .glyph(Glyph::AdjustmentsHorizontal)
+                .count(u32::try_from(notes).unwrap_or(u32::MAX));
+            let right = dock(RIGHT, "Settings")
+                .position(DockPosition::End)
+                .default_size(340.0)
+                .size_range(260.0..=560.0)
+                .min_main_size(320.0)
+                .pane(properties)
+                .pane(DockPane::new("spec", "Spec").glyph(Glyph::CodeBracket))
+                .show(ui, |pane: DockPaneUi<'_>| {
+                    let text = pane.id() == "spec";
+                    pane.content(|ui| {
+                        if text {
+                            self.text(ui);
+                        } else {
+                            self.properties(ui);
+                        }
+                    });
+                });
+            right.main(ui, |ui| {
+                // Taken before the bar, whose messages must not turn the views.
+                let room = ui.available_size();
+                let orientation = if room.x < room.y {
+                    Orientation::Vertical
+                } else {
+                    Orientation::Horizontal
+                };
+                egui::Frame::NONE
+                    .inner_margin(egui::Margin::symmetric(8, 6))
+                    .show(ui, |ui| self.bar(ui));
+                self.views(ui, orientation);
+            });
+        });
+    }
+
+    /// One frame of the whole window.
+    fn show(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        self.dropped(&ctx);
+        let left = (self.typed).map(|t| t + PAUSE - ctx.input(|i| i.time));
+        if self.dirty || left.is_some_and(|s| s <= 0.0) {
+            self.regenerate();
+        } else if let Some(s) = left {
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64(s));
+        }
+        egui::CentralPanel::default()
+            .frame(egui::Frame::central_panel(ui.style()).inner_margin(0))
+            .show(ui, |ui| self.panels(ui));
     }
 }
 
@@ -874,90 +841,17 @@ fn isometric(v: &mut Scene3dView) {
     v.camera.pitch = 35.264;
 }
 
+/// Controls over the top corner of a view. Added after the view, they take the clicks.
+fn over(ui: &mut egui::Ui, view: egui::Rect, controls: impl FnOnce(&mut egui::Ui)) {
+    let corner = egui::Rect::from_min_max(view.min + egui::vec2(10.0, 8.0), view.max);
+    ui.scope_builder(egui::UiBuilder::new().max_rect(corner), |ui| {
+        ui.horizontal_wrapped(controls);
+    });
+}
+
 impl eframe::App for ViewerApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        let ctx = ui.ctx().clone();
-        self.dropped(&ctx);
-        let left = (self.typed).map(|t| t + PAUSE - ctx.input(|i| i.time));
-        if self.dirty || left.is_some_and(|s| s <= 0.0) {
-            self.regenerate();
-        } else if let Some(s) = left {
-            ctx.request_repaint_after(std::time::Duration::from_secs_f64(s));
-        }
-        if self.list.shown {
-            egui::Panel::left("list")
-                .resizable(true)
-                .default_size(230.0)
-                .show(ui, |ui| self.list_panel(ui));
-        }
-        egui::Panel::left("side")
-            .resizable(true)
-            .default_size(400.0)
-            .show(ui, |ui| {
-                egui::ScrollArea::vertical().show(ui, |ui| self.side_panel(ui));
-            });
-        if self.show_editor {
-            egui::Panel::bottom("editor")
-                .resizable(true)
-                .default_size(240.0)
-                .show(ui, |ui| {
-                    egui::ScrollArea::vertical().show(ui, |ui| {
-                        let edit = egui::TextEdit::multiline(&mut self.spec_text)
-                            .code_editor()
-                            .desired_width(f32::INFINITY);
-                        if ui.add(edit).changed() {
-                            self.typed = Some(ui.input(|i| i.time));
-                        }
-                    });
-                });
-        }
-        egui::CentralPanel::default().show(ui, |ui| {
-            let rect = ui.available_rect_before_wrap();
-            let half = rect.width() / 2.0;
-            let left = egui::Rect::from_min_size(rect.min, egui::vec2(half - 2.0, rect.height()));
-            let right =
-                egui::Rect::from_min_max(egui::pos2(rect.min.x + half + 2.0, rect.min.y), rect.max);
-            if let Some(v) = &mut self.view2d {
-                for (kind, _, shown) in &self.extra_layers {
-                    let layers = v.drawing().layers.iter().filter(|l| l.kind == *kind);
-                    let keys: Vec<String> = layers.map(|l| l.key.clone()).collect();
-                    v.visible.extend(keys.into_iter().map(|k| (k, *shown)));
-                }
-                ui.scope_builder(egui::UiBuilder::new().max_rect(left), |ui| {
-                    v.show(ui, &Highlight::default(), &[]);
-                });
-                let corner = egui::Rect::from_min_max(left.min + egui::vec2(10.0, 8.0), left.max);
-                ui.scope_builder(egui::UiBuilder::new().max_rect(corner), |ui| {
-                    ui.horizontal(|ui| {
-                        for (_, label, shown) in &mut self.extra_layers {
-                            ui.checkbox(shown, *label);
-                        }
-                    });
-                });
-            }
-            if let Some(v) = &mut self.view3d {
-                ui.scope_builder(egui::UiBuilder::new().max_rect(right), |ui| {
-                    v.show(ui, &BTreeSet::new());
-                });
-                // Over the view's corner; added after it, so they take the clicks.
-                let corner = egui::Rect::from_min_max(right.min + egui::vec2(10.0, 8.0), right.max);
-                ui.scope_builder(egui::UiBuilder::new().max_rect(corner), |ui| {
-                    ui.horizontal(|ui| {
-                        ui.checkbox(&mut v.show_board, "PCB")
-                            .on_hover_text("Laminate, solder mask, paste and silkscreen");
-                        ui.checkbox(&mut v.show_copper, "Footprint")
-                            .on_hover_text("Pads and plated holes");
-                        ui.checkbox(&mut v.show_components, "Package");
-                    });
-                    ui.horizontal(|ui| {
-                        let mode = &mut v.camera.projection;
-                        ui.selectable_value(mode, Projection::Perspective, "Perspective");
-                        ui.selectable_value(mode, Projection::Parallel, "Orthographic")
-                            .on_hover_text("Parallel edges stay parallel, sizes stay to scale");
-                    });
-                });
-            }
-        });
+        self.show(ui);
     }
 }
 
@@ -1016,6 +910,9 @@ pub fn start() {
 
 #[cfg(test)]
 mod tests {
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::Queryable;
+
     use super::*;
 
     fn text(app: &mut ViewerApp, text: &str) {
@@ -1138,31 +1035,113 @@ mod tests {
         assert!(first.starts_with("PinSocket_1x06"), "{first}");
         app.list.outlines = true;
         app.list.filter.clear();
-        assert_eq!(app.list.items()[0].1.len(), jedec::all().len());
+        assert_eq!(
+            app.list.items()[0].1.len(),
+            footprint_tools::jedec::all().len()
+        );
         app.list.filter = "no such package".into();
         assert!(app.list.items().is_empty() && app.list.step(1).is_none());
     }
 
-    /// FP-VIEW-2.8: a parameter changed by hand is written to the spec.
+    /// The window of a size, with one of the packages open.
+    fn window(size: [f32; 2], package: &str) -> Harness<'static, ViewerApp> {
+        let mut h = Harness::builder().with_size(size).build_ui_state(
+            |ui, app: &mut ViewerApp| app.show(ui),
+            ViewerApp::open(None),
+        );
+        rusty_theme::install(&h.ctx, rusty_theme::Flavor::default());
+        assert!(h.state_mut().open_listed(package), "{package}");
+        h.run_steps(4);
+        name(h.state());
+        h
+    }
+
+    fn click(h: &mut Harness<'_, ViewerApp>, label: &str) {
+        h.get_by_label(label).click();
+        h.run_steps(4);
+    }
+
+    /// FP-VIEW-2.8: looking at the parameters changes nothing, a dimension typed or reset and a
+    /// segment picked change the spec, and the package can be opened again as it was.
     #[test]
     fn parameters_follow_the_spec() {
-        let mut app = ViewerApp::open(Some("PinHeader_1x06_P2.54mm_Vertical"));
-        app.regenerate();
-        let before = name(&app).to_owned();
-        let ctx = egui::Context::default();
-        let mut shown = None;
-        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
-            shown = app.params.show(ui);
-        });
-        out.textures_delta.clear();
-        // Looking at them changes nothing.
-        assert!(shown.is_none());
-        text(&mut app, "jedec = ");
-        assert!(app.status.is_err());
-        let again = "PinHeader_1x06_P2.54mm_Vertical";
-        assert!(app.open_listed(again));
-        app.regenerate();
-        assert_eq!(name(&app), before);
+        let mut h = window([1500.0, 2400.0], "0603");
+        let text = h.state().spec_text.clone();
+        let body = |h: &Harness<'_, ViewerApp>| h.state().status.as_ref().ok().map(|s| s.body);
+        let before = body(&h);
+        let length = |h: &Harness<'_, ViewerApp>| {
+            let spec = Spec::from_toml(&h.state().spec_text).expect("a spec");
+            spec.resolved().expect("resolves").1.get("L").copied()
+        };
+        let usual = length(&h);
+        h.run_steps(4);
+        assert_eq!(h.state().spec_text, text);
+        let field = h.get_by_label("Length, nominal");
+        field.click();
+        h.run_steps(2);
+        h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+        h.event(egui::Event::Text("1.65".into()));
+        h.run_steps(4);
+        assert_eq!(length(&h).and_then(|d| d.nom), Some(1.65));
+        assert!(body(&h).is_some() && body(&h) != before);
+        click(&mut h, "Reset to inherited value");
+        assert_eq!(length(&h), usual);
+        assert_eq!(body(&h), before);
+
+        click(&mut h, "Greatest");
+        assert_eq!(h.state().pick, Pick::Max);
+        click(&mut h, "A most");
+        assert_eq!(h.state().settings.density, Density::A);
+        click(&mut h, "Back to the usual values and settings");
+        assert_eq!(h.state().pick, Pick::Nom);
+        assert_eq!(h.state().settings, Settings::default());
+        assert_eq!(h.state().spec_text, text);
+    }
+
+    /// FP-VIEW-5.2 to 5.4: a package chosen in the dock, the next ones, and a name with Enter.
+    #[test]
+    fn packages_are_chosen_in_the_dock() {
+        let mut h = window([1500.0, 950.0], "0603");
+        click(&mut h, "Ferrite bead");
+        let bead = h.state().list.open.clone().expect("a package");
+        assert!(name(h.state()).starts_with("BEAD"), "{bead}");
+        // The focused row walks on by itself.
+        h.key_press(egui::Key::ArrowDown);
+        h.run_steps(4);
+        assert!(name(h.state()).starts_with("FUS"), "{}", name(h.state()));
+        click(&mut h, "Previous package");
+        assert_eq!(h.state().list.open.as_ref(), Some(&bead));
+
+        h.get_by_label("Filter the packages").click();
+        h.run_steps(2);
+        for (typed, opened) in [
+            ("SOIC127P600X175-8N", "SOIC127P600X175-8N"),
+            ("tantalum", "CAPMP"),
+        ] {
+            h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+            h.event(egui::Event::Text(typed.into()));
+            h.run_steps(2);
+            h.key_press(egui::Key::Enter);
+            h.run_steps(4);
+            let name = name(h.state());
+            assert!(name.starts_with(opened), "{typed}: {name}");
+        }
+        click(&mut h, "Outlines");
+        assert!(h.state().list.outlines);
+    }
+
+    /// FP-VIEW-3.5: on a phone the docks open over the views, and a chosen package closes them.
+    #[test]
+    fn docks_are_drawers_on_a_phone() {
+        let mut h = window([390.0, 780.0], "0603");
+        assert!(h.query_by_label("Capacitor").is_none());
+        click(&mut h, "Types");
+        click(&mut h, "Capacitor");
+        h.run_steps(4);
+        assert!(name(h.state()).starts_with("CAPC"), "{}", name(h.state()));
+        assert!(h.query_by_label("Capacitor").is_none());
+        click(&mut h, "Properties");
+        assert!(h.query_by_label("Greatest").is_some());
     }
 
     /// FP-VIEW-4.5: the user's text has no other copy.

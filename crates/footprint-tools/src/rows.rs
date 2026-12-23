@@ -296,7 +296,6 @@ const AXIAL: &[Row] = &[
     may("T", "Body height, if it is not round"),
     may("e", "Distance between the holes"),
     A1,
-    PINS,
 ];
 const RADIAL: &[Row] = &[
     WIRE,
