@@ -462,6 +462,7 @@ pub fn append(a: &mut Solid, b: Solid) {
     }
     a.vertices.extend(b.vertices);
     a.curves.extend(b.curves);
+    a.blends.extend(b.blends);
     a.faces.extend(
         b.faces
             .into_iter()
@@ -563,6 +564,13 @@ fn shape_solid(
         Shape::Can { ring, z, radius } => {
             Solid::cushion(name, color, material, ring, *z, *radius, true)
         }
+        Shape::Waist {
+            at,
+            z,
+            radius,
+            rise,
+            ends,
+        } => Solid::waist(name, color, material, *at, *z, *radius, *rise, *ends),
         Shape::Socket {
             min,
             max,

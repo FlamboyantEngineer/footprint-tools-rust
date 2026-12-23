@@ -16,6 +16,9 @@ use crate::spec::{Face, Form};
 /// How far the ends of a tower's flanges reach across, as a part of its width.
 const STEP: f64 = 0.88;
 
+/// How far the core of a tower widens into its flanges, as a part of their size.
+const EVEN: f64 = 0.97;
+
 /// The room between the core and the shield around it, as a part of the core's diameter.
 const GAP: f64 = 0.10;
 
@@ -56,11 +59,13 @@ pub(super) fn shielded(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Resul
         Form::Base => 0.7,
         _ => 0.76,
     };
+    // The terminals of the corner form are bent over its top.
+    let over = if form == Form::Corner { metal } else { 0.0 };
     let s = Sizes {
         x,
         y,
         low: d.or("A1", Dim::basic(0.0)).pick(pick).max(metal + 0.02),
-        top,
+        top: top - over,
         core: d
             .get("D1")
             .map_or(share * small, |v| v.pick(pick))
@@ -99,7 +104,7 @@ pub(super) fn shielded(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Resul
     };
     let body = Body {
         parts,
-        panels: Some(vec![Panel::flat(Face::Top, [0.0, 0.0, top], [flat; 2])]),
+        panels: Some(vec![Panel::flat(Face::Top, [0.0, 0.0, s.top], [flat; 2])]),
         outline: around(form, &s),
         ..Body::new([x, y], s.low.min(metal), top, PARTS)
     };
@@ -221,13 +226,24 @@ fn tower(s: &Sizes) -> Vec<Part> {
         z0: z[0],
         z1: z[1],
     };
-    // As round as the flanges have room for.
     let r = s.core / 2.0;
-    let fillet = (0.94 * hx.min(step) - r).min(0.45 * (high - low)).max(0.0);
+    // From round to the square of the flanges: as high as it is long at a corner, but some of the core
+    // stays round.
+    let square = |x: f64| ([2.0 * EVEN * x, 2.0 * EVEN * step], 0.14 * hx);
+    let rise = (EVEN * hx.hypot(step) - r).min(0.4 * (high - low));
     let mut parts = vec![
         // The metal of the terminals covers its ends.
         ferrite("base", level([s.low, low], inside(&ring, s.metal))),
-        ferrite("core", rounds::waist([low, high], r, fillet)),
+        ferrite(
+            "core",
+            Shape::Waist {
+                at: [0.0; 2],
+                z: [low, high],
+                radius: r,
+                rise,
+                ends: [square(hx - s.metal), square(hx)],
+            },
+        ),
         ferrite("body", level([high, s.top], ring)),
     ];
     let wire = (0.045 * s.y).clamp(0.05, 0.4).min(0.5 * (high - low));

@@ -302,18 +302,64 @@ fn the_silkscreen_has_the_corners_of_an_inductor() {
     }
 }
 
+/// FP-FAM-7.13: the terminals over the top of the corner form are within its height.
+#[test]
+fn a_corner_inductor_is_as_high_as_it_says() {
+    let g = outline("INDUCTOR-CORNER-8D43");
+    let top = |s: &Solid| s.bounds().1[2];
+    let highest = g.model.solids.iter().map(top).fold(0.0, f64::max);
+    assert!((highest - g.package.body.z1).abs() < 0.02, "{highest}");
+    let shield = solids(&g, "shield")
+        .first()
+        .map(|s| top(s))
+        .expect("a shield");
+    assert!(shield < highest - 0.05, "{shield}");
+}
+
 /// FP-FAM-7.13: the core of a tower is 80% of its width, and the solder of a base is two boxes.
 #[test]
 fn a_tower_has_a_thick_core_and_a_base_square_joints() {
     let g = outline("INDUCTOR-TOWER-6045");
-    let across = |s: &Solid| s.bounds().1[1] - s.bounds().0[1];
-    let core = solids(&g, "core")
+    let core = *solids(&g, "core").first().expect("a core");
+    let (lo, hi) = core.bounds();
+    let middle = f64::midpoint(lo[2], hi[2]);
+    // The width of the core over the height, and how far it reaches at a corner of the flanges.
+    let far = |keep: &dyn Fn(f64) -> bool| {
+        (core.vertices.iter())
+            .filter(|p| keep(p[2]))
+            .map(|p| p[0].hypot(p[1]))
+            .fold(0.0, f64::max)
+    };
+    let near = (core.vertices.iter())
+        .map(|p| (p[2] - middle).abs())
+        .fold(f64::INFINITY, f64::min);
+    let round = far(&|z| (z - middle).abs() < near + 1e-6);
+    assert!(
+        (2.0 * round / g.package.body.y - 0.8).abs() < 1e-6,
+        "{round}"
+    );
+    // It widens to the corners of the square flanges, and is smooth all the way.
+    let flange = solids(&g, "body")
         .first()
-        .map(|s| across(s))
-        .expect("a core");
-    let share = core / g.package.body.y;
-    // At its ends it widens a little into the flanges.
-    assert!((0.79..0.84).contains(&share), "{share}");
+        .map(|s| s.bounds())
+        .expect("a flange");
+    let square = |p: &[f64; 3]| p[0] > 0.8 * flange.1[0] && p[1] > 0.8 * flange.1[1];
+    for end in [lo[2], hi[2]] {
+        let mut corners = core.vertices.iter().filter(|p| (p[2] - end).abs() < 1e-6);
+        assert!(corners.any(square), "{end}");
+    }
+    let sides =
+        (0..core.faces.len()).filter(|i| core.face_normal(&core.faces[*i])[2].abs() < 0.999);
+    for i in sides {
+        let normal = core.shading(i);
+        let flat = core.face_normal(&core.faces[i]);
+        let bent = |k: &u32| {
+            let n = normal(core.vertices[*k as usize]);
+            (0..3).any(|j| (n[j] - flat[j]).abs() > 1e-6)
+        };
+        assert!(core.faces[i].iter().any(bent), "facet {i}");
+    }
+    assert!(core.is_closed() && core.volume() > 0.0);
     let g = outline("INDUCTOR-BASE-7045");
     for name in ["joint_1", "joint_2"] {
         let joint = solids(&g, name).first().copied().expect("a joint");
