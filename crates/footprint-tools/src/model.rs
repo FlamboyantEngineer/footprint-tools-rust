@@ -86,7 +86,7 @@ pub mod colors {
     pub const COPPER: Rgba = [0.60, 0.30, 0.14, 1.0];
     /// Ferrite, as in the cores and the shields of inductors.
     pub const FERRITE: Rgba = [0.33, 0.33, 0.34, 1.0];
-    /// Pressed metal powder.
+    /// Pressed metal powder, and the layers of chip inductors and beads.
     pub const POWDER: Rgba = [0.40, 0.38, 0.37, 1.0];
     /// Pin 1 dimple.
     pub const DIMPLE: Rgba = [0.30, 0.30, 0.32, 1.0];

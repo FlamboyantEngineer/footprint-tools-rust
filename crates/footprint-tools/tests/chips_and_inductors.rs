@@ -56,6 +56,22 @@ fn arrays_are_concave_or_convex() {
     assert!(width(0) > width(1) + 0.1);
 }
 
+/// FP-BODY-1.4: chip inductors and beads are the gray of molded inductors; a resistor stays dark.
+#[test]
+fn chip_inductors_are_warm_gray() {
+    let hex = |id: &str| {
+        let g = make(&format!(
+            "[family]\ntype = \"chip\"\nprefix = \"{id}\"\n\n[dims]\nL = 1.6\nW = 0.8\nT = 0.8\nt = 0.3\n"
+        ));
+        body(&g).color.map(|v| (v * 255.0).round())
+    };
+    // #66615E.
+    for id in ["INDC", "BEADC"] {
+        assert_eq!(hex(id)[..3], [102.0, 97.0, 94.0], "{id}");
+    }
+    assert!(hex("RESC")[0] < 80.0);
+}
+
 /// FP-FAM-7.4: chip diodes are black with a light band at the cathode, bridges have pin 1 marked.
 #[test]
 fn chip_diodes_show_their_cathode() {
