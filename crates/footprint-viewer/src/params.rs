@@ -82,13 +82,9 @@ impl Params {
     pub fn show(&mut self, ui: &mut egui::Ui) -> Option<Spec> {
         let (spec, family, table) = self.now.clone()?;
         let mut changed = None;
-        PropertySection::new("Dimensions")
-            .meta("mm")
-            .description("Least, nominal and greatest. An emptied row has its usual values again.")
-            .show(ui, |ui| {
-                self.dimensions(ui, &spec, &family, &table, &mut changed);
-            });
-        self.family(ui, &spec, &family, &mut changed);
+        PropertySection::new("Markings").show(ui, |ui| {
+            self.markings(ui, &spec, &mut changed);
+        });
         if matches!(family, Family::Header { .. }) {
             let count = family.positions();
             PropertySection::new("Pins")
@@ -96,9 +92,13 @@ impl Params {
                 .description("Click a pin to remove it with its pad, or to put it back. The hole of a socket is closed.")
                 .show(ui, |ui| pins_kept(ui, &spec, count, &mut changed));
         }
-        PropertySection::new("Markings").show(ui, |ui| {
-            self.markings(ui, &spec, &mut changed);
-        });
+        PropertySection::new("Dimensions")
+            .meta("mm")
+            .description("Least, nominal and greatest. An emptied row has its usual values again.")
+            .show(ui, |ui| {
+                self.dimensions(ui, &spec, &family, &table, &mut changed);
+            });
+        self.family(ui, &spec, &family, &mut changed);
         PropertySection::new("Look").show(ui, |ui| {
             self.look(ui, &spec, &family, &mut changed);
         });
