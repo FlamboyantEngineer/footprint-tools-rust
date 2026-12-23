@@ -45,7 +45,7 @@ that is how the package is known, and otherwise its common name.
 | `DFN1006-2`, `-3`, `DFN0603-2`, `XTAL-2016-4` to `-5032-4`, `OSC-3225-4` to `-7050-4` | `dfn` | typical |
 | `MS-023-…`, `MS-027-…` (SOJ) | `small_outline` | JEDEC MS-023, MS-027 |
 | `MS-018-AA` to `-AF`, `MS-016-AE` (PLCC); `LCC-20` to `-68` | `chip_carrier` | JEDEC MS-018, MS-016, MS-004 |
-| `BGA-…` | `bga` | JEDEC MS-034, MS-028, MO-192, -195, -205, -207, -211, -225, -275 |
+| `BGA-…` | `bga` | JEDEC MS-034, MS-028, MO-192, -195, -207, -225, -275, -318 |
 | `DIP-4` to `DIP-64`; `CDIP-8` to `-40`; `OSC-DIP-8`, `-14` | `dual_in_line` | JEDEC MS-001, MS-010, MS-011, MO-095; MIL-STD-1835 |
 | `SIP-4` to `-14`; `TO-92`, `-WIDE`, `-TRIANGLE`, `-WIDE-TRIANGLE`, `-2`, `-MINI`, `TO-92L`, `TO-92S` | `single_in_line` | typical; JEDEC TO-226 |
 | `TO-126-2`, `-3`, `TO-218-2`, `-3`, `TO-220-2` to `-15`, `TO-220F-2` to `-9`, `TO-247-2` to `-5`, `TO-251-2`, `-3`, `TO-262-3`, `-5`, `TO-264-2`, `-3`, `-5`, `TO-3P-3`, `TO-3PB-3`, each also with `-LYING` and, but for `TO-251` and `TO-262`, `-FACE-DOWN` | `flange` | JEDEC TO-218 to TO-264, JEITA SC-65 |

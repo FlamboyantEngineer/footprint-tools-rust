@@ -1,6 +1,6 @@
-//! Outlines of packages with terminals or balls under the body.
+//! Outlines of packages with terminals under the body.
 
-use super::{BGA, DFN, Outline, QFN, bsc, max, n, outline, r, tol};
+use super::{DFN, Outline, QFN, bsc, max, n, outline, r, tol};
 use crate::dim::Dim;
 use crate::spec::Family;
 
@@ -9,7 +9,6 @@ pub(super) fn all() -> Vec<Outline> {
     out.extend(dfn());
     out.extend(small());
     out.extend(ceramic());
-    out.extend(grids());
     out
 }
 
@@ -362,54 +361,4 @@ fn ceramic() -> Vec<Outline> {
         .classes(&["LCC", "CLCC"])
     })
     .collect()
-}
-
-/// More grids of balls, and lands.
-fn grids() -> Vec<Outline> {
-    let ball = |e: f64| match e {
-        1.27 => [n(0.60, 0.75, 0.90), n(0.50, 0.60, 0.70)],
-        1.0 => [n(0.50, 0.60, 0.70), n(0.40, 0.50, 0.60)],
-        0.8 => [n(0.40, 0.45, 0.50), n(0.27, 0.32, 0.37)],
-        0.65 => [n(0.27, 0.32, 0.37), n(0.16, 0.21, 0.26)],
-        0.5 => [n(0.25, 0.30, 0.35), n(0.15, 0.20, 0.25)],
-        _ => [n(0.20, 0.25, 0.30), n(0.13, 0.18, 0.23)],
-    };
-    let mut out = Vec::new();
-    for (cols, rows, bx, by, e, a, standard) in [
-        (7, 17, 14.0, 22.0, 1.27, 2.40, "JEDEC MS-028 (typical)"),
-        (6, 8, 6.0, 8.0, 0.75, 1.20, "JEDEC MO-207 (typical)"),
-        (7, 7, 5.0, 5.0, 0.65, 1.00, "JEDEC MO-225 (typical)"),
-        (10, 10, 9.0, 9.0, 0.8, 1.20, "JEDEC MO-205 (typical)"),
-        (12, 12, 7.0, 7.0, 0.5, 1.00, "JEDEC MO-195 (typical)"),
-        (12, 12, 13.0, 13.0, 1.0, 1.40, "JEDEC MO-192 (typical)"),
-        (14, 14, 12.0, 12.0, 0.8, 1.20, "JEDEC MO-205 (typical)"),
-        (18, 18, 19.0, 19.0, 1.0, 2.20, "JEDEC MS-034 (typical)"),
-        (22, 22, 23.0, 23.0, 1.0, 2.60, "JEDEC MS-034 (typical)"),
-        (26, 26, 27.0, 27.0, 1.0, 2.60, "JEDEC MS-034 (typical)"),
-        (30, 30, 31.0, 31.0, 1.0, 2.60, "JEDEC MS-034 (typical)"),
-        (20, 20, 27.0, 27.0, 1.27, 2.60, "JEDEC MS-034 (typical)"),
-        (6, 6, 2.6, 2.6, 0.4, 0.60, "JEDEC MO-211 (typical)"),
-    ] {
-        let [b, a1] = ball(e);
-        let count = rows * cols;
-        out.push(
-            outline(
-                format!("BGA-{count}-{}x{}-{e:?}", mm(bx), mm(by)),
-                standard,
-                format!("BGA, {cols} x {rows} balls, {bx} x {by} mm body, {e} mm pitch"),
-                Family::Bga { rows, cols },
-                vec![
-                    ("A", max(a)),
-                    ("A1", a1),
-                    ("b", b),
-                    ("D", bsc(by)),
-                    ("E", bsc(bx)),
-                    ("e", bsc(e)),
-                ],
-            )
-            .classes(BGA)
-            .typical(&["A", "A1", "b"]),
-        );
-    }
-    out
 }

@@ -7,6 +7,7 @@
 //! over the outline's.
 
 mod chips;
+mod grids;
 mod inductors;
 mod lamps;
 mod leaded;
@@ -695,55 +696,7 @@ fn outlines() -> Vec<Outline> {
             .typical(&["D2", "E2"]),
         );
     }
-    // Typical BGAs (not fixed by MO-275 variations; replace with the datasheet's table).
-    for (id, rows, body, e, ball, a, a1) in [
-        (
-            "BGA-256-17x17-1.0",
-            16,
-            17.0,
-            1.0,
-            n(0.40, 0.50, 0.60),
-            max(1.70),
-            n(0.30, 0.40, 0.50),
-        ),
-        (
-            "BGA-121-8x8-0.65",
-            11,
-            8.0,
-            0.65,
-            n(0.25, 0.30, 0.35),
-            max(1.20),
-            n(0.16, 0.21, 0.26),
-        ),
-        (
-            "BGA-64-5x5-0.5",
-            8,
-            5.0,
-            0.5,
-            n(0.25, 0.30, 0.35),
-            max(1.00),
-            n(0.15, 0.20, 0.25),
-        ),
-    ] {
-        out.push(
-            outline(
-                id,
-                "JEDEC MO-275 style (typical)",
-                format!("BGA, {rows} x {rows} balls, {body:.0} x {body:.0} mm body, {e} mm pitch"),
-                Family::Bga { rows, cols: rows },
-                vec![
-                    ("A", a),
-                    ("A1", a1),
-                    ("b", ball),
-                    ("D", bsc(body)),
-                    ("E", bsc(body)),
-                    ("e", bsc(e)),
-                ],
-            )
-            .classes(BGA)
-            .typical(&["A", "A1", "b"]),
-        );
-    }
+    out.extend(grids::all());
     out.extend(leaded::all());
     out.extend(leadless::all());
     out.extend(passive::all());
