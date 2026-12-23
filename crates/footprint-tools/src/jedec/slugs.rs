@@ -1,7 +1,7 @@
 //! Large SOP packages with metal for a heat sink: under the body, for the board to cool, or in its
 //! top, for a cooler.
 
-use super::{Outline, bsc, n, outline, r, tol};
+use super::{Outline, THIN_EXIT, bsc, max, n, outline, r, tol};
 use crate::dim::Dim;
 use crate::spec::Family;
 
@@ -30,6 +30,18 @@ struct Sop {
     lead: [Dim; 3],
     /// The metal, across the package and along it.
     slug: [Dim; 2],
+    /// The ends of a slug that reaches those of the body.
+    ends: Option<Ends>,
+}
+
+/// The ends of a slug: their width, the depth of the notches in the body that show them, the
+/// thickness of the slug, and the cut of the body's corner at pin 1.
+#[derive(Clone, Copy)]
+struct Ends {
+    width: Dim,
+    notch: Dim,
+    thick: Dim,
+    corner: f64,
 }
 
 pub(super) fn all() -> Vec<Outline> {
@@ -44,6 +56,12 @@ pub(super) fn all() -> Vec<Outline> {
         high: [r(3.10, 3.60), r(0.10, 0.30)],
         lead: [b, r(0.23, 0.32), r(0.80, 1.10)],
         slug: [tol(6.00, 0.20), tol(9.60, 0.20)],
+        ends: Some(Ends {
+            width: max(2.90),
+            notch: max(1.10),
+            thick: n(0.80, 0.90, 1.00),
+            corner: 1.0,
+        }),
     };
     let power_sso = |pins, e, b, names| Sop {
         kind: "PowerSSO",
@@ -56,6 +74,7 @@ pub(super) fn all() -> Vec<Outline> {
         high: [r(2.15, 2.47), r(0.00, 0.10)],
         lead: [b, r(0.23, 0.32), r(0.60, 1.00)],
         slug: [tol(4.40, 0.30), tol(6.80, 0.30)],
+        ends: None,
     };
     let all = [
         power_so(
@@ -74,13 +93,13 @@ pub(super) fn all() -> Vec<Outline> {
         power_so(
             30,
             0.80,
-            r(0.30, 0.42),
+            r(0.35, 0.48),
             [&["POWERSO-30"], &["POWERSO-30-UP"]],
         ),
         power_so(
             36,
             0.65,
-            r(0.22, 0.38),
+            r(0.25, 0.38),
             [
                 &[
                     "POWERSO-36",
@@ -95,6 +114,7 @@ pub(super) fn all() -> Vec<Outline> {
             sides: &[Slug::Up],
             standard: "Common use (typical)",
             slug: [tol(5.85, 0.20), tol(12.65, 0.20)],
+            ends: None,
             ..power_so(
                 36,
                 0.65,
@@ -120,6 +140,7 @@ pub(super) fn all() -> Vec<Outline> {
             high: [r(1.00, 1.20), r(0.05, 0.15)],
             lead: [r(0.19, 0.30), r(0.09, 0.20), r(0.50, 0.75)],
             slug: [tol(3.71, 0.35), tol(3.81, 0.35)],
+            ends: None,
         },
         Sop {
             kind: "HTSSOP",
@@ -132,6 +153,7 @@ pub(super) fn all() -> Vec<Outline> {
             high: [r(1.00, 1.20), r(0.05, 0.15)],
             lead: [r(0.17, 0.27), r(0.09, 0.20), r(0.50, 0.75)],
             slug: [r(3.85, 4.43), r(6.72, 7.30)],
+            ends: None,
         },
         Sop {
             kind: "HSOP",
@@ -154,6 +176,7 @@ pub(super) fn all() -> Vec<Outline> {
             high: [r(1.35, 1.70), r(0.00, 0.15)],
             lead: [r(0.31, 0.51), r(0.17, 0.25), r(0.40, 1.27)],
             slug: [r(2.00, 2.41), r(2.60, 3.10)],
+            ends: None,
         },
         Sop {
             kind: "HSOP",
@@ -166,6 +189,7 @@ pub(super) fn all() -> Vec<Outline> {
             high: [r(2.35, 2.65), r(0.00, 0.10)],
             lead: [r(0.22, 0.38), r(0.23, 0.32), r(0.40, 1.27)],
             slug: [tol(4.70, 0.20), tol(4.70, 0.20)],
+            ends: None,
         },
         Sop {
             kind: "HSOP",
@@ -178,6 +202,7 @@ pub(super) fn all() -> Vec<Outline> {
             high: [r(2.35, 2.65), r(0.00, 0.10)],
             lead: [r(0.22, 0.38), r(0.23, 0.32), r(0.40, 1.27)],
             slug: [tol(4.60, 0.20), tol(4.60, 0.20)],
+            ends: None,
         },
         // Power transistors cooled from the top.
         Sop {
@@ -191,6 +216,7 @@ pub(super) fn all() -> Vec<Outline> {
             high: [r(2.20, 2.35), r(0.01, 0.16)],
             lead: [r(0.51, 0.71), r(0.46, 0.58), r(1.00, 1.40)],
             slug: [tol(8.00, 0.30), tol(5.20, 0.20)],
+            ends: None,
         },
         Sop {
             kind: "HDSOP",
@@ -203,6 +229,7 @@ pub(super) fn all() -> Vec<Outline> {
             high: [r(2.20, 2.35), r(0.01, 0.16)],
             lead: [r(0.51, 0.71), r(0.46, 0.58), r(1.00, 1.40)],
             slug: [tol(8.00, 0.30), tol(13.20, 0.20)],
+            ends: None,
         },
         Sop {
             kind: "HDSOP",
@@ -215,6 +242,7 @@ pub(super) fn all() -> Vec<Outline> {
             high: [r(2.20, 2.35), r(0.01, 0.16)],
             lead: [r(0.60, 0.80), r(0.40, 0.60), r(1.00, 1.60)],
             slug: [tol(5.60, 0.30), tol(8.20, 0.20)],
+            ends: None,
         },
     ];
     all.iter().flat_map(Sop::outlines).collect()
@@ -252,6 +280,11 @@ impl Sop {
             ("L", self.lead[2]),
         ];
         rows.extend(metal);
+        if let Some(ends) = self.ends {
+            rows.extend([("E4", ends.width), ("D4", ends.notch), ("A4", ends.thick)]);
+        }
+        // The standards register the metal below only.
+        let typical = side == Slug::Up || self.standard.contains("typical");
         let what = format!(
             "{id}, {} mm body, {} mm pitch, {words}",
             e1.nominal(),
@@ -261,9 +294,13 @@ impl Sop {
             Slug::Down => id,
             Slug::Up => format!("{id}-UP"),
         };
-        outline(
+        let mut made = outline(
             id,
-            self.standard,
+            if typical {
+                "Common use (typical)"
+            } else {
+                self.standard
+            },
             what,
             Family::GullWingDual { pins: self.pins },
             rows,
@@ -276,10 +313,12 @@ impl Sop {
             "HDSOP" => &["HDSOP"],
             _ => &["HSOP", "PSOP", "POWERSO"],
         })
-        .typical(if self.standard.contains("typical") {
-            &["*"]
-        } else {
-            &["D2", "E2", "D3", "E3"]
-        })
+        .typical(if typical { &["*"] } else { &["D2", "E2"] });
+        made.chamfer = self.ends.map(|e| e.corner);
+        // The leads of thin bodies, and of those with a thick slug, leave at half the height.
+        if self.ends.is_some() || matches!(self.kind, "HTSSOP" | "HDSOP") {
+            made = made.lead_exit(THIN_EXIT);
+        }
+        made
     }
 }
