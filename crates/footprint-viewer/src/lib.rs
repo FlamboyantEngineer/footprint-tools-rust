@@ -748,6 +748,18 @@ impl ViewerApp {
                     .on_hover_text(about);
             }
         });
+        let count = model_triangles(v.data());
+        if count > 0 {
+            let corner = rect.shrink2(egui::vec2(10.0, 8.0));
+            let layout = egui::Layout::left_to_right(egui::Align::Max);
+            ui.scope_builder(
+                egui::UiBuilder::new().max_rect(corner).layout(layout),
+                |ui| {
+                    let text = egui::RichText::new(triangles_text(count)).small().weak();
+                    ui.add(egui::Label::new(text).selectable(false));
+                },
+            );
+        }
     }
 
     /// The docks at the sides and the views between them.
@@ -846,6 +858,29 @@ fn first_lead(g: &footprint_tools::Generated) -> String {
 fn isometric(v: &mut Scene3dView) {
     v.camera.yaw = -45.0;
     v.camera.pitch = 35.264;
+}
+
+/// The triangles of the package's model, without the board and the footprint under it.
+fn model_triangles(scene: &Scene3dData) -> usize {
+    let model = scene.meshes.iter().filter(|m| m.component.is_some());
+    model.map(|m| m.indices.len() / 3).sum()
+}
+
+/// A number of triangles in words, with its thousands grouped.
+fn triangles_text(count: usize) -> String {
+    let digits = count.to_string();
+    let mut text = String::new();
+    for (i, digit) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            text.push(',');
+        }
+        text.push(digit);
+    }
+    text + if count == 1 {
+        " triangle"
+    } else {
+        " triangles"
+    }
 }
 
 /// Controls over the top corner of a view. Added after the view, they take the clicks.
@@ -1207,6 +1242,44 @@ mod tests {
         assert!(h.query_by_label("Capacitor").is_none());
         click(&mut h, "Properties");
         assert!(h.query_by_label("Greatest").is_some());
+    }
+
+    /// FP-VIEW-3.6: the count is the model's alone, also of the next one, and hiding the board
+    /// does not change it.
+    #[test]
+    fn the_triangles_of_the_model_are_counted() {
+        let mut h = window([1500.0, 950.0], "0603");
+        let made = |package: &str| {
+            let spec = Spec::from_toml(&format!("jedec = \"{package}\"")).expect("a spec");
+            let made = generate_with(&spec, Pick::Nom, &BTreeMap::new(), &Settings::default());
+            let wrl = export::wrl::write(&made.expect("generates").model);
+            let read = load_bytes(wrl.as_bytes(), ModelFormat::Wrl).expect("a model");
+            read.meshes.iter().map(|m| m.indices.len() / 3).sum()
+        };
+        let small = triangles_text(made("0603"));
+        let label = h.get_by_label(&small).rect();
+        let window = h.ctx.content_rect();
+        assert!(label.bottom() > window.bottom() - 30.0, "{label}");
+        click(&mut h, "PCB");
+        assert!(h.query_by_label(&small).is_some());
+        assert!(h.state_mut().open_listed("MS-012-AA"));
+        h.run_steps(4);
+        let large = triangles_text(made("MS-012-AA"));
+        assert_ne!(small, large);
+        assert!(h.query_by_label(&large).is_some(), "{large}");
+        assert!(h.query_by_label(&small).is_none());
+    }
+
+    #[test]
+    fn thousands_are_grouped() {
+        for (count, text) in [
+            (1, "1 triangle"),
+            (999, "999 triangles"),
+            (1_000, "1,000 triangles"),
+            (1_234_567, "1,234,567 triangles"),
+        ] {
+            assert_eq!(triangles_text(count), text);
+        }
     }
 
     /// FP-VIEW-4.5: the user's text has no other copy.
