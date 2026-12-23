@@ -135,9 +135,8 @@ impl Params {
             let usual = usual.map(|d| [d.min, d.nom, d.max]);
             let mut next = values;
             let mut typed = false;
-            let shown = PropertyRow::new(format!("{symbol}, {}", row.label))
+            PropertyRow::new(format!("{symbol}, {}", row.label))
                 .overridden(usual.is_some_and(|u| u != values))
-                .resettable(true)
                 .show(ui, |ui| {
                     let wide = (ui.available_width() - 2.0 * GAP) / 3.0;
                     ui.horizontal(|ui| {
@@ -158,14 +157,7 @@ impl Params {
                         }
                     });
                 });
-            if shown.reset {
-                next = [None; 3];
-                self.drafts.retain(|key, _| {
-                    let own = key.rsplit_once(' ').map(|(symbol, _)| symbol);
-                    own != Some(symbol)
-                });
-            }
-            if (typed || shown.reset) && next != values {
+            if typed && next != values {
                 let mut s = spec.clone();
                 set(&mut s, symbol, next);
                 *changed = Some(s);
@@ -287,8 +279,7 @@ impl Params {
             };
             let row = PropertyRow::new("Bands")
                 .hint("Colors such as red, violet, gold, or none.")
-                .overridden(body.bands.is_some())
-                .resettable(true);
+                .overridden(body.bands.is_some());
             let shown = row.show(ui, |ui| {
                 let field = Line {
                     key: "bands",
@@ -300,10 +291,6 @@ impl Params {
             });
             if let Some(text) = shown.inner {
                 body.bands = bands(&text);
-            }
-            if shown.reset {
-                self.drafts.remove("bands");
-                body.bands = None;
             }
         }
         if body != spec.body {
