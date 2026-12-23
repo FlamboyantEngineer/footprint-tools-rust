@@ -1,20 +1,32 @@
 //! Surface-mount power inductors: a wound core with a magnetic shield, or molded in metal powder.
 
-use super::forms::{PARTS, Place, bar, bent, part, rod};
+use super::forms::{PARTS, Place, bent, part, rod};
 use super::rounds;
 use super::surface::land_of;
 use super::{Dims, Ipc, LeadFamily, Options, Raw, Slot, hundredths};
 use crate::Error;
 use crate::dim::{Dim, Pick};
 use crate::model::{self, colors};
-use crate::package::{Body, BodyKind, Lead, Part, Section, Shape, Side};
+use crate::package::{Body, BodyKind, Lead, Outline, Part, Section, Shape, Side};
 use crate::panel::Panel;
 use crate::plan;
 use crate::solid::{Material, signed_area};
 use crate::spec::{Face, Form};
 
+/// How far the ends of a tower's flanges reach across, as a part of its width.
+const STEP: f64 = 0.88;
+
+/// How far the core of a tower widens into its flanges, as a part of their size.
+const EVEN: f64 = 0.97;
+
 /// The room between the core and the shield around it, as a part of the core's diameter.
 const GAP: f64 = 0.10;
+
+/// The radius of the corners of a square shield or a molded body, as a part of its smaller side.
+const CORNER: f64 = 0.14;
+
+/// The same of the plate under a round shield.
+const BASE_CORNER: f64 = 0.1;
 
 /// The sizes that the forms are drawn from.
 struct Sizes {
@@ -42,16 +54,18 @@ pub(super) fn shielded(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Resul
     let small = x.min(y);
     let metal = d.or("c", Dim::range(0.1, 0.2)).pick(pick).min(0.1 * top);
     let share = match form {
-        Form::Tower => 0.66,
+        Form::Tower => 0.8,
         Form::Corner => 0.68,
         Form::Base => 0.7,
         _ => 0.76,
     };
+    // The terminals of the corner form are bent over its top.
+    let over = if form == Form::Corner { metal } else { 0.0 };
     let s = Sizes {
         x,
         y,
         low: d.or("A1", Dim::basic(0.0)).pick(pick).max(metal + 0.02),
-        top,
+        top: top - over,
         core: d
             .get("D1")
             .map_or(share * small, |v| v.pick(pick))
@@ -90,12 +104,30 @@ pub(super) fn shielded(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Resul
     };
     let body = Body {
         parts,
-        panels: Some(vec![Panel::flat(Face::Top, [0.0, 0.0, top], [flat; 2])]),
+        panels: Some(vec![Panel::flat(Face::Top, [0.0, 0.0, s.top], [flat; 2])]),
+        outline: around(form, &s),
         ..Body::new([x, y], s.low.min(metal), top, PARTS)
     };
     let (x, y) = (hundredths(bx.nominal()), hundredths(by.nominal()));
     let stem = format!("{prefix}{x}X{y}X{}{{s}}", hundredths(a.maximum()));
     Ok(Raw::new(slots, body, pair.courtyard, stem))
+}
+
+/// The outline of a rounded body for the drawings, with finer corners than the body itself.
+fn drawn([x, y]: [f64; 2], radius: f64) -> Outline {
+    let ring = plan::rect([-x / 2.0, -y / 2.0, x / 2.0, y / 2.0]);
+    Outline::Ring(plan::round_in(&ring, &[radius; 4], 8))
+}
+
+/// The outline of a form in plan, terminals included.
+fn around(form: Form, s: &Sizes) -> Outline {
+    let (size, small) = ([s.x, s.y], s.x.min(s.y));
+    match form {
+        Form::Tower => Outline::Ring(flanges(s)),
+        Form::Corner => Outline::Ring(eight_sided(s)),
+        Form::Base => drawn(size, BASE_CORNER * small),
+        _ => drawn(size, CORNER * small),
+    }
 }
 
 /// The metal of a terminal: under the body, and up its side where it shows.
@@ -158,12 +190,10 @@ fn flange(s: &Sizes) -> [f64; 2] {
     [s.low + 0.2 * high, s.top - 0.2 * high]
 }
 
-/// Two flanges on a core that widens into them, all of one ferrite. The wire is under the resin
-/// around the core, and its ends come out on one side, down to the terminals.
-fn tower(s: &Sizes) -> Vec<Part> {
+/// The outline of the flanges of a tower: narrower at the ends, by as much as the wire takes.
+fn flanges(s: &Sizes) -> Vec<[f64; 2]> {
     let (hx, hy) = (s.x / 2.0, s.y / 2.0);
-    // Narrower at the ends, where the terminals are, by as much as the wire takes.
-    let (wide, step) = (0.74 * hx, 0.88 * hy);
+    let (wide, step) = (0.74 * hx, STEP * hy);
     let corner = 0.12 * hx;
     let ring = [
         [-wide, -hy],
@@ -182,20 +212,38 @@ fn tower(s: &Sizes) -> Vec<Part> {
     let radii: Vec<f64> = (ring.iter())
         .map(|p| if p[0].abs() >= hx { corner } else { 0.0 })
         .collect();
-    let ring = plan::round(&ring, &radii);
+    plan::round(&ring, &radii)
+}
+
+/// Two flanges on a core that widens into them, all of one ferrite. The wire is under the resin
+/// around the core, and its ends come out on one side, down to the terminals.
+fn tower(s: &Sizes) -> Vec<Part> {
+    let (hx, step) = (s.x / 2.0, STEP * s.y / 2.0);
+    let ring = flanges(s);
     let [low, high] = flange(s);
     let level = |z: [f64; 2], ring| Shape::Prism {
         ring,
         z0: z[0],
         z1: z[1],
     };
-    // As round as the flanges have room for.
     let r = s.core / 2.0;
-    let fillet = (0.94 * hx.min(step) - r).min(0.45 * (high - low)).max(0.0);
+    // From round to the square of the flanges: as high as it is long at a corner, but some of the core
+    // stays round.
+    let square = |x: f64| ([2.0 * EVEN * x, 2.0 * EVEN * step], 0.14 * hx);
+    let rise = (EVEN * hx.hypot(step) - r).min(0.4 * (high - low));
     let mut parts = vec![
         // The metal of the terminals covers its ends.
         ferrite("base", level([s.low, low], inside(&ring, s.metal))),
-        ferrite("core", rounds::waist([low, high], r, fillet)),
+        ferrite(
+            "core",
+            Shape::Waist {
+                at: [0.0; 2],
+                z: [low, high],
+                radius: r,
+                rise,
+                ends: [square(hx - s.metal), square(hx)],
+            },
+        ),
         ferrite("body", level([high, s.top], ring)),
     ];
     let wire = (0.045 * s.y).clamp(0.05, 0.4).min(0.5 * (high - low));
@@ -226,7 +274,7 @@ fn inside(ring: &[[f64; 2]], by: f64) -> Vec<[f64; 2]> {
 
 /// A square of ferrite around the core, open in the corners for the wire.
 fn square(s: &Sizes) -> Vec<Part> {
-    let radius = 0.14 * s.x.min(s.y);
+    let radius = CORNER * s.x.min(s.y);
     let ring = rounded([s.x, s.y], radius);
     let low = recess(s);
     let floor = low + 0.6 * (s.top - low);
@@ -303,11 +351,11 @@ fn shield(ring: Vec<[f64; 2]>, mut hole: Vec<[f64; 2]>, z: [f64; 2]) -> Part {
     ferrite("shield", Shape::Frame { ring, hole, z })
 }
 
-/// An eight-sided shield, with clips over two of its sides.
-fn corner(s: &Sizes) -> Vec<Part> {
+/// The outline of a shield with its corners cut.
+fn eight_sided(s: &Sizes) -> Vec<[f64; 2]> {
     let (hx, hy) = (s.x / 2.0, s.y / 2.0);
     let cut = 0.22 * s.x.min(s.y);
-    let ring = vec![
+    vec![
         [cut - hx, -hy],
         [hx - cut, -hy],
         [hx, cut - hy],
@@ -316,7 +364,12 @@ fn corner(s: &Sizes) -> Vec<Part> {
         [cut - hx, hy],
         [-hx, hy - cut],
         [-hx, cut - hy],
-    ];
+    ]
+}
+
+/// An eight-sided shield, with clips over two of its sides.
+fn corner(s: &Sizes) -> Vec<Part> {
+    let ring = eight_sided(s);
     let floor = s.low + 0.5 * (s.top - s.low);
     let mut parts = vec![
         ferrite(
@@ -353,7 +406,7 @@ fn base(s: &Sizes) -> Vec<Part> {
             Some(colors::MOLD),
             Material::Body,
             Shape::Prism {
-                ring: rounded([s.x - 2.0 * s.metal, s.y], 0.1 * small),
+                ring: rounded([s.x - 2.0 * s.metal, s.y], BASE_CORNER * small),
                 z0: s.low,
                 z1: over,
             },
@@ -366,14 +419,18 @@ fn base(s: &Sizes) -> Vec<Part> {
         ),
     ];
     parts.extend(wound(&s, floor));
-    // The wire is soldered at two corners.
-    let thick = (0.1 * small).min(0.8 * (floor - over));
-    for (name, side) in [("joint_1", 1.0), ("joint_2", -1.0)] {
-        let at = |r: f64| {
-            let k = side * r * std::f64::consts::FRAC_1_SQRT_2;
-            [k, k, over + thick / 2.0]
+    // A block of solder on the wire at two corners, against the shield.
+    let high = (0.1 * small).min(0.8 * (floor - over));
+    let (near, far) = (0.335 * small, 0.45 * small);
+    for (name, [x0, y0, x1, y1]) in [
+        ("joint_1", [near, near, far, far]),
+        ("joint_2", [-far, -far, -near, -near]),
+    ] {
+        let shape = Shape::Prism {
+            ring: plan::rect([x0, y0, x1, y1]),
+            z0: over,
+            z1: over + high,
         };
-        let shape = bar(at(0.46 * small), at(0.6 * small), thick);
         parts.push(part(name, Some(colors::TIN), Material::Metal, shape));
     }
     parts
@@ -381,8 +438,9 @@ fn base(s: &Sizes) -> Vec<Part> {
 
 /// The body of an inductor pressed from metal powder, between two heights: round at its corners.
 pub(super) fn molded([x, y]: [f64; 2], [z0, z1]: [f64; 2]) -> Body {
-    let ring = rounded([x, y], 0.14 * x.min(y));
+    let ring = rounded([x, y], CORNER * x.min(y));
     Body {
+        outline: drawn([x, y], CORNER * x.min(y)),
         parts: vec![ferrite("body", Shape::Prism { ring, z0, z1 })],
         panels: Some(vec![Panel::flat(
             Face::Top,

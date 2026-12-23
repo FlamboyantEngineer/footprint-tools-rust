@@ -14,7 +14,7 @@ Main tests: the tests of [`src/model.rs`](../crates/footprint-tools/src/model.rs
   number, `pin1_mark`, and `marking_<name>`. Several leads of one pad share a name.
 - **FP-BODY-1.3** Each solid has a material: body, metal, substrate or marking.
 - **FP-BODY-1.4** Default colours: black mold compound; tan for chips with a `CAP` prefix; near black
-  for other chips; white ceramic for resistor arrays and tan for `CAP` ones; dark ceramic for bodies with
+  for other chips; the warm gray `#66615E` for chip and molded inductors and beads; white ceramic for resistor arrays and tan for `CAP` ones; dark ceramic for bodies with
   a metal lid and for `CDIP`; metal for cans, lids and flanges; red for
   `LED` lenses; matte tin for leads, gold for those of headers and of ceramic bodies with a lid; solder for balls. `body.color`, `body.lead_color` and
   `body.marking_color` replace them, given as `#rrggbb`, `[r, g, b]`, `[r, g, b, a]` or a name: the
@@ -63,7 +63,7 @@ Main tests: the tests of [`src/model.rs`](../crates/footprint-tools/src/model.rs
 
 ## 3. Pin 1 mark
 
-- **FP-BODY-3.1** `pin1 = { kind = "dot" }` is a disc 0.01 mm high on the body top, with an optional
+- **FP-BODY-3.1** `pin1 = { kind = "dot" }` is a disc 0.01 mm high on the flat of the body top, with an optional
   `diameter` (12 % of the shorter side, 0.25 to 1 mm, but at most 60 % of the flat top) and
   centre `at` (near the corner of the body where [pin 1](FOOTPRINT.md#1-drawing) is, as on the
   silkscreen). `{ kind = "none" }` leaves it out.

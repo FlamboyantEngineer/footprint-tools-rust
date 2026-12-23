@@ -55,7 +55,7 @@ pub fn write(model: &Model) -> String {
         out.push_str("  geometry IndexedFaceSet {\n    solid TRUE\n    convex FALSE\n");
         // Curved parts carry their normals. Readers that know only the crease angle smooth by
         // it; elsewhere it stays 0, so that the slight fold around a moulded body is an edge.
-        let curved = !s.curves.is_empty();
+        let curved = !s.curves.is_empty() || !s.blends.is_empty();
         let _ = writeln!(out, "    creaseAngle {}", if curved { 0.5 } else { 0.0 });
         out.push_str("    coord Coordinate { point [\n");
         for v in &s.vertices {

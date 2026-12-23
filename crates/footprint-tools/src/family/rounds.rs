@@ -411,18 +411,6 @@ pub(super) fn bare_disc(at: [f64; 2], [z0, z1]: [f64; 2], diameter: f64) -> Shap
     }
 }
 
-/// A round core of the radius `r` that widens by `fillet` into what it stands between.
-pub(super) fn waist([z0, z1]: [f64; 2], r: f64, fillet: f64) -> Shape {
-    let on = Axis::standing([0.0; 2], z0);
-    if fillet < 1e-3 {
-        return Profile::new([0.0, r]).to(z1 - z0, r).shape(on);
-    }
-    Profile::new([0.0, r + fillet])
-        .arc([fillet, r], [fillet, r + fillet])
-        .mirrored(z1 - z0)
-        .shape(on)
-}
-
 /// How far the edge of the sleeve of a standing capacitor is over its metal top.
 pub(super) fn lip(height: f64, diameter: f64) -> f64 {
     (0.02 * diameter).min(0.2 * height)

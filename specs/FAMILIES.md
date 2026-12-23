@@ -146,11 +146,13 @@ rows with a label for a form.
 - **FP-FAM-7.13** The power inductors have two terminals bent under them, `A` high. A `molded_flat`
   with the prefix `IND` is a block of pressed metal powder. A `can` with the prefix `INDS` has a
   shield, in the shape that `body.form` names: `shielded` (the default) is a square frame with
-  rounded corners around a round core, with a gap between them; `tower` is a round core that widens
-  into a plate at the top and the bottom, with metal on its ends and two wires that leave the core
-  on one side and go down to the terminals; `corner` is a shield with cut corners and the terminals
-  bent over it; `base` is a round shield on a square base with the wires soldered to its terminals.
-  Another form for either, or one of these for another family, is an error.
+  rounded corners around a round core, with a gap between them; `tower` is a round core, 80% as wide
+  as the body, between two square plates. It widens smoothly from round to square into both, up to
+  their corners. The plates have metal on their ends, and two wires that leave the core on one side
+  and go down to the terminals; `corner` is a shield with cut corners and the terminals bent over
+  it, within the height `A`; `base` is a round shield on a square base with a box of solder on the wire at two corners.
+  `D1` gives the core another diameter. Another form for either, or one of these for another family,
+  is an error.
 
 ## 8. Through-hole forms
 

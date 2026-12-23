@@ -37,6 +37,9 @@ pub struct Solid {
     pub exact: Option<Exact>,
     /// The curved surfaces some faces are facets of; [`Self::face_curve`] tells which.
     pub curves: Vec<Curve>,
+    /// Points where facets meet on a surface that no [`Curve`] describes, each with the surface's
+    /// normal there. Meshes shade smoothly over them, and STEP keeps the facets.
+    pub blends: Vec<[P3; 2]>,
 }
 
 /// A curved surface that a run of facets stands for. Meshes take their normals from it, so
@@ -87,9 +90,29 @@ impl Turn {
     }
 }
 
+/// How far the edge of a rounded rectangle, a size and a corner radius, is from its middle in the
+/// direction of a unit vector.
+fn reach((size, corner): ([f64; 2], f64), way: [f64; 2]) -> f64 {
+    let [x, y] = size.map(|v| v / 2.0);
+    let way = way.map(f64::abs);
+    let to = |half: f64, w: f64| if w > 1e-12 { half / w } else { f64::INFINITY };
+    let straight = to(x, way[0]).min(to(y, way[1]));
+    let middle = [x - corner, y - corner];
+    if straight * way[0] <= middle[0] || straight * way[1] <= middle[1] {
+        return straight;
+    }
+    // On the arc of the corner.
+    let along = middle[0] * way[0] + middle[1] * way[1];
+    let aside = middle[0] * way[1] - middle[1] * way[0];
+    along + (corner * corner - aside * aside).max(0.0).sqrt()
+}
+
 /// Cosine of the most that the normal of a facet leans from its surface's at a corner, 21 degrees. A
 /// flat cut on a round part, whose corners are on the surface too, leans more.
 const FACET: f64 = 0.93;
+
+/// The same for a facet of a [`Solid::blends`] surface, 45 degrees: these bend more in a facet.
+const BLENDED: f64 = 0.7;
 
 /// How finely [`Solid::turned`] divides an arc of its outline.
 const ARC_STEP: f64 = std::f64::consts::PI / 9.0;
@@ -335,6 +358,7 @@ impl Solid {
             sheet: false,
             exact: None,
             curves: Vec::new(),
+            blends: Vec::new(),
         }
     }
 
@@ -516,6 +540,110 @@ impl Solid {
         }
         let top = sections.len() - 1;
         s.faces.push((0..n).map(|i| at(top, i)).collect());
+        s.drop_degenerate();
+        s
+    }
+
+    /// An upright round core of `radius` about `at`, between two heights, that widens over the height
+    /// `rise` at both ends into rounded rectangles, each a size and a corner radius. It leaves the core
+    /// upright and runs out flat, so the rectangles blend into plates that it stands between.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the look, the place, the core and its ends"
+    )]
+    pub fn waist(
+        name: &str,
+        color: Rgba,
+        material: Material,
+        at: [f64; 2],
+        z: [f64; 2],
+        radius: f64,
+        rise: f64,
+        ends: [([f64; 2], f64); 2],
+    ) -> Self {
+        /// Facets between the middle of a side and a corner, and over the height of an end.
+        const FACETS: [usize; 2] = [4, 5];
+        let mut s = Solid::new(name, color, material);
+        if !(radius > 0.0 && rise > 0.0 && 2.0 * rise < z[1] - z[0]) {
+            return s;
+        }
+        // The same directions at both ends, with one through each corner of the first.
+        let [x, y] = ends[0].0;
+        let corner = y.atan2(x);
+        let square = std::f64::consts::FRAC_PI_2;
+        let quarter: Vec<f64> = (0..FACETS[0])
+            .map(|k| corner * k as f64 / FACETS[0] as f64)
+            .chain((0..FACETS[0]).map(|k| corner + (square - corner) * k as f64 / FACETS[0] as f64))
+            .collect();
+        let half: Vec<f64> = (quarter.iter().copied())
+            .chain(std::iter::once(square))
+            .chain(quarter.iter().skip(1).rev().map(|a| 2.0 * square - a))
+            .collect();
+        let ways: Vec<[f64; 2]> = (half.iter().copied())
+            .chain(half.iter().map(|a| a + 2.0 * square))
+            .map(|a| [a.cos(), a.sin()])
+            .collect();
+        // Rows of points from the bottom up, each with how far it is out of the core.
+        let steps = FACETS[1];
+        let mut rows: Vec<(usize, f64, f64)> = Vec::new();
+        for k in 0..=steps {
+            let (sin, cos) = (square * k as f64 / steps as f64).sin_cos();
+            rows.push((0, z[0] + rise * (1.0 - cos), 1.0 - sin));
+        }
+        for k in 0..=steps {
+            let (sin, cos) = (square * k as f64 / steps as f64).sin_cos();
+            rows.push((1, z[1] - rise * (1.0 - sin), 1.0 - cos));
+        }
+        let points: Vec<Vec<P3>> = (rows.iter())
+            .map(|&(end, z, out)| {
+                (ways.iter())
+                    .map(|way| {
+                        let far = reach(ends[end], *way).max(radius);
+                        let r = radius + (far - radius) * out;
+                        [at[0] + r * way[0], at[1] + r * way[1], z]
+                    })
+                    .collect()
+            })
+            .collect();
+        let n = ways.len();
+        for (k, row) in points.iter().enumerate() {
+            for (i, p) in row.iter().enumerate() {
+                let normal = if k == 0 {
+                    [0.0, 0.0, 1.0]
+                } else if k + 1 == points.len() {
+                    [0.0, 0.0, -1.0]
+                } else if k == steps || k == steps + 1 {
+                    [ways[i][0], ways[i][1], 0.0]
+                } else {
+                    let along = sub(row[(i + 1) % n], row[(i + n - 1) % n]);
+                    normalize(cross(along, sub(points[k + 1][i], points[k - 1][i])))
+                };
+                s.vertices.push(*p);
+                s.blends.push([*p, normal]);
+            }
+        }
+        let index = |k: usize, i: usize| (k * n + i % n) as u32;
+        s.faces.push((0..n).rev().map(|i| index(0, i)).collect());
+        for k in 0..points.len() - 1 {
+            for i in 0..n {
+                let [a, b] = [index(k, i), index(k, i + 1)];
+                let [d, c] = [index(k + 1, i), index(k + 1, i + 1)];
+                let long = |p: u32, q: u32| {
+                    let v = sub(s.vertices[p as usize], s.vertices[q as usize]);
+                    dot(v, v)
+                };
+                // Only the facets of the round part are flat.
+                if k == steps {
+                    s.faces.push(vec![a, b, c, d]);
+                } else if long(a, c) < long(b, d) {
+                    s.faces.extend([vec![a, b, c], vec![a, c, d]]);
+                } else {
+                    s.faces.extend([vec![a, b, d], vec![b, c, d]]);
+                }
+            }
+        }
+        s.faces
+            .push((0..n).map(|i| index(points.len() - 1, i)).collect());
         s.drop_degenerate();
         s
     }
@@ -1253,6 +1381,9 @@ impl Solid {
                 *axis = turn(*axis);
             }
         }
+        for v in self.blends.iter_mut().flatten() {
+            *v = turn(*v);
+        }
         self
     }
 
@@ -1400,11 +1531,32 @@ impl Solid {
         })
     }
 
-    /// The normal of face `i` at a point on it: the curve's for a facet of one.
-    pub fn shading(&self, i: usize) -> impl Fn(P3) -> P3 {
+    /// The normal of a smooth surface at `p` for a facet with the normal `flat`.
+    fn blend(&self, p: P3, flat: P3) -> Option<P3> {
+        let near = |q: P3| (0..3).all(|k| (p[k] - q[k]).abs() < 1e-9);
+        (self.blends.iter())
+            .find(|[at, normal]| near(*at) && dot(*normal, flat) > BLENDED)
+            .map(|[_, normal]| *normal)
+    }
+
+    /// Whether face `i` is a facet of a surface that [`Self::blends`] describes.
+    pub(crate) fn is_blended(&self, i: usize) -> bool {
+        let (face, flat) = (&self.faces[i], self.face_normal(&self.faces[i]));
+        let smooth = |k: &u32| self.blend(self.vertices[*k as usize], flat).is_some();
+        !self.blends.is_empty() && face.iter().all(smooth)
+    }
+
+    /// The normal of face `i` at a point on it: the curve's for a facet of one, or that of the smooth
+    /// surface it is part of.
+    pub fn shading(&self, i: usize) -> impl Fn(P3) -> P3 + '_ {
         let flat = self.face_normal(&self.faces[i]);
         let curve = self.face_curve(i).map(|c| self.curves[c]);
-        move |p| curve.map_or(flat, |c| c.normal(p))
+        let blended = curve.is_none() && self.is_blended(i);
+        move |p| match curve {
+            Some(c) => c.normal(p),
+            None if blended => self.blend(p, flat).unwrap_or(flat),
+            None => flat,
+        }
     }
 
     /// Bounding box.

@@ -19,7 +19,8 @@ All writers return bytes or text and cannot fail. Heights are measured from the 
 ## 1. 3D models
 
 - **FP-FILE-1.1** STEP: every closed shell is a `MANIFOLD_SOLID_BREP` with the name of its solid. Flat,
-  cylindrical and spherical faces are exact, not faceted.
+  cylindrical and spherical faces are exact, not faceted. The core of a tower inductor, which goes from round to
+  square, is written as flat facets.
 - **FP-FILE-1.2** STEP: marking ink is a surface, not a solid. Colours are on the items, with
   their transparency when it is not zero.
 - **FP-FILE-1.3** STEP: `StepInfo` gives the product name, the description and the time stamp. An empty

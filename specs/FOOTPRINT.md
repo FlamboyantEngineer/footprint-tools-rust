@@ -8,7 +8,8 @@ Main tests: [`tests/settings.rs`](../crates/footprint-tools/tests/settings.rs),
 
 - **FP-ART-1.1** The fabrication layer has the body at its maximum, 0.1 mm wide, with an angled pin 1
   corner of a quarter of the shorter side, at most 1 mm. A chip's outline includes its end caps. A
-  round or half-round body, and the flange of a TO-3, have their own outline.
+  round or half-round body, the flange of a TO-3 and a power inductor, with its rounded or cut corners,
+  have their own outline.
 - **FP-ART-1.2** The silkscreen, by default, is the body outline moved out by half the pen, `footprint.silk_width`
   wide (0.12 mm). It is cut wherever it would come within `footprint.silk_clearance` (0.2 mm) of the
   bounds of a land or a hole. Pieces up to 0.4 mm, or twice the pen, are left out.

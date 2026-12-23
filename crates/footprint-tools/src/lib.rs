@@ -777,6 +777,11 @@ fn palette(spec: &Spec, family: &spec::Family, own: Option<&jedec::Outline>) -> 
         spec::Family::ChipCarrier { prefix, .. } if prefix.starts_with("LCC") => {
             model::colors::DARK_CERAMIC
         }
+        spec::Family::Chip { prefix }
+            if prefix.starts_with("IND") || prefix.starts_with("BEAD") =>
+        {
+            model::colors::POWDER
+        }
         spec::Family::Chip { .. } => model::colors::RESISTOR,
         spec::Family::Melf { .. } => model::colors::LACQUER,
         spec::Family::ChipArray { prefix, .. } if prefix.starts_with("DIO") => model::colors::MOLD,
