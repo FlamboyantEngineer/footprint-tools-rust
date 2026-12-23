@@ -236,6 +236,8 @@ pub(super) fn glass(tint: Option<Rgba>, [l, d]: [f64; 2], on: Axis, inside: f64)
     };
     let color = tint.map_or(colors::GLASS, |c| see_through(c, colors::GLASS[3]));
     let mut parts = vec![part("body", Some(color), Material::Body, shape.shape(on))];
+    // Those between two caps are nearly as thick as the glass.
+    let wide = if inside < l - 1e-9 { 0.8 } else { 0.7 };
     let bar = |from: f64, to: f64, thick: f64| {
         let r = thick / 2.0;
         Profile::new([from, r]).to(to, r).shape(on)
@@ -243,7 +245,7 @@ pub(super) fn glass(tint: Option<Rgba>, [l, d]: [f64; 2], on: Axis, inside: f64)
     let (edge, gap) = (0.12 * l, 0.025 * l);
     let half = l / 2.0;
     let stud = |name, from, to| {
-        let shape = bar(from, to, 0.62 * d);
+        let shape = bar(from, to, wide * d);
         part(name, Some(colors::STUD), Material::Metal, shape)
     };
     parts.push(stud("stud_1", edge, half - gap));
@@ -385,6 +387,19 @@ fn star(long: f64, wide: f64) -> Vec<[f64; 2]> {
 /// A round body on its foot with a rounded top.
 pub(super) fn standing_round([z0, z1]: [f64; 2], d: f64) -> Shape {
     rounded(z1 - z0, d, 0.06 * d).shape(Axis::standing([0.0; 2], z0))
+}
+
+/// The drum core of a radial choke in its sleeve: two flanges with a waist between them.
+pub(super) fn drum([z0, z1]: [f64; 2], d: f64) -> Shape {
+    let (high, r, edge) = (z1 - z0, d / 2.0, 0.04 * d);
+    let run = (0.12 * d).min(0.12 * high);
+    let flange = (0.16 * high).max(edge);
+    Profile::new([0.0, r - edge])
+        .arc([edge, r], [edge, r - edge])
+        .to(flange, r)
+        .step(0.07 * d, run)
+        .mirrored(high)
+        .shape(Axis::standing([0.0; 2], z0))
 }
 
 /// The part of a ball that stands `rise` high on a circle of radius `r` at `z`.

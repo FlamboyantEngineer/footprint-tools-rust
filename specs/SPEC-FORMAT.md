@@ -77,7 +77,7 @@ text = "{part}"
 | --- | --- | --- |
 | `body.color`, `lead_color`, `marking_color` | by family | `#rrggbb`, `[r, g, b]` or `[r, g, b, a]` |
 | `body.marking_direction` | the setting | `along` or `across` |
-| `body.draft` | 4 % of the shorter side, at most 0.08 | Inset of the top and bottom faces |
+| `body.draft` | 0.16 of the higher half, at most 8 % of the shorter side | Inset of the top and bottom faces |
 | `body.pin1_chamfer` | 0 | Cut corner at pin 1 |
 | `body.cut_corner` | 1 | Which corner of an LED housing is cut, counter-clockwise from pin 1 |
 | `body.parting` | 40 % of the height | Height of the parting line above the board |

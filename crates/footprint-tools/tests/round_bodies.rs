@@ -622,6 +622,79 @@ fn leds_on_the_board_have_a_white_housing() {
 
 /// FP-FAM-3.1: a flat lead under the chip reaches further than the other one.
 #[test]
+fn a_cut_lead_leaves_its_stub() {
+    assert!(has(&make("jedec = 'TO-252-3'"), "stub"));
+    assert!(has(&make("jedec = 'TO-263-7'"), "stub"));
+    assert!(!has(&make("jedec = 'TO-263-5'"), "stub"));
+}
+
+/// FP-FAM-7.9: a tabbed body that stands on the board has flat leads.
+#[test]
+fn the_leads_of_a_sot_89_are_flat() {
+    let high = |id: &str| placed(solid(&make(&format!("jedec = '{id}'")), "pin_1")).1[2];
+    assert!(high("SOT-89") < 0.5);
+    assert!(high("TO-252-3") > 0.8);
+}
+
+/// FP-FAM-2.6: the substrate of a large BGA is seen around the mold cap.
+#[test]
+fn a_large_bga_shows_its_substrate() {
+    let wide = |name: &str| {
+        let spec = lookup::find(name).unwrap().remove(0).spec;
+        let g = generate(&spec, Pick::Nom, &BTreeMap::new()).unwrap();
+        ["substrate", "body"].map(|s| placed(solid(&g, s)).1[0])
+    };
+    let [below, cap] = wide("BGA484C100P22X22_2300X2300X230");
+    assert!(below - cap > 2.0, "{below} {cap}");
+    let [below, cap] = wide("BGA256C100P16X16_1700X1700X170");
+    assert!((below - cap).abs() < 1e-6, "{below} {cap}");
+}
+
+/// FP-FAM-7.4: the longer side of an array is the one with the terminals, whichever comes first
+/// in its name, and terminals beyond the body are refused.
+#[test]
+fn the_terminals_of_an_array_are_on_its_body() {
+    for name in ["CAPCAF80P320X160X90-8N", "CAPCAF80P160X320X90-8N"] {
+        let spec = lookup::find(name).unwrap().remove(0).spec;
+        let g = generate(&spec, Pick::Nom, &BTreeMap::new()).unwrap();
+        let [x, y] = [g.package.body.x, g.package.body.y];
+        assert!((x - 1.6).abs() < 1e-6 && (y - 3.2).abs() < 1e-6, "{name}");
+    }
+    let m = refused("jedec = '4X0603'\n[dims]\nD = 1.6");
+    assert!(m.contains("past the end of the body"), "{m}");
+}
+
+/// FP-FAM-8.3: a socket is an open frame with a contact for each pin.
+#[test]
+fn a_dip_socket_is_open_in_its_middle() {
+    let spec = lookup::find("DIPS762W50P254L1778H500Q14")
+        .unwrap()
+        .remove(0)
+        .spec;
+    let g = generate(&spec, Pick::Nom, &BTreeMap::new()).unwrap();
+    let (_, left) = solid(&g, "body").bounds();
+    let (right, _) = solid(&g, "rail_2").bounds();
+    assert!(right[0] - left[0] > 4.0);
+    assert!(has(&g, "bar_1") && has(&g, "bar_2"));
+}
+
+/// FP-BODY-6.5: the coating of a disc tells what it is.
+#[test]
+fn discs_have_the_colour_of_their_kind() {
+    let color = |prefix: &str| {
+        let name = format!("{prefix}500W60L700T400H1000B");
+        let spec = lookup::find(&name).unwrap().remove(0).spec;
+        let g = generate(&spec, Pick::Nom, &BTreeMap::new()).unwrap();
+        solid(&g, "body").color
+    };
+    let [r, _, b, _] = color("VARRB");
+    assert!(b > r, "a blue varistor");
+    let [r, _, b, _] = color("FUSRB");
+    assert!(r > 0.8 && b < 0.3, "a yellow fuse");
+    assert!(color("THRMRB")[0] < 0.3, "a black thermistor");
+}
+
+#[test]
 fn the_cathode_of_an_smp_is_longer() {
     let g = make("jedec = 'SMP'");
     let size = |name| placed(solid(&g, name)).1;

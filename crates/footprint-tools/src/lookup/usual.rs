@@ -277,8 +277,14 @@ fn through(f: &mut Filler, family: &Family) {
             f.put("e", Dim::basic(e));
             let row = f.get("eA").unwrap_or(if *pins > 22 { 15.24 } else { 7.62 });
             f.put("eA", Dim::basic(row));
-            let can = prefix.starts_with("OSC");
-            f.put("E1", tol(if can { row + 5.3 } else { row - 1.27 }, 0.25));
+            let wide = if prefix.starts_with("OSC") {
+                row + 5.3
+            } else if prefix.starts_with("DIPS") {
+                row + 2.54
+            } else {
+                row - 1.27
+            };
+            f.put("E1", tol(wide, 0.25));
             let long = *pins as f64 / 2.0 * e + 1.0;
             f.put("D", tol(long, 0.3));
             f.put("A", Dim::max_only(5.08));

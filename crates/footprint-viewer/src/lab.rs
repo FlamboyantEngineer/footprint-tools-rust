@@ -251,6 +251,7 @@ pub(crate) const KINDS: &[(&str, &[Entry])] = &[
             ("Film capacitor, large, four leads", "CAP-FILM-57.5x35x50-4"),
             ("Varistor", "VARRB500W60L700T400H1000B"),
             ("Thermistor", "THRMRB500W50L600T350H900B"),
+            ("Resettable fuse", "FUSRB500W50L750T310H1200B"),
             ("Inductor", "INDRD500W60D800H1000B"),
         ],
     ),

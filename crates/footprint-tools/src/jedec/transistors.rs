@@ -760,7 +760,7 @@ type Row = (
 );
 
 /// Id, sizes of the body and names.
-type Square = (&'static str, f64, f64, f64, Option<f64>, Names);
+type Square = (&'static str, [f64; 4], Option<f64>, Names);
 
 /// Round metal cans.
 fn cans() -> Vec<Outline> {
@@ -940,55 +940,63 @@ fn cans() -> Vec<Outline> {
             7.18,
         ),
     ];
-    let square: [Square; 3] = [
+    let square: [Square; 5] = [
         (
             "KBPC1",
-            15.20,
-            10.90,
-            6.30,
-            Some(3.80),
-            &["DIODE_BRIDGE_VISHAY_KBPC1", "DIODE_BRIDGE_15.2X15.2X6.3MM"],
+            [16.20, 10.50, 6.00, 0.80],
+            Some(4.00),
+            &["DIODE_BRIDGE_VISHAY_KBPC1"],
         ),
         (
             "KBPC6",
-            15.70,
-            10.80,
-            6.30,
+            [15.25, 10.40, 4.83, 1.00],
             Some(3.80),
-            &["DIODE_BRIDGE_VISHAY_KBPC6", "DIODE_BRIDGE_15.7X15.7X6.3MM"],
+            &["DIODE_BRIDGE_VISHAY_KBPC6", "KBPC8"],
+        ),
+        (
+            "BR-15.2",
+            [15.20, 10.90, 6.30, 1.00],
+            Some(3.80),
+            &["DIODE_BRIDGE_15.2X15.2X6.3MM"],
+        ),
+        (
+            "BR-15.7",
+            [15.70, 10.80, 6.30, 1.00],
+            Some(3.80),
+            &["DIODE_BRIDGE_15.7X15.7X6.3MM"],
         ),
         (
             "BR-19",
-            19.00,
-            12.70,
-            6.80,
+            [19.00, 12.70, 6.80, 1.00],
             None,
             &["DIODE_BRIDGE_19.0X19.0X6.8MM"],
         ),
     ];
-    let square = square.into_iter().map(|(id, side, e, a, screw, names)| {
-        let mut rows = vec![
-            ("A", tol(a, 0.30)),
-            ("A1", bsc(0.0)),
-            ("b", tol(1.00, 0.05)),
-            ("D", tol(side, 0.40)),
-            ("E", tol(side, 0.40)),
-            (
-                "e",
-                bsc((e * std::f64::consts::SQRT_2 * 100.0).round() / 100.0),
-            ),
-            ("L", tol(3.50, 0.50)),
-        ];
-        rows.extend(screw.map(|p| ("P", tol(p, 0.20))));
-        let family = Family::RoundCan {
-            prefix: "BR".into(),
-            pins: 4,
-        };
-        let what = format!("{id} square bridge rectifier, {side} mm, {e} mm between its pins");
-        outline(id, common, what, family, rows)
-            .names(names)
-            .typical(&["*"])
-    });
+    let square = square
+        .into_iter()
+        .map(|(id, [side, e, a, b], screw, names)| {
+            let mut rows = vec![
+                ("A", tol(a, 0.30)),
+                ("A1", bsc(0.0)),
+                ("b", tol(b, 0.05)),
+                ("D", tol(side, 0.40)),
+                ("E", tol(side, 0.40)),
+                (
+                    "e",
+                    bsc((e * std::f64::consts::SQRT_2 * 100.0).round() / 100.0),
+                ),
+                ("L", tol(3.50, 0.50)),
+            ];
+            rows.extend(screw.map(|p| ("P", tol(p, 0.20))));
+            let family = Family::RoundCan {
+                prefix: "BR".into(),
+                pins: 4,
+            };
+            let what = format!("{id} square bridge rectifier, {side} mm, {e} mm between its pins");
+            outline(id, common, what, family, rows)
+                .names(names)
+                .typical(&["*"])
+        });
     all.into_iter()
         .map(
             |(id, standard, names, pins, numbers, [d, d1, a, b], circle)| {

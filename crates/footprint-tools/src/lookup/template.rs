@@ -103,7 +103,7 @@ const PATTERNS: &[(&[&str], Kind, &str)] = &[
         "{e}W{b}L{L}T{W}H{A}",
     ),
     (
-        &["CAPRB", "VARRB", "THRMRB"],
+        &["CAPRB", "VARRB", "THRMRB", "FUSRB"],
         Kind::Radial,
         "{e}W{b}L{D}T{W}H{A}",
     ),
@@ -464,10 +464,26 @@ fn family(kind: Kind, prefix: &str, read: &Read) -> Result<Named, Error> {
         }
         Kind::Test => Family::TestPoint { prefix: own },
     };
+    let mut turned = false;
+    if let (Kind::Array, Some(x), Some(y), Some(e)) =
+        (kind, read.get("E"), read.get("D"), read.get("e"))
+    {
+        // Some give the length of the body first, along which the terminals stand.
+        let row = e * (pins as f64 / 2.0 - 1.0);
+        turned = row >= y && row < x;
+        if turned {
+            notes.push(format!(
+                "read as {y} mm across the terminals and {x} mm along them: a row of {row:.2} mm \
+                 does not fit the other way"
+            ));
+        }
+    }
     let mut n = Named::new(family);
     n.given = (read.given.iter())
         .map(|(symbol, v)| {
             let symbol = match (*symbol, kind) {
+                ("E", Kind::Array) if turned => "D",
+                ("D", Kind::Array) if turned => "E",
                 ("x", Kind::Melf) => "L",
                 ("y", _) => "D",
                 ("x", _) => "E",

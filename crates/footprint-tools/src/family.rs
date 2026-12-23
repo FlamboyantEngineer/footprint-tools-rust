@@ -401,6 +401,24 @@ fn polarity_band(x: f64, draft: f64, from_edge: bool) -> [f64; 2] {
 /// How far metal in the top of a body stands out of it, so that it is seen.
 const SHOWN: f64 = 0.005;
 
+pub(crate) use surface::has_lid;
+
+/// Leaves the stubs of the leads of a package with a tab that its pin map cuts off.
+pub(crate) fn cut_leads(raw: &mut Raw, map: &crate::spec::PinMap) {
+    let kept: Vec<usize> = crate::pinmap::present(raw, map).map(|(i, _)| i).collect();
+    let absent: Vec<&Slot> = (raw.slots.iter().enumerate())
+        .filter(|(i, _)| !kept.contains(i))
+        .map(|(_, slot)| slot)
+        .collect();
+    surface::cut_leads(&mut raw.body, &absent);
+}
+
+/// The default draft: sides that lean 9 degrees over the higher of the two halves of a body.
+fn slant([x, y]: [f64; 2], [z0, parting, top]: [f64; 3]) -> f64 {
+    let high = (top - parting).max(parting - z0).max(0.0);
+    (0.16 * high).min(0.08 * x.min(y))
+}
+
 fn molded_body(d: &Dims, pick: Pick, o: &Options, x: f64, y: f64, z0: f64) -> Body {
     let top = match (d.get("A2"), d.get("A")) {
         (Some(a2), a) => {
@@ -414,7 +432,7 @@ fn molded_body(d: &Dims, pick: Pick, o: &Options, x: f64, y: f64, z0: f64) -> Bo
     let parting = (o.body.parting.unwrap_or(z0 + (top - z0) * 0.4))
         .min(top)
         .max(z0);
-    let draft = o.body.draft.unwrap_or_else(|| (0.04 * x.min(y)).min(0.08));
+    let draft = (o.body.draft).unwrap_or_else(|| slant([x, y], [z0, parting, top]));
     // Metal that shows in the top, for a heat sink.
     let metal = d.get("D3").zip(d.get("E3")).map(|(along, across)| {
         let (hx, hy) = (across.pick(pick) / 2.0, along.pick(pick) / 2.0);
@@ -965,14 +983,13 @@ fn bga(d: &Dims, pick: Pick, o: &Options, rows: usize, cols: usize) -> Result<Ra
     let z0 = a1.pick(pick);
     let z1 = a.pick(pick).max(z0 + 0.2);
     let substrate = (0.35 * (z1 - z0)).min(0.36);
+    // Large packages are molded one by one, smaller ones are sawn from a molded panel.
+    let [x, y] = [bx.pick(pick), by.pick(pick)];
+    let small = x.min(y);
+    let ledge = if small < 18.5 { 0.0 } else { 0.05 * small };
     let body = Body {
         pin1_chamfer: o.body.pin1_chamfer.unwrap_or(0.0),
-        ..Body::new(
-            [bx.pick(pick), by.pick(pick)],
-            z0,
-            z1,
-            BodyKind::Bga { substrate },
-        )
+        ..Body::new([x, y], z0, z1, BodyKind::Bga { substrate, ledge })
     };
     let stem = format!(
         "BGA{{n}}C{}P{}X{}_{}X{}X{}",
