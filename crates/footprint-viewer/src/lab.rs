@@ -27,10 +27,13 @@ pub(crate) enum Kind {
 }
 use Kind::{Chips, More, One, Outlines};
 
+/// A type of package: its name, more words to find it by, and what the list has for it.
+pub(crate) type Type = (&'static str, &'static str, Kind);
+
 /// The types of packages by group, each with more words to find it by: at least one for every
 /// family, form and name prefix. Parts with a look of their own are grouped by part, and packages
 /// that hold anything by package; what mounts on the surface comes first.
-pub(crate) const KINDS: &[(&str, &[(&str, &str, Kind)])] = &[
+pub(crate) const KINDS: &[(&str, &[Type])] = &[
     (
         "Resistors",
         &[
