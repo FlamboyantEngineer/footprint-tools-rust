@@ -54,6 +54,8 @@ views between them. The docks and their widgets are those of rusty-components.
 - **FP-VIEW-3.5** The views are beside each other, or one above the other where they have more height than
   width, with a handle between them. In a window under 960 points wide the docks are bars at the
   edges, whose panes open over the views. Choosing a package closes them.
+- **FP-VIEW-3.6** The bottom left corner of the 3D view says how many triangles the package's model
+  has. The board and the footprint are not counted.
 
 ## 4. Dropped files
 
