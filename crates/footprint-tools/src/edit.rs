@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use crate::footprint::Footprint;
 use crate::package::{Land, LandShape};
 use crate::spec::{MountingHole, SuppliedModel};
+use crate::supplied::Fit;
 use crate::{Error, ecad, export};
 
 /// What changes in a footprint. What is absent stays as it is. Lengths are in millimetres, x to
@@ -475,18 +476,24 @@ fn change_pads(board: &mut Board, edit: &FootprintEdit) -> Result<(), Error> {
 }
 
 /// The changed footprint. `file` holds the bytes of the model file the edit names.
+/// [`apply_with_warnings`] also says what to check.
 ///
 /// # Errors
 /// When the edit names a pad or part that does not exist, or asks for what a pad cannot take.
-pub fn apply(
+pub fn apply(before: &Board, edit: &FootprintEdit, file: Option<&[u8]>) -> Result<Board, Error> {
+    apply_with_warnings(before, edit, file).map(|(board, _)| board)
+}
+
+/// Like [`apply`], with what the user should check in the changed footprint, a sentence each:
+/// a new 3D model that fits more than one way around.
+///
+/// # Errors
+/// As [`apply`].
+pub fn apply_with_warnings(
     before: &Board,
     edit: &FootprintEdit,
-    #[cfg_attr(
-        not(feature = "models"),
-        allow(unused_variables, reason = "only models read it")
-    )]
     file: Option<&[u8]>,
-) -> Result<Board, Error> {
+) -> Result<(Board, Vec<String>), Error> {
     crate::validate::edit(edit)?;
     let mut board = before.clone();
     let Some(component) = board.components.first_mut() else {
@@ -509,17 +516,23 @@ pub fn apply(
         }
     }
     change_pads(&mut board, edit)?;
+    let mut warnings = Vec::new();
     if let Some(model) = &edit.model {
-        let models = change_model(&board, model, file)?;
+        let models = change_model(&board, model, file, &mut warnings)?;
         board.components[0].models = models;
     }
     if board == *before {
         return invalid("the edit changes nothing");
     }
-    Ok(board)
+    Ok((board, warnings))
 }
 
-fn change_model(board: &Board, e: &ModelEdit, file: Option<&[u8]>) -> Result<Vec<Model3d>, Error> {
+fn change_model(
+    board: &Board,
+    e: &ModelEdit,
+    file: Option<&[u8]>,
+    warnings: &mut Vec<String>,
+) -> Result<Vec<Model3d>, Error> {
     let old = &board.components[0].models;
     if e.remove {
         let alone = ModelEdit {
@@ -561,12 +574,18 @@ fn change_model(board: &Board, e: &ModelEdit, file: Option<&[u8]>) -> Result<Vec
         offset: e.offset,
         colors: e.colors.clone(),
     };
-    supplied(&spec, bytes, board).map(|m| vec![m])
+    let (model, fit) = supplied(&spec, bytes, board)?;
+    warnings.extend(fit.and_then(|f| f.warning()).map(str::to_owned));
+    Ok(vec![model])
 }
 
 #[cfg(feature = "models")]
-fn supplied(spec: &SuppliedModel, bytes: &[u8], board: &Board) -> Result<Model3d, Error> {
-    crate::supplied::place_on_board(spec, bytes, board).map(|(m, _)| m)
+fn supplied(
+    spec: &SuppliedModel,
+    bytes: &[u8],
+    board: &Board,
+) -> Result<(Model3d, Option<Fit>), Error> {
+    crate::supplied::place_on_board(spec, bytes, board)
 }
 
 #[cfg(feature = "models")]
@@ -584,7 +603,7 @@ fn color(model: &Model3d, e: &ModelEdit, board: &Board) -> Result<Model3d, Error
         offset: Some([to_mm(at.x), to_mm(at.y), to_mm(at.z)]),
         colors: e.colors.clone(),
     };
-    let colored = supplied(&spec, data, board)?;
+    let (colored, _) = supplied(&spec, data, board)?;
     Ok(Model3d {
         source: colored.source,
         ..model.clone()
@@ -592,7 +611,7 @@ fn color(model: &Model3d, e: &ModelEdit, board: &Board) -> Result<Model3d, Error
 }
 
 #[cfg(not(feature = "models"))]
-fn supplied(_: &SuppliedModel, _: &[u8], _: &Board) -> Result<Model3d, Error> {
+fn supplied(_: &SuppliedModel, _: &[u8], _: &Board) -> Result<(Model3d, Option<Fit>), Error> {
     invalid("3D model files need the feature `models`")
 }
 
@@ -786,6 +805,8 @@ pub fn changes(before: &Board, after: &Board) -> Vec<String> {
 mod tests {
     use super::*;
     use crate::{Pick, Spec, ecad, generate};
+    #[cfg(feature = "step")]
+    use ecad_model::board::ModelSource;
 
     fn board(spec: &str) -> Board {
         ecad::library_board(
@@ -856,6 +877,26 @@ mod tests {
             let e = apply(&b, &edit(json), None).unwrap_err().to_string();
             assert!(e.contains(why), "{json}: {e}");
         }
+    }
+
+    /// FP-EDIT-3.4: a symmetric part can be the wrong way around, and only the user can tell.
+    #[cfg(feature = "step")]
+    #[test]
+    fn a_new_model_that_fits_both_ways_is_a_warning() {
+        let before = soic();
+        let ModelSource::Embedded { data, .. } = &before.components[0].models[0].source else {
+            panic!("the model is embedded");
+        };
+        let swap = |rotation: &str| {
+            let json = format!(r#"{{"name":"other","model":{{"file":"a.step"{rotation}}}}}"#);
+            apply_with_warnings(&before, &edit(&json), Some(data)).unwrap()
+        };
+        let (after, warnings) = swap("");
+        assert_eq!(after.components[0].models.len(), 1);
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].contains("more than one way"), "{warnings:?}");
+        // The user has chosen.
+        assert_eq!(swap(r#","rotation":[0,0,180]"#).1, [""; 0]);
     }
 
     #[cfg(feature = "step")]

@@ -491,8 +491,10 @@ pub fn generate_with(
     } else {
         format!("_Density{density:?}")
     };
-    let name = if !spec.name.is_empty() {
-        spec.name.clone() + &level
+    let given = spec.name.trim();
+    let name = if !given.is_empty() {
+        // Libraries keep a footprint in a file of its name.
+        export::safe_name(given) + &level
     } else if settings.naming == spec::Naming::Kicad {
         let extra = pinmap.extra.iter().filter(|p| p.number != "EP").count();
         naming::kicad(spec, &family, &dims, &package, present + extra) + &level
@@ -583,9 +585,13 @@ pub fn generate_with(
         }
     }
     let mut all_values = spec.values.clone();
-    all_values
-        .entry("part".into())
-        .or_insert_with(|| name.clone());
+    all_values.entry("part".into()).or_insert_with(|| {
+        if given.is_empty() {
+            name.clone()
+        } else {
+            format!("{given}{level}")
+        }
+    });
     for (k, v) in values {
         all_values.insert(k.clone(), v.clone());
     }

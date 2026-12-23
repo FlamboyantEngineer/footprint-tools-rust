@@ -63,6 +63,8 @@ Main tests: the tests of [`src/edit.rs`](../crates/footprint-tools/src/edit.rs).
 - **FP-EDIT-3.2** Without `file`, `rotation` and `offset` replace those of the first model, and `colors`
   are written into it when it is an embedded STEP file. The other models stay.
 - **FP-EDIT-3.3** `remove` takes all models out. Another key beside it is an error.
+- **FP-EDIT-3.4** `edit::apply_with_warnings` also returns what to check: that a new model fits more than
+  one way around, unless the edit gives its rotation.
 
 ## 4. Helpers
 

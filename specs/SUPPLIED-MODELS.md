@@ -39,7 +39,7 @@ on triangles and needs no feature. Reading files needs `models`, and STEP files 
 - **FP-SUP-2.7** The best fit has the most contacts, then the smallest error, but a model that fits
   upright is not tipped over for a smaller one: metal on its top can look like terminals.
   `alternatives` counts the other turns that fit as well, within 0.01 mm, or better: check pin 1 when
-  it is not 0.
+  it is not 0. `Fit::warning` is the sentence for the user.
 - **FP-SUP-2.8** When no turn fits, the result is an error that asks for a rotation and an offset.
 - **FP-SUP-2.9** Pegs need `footprint.holes`, or nothing fits. On a footprint without plated holes, the
   pegs of a surface part are followed up from their tips as in 2.4 and give the position, at most

@@ -40,6 +40,16 @@ pub struct Fit {
     pub alternatives: usize,
 }
 
+impl Fit {
+    /// What to tell the user about the placement; `None` when only one turn fits.
+    pub fn warning(&self) -> Option<&'static str> {
+        (self.alternatives > 0).then_some(
+            "The 3D model fits the footprint more than one way around: check pin 1, and set \
+             model.rotation if it is wrong.",
+        )
+    }
+}
+
 /// How far coplanar contacts may lie apart.
 pub(crate) const COPLANARITY: f64 = 0.1;
 /// How far pins and pegs may stand off the centres of their holes, which leave about this much
