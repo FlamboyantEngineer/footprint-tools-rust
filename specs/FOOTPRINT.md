@@ -51,7 +51,8 @@ Main tests: [`tests/settings.rs`](../crates/footprint-tools/tests/settings.rs),
   courtyard reaches at least the middle of its line, so that the boxes of two parts side by side can
   share one line.
 - **FP-ART-1.13** `under` is the outline of the smallest body moved in by half the pen, so that the
-  package hides it. The lands and holes cut it as in 1.2. The dot stays in sight.
+  package hides it. Where the middle of the body moves with its size, it is what the smallest, the
+  nominal and the largest body all cover. The lands and holes cut it as in 1.2. The dot stays in sight.
 
 ## 2. Names
 

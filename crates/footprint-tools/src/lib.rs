@@ -524,7 +524,9 @@ pub fn generate_with(
             spec::Silkscreen::Outer => footprint::SilkOutline::Outer,
             spec::Silkscreen::Edge => footprint::SilkOutline::Edge,
             spec::Silkscreen::Under => {
-                smallest = family::generate(&family, &dims, Pick::Min, &opts)?.body;
+                let least = family::generate(&family, &dims, Pick::Min, &opts)?.body;
+                let usual = family::generate(&family, &dims, Pick::Nom, &opts)?.body;
+                smallest = least.within(&usual);
                 footprint::SilkOutline::Under(&smallest)
             }
         },

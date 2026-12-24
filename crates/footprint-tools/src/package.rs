@@ -669,6 +669,18 @@ pub struct Body {
 }
 
 impl Body {
+    /// This body as far as the rectangle of another covers it in plan.
+    pub(crate) fn within(mut self, other: &Body) -> Body {
+        let edge = |b: &Body, k: usize, to: f64| b.at[k] + to * [b.x, b.y][k] / 2.0;
+        if self.outline == Outline::Rect && other.outline == Outline::Rect {
+            let low = [0, 1].map(|k| edge(&self, k, -1.0).max(edge(other, k, -1.0)));
+            let high = [0, 1].map(|k| edge(&self, k, 1.0).min(edge(other, k, 1.0)));
+            self.at = [0, 1].map(|k| f64::midpoint(low[k], high[k]));
+            [self.x, self.y] = [0, 1].map(|k| (high[k] - low[k]).max(0.0));
+        }
+        self
+    }
+
     /// How far its top is drawn in from its outline.
     pub fn inset(&self) -> f64 {
         match self.kind {
