@@ -16,7 +16,7 @@ Main tests: the tests of [`src/model.rs`](../crates/footprint-tools/src/model.rs
 - **FP-BODY-1.4** Default colours: black mold compound; tan for chips with a `CAP` prefix; near black
   for other chips; the warm gray `#66615E` for chip and molded inductors and beads; white ceramic for resistor arrays and tan for `CAP` ones; dark ceramic for bodies with
   a metal lid, for ceramic grid arrays and for `CDIP`, whose seam is grey; metal for cans, lids and flanges; red for
-  `LED` lenses; matte tin for leads, gold for those of headers and of ceramic bodies with a lid; solder for balls. `body.color`, `body.lead_color` and
+  `LED` lenses; matte tin for leads, gold for those of headers, of ceramic bodies with a lid and of metal cases on a flange, which are gold too; solder for balls. `body.color`, `body.lead_color` and
   `body.marking_color` replace them, given as `#rrggbb`, `[r, g, b]`, `[r, g, b, a]` or a name: the
   colours of the resistor code, `amber`, and `clear`. A colour that
   does not read, here or in `markings`, is an error: a component outside 0 to 1, or a text that is
@@ -160,7 +160,7 @@ files have the true surfaces: cylinders, balls and tori.
   | `open_tab` | flange-mounted, such as a TO-220 | A metal flange that sticks out of the plastic |
   | `metal_back` | TO-247 and others with plastic around the screw hole | Metal in the back of a plastic body |
   | `full_pack` | TO-220F | Plastic all over, thinner around the screw hole |
-  | `metal_case` | TO-254 to TO-267 | A closed metal case on a metal flange as wide, with round leads |
+  | `metal_case` | TO-254 to TO-267 | A gold case on a gold flange as wide, with four round edges and round leads |
   | `window`, `lens` | none | Glass flush in the top of a round can, or a dome of it |
 
 - **FP-BODY-6.2** A round resistor has the colour bands of IEC 60062 for the values `resistance`

@@ -304,6 +304,43 @@ fn leads_and_hole_of_every_flanged_outline_fit() {
     assert!(seen > 100, "{seen}");
 }
 
+/// FP-BODY-1.4 and 6.1: a metal case is gold with its flange and leads, and the box has round edges, in
+/// every mounting. `body.color` replaces the gold.
+#[test]
+fn a_metal_case_is_gold_with_round_edges() {
+    let gold = footprint_tools::model::colors::GOLD;
+    let same = |a: [f32; 4], b: [f32; 4]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-6);
+    for id in [
+        "TO-254-3",
+        "TO-254-3-LYING",
+        "TO-257-3-FACE-DOWN",
+        "TO-267-3",
+    ] {
+        let g = built_in(id, Pick::Nom);
+        for name in ["body", "flange", "pin_1"] {
+            let mut own = g.model.solids.iter().filter(|s| s.name == name);
+            assert!(own.any(|s| same(s.color, gold)), "{id} {name}");
+        }
+        let ([lo, hi], width) = (around(&g, "body"), g.package.body.x);
+        let body = g.model.solids.iter().find(|s| s.name == "body");
+        let along = if id == "TO-254-3" || id == "TO-267-3" {
+            2
+        } else {
+            1
+        };
+        // No point of the box is near where a sharp edge would be.
+        for p in &body.expect("a body").vertices {
+            let off = |k: usize| (p[k] - lo[k]).min(hi[k] - p[k]);
+            assert!(off(0).max(off(along)) > 0.03 * width, "{id}: {p:?}");
+        }
+    }
+    let text = "jedec = 'TO-254-3'\nbody.color = '#ff0000'";
+    let spec = Spec::from_toml(text).expect("a spec");
+    let g = generate(&spec, Pick::Nom, &BTreeMap::default()).expect("generates");
+    let body = g.model.solids.iter().find(|s| s.name == "body");
+    assert!(same(body.expect("a body").color, [1.0, 0.0, 0.0, 1.0]));
+}
+
 /// FP-BODY-6.1: a metal case stands on the whole flange, with round leads as far from its back as
 /// registered.
 #[test]
