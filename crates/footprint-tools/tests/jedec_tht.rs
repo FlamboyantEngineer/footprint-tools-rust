@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use footprint_tools::{Generated, Pick, Spec, generate, jedec, spec::Family};
+use footprint_tools::{Dim, Generated, Pick, Spec, generate, jedec, spec::Family};
 
 const PICKS: [Pick; 3] = [Pick::Min, Pick::Nom, Pick::Max];
 
@@ -203,7 +203,7 @@ fn leads_of_every_dual_in_line_outline_fit_its_body() {
             continue;
         };
         let t = o.table();
-        let nom = |s: &str| t.get(s).map_or(0.0, |v| v.nominal());
+        let nom = |s: &str| t.get(s).map_or(0.0, Dim::nominal);
         for s in ["A", "A1", "A2", "b", "b1", "c", "D", "E1", "L"] {
             if let Some(v) = t.get(s) {
                 let ordered = v.minimum() <= v.nominal() && v.nominal() <= v.maximum();
@@ -287,7 +287,7 @@ fn leads_and_hole_of_every_flanged_outline_fit() {
             continue;
         };
         let t = o.table();
-        let nom = |s: &str| t.get(s).map_or(0.0, |v| v.nominal());
+        let nom = |s: &str| t.get(s).map_or(0.0, Dim::nominal);
         for s in ["A", "A2", "b", "b1", "b2", "c", "D", "D2", "H", "Q"] {
             if let Some(v) = t.get(s) {
                 let ordered = v.minimum() <= v.nominal() && v.nominal() <= v.maximum();
