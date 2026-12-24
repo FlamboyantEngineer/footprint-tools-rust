@@ -54,6 +54,8 @@ const PREFIXES: &[(&str, Fields)] = &[
     ("VARC", Fields::Chip),
     ("CQFP", Fields::Carrier),
     ("QFP", Fields::Quad),
+    ("PQFN", Fields::Qfn),
+    ("PSON", Fields::Son),
     ("QFN", Fields::Qfn),
     ("SON", Fields::Son),
     ("SOIC", Fields::Rows),
@@ -251,6 +253,7 @@ fn parse(prefix: &str, fields: Fields, rest: &str) -> Result<Named, Error> {
         _ => rows(fields, &mut c)?,
     };
     n.density = density;
+    n.set_in = matches!(prefix, "PQFN" | "PSON");
     tail(&mut n, &mut c)?;
     if !c.rest.is_empty() {
         return unknown(format!("{:?} at its end means nothing", c.rest));

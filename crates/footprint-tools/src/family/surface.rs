@@ -550,6 +550,11 @@ pub(super) fn dfn(
         let id = (i + 1).to_string();
         let size = [ipc.around(l.maximum()), ipc.around(b.maximum())];
         let (hx, hy) = (l.pick(pick) / 2.0, b.pick(pick) / 2.0);
+        // The longest terminals beside metal on the ends stop at the end.
+        let hx = match flank {
+            Some(_) => hx.min((end - at[0].abs()).max(0.0)),
+            None => hx,
+        };
         let min = [at[0] - hx, at[1] - hy, 0.0];
         let max = [at[0] + hx, at[1] + hy, z + 0.05];
         let lead = match flank {

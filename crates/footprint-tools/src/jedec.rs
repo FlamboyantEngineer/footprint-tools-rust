@@ -9,6 +9,7 @@
 mod carriers;
 mod chips;
 mod inductors;
+mod inner;
 mod lamps;
 mod leaded;
 mod leadless;
@@ -16,13 +17,14 @@ mod nolead;
 mod passive;
 mod slugs;
 mod small;
+mod thin;
 mod through;
 mod transistors;
 
 use std::sync::OnceLock;
 
 use crate::dim::{Dim, Table};
-use crate::spec::{Family, Form, PadOverride, PinMap};
+use crate::spec::{CustomPad, ExposedPad, Family, Form, PadOverride, PinMap};
 
 /// A built-in outline.
 #[derive(Debug, Clone)]
@@ -45,6 +47,10 @@ pub struct Outline {
     typical: &'static [&'static str],
     /// The id of another outline that it is a form of, whose names it goes by too.
     other: Option<&'static str>,
+    /// Pads that its family does not place: inner rows of terminals, and those of a custom family.
+    extra: Vec<CustomPad>,
+    /// What its pins are called before their number: the outer of two rows is `A1`, `A2` and on.
+    letter: Option<char>,
     /// The form of its body, when it is not the usual one of its family.
     pub(crate) form: Option<Form>,
     /// The color of its body, when it is not the usual one of its family.
@@ -71,6 +77,7 @@ impl Outline {
             && self.table() == other.table()
             && self.numbers == other.numbers
             && self.overrides == other.overrides
+            && (&self.extra, self.letter) == (&other.extra, other.letter)
             && (self.form, self.color, self.chamfer) == (other.form, other.color, other.chamfer)
             && (self.cut_corner, self.pin1_mark, self.lead_exit)
                 == (other.cut_corner, other.pin1_mark, other.lead_exit)
@@ -131,7 +138,12 @@ impl Outline {
     pub fn pin_count(&self) -> usize {
         let positions = self.family.positions();
         let empty = |n: &&&str| matches!(n.trim(), "" | "-");
-        positions - self.numbers.iter().filter(empty).count()
+        positions - self.numbers.iter().filter(empty).count() + self.extra.len()
+    }
+
+    /// Whether it has pads that its family does not place.
+    pub(crate) fn has_own_pads(&self) -> bool {
+        !self.extra.is_empty()
     }
 
     /// The outline's pin map defaults (SOT-23 numbering, the SOT-223 tab).
@@ -143,6 +155,16 @@ impl Outline {
                 .iter()
                 .map(|(k, v)| ((*k).to_owned(), v.clone()))
                 .collect(),
+            rename: (self.letter.iter())
+                .flat_map(|c| (1..=self.family.positions()).map(move |i| (c, i)))
+                .map(|(c, i)| (i.to_string(), format!("{c}{i}")))
+                .collect(),
+            extra: self.extra.clone(),
+            exposed: ExposedPad {
+                // What follows the last pin would be the number of none.
+                number: self.letter.map(|_| "EP".to_owned()),
+                ..ExposedPad::default()
+            },
             ..PinMap::default()
         }
     }
@@ -199,6 +221,8 @@ fn outline(
         rows,
         numbers: Vec::new(),
         overrides: Vec::new(),
+        extra: Vec::new(),
+        letter: None,
         names: &[],
         classes: &[],
         typical: &[],
@@ -759,6 +783,8 @@ fn outlines() -> Vec<Outline> {
     out.extend(leadless::all());
     out.extend(carriers::all());
     out.extend(nolead::all());
+    out.extend(thin::all());
+    out.extend(inner::all());
     out.extend(passive::all());
     out.extend(through::all());
     out.extend(transistors::all());

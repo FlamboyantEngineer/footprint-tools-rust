@@ -183,7 +183,14 @@ pub(crate) const KINDS: &[(&str, &[Type])] = &[
                 "DFN",
                 "",
                 More(
-                    &["DFN1006-2", "DFN0603-2", "MO-343-*"],
+                    &[
+                        "DFN1006-2",
+                        "DFN0603-2",
+                        "MO-343-*",
+                        "MO-236-AC",
+                        "MO-236-AD",
+                        "MO-236-EA",
+                    ],
                     &[("1.4 x 0.9 mm", "DIODFN140X90X50-2N")],
                 ),
             ),
@@ -231,6 +238,19 @@ pub(crate) const KINDS: &[(&str, &[Type])] = &[
                         ("Flat terminals, 1.8 x 1.2 mm", "LEDSF180X120X60-2N"),
                     ],
                 ),
+            ),
+            (
+                "SON",
+                "without exposed pad USON XSON",
+                Outlines(&[
+                    "MO-252-*",
+                    "MO-287-*",
+                    "MO-236-BA",
+                    "MO-236-DA",
+                    "MO-196-*",
+                    "MO-197-*",
+                    "MO-209-*",
+                ]),
             ),
             (
                 "PLCC",
@@ -406,12 +426,30 @@ pub(crate) const KINDS: &[(&str, &[Type])] = &[
                 "CQFP",
                 Outlines(&["MO-082-*", "MO-084-*", "MO-114-*"]),
             ),
-            ("QFN", "DHVQFN MO-241", Outlines(&["QFN-*", "MO-241-*"])),
+            (
+                "QFN",
+                "DHVQFN MO-241",
+                Outlines(&[
+                    "QFN-*", "MO-241-*", "WQFN-*", "UQFN-*", "MO-251-*", "MO-254-*", "MO-255-*",
+                    "MO-247-*", "MO-257-*",
+                ]),
+            ),
             (
                 "DFN",
                 "SON transistor",
                 More(
-                    &["DFN-*", "MO-240-*", "MO-340-*", "DFN1006-3"],
+                    &[
+                        "DFN-*",
+                        "UDFN-*",
+                        "MO-240-*",
+                        "MO-245-*",
+                        "MO-232-*",
+                        "MO-340-*",
+                        "MO-364-*",
+                        "DFN1006-3",
+                        "MO-236-AA",
+                        "MO-236-AB",
+                    ],
                     &[("Transistor, 1.2 x 0.8 mm", "TRXDFN120X80X50-3N")],
                 ),
             ),
@@ -425,6 +463,11 @@ pub(crate) const KINDS: &[(&str, &[Type])] = &[
                         ("PLCC-36, pin 1 at the side", "PLCCS127P1700X1700X440-36N"),
                     ],
                 ),
+            ),
+            (
+                "Ceramic, three plates",
+                "TO-276 transistor",
+                Outlines(&["TO-276-*"]),
             ),
             (
                 "LCC",

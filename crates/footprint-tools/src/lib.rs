@@ -230,6 +230,13 @@ impl Spec {
                 if pins.numbers.is_empty() {
                     pins.numbers = base.numbers;
                 }
+                if pins.rename.is_empty() {
+                    pins.rename = base.rename;
+                }
+                pins.exposed.number = pins.exposed.number.or(base.exposed.number);
+                if pins.extra.is_empty() {
+                    pins.extra = base.extra;
+                }
                 for (k, v) in base.overrides {
                     let own = pins.overrides.entry(k).or_default();
                     own.size = own.size.or(v.size);

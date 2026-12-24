@@ -224,13 +224,22 @@ fn small() -> Vec<Outline> {
         .typical(&["*"]),
         outline(
             "DFN0603-2",
-            "Common use (typical)",
+            "JEDEC MO-236",
             "Diode, 0.6 x 0.3 mm, two terminals",
             dfn("DIODFN", 2),
-            two(0.6, 0.3, n(0.28, 0.30, 0.32), 0.18, 0.25, 0.36),
+            vec![
+                ("A", tol(0.30, 0.02)),
+                ("A1", r(0.00, 0.05)),
+                ("b", tol(0.25, 0.05)),
+                ("D", bsc(0.30)),
+                ("E", bsc(0.60)),
+                ("e", bsc(0.35)),
+                ("e2", bsc(0.172)),
+                ("L", tol(0.19, 0.05)),
+                ("L1", tol(0.18, 0.05)),
+            ],
         )
-        .names(&["SOD-962", "X3-DFN0603-2"])
-        .typical(&["*"]),
+        .names(&["SOD-962", "X3-DFN0603-2", "MO-236-AD-1"]),
     ];
     let mut three = two(1.0, 0.6, n(0.40, 0.48, 0.50), 0.25, 0.15, 0.65);
     three.extend([("e1", bsc(0.35)), ("b1", tol(0.50, 0.05))]);

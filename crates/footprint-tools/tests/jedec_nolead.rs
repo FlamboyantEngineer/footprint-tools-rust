@@ -250,3 +250,94 @@ fn cerquads_are_sealed_between_upright_slabs() {
     let seal = bounds(&g, "glaze");
     assert!(g.package.body.inset() == 0.0 && seal[0][2] < 2.3 && seal[1][2] > 2.2);
 }
+
+#[test]
+fn a_second_row_stands_inside_the_first() {
+    // FP-OUT-2.5
+    for (id, outer, inner, corners) in [
+        ("MO-247-AVLLA", 36, 24, 8),
+        ("MO-247-AVLLB", 48, 36, 8),
+        ("MO-247-AVLLC", 60, 48, 8),
+        ("MO-257-VJJB", 28, 16, 4),
+    ] {
+        let g = made(&built_in(id), Pick::Nom);
+        let called = |c: &str| {
+            let of = |l: &&footprint_tools::package::Land| {
+                l.number.starts_with(c) && l.number[1..].parse::<usize>().is_ok()
+            };
+            g.footprint.lands.iter().filter(of).count()
+        };
+        assert_eq!(
+            [called("A"), called("B"), called("D")],
+            [outer, inner, corners],
+            "{id}"
+        );
+        assert!(g.footprint.lands.iter().any(|l| l.number == "EP"));
+        let [a, b] = ["pin_A2", "pin_B2"].map(|n| bounds(&g, n));
+        // Both on the left, one behind the other, half a pitch or so apart along it.
+        assert!(a[1][0] + 0.15 < b[0][0], "{id}: {a:?} {b:?}");
+        assert!(a[0][1] > b[1][1], "{id}: {a:?} {b:?}");
+    }
+    // Pads of the spec take the place of the outline's.
+    let mut own = built_in("MO-247-AVLLB");
+    own.pins = jedec::find("MO-257-VJJB").unwrap().pins();
+    let g = made(&own, Pick::Nom);
+    assert_eq!(g.footprint.lands.len(), 48 + 20 + 1);
+}
+
+#[test]
+fn joined_terminals_are_one_piece_with_the_size_of_the_standard() {
+    // FP-OUT-2.5
+    let g = made(&built_in("MO-364-A"), Pick::Nom);
+    let [source, gate, drain] = ["pin_1", "pin_4", "pin_5"].map(|n| bounds(&g, n));
+    near(source[1][1] - source[0][1], 2.98);
+    near(source[1][0], -2.30);
+    near(gate[1][1] - gate[0][1], 0.44);
+    near(drain[0][0], -1.10);
+    // Metal at the edge stands a hair out of it, to be seen.
+    near(drain[1][0], 3.005);
+    // Pin 1 is at the top left.
+    assert!(source[1][1] > 0.0 && gate[1][1] < 0.0);
+    let g = made(&built_in("SMD-0.5"), Pick::Nom);
+    let [small, large] = ["pin_1", "pin_3"].map(|n| bounds(&g, n));
+    near(small[1][1] - small[0][1], 2.413);
+    near(large[1][1] - large[0][1], 7.264);
+    near(large[1][0] - large[0][0], 5.715);
+    near(small[1][0] + 0.762, large[0][0]);
+}
+
+#[test]
+fn a_lead_under_a_turned_pad_is_turned() {
+    // FP-PIN-3.10
+    let g = made(&built_in("MO-340-DA"), Pick::Nom);
+    let b = bounds(&g, "pin_5");
+    near(b[1][0], 0.15 * 2.0_f64.sqrt());
+    let corners = g.model.solids.iter().find(|s| s.name == "pin_5").unwrap();
+    assert!((corners.vertices.iter()).all(|v| v[0].abs() < 1e-6 || v[1].abs() < 1e-6));
+}
+
+#[test]
+fn names_of_outlines_with_their_own_pads_are_read() {
+    // FP-NAME-2.6
+    for (id, name) in [
+        ("MO-364-A", "TRXDFN600X500X110-3M"),
+        ("MO-340-DA", "TRXDFN85X110X50-5N"),
+        ("TO-276-AA", "TRXLCC1016X752X315-3N"),
+    ] {
+        let found = footprint_tools::lookup::find(name).unwrap();
+        assert_eq!(found[0].name, id);
+        assert_eq!(made(&found[0].spec, Pick::Nom).package.ipc_name, name);
+    }
+    let found = footprint_tools::lookup::find("PSON50P210X310X80-8N").unwrap();
+    assert!(found[0].spec.dims.get("L1").is_some());
+}
+
+#[test]
+fn terminals_beside_metal_on_the_ends_stop_at_the_end() {
+    // FP-FAM-7.14
+    for id in ["MO-340-CA", "MO-340-DA"] {
+        let g = made(&built_in(id), Pick::Max);
+        let end = g.package.body.x / 2.0;
+        assert!(bounds(&g, "pin_1")[0][0] > -end - 0.02, "{id}");
+    }
+}

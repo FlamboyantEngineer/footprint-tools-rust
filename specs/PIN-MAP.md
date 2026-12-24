@@ -64,7 +64,8 @@ Main tests: [`tests/rules.rs`](../crates/footprint-tools/tests/rules.rs),
   `edge` (`left`, `bottom`, `right`, `top`), the centre `at` along it, `width` and `length` as
   dimension rows, and optionally `setback` from the edge and the `radius` of the inner end. They
   follow the pick and are as thick as `A3`, by default 0.2 mm, at most 90 % of the body's top.
-- **FP-PIN-3.10** `lead_height` draws a box of that height over the land's bounds in the 3D model.
+- **FP-PIN-3.10** `lead_height` draws a box of that height over the land's bounds in the 3D model. Under
+  a pad turned by another angle than a quarter it is turned too.
 
 ## 4. The exposed pad
 
