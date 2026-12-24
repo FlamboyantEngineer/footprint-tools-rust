@@ -170,3 +170,66 @@ fn impossible_tabs_are_refused() {
         assert!(made.is_err(), "{row}");
     }
 }
+
+/// FP-OUT-2.4: leads that are not on the pitch, or are wider than the others, stand where registered.
+#[test]
+fn uneven_leads_stand_where_registered() {
+    let middle = |made: &[Solid], name: &str| {
+        let [lo, hi] = bounds(made, name);
+        f64::midpoint(lo[1], hi[1])
+    };
+    let made = outline("MO-319", Pick::Nom);
+    for (name, y) in [
+        ("pin_1", 2.75),
+        ("pin_2", 1.45),
+        ("pin_4", -1.15),
+        ("pin_5", -2.75),
+    ] {
+        near(middle(&made, name), y);
+    }
+    let made = outline("SC-97", Pick::Nom);
+    for (name, y, wide) in [
+        ("pin_1", 3.5, 1.0),
+        ("pin_2", 1.5, 1.0),
+        ("pin_3", -2.0, 3.6),
+    ] {
+        near(middle(&made, name), y);
+        near(size(&made, name)[1], wide);
+    }
+}
+
+/// FP-OUT-2.4: the outlines by registration have its span, height, and number of leads.
+#[test]
+fn registered_power_packages_have_their_sizes() {
+    for (id, leads, span, high) in [
+        ("TO-252-AC", 2, 9.655, 1.905),
+        ("TO-252-AE", 2, 9.0, 1.30),
+        ("TO-263-AA", 3, 15.245, 4.445),
+        ("TO-263-CB", 6, 15.245, 4.445),
+        ("TO-278-AC", 2, 5.20, 1.00),
+        ("TO-278-BB", 2, 7.90, 1.00),
+        ("MO-169-AE", 15, 16.00, 4.49),
+        ("MO-169-BD", 9, 11.18, 1.90),
+        ("MO-235-AC", 4, 6.00, 0.70),
+        ("MO-306-AA", 7, 9.70, 2.30),
+        ("MO-327-BB", 7, 11.70, 2.40),
+        ("SC-98AB", 4, 9.60, 2.525),
+        ("HSSOP-10-UP", 10, 7.68, 1.35),
+        ("HDSOP-22-AC-UP", 22, 20.96, 2.30),
+    ] {
+        let made = outline(id, Pick::Nom);
+        let pins = made.iter().filter(|s| s.name.starts_with("pin_"));
+        let tabs = usize::from(!id.starts_with('H'));
+        assert_eq!(
+            pins.clone().filter(|s| s.name != "pin_1_mark").count(),
+            leads + tabs,
+            "{id}"
+        );
+        let ends = pins.map(|s| bounds(&made, &s.name));
+        let (lo, hi) = ends.fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), b| {
+            (lo.min(b[0][0]), hi.max(b[1][0]))
+        });
+        near(hi - lo, span);
+        near(bounds(&made, "body")[1][2], high);
+    }
+}

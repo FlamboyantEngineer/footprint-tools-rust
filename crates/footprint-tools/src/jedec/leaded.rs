@@ -1184,6 +1184,7 @@ fn tabs() -> Vec<Outline> {
                 "TO-252-AA",
                 "TO-252-2",
                 "SOT-428",
+                "SC-63",
             ],
             3,
             &["1", "", "3", "2"],
@@ -1320,7 +1321,14 @@ fn tabs() -> Vec<Outline> {
             "LFPAK-56",
             "JEDEC MO-235-AA",
             "LFPAK56 power transistor, 1.27 mm pitch",
-            &["LFPAK56", "SOT-669", "POWER-SO8", "MO-235", "MO-235-AA"],
+            &[
+                "LFPAK56",
+                "SOT-669",
+                "POWER-SO8",
+                "MO-235",
+                "MO-235-AA",
+                "SC-100",
+            ],
             4,
             &["1", "2", "3", "4", "5"],
             vec![
