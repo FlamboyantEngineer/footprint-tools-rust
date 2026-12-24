@@ -770,6 +770,15 @@ fn body_solids(b: &Body, palette: Palette, mirror: [f64; 2]) -> Vec<Solid> {
                 Solid::loft("body", color, Material::Body, &sections),
             ]
         }
+        BodyKind::Ceramic { lid, rim } => {
+            let edge = b.z1 - lid;
+            let [x, y] = [b.x / 2.0 - rim, b.y / 2.0 - rim];
+            let cover = placed(crate::plan::rect([-x, -y, x, y]));
+            vec![
+                Solid::prism("body", color, Material::Body, &ring, b.z0, edge),
+                Solid::prism("lid", colors::CAN, Material::Metal, &cover, edge, b.z1),
+            ]
+        }
         BodyKind::Parts => Vec::new(),
     };
     solids.extend(

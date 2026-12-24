@@ -93,7 +93,9 @@ What the symbols of each family are:
 
 - **FP-LAND-3.1** The land of a ball is a circle of the nominal ball diameter times 0.85 / 0.80 / 0.75
   at the levels A / B / C, rounded to the nearest 0.01 mm.
-- **FP-LAND-3.2** With `footprint.ipc.non_collapsible_balls` the factors are 1.15 / 1.10 / 1.05.
+- **FP-LAND-3.2** With `footprint.ipc.non_collapsible_balls` the factors are 1.15 / 1.10 / 1.05. So they
+  are for balls that hold the body as high as they are wide (a nominal `A1` of at least 0.95 `b`), as
+  those of ceramic packages do: they have not melted.
   `ball_land_ratio` replaces the factor.
 - **FP-LAND-3.3** The courtyard excess of a BGA is 2.0 / 1.0 / 0.5 mm.
 - **FP-LAND-3.4** Columns and pillars (`CGA`, `PCGA`) keep their shape and have the factors of 3.2.

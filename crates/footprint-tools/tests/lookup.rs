@@ -187,9 +187,9 @@ fn other_ipc_forms() {
     assert_eq!(c.spec.dims.get("T").unwrap().maximum(), 2.8);
     let c = first("BGA100C80P10X10_900X900X150D43N");
     assert_eq!(c.spec.dims.get("b").unwrap().nominal(), 0.43);
-    let c = first("BGA90C80P9X15_800X1300X120N");
+    let c = first("BGA91C80P9X15_800X1300X120N");
     assert!(
-        c.notes.iter().any(|n| n.contains("45 of 135")),
+        c.notes.iter().any(|n| n.contains("44 of 135")),
         "{:?}",
         c.notes
     );

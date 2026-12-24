@@ -294,6 +294,7 @@ fn lay_out(family: &Family, d: &Dims, pick: Pick, o: &Options) -> Result<Raw, Er
                 cols: *cols,
                 staggered: *staggered || prefix == "BGAS",
                 square: *square,
+                ceramic: is_ceramic_grid(family, o.form),
             };
             grid::grid_array(d, pick, o, grid)
         }
@@ -1090,6 +1091,21 @@ fn exposed_pad(
     Ok(Some((land, lead)))
 }
 
+/// Whether the body of a grid of contacts is ceramic: when asked, and that of columns and pillars.
+pub(crate) fn is_ceramic_grid(family: &Family, form: Option<Form>) -> bool {
+    let columns = |prefix: &str| !["PGA", "LGA", "BGA"].iter().any(|p| prefix.starts_with(p));
+    match family {
+        Family::Bga { .. } => form == Some(Form::Ceramic),
+        Family::GridArray { prefix, .. } => form == Some(Form::Ceramic) || columns(prefix),
+        _ => false,
+    }
+}
+
+/// Whether a ball has kept its shape: it holds the body as high as it is wide.
+fn keeps_shape(ball: &Dim, stand: &Dim) -> bool {
+    stand.nominal() >= 0.95 * ball.nominal()
+}
+
 /// BGA row letters: A … Y without I, O, Q, S, X, Z, then AA, AB, …
 pub fn bga_row_name(mut r: usize) -> String {
     const L: &[u8] = b"ABCDEFGHJKLMNPRTUVWY";
@@ -1139,7 +1155,11 @@ fn bga(d: &Dims, pick: Pick, o: &Options, rows: usize, cols: usize) -> Result<Ra
     let bx = d.need("E")?;
     let by = d.need("D")?;
     let ipc = Ipc::new(LeadFamily::NoLead { wall: 0.0 }, o.ipc);
-    let land_d = ipc.ball_land(&ball, o.ipc);
+    let own = IpcOverrides {
+        non_collapsible_balls: o.ipc.non_collapsible_balls || keeps_shape(&ball, &a1),
+        ..*o.ipc
+    };
+    let land_d = ipc.ball_land(&ball, &own);
     let courtyard = o.ipc.courtyard.unwrap_or(match ipc.density {
         crate::ipc::Density::A => 2.0,
         crate::ipc::Density::B => 1.0,
@@ -1184,7 +1204,16 @@ fn bga(d: &Dims, pick: Pick, o: &Options, rows: usize, cols: usize) -> Result<Ra
     let ledge = if small < 18.5 { 0.0 } else { 0.05 * small };
     let body = Body {
         pin1_chamfer: o.body.pin1_chamfer.unwrap_or(0.0),
-        ..Body::new([x, y], z0, z1, BodyKind::Bga { substrate, ledge })
+        ..Body::new(
+            [x, y],
+            z0,
+            z1,
+            if o.form == Some(Form::Ceramic) {
+                grid::ceramic_kind([x, y], z1 - z0)
+            } else {
+                BodyKind::Bga { substrate, ledge }
+            },
+        )
     };
     let stem = format!(
         "BGA{{n}}C{}P{}X{}_{}X{}X{}",

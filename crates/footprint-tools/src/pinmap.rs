@@ -8,24 +8,61 @@ use crate::family::{Raw, Slot, bga_row_index, corners, shape_of};
 use crate::package::{Aperture, Body, Land, LandShape, Lead, Pin, Side};
 use crate::plan;
 use crate::spec::{
-    Corners, CustomPad, LeadJoin, PadJoin, PinMap, Settings, Terminal, ViaGrid, Vias,
+    Corners, CustomPad, Family, LeadJoin, PadJoin, PinMap, Settings, Terminal, ViaGrid, Vias,
 };
 use crate::validate::MAX_PER_PAD;
 
-/// Whether `id` is listed in `missing`, BGA ranges (`C3:F6`) included.
-fn listed(list: &[String], id: &str) -> bool {
-    list.iter().any(|m| {
-        if m == id {
-            return true;
+/// The positions that a `missing` list names, BGA ranges (`C3:F6`) included.
+struct Listed<'a> {
+    names: HashSet<&'a str>,
+    /// The least and the greatest row and column of each range or ball.
+    ranges: Vec<[(usize, usize); 2]>,
+}
+
+impl<'a> Listed<'a> {
+    fn new(list: &'a [String]) -> Self {
+        let corners = |m: &String| {
+            let (a, b) = m.split_once(':').unwrap_or((m, m));
+            let ((ra, ca), (rb, cb)) = (grid(a)?, grid(b)?);
+            Some([(ra.min(rb), ca.min(cb)), (ra.max(rb), ca.max(cb))])
+        };
+        Listed {
+            names: list.iter().map(String::as_str).collect(),
+            ranges: list.iter().filter_map(corners).collect(),
         }
-        let Some((a, b)) = m.split_once(':') else {
-            return false;
-        };
-        let (Some((ra, ca)), Some((rb, cb)), Some((r, c))) = (grid(a), grid(b), grid(id)) else {
-            return false;
-        };
-        (ra.min(rb)..=ra.max(rb)).contains(&r) && (ca.min(cb)..=ca.max(cb)).contains(&c)
-    })
+    }
+
+    fn has(&self, id: &str) -> bool {
+        self.names.contains(id)
+            || (!self.ranges.is_empty() && grid(id).is_some_and(|at| self.in_range(at)))
+    }
+
+    fn in_range(&self, (r, c): (usize, usize)) -> bool {
+        (self.ranges.iter())
+            .any(|[lo, hi]| (lo.0..=hi.0).contains(&r) && (lo.1..=hi.1).contains(&c))
+    }
+}
+
+/// How many positions of a grid family a `missing` list takes away.
+pub(crate) fn missing_of_grid(family: &Family, list: &[String]) -> usize {
+    let (rows, cols, staggered) = match family {
+        Family::Bga { rows, cols } => (*rows, *cols, false),
+        Family::GridArray {
+            rows,
+            cols,
+            staggered,
+            ..
+        } => (*rows, *cols, *staggered),
+        _ => return 0,
+    };
+    if list.is_empty() {
+        return 0;
+    }
+    let listed = Listed::new(list);
+    let all = (0..rows).flat_map(|r| (0..cols).map(move |c| (r, c)));
+    all.filter(|(r, c)| !(staggered && (r + c) % 2 == 1))
+        .filter(|(r, c)| listed.in_range((*r, c + 1)))
+        .count()
 }
 
 /// Row and column of a BGA ball name such as `AB12`.
@@ -58,9 +95,10 @@ pub(crate) fn present<'a>(
     raw: &'a Raw,
     map: &'a PinMap,
 ) -> impl Iterator<Item = (usize, &'a Slot)> {
-    raw.slots.iter().enumerate().filter(|(i, s)| {
+    let missing = Listed::new(&map.missing);
+    raw.slots.iter().enumerate().filter(move |(i, s)| {
         let number = map.numbers.get(*i).map(|n| n.trim());
-        !matches!(number, Some("" | "-")) && !listed(&map.missing, &s.id)
+        !matches!(number, Some("" | "-")) && !missing.has(&s.id)
     })
 }
 
@@ -98,8 +136,8 @@ pub fn apply(
         }
     }
     for m in &map.missing {
-        let one = std::slice::from_ref(m);
-        if !ids.contains(m.as_str()) && !raw.slots.iter().any(|s| listed(one, &s.id)) {
+        let one = Listed::new(std::slice::from_ref(m));
+        if !ids.contains(m.as_str()) && !raw.slots.iter().any(|s| one.has(&s.id)) {
             check(m, "pins.missing")?;
         }
     }
@@ -217,6 +255,9 @@ pub fn apply(
                 if let Some(s) = o.shape {
                     l.shape = shape_of(s);
                 }
+            }
+            for l in &mut p.leads {
+                l.shift(o.offset.unwrap_or_default());
             }
             if o.lead_width.is_some() || o.lead_offset.is_some() {
                 let turned = |l: &Lead| {
@@ -688,10 +729,10 @@ mod tests {
     #[test]
     fn bga_ranges() {
         let list = vec!["C3:D4".to_owned(), "A1".to_owned()];
-        assert!(listed(&list, "A1"));
-        assert!(listed(&list, "C3"));
-        assert!(listed(&list, "D4"));
-        assert!(!listed(&list, "E4"));
-        assert!(!listed(&list, "C5"));
+        assert!(Listed::new(&list).has("A1"));
+        assert!(Listed::new(&list).has("C3"));
+        assert!(Listed::new(&list).has("D4"));
+        assert!(!Listed::new(&list).has("E4"));
+        assert!(!Listed::new(&list).has("C5"));
     }
 }

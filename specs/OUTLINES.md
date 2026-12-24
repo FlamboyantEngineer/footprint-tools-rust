@@ -10,9 +10,10 @@ every outline at every pick, and [`tests/density.rs`](../crates/footprint-tools/
 - **FP-OUT-1.2** An unknown id is `Error::UnknownOutline`.
 - **FP-OUT-1.3** The outline gives the family, unless the spec names one, and every row of the table
   that the spec lacks.
-- **FP-OUT-1.4** The outline's pin numbers and lead widths apply only when the family is the outline's
-  own. A spec's `pins.numbers` and its overrides win, the latter key by key: a spec that only moves the
-  tab of a `SOT-223` keeps its width.
+- **FP-OUT-1.4** The outline's pin numbers, empty positions and lead widths apply only when the family is
+  the outline's own. A spec's `pins.numbers` and its overrides win, the latter key by key: a spec that
+  only moves the tab of a `SOT-223` keeps its width. The empty positions of a ball pattern give way to a
+  spec's own `pins.missing`, and to `pins.numbers`, which says of every position whether it is there.
 - **FP-OUT-1.5** The id is added to the footprint's keywords, as the outline spells it.
 - **FP-OUT-1.6** `jedec::all()` and `fptool list` give every outline with its standard and description.
 
@@ -54,7 +55,10 @@ that is how the package is known, and otherwise its common name.
 | `MS-023-…`, `MS-027-…`, `MO-077-AF`, `MO-088-…`, `MO-091-…`, `MO-105-AA`, `MO-121-…`, `MO-123-AA`, `MO-124-…`, `MO-165-…`, `MO-181-AA`, `MO-199-…` (SOJ) | `small_outline` | the JEDEC registration of the id |
 | `MS-018-AA` to `-AG`, `MS-016-AA` to `-AE`, `MO-047-AH`, `MO-087-…` (PLCC); `LCC-16` to `-84`, `MO-041-…`, `MS-014-…` (LCC) | `chip_carrier` | JEDEC MS-018, MS-016, MO-047, MO-087; MS-004, MO-041, MS-014 |
 | `MO-082-…`, `MO-084-…`, `MO-114-…` (CQFP) | `chip_carrier` | JEDEC MO-082, MO-084, MO-114 |
-| `BGA-…` | `bga` | JEDEC MS-034, MS-028, MO-192, -195, -205, -207, -211, -225, -275 |
+| `BGA-…` | `bga`, and `grid_array` for those that end in `-STAGGERED` | JEDEC MS-034, MS-028, MO-192, -195, -205, -207, -210, -211, -216, -225, -234, -246, -261, -275, -276, -284, -285, -295, -298, -301, -304, -307, -308, -311, -313, -317, -318, -321, -322, -323, -328, -330, -336, -338, -342, -344, -350, -352, -360, -361, -363, -365, -367, -373, -376, -377 |
+| `CBGA-…` (ceramic) | `bga` | JEDEC MO-156, MO-157 |
+| `CGA-…` (columns) | `grid_array`, prefix `CGA` | JEDEC MO-158, MO-159 |
+| `MS-017-AA` to `-AM` (ceramic pin grids) | `grid_array`, prefix `PGA` | JEDEC MS-017 |
 | `DIP-4` to `DIP-64`; `CDIP-8` to `-40`; `OSC-DIP-8`, `-14` | `dual_in_line` | JEDEC MS-001, MS-010, MS-011, MO-001, MO-015, MO-016, MO-095; ceramic: MS-030, MS-032, MO-036 |
 | `MS-001-…`, `MS-010-…`, `MO-001-…`, `MO-015-AN`, `MO-016-…`, `MO-024-…`, `MO-095-…`, `MO-122-…` (other DIPs); `MS-019-…`, `MS-020-…`, `MS-021-AA`, `MO-026-…` (shrink DIPs); `MS-030-…`, `MS-031-AA`, `MS-032-AC`, `MO-103-…` (ceramic); `MS-015-…`, `MO-037-AA`, `MO-038-…`, `MO-039-AA` (leads on the sides) | `dual_in_line`, the last with the prefix `DIPC` | JEDEC, by their ids |
 | `ZIP-16` to `-40`; `SC-71`, `SC-72` | `single_in_line` | JEDEC MO-054, MO-072; JEITA |
@@ -73,9 +77,10 @@ that is how the package is known, and otherwise its common name.
 
 - **FP-OUT-2.1** Chip heights are those of thick-film resistors. A capacitor or inductor gives its own
   `T` and prefix.
-- **FP-OUT-2.2** Exposed pads (`D2`, `E2`), all BGA rows and every outline called typical in its
-  standard's name are usual values. The standards have a range for the pad of each variation, but many
-  parts have another one, some a larger one. The datasheet's rows should replace them.
+- **FP-OUT-2.2** Exposed pads (`D2`, `E2`), and what an outline calls typical in its standard's
+  name, such as the height of ball grids, are usual values. The standards have a range for the pad of
+  each variation, but many parts have another one, some a larger one. The datasheet's rows should
+  replace them.
 - **FP-OUT-2.3** `SOT-23`, `SC-70`, `SOT-223` and flange-mounted transistors have no pin 1 mark on the
   body: their leads tell the orientation.
 - **FP-OUT-2.4** Outlines with leads cut off or left out are laid out with all positions and numbered
@@ -91,10 +96,16 @@ that is how the package is known, and otherwise its common name.
   length of its body.
 - **FP-OUT-2.7** The leads of a flange-mounted outline fit the width of its body, and its hole is
   within its flange.
+- **FP-OUT-2.8** The id of a grid has the count of its contacts, its body and its pitch, across the
+  columns first: `BGA-200-10x14.5-0.8x0.65`. The contacts are those of the standard's pattern, whose
+  empty positions have no land. Where two grids agree in all of these, the later one's id ends with its
+  columns and rows: `BGA-78-9x11-0.8-10x13`. The pins of `MS-017-…` stand in rings around the cavity.
 
 ## Known gaps
 
 - A standard's variation that is not listed is found by its [IPC name](NAMES.md#2-ipc-names), or made
   from its family and rows.
-- Pin grid arrays, headers and ceramic flat packs have no outline: their sizes vary by part. Headers get
+- Headers and ceramic flat packs have no outline: their sizes vary by part. Headers get
   [usual sizes](FAMILIES.md#8-through-hole-forms) instead.
+- Ball grids with columns or zones at two distances, land grids with lands of two sizes and packages
+  with lands on their top have no outline.

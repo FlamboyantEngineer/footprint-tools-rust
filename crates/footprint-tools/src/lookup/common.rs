@@ -31,7 +31,7 @@ pub(super) fn outlines(text: &str) -> Vec<Candidate> {
     let sized = text
         .split('_')
         .any(|w| w.starts_with('W') || sizes(w).is_some_and(|v| v.len() > 1));
-    let all = jedec::all();
+    let all = jedec::built_in();
     let mut from = text;
     loop {
         let mut head = from;
@@ -172,6 +172,8 @@ struct Parts {
     /// The two or three sizes.
     body: Option<(f64, f64, Option<f64>)>,
     pitch: Option<f64>,
+    /// The pitch between rows, when it is another one than that between columns.
+    pitch_y: Option<f64>,
     /// The distance between two rows of holes.
     row: Option<f64>,
     /// It has an exposed pad.
@@ -201,11 +203,12 @@ fn split(text: &str) -> Result<Parts, Error> {
                 continue;
             }
         } else if letters == "P" {
-            let v = sizes(number).filter(|v| v.len() == 1);
+            let v = sizes(number).filter(|v| v.len() <= 2);
             let Some(v) = v else {
                 return unknown(format!("{word:?} is not a pitch"));
             };
             p.pitch = Some(v[0]);
+            p.pitch_y = v.get(1).copied();
             continue;
         } else if letters == "W" {
             p.row = sizes(number).filter(|v| v.len() == 1).map(|v| v[0]);
@@ -234,6 +237,9 @@ fn split(text: &str) -> Result<Parts, Error> {
                 Some([x, y, h]) => p.body = Some((*x, *y, Some(*h))),
                 _ => return unknown(format!("{word:?} is not a size")),
             }
+        } else if let (None, Ok(count @ 1000..=4096)) = (p.pins, number.parse()) {
+            // More than any size.
+            p.pins = Some(count);
         } else if let Some([v]) = sizes(number).as_deref() {
             let whole = !number.contains('.') && !number.ends_with("MM");
             if whole && p.pins.is_none() {
@@ -258,8 +264,9 @@ pub(super) fn read(text: &str) -> Result<Vec<Candidate>, Error> {
     }
     let p = split(text)?;
     let kind = p.kind.as_str();
-    let all = jedec::all();
-    let same: Vec<&Outline> = (all.iter()).filter(|o| o.kinds().contains(&kind)).collect();
+    let same: Vec<&Outline> = (jedec::built_in().iter())
+        .filter(|o| o.kinds().contains(&kind))
+        .collect();
     let Some(first) = same.first() else {
         return unknown(format!(
             "{kind:?} is not a kind of package that is built in, and {text:?} is not an IPC name \
@@ -286,7 +293,17 @@ pub(super) fn read(text: &str) -> Result<Vec<Candidate>, Error> {
         first.family(),
         Family::NoLeadDual { .. } | Family::NoLeadQuad { .. }
     );
-    let mut n = Named::new(resized(&first.family(), &p, leads)?);
+    // A built-in outline may say how a count that fills no square is laid out.
+    let (family, unlike) = match resized(&first.family(), &p, leads) {
+        Ok(family) => (family, None),
+        Err(e) if p.grid.is_none() => match same.iter().find(|o| o.pin_count() == leads) {
+            Some(o) => (o.family(), Some(e)),
+            None => return Err(e),
+        },
+        Err(e) => return Err(e),
+    };
+    let mut n = Named::new(family);
+    n.grid = p.grid.is_some();
     n.exposed = counted || p.exposed || no_lead;
     if let Some((x, y, h)) = p.body {
         let [across, along] = body_symbols(&n.family);
@@ -295,7 +312,10 @@ pub(super) fn read(text: &str) -> Result<Vec<Candidate>, Error> {
     }
     // The leads of a shrink DIP are closer than the usual ones.
     let pitch = p.pitch.or((kind == "SDIP").then_some(1.778));
-    n.given.extend(pitch.map(|v| ("e", v)));
+    match (pitch, p.pitch_y) {
+        (Some(x), Some(y)) => n.given.extend([("eE", x), ("eD", y)]),
+        (x, _) => n.given.extend(x.map(|v| ("e", v))),
+    }
     if let (Family::DualInLine { .. }, Some(row)) = (&n.family, p.row) {
         n.given.push(("eA", row));
     }
@@ -309,12 +329,16 @@ pub(super) fn read(text: &str) -> Result<Vec<Candidate>, Error> {
             "three or five leads: the empty ones of the six positions go in pins.missing".into(),
         );
     } else if missing > 0 {
-        n.notes.push(format!(
+        n.pins = leads;
+        n.left_out = Some(format!(
             "{missing} of {} contacts are left out: list them in pins.missing",
             n.family.positions()
         ));
     }
     let mut found = complete(&n, |o| o.kinds().contains(&kind));
+    if let (Some(e), None) = (unlike, &found[0].standard) {
+        return Err(e);
+    }
     // Metal in the top.
     let up = |c: &Candidate| c.spec.dims.get("D3").is_some();
     if ["SLUGUP", "TOPEP"].iter().any(|w| text.contains(w)) && found.iter().any(up) {
@@ -324,7 +348,7 @@ pub(super) fn read(text: &str) -> Result<Vec<Candidate>, Error> {
     let enough = match n.family {
         // Those with a usual pitch: the row spacing, or the pin count alone, says the rest.
         Family::DualInLine { .. } | Family::SingleInLine { .. } => true,
-        _ => n.get("e").is_some() && p.body.is_some(),
+        _ => p.pitch.is_some() && p.body.is_some(),
     };
     if found[0].standard.is_none() && !enough {
         let mut have: Vec<usize> = same.iter().map(|o| o.pin_count()).collect();

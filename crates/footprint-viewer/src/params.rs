@@ -730,6 +730,7 @@ fn form(f: Form) -> &'static str {
         Form::Tower => "Tower",
         Form::Corner => "Corner",
         Form::Base => "Base",
+        Form::Ceramic => "Ceramic",
     }
 }
 

@@ -9,6 +9,7 @@
 mod carriers;
 mod chips;
 mod diodes;
+mod grids;
 mod inductors;
 mod inner;
 mod lamps;
@@ -40,10 +41,12 @@ pub struct Outline {
     pub standard: &'static str,
     /// Short description.
     pub description: String,
-    family: Family,
+    pub(crate) family: Family,
     rows: Vec<(&'static str, Dim)>,
     numbers: Vec<&'static str>,
     overrides: Vec<(&'static str, PadOverride)>,
+    /// Positions of a grid without a contact: names and ranges such as `C3:F6`.
+    missing: Vec<String>,
     /// Other whole names of this outline, such as `SC-74A`.
     names: &'static [&'static str],
     /// What its kind is called before a pin count, such as `SOIC` and `SO`.
@@ -83,6 +86,7 @@ impl Outline {
             && self.numbers == other.numbers
             && self.overrides == other.overrides
             && (&self.extra, self.letter) == (&other.extra, other.letter)
+            && self.missing == other.missing
             && (self.form, self.color, self.chamfer) == (other.form, other.color, other.chamfer)
             && (self.cut_corner, self.pin1_mark, self.lead_exit)
                 == (other.cut_corner, other.pin1_mark, other.lead_exit)
@@ -95,6 +99,11 @@ impl Outline {
 
     fn names(mut self, names: &'static [&'static str]) -> Self {
         self.names = names;
+        self
+    }
+
+    fn missing(mut self, positions: Vec<String>) -> Self {
+        self.missing = positions;
         self
     }
 
@@ -143,7 +152,9 @@ impl Outline {
     pub fn pin_count(&self) -> usize {
         let positions = self.family.positions();
         let empty = |n: &&&str| matches!(n.trim(), "" | "-");
-        positions - self.numbers.iter().filter(empty).count() + self.extra.len()
+        let empty = self.numbers.iter().filter(empty).count();
+        let missing = crate::pinmap::missing_of_grid(&self.family, &self.missing);
+        positions.saturating_sub(empty + missing) + self.extra.len()
     }
 
     /// Whether it has pads that its family does not place.
@@ -170,6 +181,7 @@ impl Outline {
                 number: self.letter.map(|_| "EP".to_owned()),
                 ..ExposedPad::default()
             },
+            missing: self.missing.clone(),
             ..PinMap::default()
         }
     }
@@ -231,6 +243,7 @@ fn outline(
         overrides: Vec::new(),
         extra: Vec::new(),
         letter: None,
+        missing: Vec::new(),
         names: &[],
         classes: &[],
         typical: &[],
@@ -250,7 +263,7 @@ pub fn all() -> Vec<Outline> {
 }
 
 /// The outlines, made once: every generation looks one up.
-fn built_in() -> &'static [Outline] {
+pub(crate) fn built_in() -> &'static [Outline] {
     static OUTLINES: OnceLock<Vec<Outline>> = OnceLock::new();
     OUTLINES.get_or_init(outlines)
 }
@@ -749,55 +762,7 @@ fn outlines() -> Vec<Outline> {
             .typical(&["D2", "E2"]),
         );
     }
-    // Typical BGAs (not fixed by MO-275 variations; replace with the datasheet's table).
-    for (id, rows, body, e, ball, a, a1) in [
-        (
-            "BGA-256-17x17-1.0",
-            16,
-            17.0,
-            1.0,
-            n(0.40, 0.50, 0.60),
-            max(1.70),
-            n(0.30, 0.40, 0.50),
-        ),
-        (
-            "BGA-121-8x8-0.65",
-            11,
-            8.0,
-            0.65,
-            n(0.25, 0.30, 0.35),
-            max(1.20),
-            n(0.16, 0.21, 0.26),
-        ),
-        (
-            "BGA-64-5x5-0.5",
-            8,
-            5.0,
-            0.5,
-            n(0.25, 0.30, 0.35),
-            max(1.00),
-            n(0.15, 0.20, 0.25),
-        ),
-    ] {
-        out.push(
-            outline(
-                id,
-                "JEDEC MO-275 style (typical)",
-                format!("BGA, {rows} x {rows} balls, {body:.0} x {body:.0} mm body, {e} mm pitch"),
-                Family::Bga { rows, cols: rows },
-                vec![
-                    ("A", a),
-                    ("A1", a1),
-                    ("b", ball),
-                    ("D", bsc(body)),
-                    ("E", bsc(body)),
-                    ("e", bsc(e)),
-                ],
-            )
-            .classes(BGA)
-            .typical(&["A", "A1", "b"]),
-        );
-    }
+    out.extend(grids::all());
     out.extend(leaded::all());
     out.extend(diodes::all());
     out.extend(signal::all());

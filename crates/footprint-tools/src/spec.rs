@@ -745,7 +745,7 @@ pub enum LeadJoin {
 pub struct PadOverride {
     /// Land size `[x, y]` before rotation.
     pub size: Option<[f64; 2]>,
-    /// Shift of the land centre.
+    /// Shift of the land centre, and of a ball or another contact of a grid with it.
     pub offset: Option<[f64; 2]>,
     /// Shape.
     pub shape: Option<LandShapeSpec>,
@@ -959,6 +959,8 @@ pub enum Form {
     Corner,
     /// Inductor: a round shield on a square base.
     Base,
+    /// Contacts on a grid: one piece of ceramic under a metal lid, not a laminate with a mold cap.
+    Ceramic,
 }
 
 impl Form {
@@ -976,6 +978,7 @@ impl Form {
             Family::Can { prefix } if prefix.starts_with("IND") => {
                 &[Form::Shielded, Form::Tower, Form::Corner, Form::Base]
             }
+            Family::Bga { .. } | Family::GridArray { .. } => &[Form::Ceramic],
             Family::Flange { .. } => &[
                 Form::OpenTab,
                 Form::MetalBack,

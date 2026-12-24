@@ -32,7 +32,10 @@ where the datasheet differs and generated. It needs no feature.
   too, only it is given. When none fits, one package is made with assumed values.
 - **FP-NAME-2.3** A manufacturer's abbreviation in front, a lead length and width (`L60X24`), a ball
   diameter (`D43`), an exposed pad (`T345`, `T365X200`) and a count of positions behind the pins
-  (`-19_15`) are read. Names do not say which positions are empty, so a note asks for them.
+  (`-19_15`) are read. Names do not say which positions are empty: a note asks for them, or to compare
+  them when a built-in outline with that count and grid has a pattern.
+- **FP-NAME-2.6** A ball count without a grid (`BGA-84`) finds the outlines with as many balls, whatever
+  their columns and rows. A pitch may be two, across the columns first (`P0.8x0.65mm`).
 - **FP-NAME-2.5** Every prefix of the [families](FAMILIES.md) is read, with the fields that
   [FOOTPRINT.md](FOOTPRINT.md#2-names) lists. A name does not have every row: lead sizes, body heights
   and the like are assumed.
