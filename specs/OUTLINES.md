@@ -42,9 +42,11 @@ that is how the package is known, and otherwise its common name.
 | `SOT-89`, `TO-252-3`, `-5`, `TO-263-3`, `-4`, `-5`, `-7`, `-9`, `TO-268-3`, `TO-277A`, `TOLL`, `LFPAK-33`, `-56`, `-88` | `tab` | JEDEC TO-243, TO-252, TO-263, TO-268, TO-277, MO-235 |
 | `LQFP-…` and `TQFP-…`, 28 sizes each; `PQFP-…` | gull wing, four sides | JEDEC MS-026, MS-022, MS-029 |
 | `QFN-…`, `MO-241-AA` to `-AC`; `DFN-…`, `MO-240-AA` | no-lead | JEDEC MO-220, MO-241, MO-229, MO-240 |
+| `MO-340-…` (`DFN1010-3`, `DFN1110-3`, `DFN1412-3`), `MO-343-…` (`SOD-882D`, `DFN1608-2`) | `dfn`, `custom` | JEDEC MO-340, MO-343 |
 | `DFN1006-2`, `-3`, `DFN0603-2`, `XTAL-2016-4` to `-5032-4`, `OSC-3225-4` to `-7050-4` | `dfn` | typical |
 | `MS-023-…`, `MS-027-…` (SOJ) | `small_outline` | JEDEC MS-023, MS-027 |
-| `MS-018-AA` to `-AF`, `MS-016-AE` (PLCC); `LCC-20` to `-68` | `chip_carrier` | JEDEC MS-018, MS-016, MS-004 |
+| `MS-018-AA` to `-AG`, `MS-016-AA` to `-AE` (PLCC); `LCC-16` to `-84` | `chip_carrier` | JEDEC MS-018, MS-016, MS-004 |
+| `MO-082-…`, `MO-084-…`, `MO-114-…` (CQFP) | `chip_carrier` | JEDEC MO-082, MO-084, MO-114 |
 | `BGA-…` | `bga` | JEDEC MS-034, MS-028, MO-192, -195, -205, -207, -211, -225, -275 |
 | `DIP-4` to `DIP-64`; `CDIP-8` to `-40`; `OSC-DIP-8`, `-14` | `dual_in_line` | JEDEC MS-001, MS-010, MS-011, MO-095; MIL-STD-1835 |
 | `SIP-4` to `-14`; `TO-92`, `-WIDE`, `-TRIANGLE`, `-WIDE-TRIANGLE`, `-2`, `-MINI`, `TO-92L`, `TO-92S` | `single_in_line` | typical; JEDEC TO-226 |
@@ -62,7 +64,8 @@ that is how the package is known, and otherwise its common name.
 - **FP-OUT-2.1** Chip heights are those of thick-film resistors. A capacitor or inductor gives its own
   `T` and prefix.
 - **FP-OUT-2.2** Exposed pads (`D2`, `E2`), all BGA rows and every outline called typical in its
-  standard's name are usual values: no standard fixes them. The datasheet's rows should replace them.
+  standard's name are usual values. The standards have a range for the pad of each variation, but many
+  parts have another one, some a larger one. The datasheet's rows should replace them.
 - **FP-OUT-2.3** `SOT-23`, `SC-70`, `SOT-223` and flange-mounted transistors have no pin 1 mark on the
   body: their leads tell the orientation.
 - **FP-OUT-2.4** Outlines with leads cut off or left out are laid out with all positions and numbered

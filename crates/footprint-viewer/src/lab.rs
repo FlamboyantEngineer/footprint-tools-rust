@@ -183,7 +183,7 @@ pub(crate) const KINDS: &[(&str, &[Type])] = &[
                 "DFN",
                 "",
                 More(
-                    &["DFN1006-2", "DFN0603-2"],
+                    &["DFN1006-2", "DFN0603-2", "MO-343-*"],
                     &[("1.4 x 0.9 mm", "DIODFN140X90X50-2N")],
                 ),
             ),
@@ -404,16 +404,14 @@ pub(crate) const KINDS: &[(&str, &[Type])] = &[
             (
                 "Ceramic QFP",
                 "CQFP",
-                One(
-                    "[family]\ntype = \"chip_carrier\"\nprefix = \"CQFP\"\npins_x = 16\npins_y = 16\n\n[dims]\ne = 0.8\nb = [0.3, 0.45]\nL = [0.45, 0.75]\nE = 17.2\nE1 = 14\nD = 17.2\nD1 = 14\nA = 2.45\nA1 = 0.2\nc = 0.15\n",
-                ),
+                Outlines(&["MO-082-*", "MO-084-*", "MO-114-*"]),
             ),
             ("QFN", "DHVQFN MO-241", Outlines(&["QFN-*", "MO-241-*"])),
             (
                 "DFN",
                 "SON transistor",
                 More(
-                    &["DFN-*", "MO-240-*", "DFN1006-3"],
+                    &["DFN-*", "MO-240-*", "MO-340-*", "DFN1006-3"],
                     &[("Transistor, 1.2 x 0.8 mm", "TRXDFN120X80X50-3N")],
                 ),
             ),

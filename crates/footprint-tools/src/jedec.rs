@@ -6,11 +6,13 @@
 //! should replace them. A spec names an outline with `jedec = "<id>"` and its own `[dims]` rows win
 //! over the outline's.
 
+mod carriers;
 mod chips;
 mod inductors;
 mod lamps;
 mod leaded;
 mod leadless;
+mod nolead;
 mod passive;
 mod slugs;
 mod small;
@@ -175,6 +177,11 @@ fn max(v: f64) -> Dim {
 }
 fn tol(v: f64, t: f64) -> Dim {
     Dim::new(v - t, v, v + t)
+}
+
+/// A length in inches, as many of these drawings have them.
+fn inch(v: f64) -> f64 {
+    (v * 25.4 * 1000.0).round() / 1000.0
 }
 
 fn outline(
@@ -623,8 +630,8 @@ fn outlines() -> Vec<Outline> {
                     ("b", n(0.18, 0.25, 0.30)),
                     ("D", bsc(body)),
                     ("E", bsc(body)),
-                    ("D2", tol(ep, 0.10)),
-                    ("E2", tol(ep, 0.10)),
+                    ("D2", tol(ep, 0.05)),
+                    ("E2", tol(ep, 0.05)),
                     ("e", bsc(0.5)),
                     ("L", n(0.30, 0.40, 0.50)),
                 ],
@@ -634,7 +641,19 @@ fn outlines() -> Vec<Outline> {
         );
     }
     // MO-229 DFN.
-    for (id, pins, d, e_body, e, b, d2, e2) in [
+    let long = n(0.30, 0.40, 0.50);
+    for (id, pins, d, e_body, e, b, d2, e2, l) in [
+        (
+            "DFN-6-2x2-0.65",
+            6,
+            2.0,
+            2.0,
+            0.65,
+            n(0.25, 0.30, 0.35),
+            1.50,
+            0.70,
+            n(0.20, 0.30, 0.45),
+        ),
         (
             "DFN-8-3x3-0.65",
             8,
@@ -644,6 +663,7 @@ fn outlines() -> Vec<Outline> {
             n(0.25, 0.30, 0.35),
             2.40,
             1.65,
+            long,
         ),
         (
             "DFN-10-3x3-0.5",
@@ -654,16 +674,7 @@ fn outlines() -> Vec<Outline> {
             n(0.18, 0.25, 0.30),
             2.40,
             1.65,
-        ),
-        (
-            "DFN-6-2x2-0.65",
-            6,
-            2.0,
-            2.0,
-            0.65,
-            n(0.25, 0.30, 0.35),
-            1.60,
-            0.90,
+            long,
         ),
     ] {
         out.push(
@@ -685,10 +696,10 @@ fn outlines() -> Vec<Outline> {
                     ("b", b),
                     ("D", bsc(d)),
                     ("E", bsc(e_body)),
-                    ("D2", tol(d2, 0.10)),
-                    ("E2", tol(e2, 0.10)),
+                    ("D2", tol(d2, 0.05)),
+                    ("E2", tol(e2, 0.05)),
                     ("e", bsc(e)),
-                    ("L", n(0.30, 0.40, 0.50)),
+                    ("L", l),
                 ],
             )
             .classes(DFN)
@@ -746,6 +757,8 @@ fn outlines() -> Vec<Outline> {
     }
     out.extend(leaded::all());
     out.extend(leadless::all());
+    out.extend(carriers::all());
+    out.extend(nolead::all());
     out.extend(passive::all());
     out.extend(through::all());
     out.extend(transistors::all());
