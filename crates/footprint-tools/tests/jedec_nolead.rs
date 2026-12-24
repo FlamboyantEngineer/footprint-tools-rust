@@ -298,18 +298,23 @@ fn joined_terminals_are_one_piece_with_the_size_of_the_standard() {
     near(drain[1][0], 3.005);
     // Pin 1 is at the top left.
     assert!(source[1][1] > 0.0 && gate[1][1] < 0.0);
-    let g = made(&built_in("SMD-0.5"), Pick::Nom);
+    let g = made(&built_in("TO-276-AA"), Pick::Nom);
     let [small, large] = ["pin_1", "pin_3"].map(|n| bounds(&g, n));
     near(small[1][1] - small[0][1], 2.413);
     near(large[1][1] - large[0][1], 7.264);
     near(large[1][0] - large[0][0], 5.715);
-    near(small[1][0] + 0.762, large[0][0]);
+    // The gap, from two edges that are each rounded.
+    assert!((large[0][0] - small[1][0] - 0.762).abs() < 2e-3);
 }
 
 #[test]
 fn a_lead_under_a_turned_pad_is_turned() {
     // FP-PIN-3.10
-    let g = made(&built_in("MO-340-DA"), Pick::Nom);
+    let text = "family = { type = 'dfn', prefix = 'TRXDFN', pins = 4 }\n\
+                dims = { A = 0.5, b = 0.23, L = 0.25, D = 1.1, E = 0.85, e = 0.6, e1 = 0.75 }\n\
+                [[pins.extra]]\nnumber = '5'\nat = [0, 0]\nsize = [0.3, 0.3]\n\
+                rotation = 45\nlead_height = 0.07\n";
+    let g = made(&Spec::from_toml(text).unwrap(), Pick::Nom);
     let b = bounds(&g, "pin_5");
     near(b[1][0], 0.15 * 2.0_f64.sqrt());
     let corners = g.model.solids.iter().find(|s| s.name == "pin_5").unwrap();
@@ -321,7 +326,6 @@ fn names_of_outlines_with_their_own_pads_are_read() {
     // FP-NAME-2.6
     for (id, name) in [
         ("MO-364-A", "TRXDFN600X500X110-3M"),
-        ("MO-340-DA", "TRXDFN85X110X50-5N"),
         ("TO-276-AA", "TRXLCC1016X752X315-3N"),
     ] {
         let found = footprint_tools::lookup::find(name).unwrap();
@@ -335,9 +339,60 @@ fn names_of_outlines_with_their_own_pads_are_read() {
 #[test]
 fn terminals_beside_metal_on_the_ends_stop_at_the_end() {
     // FP-FAM-7.14
-    for id in ["MO-340-CA", "MO-340-DA"] {
-        let g = made(&built_in(id), Pick::Max);
-        let end = g.package.body.x / 2.0;
-        assert!(bounds(&g, "pin_1")[0][0] > -end - 0.02, "{id}");
+    let g = made(&built_in("MO-340-CA"), Pick::Max);
+    let end = g.package.body.x / 2.0;
+    assert!(bounds(&g, "pin_1")[0][0] > -end - 0.02);
+}
+
+#[test]
+fn leads_curled_in_beside_a_corner_do_not_meet() {
+    // FP-BODY-2.10
+    for (id, last) in [("MS-018-AB", 4), ("MO-087-AA", 4), ("MS-016-AC", 2)] {
+        for pick in [Pick::Min, Pick::Nom, Pick::Max] {
+            let g = made(&built_in(id), pick);
+            // The curls of the last lead of the top row and of the first one on the left, below
+            // the wide part of both.
+            let curl = |n: usize| {
+                let name = format!("pin_{n}");
+                let own = (g.model.solids.iter()).filter(move |s| s.name == name);
+                own.flat_map(|s| &s.vertices).filter(|v| v[2] < 0.9)
+            };
+            let side = curl(last).map(|v| v[0]).fold(f64::INFINITY, f64::min);
+            let end = curl(last + 1)
+                .map(|v| v[0])
+                .fold(f64::NEG_INFINITY, f64::max);
+            let apart = side - end;
+            assert!(apart > 0.04, "{id} {pick:?}: {apart}");
+        }
     }
+}
+
+#[test]
+fn soj_and_carriers_of_registrations_follow_their_tables() {
+    // FP-OUT-1.3
+    for (id, pins, span, body, high) in [
+        ("MO-088-AA", 14, 8.66, 7.52, 3.30),
+        ("MO-091-AA", 20, 9.78, 8.89, 3.51),
+        ("MO-105-AA", 20, 8.51, 7.49, 1.78),
+        ("MO-124-BA", 70, 13.71, 12.70, 3.50),
+        ("MO-199-AK", 66, 11.15, 10.15, 1.80),
+        ("MO-087-AC", 52, 20.07, 19.05, 4.37),
+        ("MO-047-AH", 124, 42.93, 42.01, 4.64),
+        ("MO-041-AC", 18, 7.43, 7.43, 2.29),
+        ("MS-014-AJ", 96, 26.49, 26.49, 1.78),
+    ] {
+        let g = made(&built_in(id), Pick::Nom);
+        assert_eq!(g.package.leads().count(), pins, "{id}");
+        let own = &g.package.body;
+        assert!((own.x - body).abs() < 0.02, "{id}: body {}", own.x);
+        assert!((own.z1 - high).abs() < 0.02, "{id}: height {}", own.z1);
+        let leads = (g.model.solids.iter()).filter(|s| s.name.starts_with("pin_"));
+        let sides = leads.flat_map(|s| &s.vertices).map(|v| v[0]);
+        let out = 2.0 * sides.fold(0.0, f64::max);
+        assert!((out - span).abs() < 0.05, "{id}: span {out}");
+    }
+    // The frame stands out around the body that is molded on it.
+    let g = made(&built_in("MO-263-VBBD"), Pick::Nom);
+    let frame = bounds(&g, "pin_1");
+    assert!(frame[0][0] < -1.99 && g.package.leads().count() == 24);
 }

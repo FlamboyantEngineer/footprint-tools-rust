@@ -41,14 +41,14 @@ that is how the package is known, and otherwise its common name.
 | `SOT-23`, `-5`, `-6`, `-8`, `TSOT-23-3`, `-5`, `-6`, `-8`, `SC-70`, `-5`, `-6`, `-8`, `SOT-143`, `SOT-343`, `SOT-223`, `-5`, `-6`, `-8`, `SOT-416`, `SOT-523`, `SC-82AA`, `SOT-26-SC-74`, `SOT-346`, `SOT-23W` | gull wing, two rows | JEDEC TO-236, MO-178, MO-193, MO-203, TO-253, TO-261 |
 | `SOT-89`, `TO-252-3`, `-5`, `TO-263-3`, `-4`, `-5`, `-7`, `-9`, `TO-268-3`, `TO-277A`, `TOLL`, `LFPAK-33`, `-56`, `-88` | `tab` | JEDEC TO-243, TO-252, TO-263, TO-268, TO-277, MO-235 |
 | `LQFP-…` and `TQFP-…`, 28 sizes each; `PQFP-…` | gull wing, four sides | JEDEC MS-026, MS-022, MS-029 |
-| `QFN-…`, `WQFN-…`, `UQFN-…`, `MO-241-AA` to `-AC`, `MO-251-…`, `MO-254-…`, `MO-255-…`; `DFN-…`, `UDFN-8-3x2-0.5`, `MO-240-AA`, `MO-245-…`, `MO-232-AA` | no-lead | JEDEC MO-220, MO-248, MO-288, MO-241, MO-251, MO-254, MO-255; MO-229, MO-240, MO-245, MO-232 |
+| `QFN-…`, `WQFN-…`, `UQFN-…`, `MO-241-AA` to `-AC`, `MO-251-…`, `MO-254-…`, `MO-255-…`, `MO-263-…`; `DFN-…`, `UDFN-8-3x2-0.5`, `MO-240-AA` to `-DA`, `MO-245-…`, `MO-232-AA` | no-lead | JEDEC MO-220, MO-248, MO-288, MO-241, MO-251, MO-254, MO-255, MO-263; MO-229, MO-240, MO-245, MO-232 |
 | `MO-196-…`, `MO-197-…`, `MO-209-…`, `MO-252-…`, `MO-287-…`, `MO-236-BA`, `-DA` (SON without a pad) | no-lead | the JEDEC registration of the id |
 | `MO-247-…`, `MO-257-…` (QFN with two rows on every side) | no-lead with extra pads | JEDEC MO-247, MO-257 |
 | `MO-364-A`, `-B` (joined terminals); `TO-276-AA` to `-AC` (`SMD-0.5`, `SMD-1`, `SMD-2`) | `custom` with extra pads | JEDEC MO-364, TO-276 |
 | `MO-340-…` (`DFN1010-3`, `DFN1110-3`, `DFN1412-3`), `MO-343-…` (`SOD-882D`, `DFN1608-2`), `MO-236-AA` to `-AD`, `-EA` | `dfn` | JEDEC MO-340, MO-343, MO-236 |
 | `DFN1006-2`, `-3`, `DFN0603-2`, `XTAL-2016-4` to `-5032-4`, `OSC-3225-4` to `-7050-4` | `dfn` | typical |
-| `MS-023-…`, `MS-027-…` (SOJ) | `small_outline` | JEDEC MS-023, MS-027 |
-| `MS-018-AA` to `-AG`, `MS-016-AA` to `-AE` (PLCC); `LCC-16` to `-84` | `chip_carrier` | JEDEC MS-018, MS-016, MS-004 |
+| `MS-023-…`, `MS-027-…`, `MO-077-AF`, `MO-088-…`, `MO-091-…`, `MO-105-AA`, `MO-121-…`, `MO-123-AA`, `MO-124-…`, `MO-165-…`, `MO-181-AA`, `MO-199-…` (SOJ) | `small_outline` | the JEDEC registration of the id |
+| `MS-018-AA` to `-AG`, `MS-016-AA` to `-AE`, `MO-047-AH`, `MO-087-…` (PLCC); `LCC-16` to `-84`, `MO-041-…`, `MS-014-…` (LCC) | `chip_carrier` | JEDEC MS-018, MS-016, MO-047, MO-087; MS-004, MO-041, MS-014 |
 | `MO-082-…`, `MO-084-…`, `MO-114-…` (CQFP) | `chip_carrier` | JEDEC MO-082, MO-084, MO-114 |
 | `BGA-…` | `bga` | JEDEC MS-034, MS-028, MO-192, -195, -205, -207, -211, -225, -275 |
 | `DIP-4` to `DIP-64`; `CDIP-8` to `-40`; `OSC-DIP-8`, `-14` | `dual_in_line` | JEDEC MS-001, MS-010, MS-011, MO-095; MIL-STD-1835 |
@@ -75,7 +75,7 @@ that is how the package is known, and otherwise its common name.
   as the part is: a `SOT-23` has six positions with three missing. A tab has a number of its own: 4 on
   a `SOT-223` and `SOT-89`, 3 on a `TO-252-3`.
 - **FP-OUT-2.5** An outline can have pads that its family does not place: the second row of a `MO-247`,
-  the terminal in the middle of `MO-340-DA`, every pad of a `custom` one. They are `pins.extra` of a
+  every pad of a `custom` one. They are `pins.extra` of a
   spec that lists none and whose family is the outline's. The two rows are numbered `A1` and `B1` on
   as `pins.rename` has it, their corners `D1` on, and the exposed pad `EP`.
 

@@ -1260,6 +1260,9 @@ fn around(pins_x: usize, pins_y: usize, pitch: f64, from_top: bool) -> Vec<(Side
     all
 }
 
+/// What stays free between the curls of the J-leads on both sides of a corner, mm.
+const CORNER_GAP: f64 = 0.05;
+
 pub(super) fn chip_carrier(
     d: &Dims,
     pick: Pick,
@@ -1368,8 +1371,12 @@ pub(super) fn chip_carrier(
             holes.push(Bite::hole(place, hole));
             castellated::terminal(place, [edge, l.pick(pick)], hole, 0.6 * body.z1, false)
         } else {
-            let across = [[ex, ey][k], spans[k]].map(|v| v.pick(pick) / 2.0);
-            place.j_lead(edge, across, exit, c, wide)
+            let [outer, contact] = [[ex, ey][k], spans[k]].map(|v| v.pick(pick) / 2.0);
+            // The curl ends before the last lead of the side around the corner.
+            let last = ([pins_y, pins_x][k] as f64 - 1.0) / 2.0 * pitch;
+            let end = last + place.width / 2.0 + CORNER_GAP;
+            let contact = contact.max((outer + end + c / 2.0) / 2.0).min(outer);
+            place.j_lead(edge, [outer, contact], exit, c, wide)
         };
         slots.push(Slot {
             land: land_of(&id, place, pair, o),

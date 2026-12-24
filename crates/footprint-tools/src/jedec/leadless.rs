@@ -192,6 +192,74 @@ fn dfn() -> Vec<Outline> {
         .classes(DFN)
         .typical(&["D2", "E2"]),
     );
+    let small = |v: &str, title: &str, a: Dim, metal: Dim, pad: [Dim; 2]| {
+        outline(
+            format!("MO-240-{v}"),
+            if v == "BA" {
+                "JEDEC MO-240 (exposed pad typical)"
+            } else {
+                "JEDEC MO-240"
+            },
+            title,
+            Family::NoLeadDual { pins: 8 },
+            vec![
+                ("A", a),
+                ("A1", r(0.00, 0.05)),
+                ("A3", metal),
+                ("b", n(0.23, 0.30, 0.40)),
+                ("D", bsc(3.30)),
+                ("D1", n(2.70, 3.05, 3.20)),
+                ("E", bsc(3.30)),
+                ("E1", n(2.65, 2.90, 3.20)),
+                ("D2", pad[1]),
+                ("E2", pad[0]),
+                ("e", bsc(0.65)),
+                ("L", n(0.30, 0.43, 0.56)),
+            ],
+        )
+        .classes(DFN)
+    };
+    let title = "Power transistor, 3.3 x 3.3 mm, 0.65 mm pitch";
+    out.push(
+        small(
+            "BA",
+            title,
+            n(0.90, 1.05, 1.20),
+            n(0.23, 0.28, 0.33),
+            [tol(1.70, 0.20), tol(2.25, 0.20)],
+        )
+        .names(&["PDFN33", "TSDSON-8"])
+        .typical(&["D2", "E2"]),
+    );
+    out.push(small(
+        "CA",
+        &format!("{title}, 0.75 mm high"),
+        tol(0.75, 0.05),
+        tol(0.20, 0.05),
+        [tol(1.60, 0.20), tol(2.10, 0.20)],
+    ));
+    out.push(
+        outline(
+            "MO-240-DA",
+            "JEDEC MO-240",
+            "Power transistor, 5 x 6 mm, 1.27 mm pitch, 0.55 mm high",
+            Family::NoLeadDual { pins: 8 },
+            vec![
+                ("A", n(0.45, 0.55, 0.65)),
+                ("A1", r(0.00, 0.05)),
+                ("A3", bsc(0.15)),
+                ("b", n(0.35, 0.40, 0.48)),
+                ("D", bsc(5.00)),
+                ("E", bsc(6.00)),
+                ("D2", tol(4.00, 0.20)),
+                ("E2", tol(3.40, 0.20)),
+                ("e", bsc(1.27)),
+                ("L", n(0.50, 0.60, 0.75)),
+            ],
+        )
+        .classes(DFN)
+        .typical(&["A3"]),
+    );
     out
 }
 

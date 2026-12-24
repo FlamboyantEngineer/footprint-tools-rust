@@ -64,7 +64,9 @@ Main tests: the tests of [`src/model.rs`](../crates/footprint-tools/src/model.rs
 - **FP-BODY-2.9** The leads of the forms in [FAMILIES.md](FAMILIES.md#7-surface-mount-forms) follow the
   picked dimensions. Holes, and the pitch and row spacing between them, are nominal at every pick.
 - **FP-BODY-2.10** A J-lead curls in under the body in a half circle about the line on which it stands. Its
-  wide part ends 1 mm above the board, or at the curl where that is higher.
+  wide part ends 1 mm above the board, or at the curl where that is higher. On a carrier with four sides
+  the curl ends 0.05 mm before the last lead of the side around the corner: with picks that bring it
+  nearer, the lead stands further out.
 
 ## 3. Pin 1 mark
 

@@ -5,7 +5,9 @@ use crate::dim::{Dim, Qualifier};
 use crate::spec::Family;
 
 pub(super) fn all() -> Vec<Outline> {
-    let four = [quad(), quad_small(), quad_thick()].into_iter().flatten();
+    let four = [quad(), quad_punched(), quad_small(), quad_thick()]
+        .into_iter()
+        .flatten();
     let two = [dual(), dual_small(), dual_thick(), dual_wide()];
     four.chain(two.into_iter().flatten())
         .map(|o| match (o.classes, &o.family) {
@@ -255,6 +257,52 @@ fn quad() -> Vec<Outline> {
             .classes(classes)
         })
         .collect()
+}
+
+/// Bodies molded one by one on a frame that they leave free around them, by MO-263.
+fn quad_punched() -> Vec<Outline> {
+    let mut out = Vec::new();
+    for (kind, a) in [("V", n(0.80, 0.85, 1.00)), ("W", n(0.70, 0.75, 0.80))] {
+        for (v, side, body, e, l) in [
+            ("BBD", 6, 4.0, 0.5, SHORT),
+            ("DDD", 9, 6.0, 0.5, SHORT),
+            ("DDD-1", 9, 6.0, 0.5, [0.50, 0.55, 0.60]),
+            ("FFE", 16, 8.0, 0.4, SHORT),
+            ("GGD", 15, 9.0, 0.5, SHORT),
+        ] {
+            let long = if v.ends_with("-1") {
+                ", long terminals"
+            } else {
+                ""
+            };
+            out.push(outline(
+                format!("MO-263-{kind}{v}"),
+                "JEDEC MO-263",
+                format!(
+                    "Punched QFN-{}, {body} x {body} mm, {} mm high, {e} mm pitch{long}",
+                    4 * side,
+                    a.nominal()
+                ),
+                Family::NoLeadQuad {
+                    pins_x: side,
+                    pins_y: side,
+                },
+                vec![
+                    ("A", a),
+                    ("A1", n(0.00, 0.01, 0.05)),
+                    ("A3", about(0.20)),
+                    ("b", width(e)),
+                    ("D", bsc(body)),
+                    ("D1", bsc(body - 0.25)),
+                    ("E", bsc(body)),
+                    ("E1", bsc(body - 0.25)),
+                    ("e", bsc(e)),
+                    ("L", dim(l)),
+                ],
+            ));
+        }
+    }
+    out
 }
 
 /// Small bodies with four rows and mostly no pad, by MO-288 and MO-255.

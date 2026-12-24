@@ -385,7 +385,10 @@ pub(crate) const KINDS: &[(&str, &[Type])] = &[
                 "SOJ and SOL",
                 "J-leads",
                 More(
-                    &["MS-023-*", "MS-027-*"],
+                    &[
+                        "MS-023-*", "MS-027-*", "MO-077-*", "MO-088-*", "MO-091-*", "MO-105-*",
+                        "MO-121-*", "MO-123-*", "MO-124-*", "MO-165-*", "MO-181-*", "MO-199-*",
+                    ],
                     &[("SOL-26, leads bent in", "SOL127P900X380-26N")],
                 ),
             ),
@@ -431,7 +434,7 @@ pub(crate) const KINDS: &[(&str, &[Type])] = &[
                 "DHVQFN MO-241",
                 Outlines(&[
                     "QFN-*", "MO-241-*", "WQFN-*", "UQFN-*", "MO-251-*", "MO-254-*", "MO-255-*",
-                    "MO-247-*", "MO-257-*",
+                    "MO-247-*", "MO-257-*", "MO-263-*",
                 ]),
             ),
             (
@@ -457,7 +460,7 @@ pub(crate) const KINDS: &[(&str, &[Type])] = &[
                 "PLCC",
                 "chip carrier J-leads",
                 More(
-                    &["MS-018-*", "MS-016-*"],
+                    &["MS-018-*", "MS-016-*", "MO-047-*", "MO-087-*"],
                     &[
                         ("PLCC-36", "PLCC127P1500X1500X440-36N"),
                         ("PLCC-36, pin 1 at the side", "PLCCS127P1700X1700X440-36N"),
@@ -473,7 +476,7 @@ pub(crate) const KINDS: &[(&str, &[Type])] = &[
                 "LCC",
                 "leadless chip carrier",
                 More(
-                    &["LCC-*"],
+                    &["LCC-*", "MO-041-*", "MS-014-*"],
                     &[("LCC-40, pin 1 at the side", "LCCS65P820X820X220-40N")],
                 ),
             ),
