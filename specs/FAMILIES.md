@@ -26,7 +26,7 @@ rows with a label for a form.
 | `corner_concave` | `prefix` (`OSCCC`) | `E` `D` `A` `L` `b` [`A1`] |
 | `small_outline` | `prefix`, `pins` | `e` `b` `E` `E1` `D`, and `L` unless J-leads or butt leads [`E2` `A` `A1` `A2` `c`, and for `LED…` `L1` `D1` or `D3` `E3`] |
 | `chip_carrier` | `prefix` (`PLCC`), `pins_x`, `pins_y` | J-leads: `e` `b` `E` `E1` `D` `D1` [`E2` `D2` `A` `A1` `A2` `c`]; `LCC`: `e` `b` `L` `E` `D` [`L1` `A` `A1` `A2`]; `CQFP`: as `gull_wing_quad` |
-| `tab` | `prefix` (`TO`), `pins` | `e` `b` `L` `E` `E1` `D` `E2` `D2` [`L3` `A` `A1` `A2` `c`] |
+| `tab` | `prefix` (`TO`), `pins` | `e` `b` `L` `E` `E1` `D` `E2` `D2` [`L3` `A` `A1` `A2` `c` `b3` `c2` `D4` `b4` `b2` `L2` `b5` `L4`] |
 | `grid_array` | `prefix`, `rows`, `cols`, `staggered`, `square` | `A` `b` `D` `E` and `e`, or `eD` and `eE` [`A1`, and `L` for `PGA`] |
 | `axial` | `prefix` (`RESAD`), `vertical` | `b` `L`, `D` or `W` and `T` [`e` `A1` `L2`] |
 | `radial` | `prefix` (`CAPRD`), `pins` 2 to 4 | `b` `e` `A`, `D` or `L` and `W` [`c` `A1` `e1` `b1` `L2`], and for a round lamp [`D1` `A2` `L` `W`] |
@@ -55,7 +55,7 @@ rows with a label for a form.
 ## 2. Bodies
 
 - **FP-FAM-2.1** The body of every family but `chip` and `bga` stands at `A1` and ends at `A1 + A2`,
-  but no higher than the maximum of `A`. Without `A2` it ends at `A`, and without either it is 1 mm
+  but no higher than the maximum of `A`, and no lower than its minimum when it has one. Without `A2` it ends at `A`, and without either it is 1 mm
   high.
 - **FP-FAM-2.2** A molded body is `E1` by `D` (two rows), `E1` by `D1` (four sides), or `D` by `E` for
   `molded_flat`, whose length runs along X. No-lead and custom bodies are `E` by `D`.
@@ -130,8 +130,14 @@ rows with a label for a form.
 - **FP-FAM-7.9** `tab` has `pins` leads on the left and a metal tab on the right, one number higher. `E`
   is measured from the lead tips to the end of the tab, and the footprint's origin is its middle. `L3`
   is how far the tab sticks out of the body, `E2` by `D2` its solderable metal. The leads are flat, in
-  one plane with the tab, when `A1` is 0, as of an SOT-89. A lead that the pin map leaves out keeps a
-  stub at the body.
+  one plane with the tab, when `A1` is 0, as of an SOT-89 or a TOLL. Outside the body the tab is `b3`
+  wide, by default `D2`, and it is `c2` thick, by default as the leads. `c2` that is not less than the
+  body's height is an error. The land is as wide as the widest of these and `D4`. `D4` and `b4` together are
+  wings at the inner end of the tab, `b4` long and `D4` over both, that show at the sides of the body.
+  The underside of the tab is level with that of the body, but at most 0.095 mm above the board. `b2`
+  and `L2` together are the width of the leads next to the body and how far they have it. A lead that
+  the pin map leaves out keeps a stub at the body, `b5` wide, by default as the leads there, and `L4`
+  long, by default `L2` or 35 % of what stands out of the body, at most 1 mm.
 - **FP-FAM-7.10** `grid_array` has round contacts, or square ones with `square`. `BGAS` has balls, `CGA`
   columns, `PCGA` square pillars, `LGA` flat lands and `PGA` pins through the board. `staggered` leaves
   out every other position. Positions are named as those of a BGA.

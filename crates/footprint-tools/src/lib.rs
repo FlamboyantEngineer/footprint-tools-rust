@@ -428,7 +428,7 @@ pub fn generate_with(
     };
     let mut raw = family::generate(&family, &dims, pick, &opts)?;
     match family {
-        spec::Family::Tab { .. } => family::cut_leads(&mut raw, &pinmap),
+        spec::Family::Tab { .. } => family::cut_leads(&mut raw, &pinmap, &dims, pick),
         spec::Family::Header { .. } | spec::Family::DualInLine { .. } => {
             family::block_openings(&mut raw, &pinmap);
         }

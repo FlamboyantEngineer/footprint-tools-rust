@@ -298,7 +298,9 @@ pub enum Family {
     ///
     /// Symbols: `E` span from the lead tips to the end of the tab, `E1` body (X), `D` body (Y),
     /// `L` foot, `b`, `c`, `e`, `A`, `E2` and `D2` the metal of the tab along X and Y, `L3` how
-    /// far the tab sticks out of the body.
+    /// far the tab sticks out of the body, `b3` its width there and `c2` its thickness. `D4` and
+    /// `b4` are its wings at the sides of the body, `b2` and `L2` the wider part of the leads next
+    /// to the body, `b5` and `L4` the stub of a lead that is cut off.
     Tab {
         /// IPC name prefix.
         #[serde(default = "default_transistor_prefix")]

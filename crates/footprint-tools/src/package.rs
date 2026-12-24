@@ -201,6 +201,8 @@ pub enum Lead {
         exit_z: f64,
         /// Distance from the package centre to the body edge on this side.
         edge: f64,
+        /// Width of its wider part next to the body, and how far that reaches out of the body.
+        shoulder: Option<[f64; 2]>,
     },
     /// A flat lead folded under a molded body.
     Flat {

@@ -1163,6 +1163,64 @@ impl Solid {
         s
     }
 
+    /// The lead made by [`Self::sweep`] with its level end wider by `by` to each side, as far as
+    /// `reach[1]` along `out`, or to where its bend begins if that is nearer. A bend that begins
+    /// before `reach[0]` leaves the lead as it is. `out` and `along` are unit vectors.
+    #[must_use]
+    pub(crate) fn widened(mut self, out: P3, along: P3, by: f64, reach: [f64; 2]) -> Self {
+        let least = (self.vertices.iter()).fold(f64::INFINITY, |m, v| m.min(dot(*v, out)));
+        let at_end = |v: &P3| dot(*v, out) < least + 1e-9;
+        // The flat of the end, and its edges that run out along the level part.
+        let ends: Vec<usize> = (0..self.vertices.len())
+            .filter(|i| at_end(&self.vertices[*i]))
+            .collect();
+        let bend = (self.vertices.iter())
+            .map(|v| dot(*v, out))
+            .filter(|x| *x > least + 1e-9)
+            .fold(f64::INFINITY, f64::min);
+        let to = reach[1].min(bend - 0.01);
+        if ends.len() != 4 || to <= reach[0] {
+            return self;
+        }
+        let mid = ends
+            .iter()
+            .map(|i| dot(self.vertices[*i], along))
+            .sum::<f64>()
+            / 4.0;
+        // For each corner of the end: the narrow lead's corner at the step, and the wide part's
+        // at the step and at the end. The corner of the end itself moves to the step.
+        let mut corner = HashMap::new();
+        for i in &ends {
+            let end = self.vertices[*i];
+            let away = scale(along, by * (dot(end, along) - mid).signum());
+            let step = add(end, scale(out, to - least));
+            let wide = self.vertices.len() as u32;
+            self.vertices.extend([add(step, away), add(end, away)]);
+            self.vertices[*i] = step;
+            corner.insert(*i as u32, [wide, wide + 1]);
+        }
+        let Some(cap) = (self.faces.iter()).position(|f| f.iter().all(|i| corner.contains_key(i)))
+        else {
+            return self;
+        };
+        let ring = self.faces.remove(cap);
+        for k in 0..ring.len() {
+            let (a, b) = (ring[k], ring[(k + 1) % ring.len()]);
+            let ([a1, a2], [b1, b2]) = (corner[&a], corner[&b]);
+            let (p, q) = (self.vertices[a as usize], self.vertices[b as usize]);
+            if (dot(p, along) - dot(q, along)).abs() > 1e-9 {
+                // Over or under the lead: the wide part's face meets the narrow one's.
+                self.faces.push(vec![b2, a2, a1, a, b, b1]);
+            } else {
+                // Beside it: the wide part's side, and the step.
+                self.faces.push(vec![b2, a2, a1, b1]);
+                self.faces.push(vec![b1, a1, a, b]);
+            }
+        }
+        self.faces.push(ring.iter().map(|i| corner[i][1]).collect());
+        self
+    }
+
     /// A vertical prism of a convex or simple polygon (counter-clockwise from above).
     pub fn prism(
         name: &str,
