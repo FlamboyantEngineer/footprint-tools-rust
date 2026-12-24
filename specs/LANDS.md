@@ -93,7 +93,9 @@ What the symbols of each family are:
 
 - **FP-LAND-3.1** The land of a ball is a circle of the nominal ball diameter times 0.85 / 0.80 / 0.75
   at the levels A / B / C, rounded to the nearest 0.01 mm.
-- **FP-LAND-3.2** With `footprint.ipc.non_collapsible_balls` the factors are 1.15 / 1.10 / 1.05.
+- **FP-LAND-3.2** With `footprint.ipc.non_collapsible_balls` the factors are 1.15 / 1.10 / 1.05. So they
+  are for balls that hold the body as high as they are wide (a nominal `A1` of at least 0.95 `b`), as
+  those of ceramic packages do: they have not melted.
   `ball_land_ratio` replaces the factor.
 - **FP-LAND-3.3** The courtyard excess of a BGA is 2.0 / 1.0 / 0.5 mm.
 - **FP-LAND-3.4** Columns and pillars (`CGA`, `PCGA`) keep their shape and have the factors of 3.2.
@@ -107,8 +109,8 @@ What the symbols of each family are:
   land is an error.
 - **FP-LAND-4.3** The lands of neighbouring leads are at least 0.125 mm apart: a row whose side fillets
   leave less gets narrower lands. The lands beside the corners of a four-sided no-lead package or `LCC`
-  are shortened under it, and the facing ends of a chip's, `chip_array`'s or `dfn`'s lands moved apart, for
-  the same 0.125 mm. The neighbouring lands of a `chip_array` are 0.2 mm apart, for a line of solder mask. The facing lands of a `molded_flat` stay 0.2 mm apart, and the leads of a `tab` 0.2 mm from
+  are shortened under it, and the facing ends of a chip's, `chip_array`'s, `dfn`'s or no-lead package's lands
+  moved apart, for the same 0.125 mm. The neighbouring lands of a `chip_array` are 0.2 mm apart, for a line of solder mask. The facing lands of a `molded_flat` stay 0.2 mm apart, and the leads of a `tab` 0.2 mm from
   its land. A note says so.
 - **FP-LAND-4.4** Drawn lands and `pins` are not moved. Nothing else is moved for clearance.
   Overlapping lands are not an error.

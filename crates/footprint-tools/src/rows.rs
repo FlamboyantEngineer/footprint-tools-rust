@@ -28,6 +28,16 @@ const D2: Row = may("D2", "Exposed pad size along Y");
 const E2: Row = may("E2", "Exposed pad size along X");
 const D3: Row = may("D3", "Metal in the top along Y, for a heat sink");
 const E3: Row = may("E3", "Metal in the top along X, for a heat sink");
+const E4: Row = may(
+    "E4",
+    "Width of a heat slug where it reaches the ends of the body",
+);
+const D4: Row = may("D4", "Depth of the notches at the ends that show the slug");
+const D5: Row = may(
+    "D5",
+    "Length of a heat slug with narrow ends that stand out",
+);
+const A4: Row = may("A4", "Thickness of a heat slug that reaches the ends");
 const PITCH: Row = need("e", "Pitch");
 const LEAD: Row = need("b", "Lead width");
 const FOOT: Row = need("L", "Foot length");
@@ -50,6 +60,14 @@ const MOLDED_FLAT: &[Row] = &[
     need("Lp", "Foot length"),
     may("L1", "Length of a flat lead 1, if it is another"),
     LEAD,
+    may("b1", "Width of a flat lead 1, if it is another"),
+    may(
+        "E2",
+        "Width of the plate that a flat lead 1 is under the body",
+    ),
+    may("L2", "From the tip of lead 1 to that plate"),
+    may("L3", "How far a flat lead 1 sticks out of the body"),
+    may("D2", "Length of the base between leads bent under the body"),
     need("D", "Body length, along X"),
     need("E", "Body width, along Y"),
     A,
@@ -72,6 +90,10 @@ const GULL_WING_DUAL: &[Row] = &[
     E2,
     D3,
     E3,
+    E4,
+    D4,
+    D5,
+    A4,
 ];
 const GULL_WING_QUAD: &[Row] = &[
     PITCH,
@@ -100,7 +122,12 @@ const NO_LEAD: &[Row] = &[
     A1,
     A2,
     A3,
-    may("L1", "Pullback of the terminals from the body's edge"),
+    may(
+        "L1",
+        "Pullback of the terminals from the body's edge, a part of L",
+    ),
+    may("E1", "Mold cap along X, on a frame as large as the body"),
+    may("D1", "Mold cap along Y, on a frame as large as the body"),
     D2,
     E2,
     D3,
@@ -167,12 +194,22 @@ const INDUCTOR: &[Row] = &[
     A1,
     C,
 ];
+const OFF_CENTRE: Row = may(
+    "e2",
+    "From the middle of the body to the terminals on the right, if not half of e",
+);
+const FLANK_WIDTH: Row = may("b3", "Width of the metal up the ends of the body");
+const FLANK_HEIGHT: Row = may("T", "Height of the metal up the ends of the body");
 const DFN: &[Row] = &[
     need("E", "Body size along X"),
     need("D", "Body size along Y"),
     need("L", "Terminal size along X"),
     need("b", "Terminal size along Y"),
     need("e", "Distance between terminal centres along X"),
+    may("L1", "Size of terminal 1 along X, if it is another"),
+    OFF_CENTRE,
+    FLANK_WIDTH,
+    FLANK_HEIGHT,
     A,
     A1,
     A2,
@@ -186,6 +223,9 @@ const DFN_3: &[Row] = &[
     need("e1", "Distance between terminal centres along Y"),
     need("b1", "Size of the single terminal along Y"),
     may("L1", "Size of the single terminal along X"),
+    OFF_CENTRE,
+    FLANK_WIDTH,
+    FLANK_HEIGHT,
     A,
     A1,
     A2,
@@ -197,6 +237,9 @@ const DFN_4: &[Row] = &[
     need("b", "Terminal size along Y"),
     need("e", "Distance between terminal centres along X"),
     need("e1", "Distance between terminal centres along Y"),
+    OFF_CENTRE,
+    FLANK_WIDTH,
+    FLANK_HEIGHT,
     A,
     A1,
     A2,
@@ -234,6 +277,14 @@ const CHIP_ARRAY: &[Row] = &[
     HALF_HOLE,
     A1,
 ];
+const J_EXIT: Row = may(
+    "A1",
+    "Height of the leads where they leave the body, or below 0.45 A the standoff under it",
+);
+const J_CLEAR: Row = may(
+    "A3",
+    "Standoff under the body where A1 is the height of the leads",
+);
 const J_LEAD: &[Row] = &[
     PITCH,
     LEAD,
@@ -241,9 +292,11 @@ const J_LEAD: &[Row] = &[
     need("E1", "Body width, without the leads"),
     need("D", "Body length"),
     may("E2", "Span between the lead contacts on the board"),
+    may("b2", "Lead width at the body, down to the bend"),
     A,
-    A1,
+    J_EXIT,
     A2,
+    J_CLEAR,
     C,
 ];
 const LAMP: &[Row] = &[
@@ -285,6 +338,27 @@ const FORMED: &[Row] = &[
     A2,
     C,
 ];
+const FLAT: &[Row] = &[
+    PITCH,
+    LEAD,
+    FOOT,
+    need("E", "Span from lead tip to lead tip"),
+    need("E1", "Body width, without the leads"),
+    need("D", "Body length"),
+    may(
+        "L1",
+        "Length of the leads of the first side, if it is another",
+    ),
+    may(
+        "E2",
+        "Length of a plate that the middle lead of the second side is",
+    ),
+    may("D2", "Width of that plate"),
+    A,
+    A1,
+    A2,
+    C,
+];
 const PLCC: &[Row] = &[
     PITCH,
     LEAD,
@@ -294,9 +368,11 @@ const PLCC: &[Row] = &[
     need("D1", "Body size along Y"),
     may("E2", "Span between the lead contacts along X"),
     may("D2", "Span between the lead contacts along Y"),
+    may("b1", "Lead width at the body, down to the bend"),
     A,
-    A1,
+    J_EXIT,
     A2,
+    J_CLEAR,
     C,
 ];
 const LCC: &[Row] = &[
@@ -306,6 +382,9 @@ const LCC: &[Row] = &[
     need("E", "Body size along X"),
     need("D", "Body size along Y"),
     may("L1", "Length of terminal 1, if longer"),
+    HALF_HOLE,
+    may("h", "Cut of the corners of the body"),
+    may("h1", "Cut of the corner at pin 1"),
     A,
     A1,
     A2,
@@ -320,6 +399,20 @@ const TAB: &[Row] = &[
     need("E2", "Solderable metal of the tab along X"),
     need("D2", "Solderable metal of the tab along Y"),
     may("L3", "How far the tab sticks out of the body"),
+    may(
+        "b3",
+        "Width of the tab outside the body, if it differs from D2",
+    ),
+    may("c2", "Thickness of the tab, if it differs from the leads"),
+    may(
+        "D4",
+        "Width over the wings of the tab that show at the sides of the body",
+    ),
+    may("b4", "Length of the wings of the tab"),
+    may("b2", "Lead width next to the body"),
+    may("L2", "How far the leads have that width"),
+    may("b5", "Width of the stub of a lead that is cut off"),
+    may("L4", "Length of the stub of a lead that is cut off"),
     A,
     A1,
     A2,
@@ -428,6 +521,10 @@ const DUAL_IN_LINE: &[Row] = &[
     A1,
     A2,
     may("b1", "Lead width above the board"),
+    may(
+        "b3",
+        "The same of the four leads at the ends, if they are half ones",
+    ),
     C,
     PINS,
 ];
@@ -459,7 +556,14 @@ const FLANGE: &[Row] = &[
     may("S", "Cut of the corners at the end of the flange"),
     may("P", "Diameter of the hole in the flange"),
     may("Q1", "From the end of the flange to the hole"),
-    may("Q", "From the back of the flange to the leads"),
+    may(
+        "Q",
+        "From the back of the flange to the near side of the leads",
+    ),
+    may("D2", "Width of the metal, if it is narrower than the body"),
+    may("R", "Radius of the notches beside the hole"),
+    may("R1", "Radius of a second pair of notches"),
+    may("Q2", "From the hole to the second pair of notches"),
     may("L1", "Lead length from the body to the board or the bend"),
     may("b1", "Lead width next to the body"),
     may(
@@ -477,6 +581,9 @@ const ROUND_CAN: &[Row] = &[
     need("b", "Pin diameter"),
     need("e", "Diameter of the pin circle"),
     may("D1", "Can diameter"),
+    may("F1", "Thickness of the flange"),
+    may("j", "Width of the tab"),
+    may("k", "Length of the tab"),
     may("E", "Side of a square body, as bridge rectifiers have"),
     may("P", "Diameter of the screw hole of a square body"),
     A1,
@@ -663,6 +770,7 @@ pub(crate) fn of(family: &Family) -> &'static [Row] {
             p if p.starts_with("LED") => LAMP,
             p if p.ends_with('J') => J_LEAD,
             p if p.starts_with("DIPB") => BUTT,
+            p if p.ends_with("FL") => FLAT,
             _ => FORMED,
         },
         Family::ChipCarrier { prefix, .. } => match prefix.as_str() {

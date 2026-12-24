@@ -32,10 +32,16 @@ where the datasheet differs and generated. It needs no feature.
   too, only it is given. When none fits, one package is made with assumed values.
 - **FP-NAME-2.3** A manufacturer's abbreviation in front, a lead length and width (`L60X24`), a ball
   diameter (`D43`), an exposed pad (`T345`, `T365X200`) and a count of positions behind the pins
-  (`-19_15`) are read. Names do not say which positions are empty, so a note asks for them.
+  (`-19_15`) are read. Names do not say which positions are empty: a note asks for them, or to compare
+  them when a built-in outline with that count and grid has a pattern.
+- **FP-NAME-2.6** A ball count without a grid (`BGA-84`) finds the outlines with as many balls, whatever
+  their columns and rows. A pitch may be two, across the columns first (`P0.8x0.65mm`).
 - **FP-NAME-2.5** Every prefix of the [families](FAMILIES.md) is read, with the fields that
   [FOOTPRINT.md](FOOTPRINT.md#2-names) lists. A name does not have every row: lead sizes, body heights
   and the like are assumed.
+- **FP-NAME-2.6** The name of a built-in outline with pads of its own, see
+  [OUTLINES.md](OUTLINES.md#2-the-outlines), gives that outline. `PQFN` and `PSON` are terminals that
+  stop short of the edge: without an outline, `L1` is assumed to be 0.05 mm.
 - **FP-NAME-2.4** On a four-sided package, one pin more than a multiple of four is the exposed pad. Its
   size is assumed when the name has none. Without that pin the package has none.
 
@@ -48,7 +54,7 @@ where the datasheet differs and generated. It needs no feature.
   be built in.
 - **FP-NAME-3.4** Names of the KiCad libraries for passive and through-hole parts, such as
   `CP_Radial_D8.0mm_P3.50mm`, `C_Disc_D5.0mm_W2.5mm_P5.00mm`, `R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm`,
-  `PinHeader_2x05_P2.54mm_Vertical`, `IDC-Header_2x05_P2.54mm_Vertical`, `DIP-8_W7.62mm`,
+  `PinHeader_2x05_P2.54mm_Vertical`, `IDC-Header_2x05_P2.54mm_Vertical`, `DIP-8_W7.62mm`, `SDIP-24_W7.62mm` for leads closer than 2 mm,
   `TO-220-3_Horizontal` and `Crystal_SMD_3225-4Pin_3.2x2.5mm`. The sizes in the name replace those of
   the outline. `TabUp` and `TabDown` say how a flange lies, `P3.4x3.7mm_StaggerOdd` how its leads are
   bent, `Lead3.8mm` how long they are, and `Window` and `Lens` what is in the top of a can.

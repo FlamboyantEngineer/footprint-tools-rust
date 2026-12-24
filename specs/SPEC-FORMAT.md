@@ -81,7 +81,8 @@ text = "{part}"
 | `body.pin1_chamfer` | 0 | Cut corner at pin 1 |
 | `body.cut_corner` | 1 | Which corner of an LED housing is cut, counter-clockwise from pin 1 |
 | `body.feet` | true | Whether the case of a film capacitor (`CAPRR`) stands on feet; an error for others |
-| `body.parting` | 40 % of the height | Height of the parting line above the board |
+| `body.parting` | `body.lead_exit` | Height of the parting line above the board |
+| `body.lead_exit` | the outline's, or 0.4 | The same as a share of the body's height, from 0 to 1 |
 | `footprint.ipc` | by terminal type | `density`, `heels`, `toe`, `heel`, `side`, `courtyard`, `fabrication`, `placement`, `round_off`, `non_collapsible_balls`, `ball_land_ratio` |
 | `footprint.drawn` | none | The datasheet's lands: `outer`, `inner`, `width`, `outer_y`, `inner_y` |
 | `footprint.shape` | the setting | `rect`, `roundrect`, `oval` or `circle` for lead lands |

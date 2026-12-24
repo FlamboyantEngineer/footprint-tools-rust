@@ -234,8 +234,19 @@ impl Spec {
             table.fill_from(&defaults);
             if family.is_none() || family == Some(o.family()) {
                 let base = o.pins();
+                // A list of every position's number says which are empty too.
+                if pins.missing.is_empty() && pins.numbers.is_empty() {
+                    pins.missing = base.missing;
+                }
                 if pins.numbers.is_empty() {
                     pins.numbers = base.numbers;
+                }
+                if pins.rename.is_empty() {
+                    pins.rename = base.rename;
+                }
+                pins.exposed.number = pins.exposed.number.or(base.exposed.number);
+                if pins.extra.is_empty() {
+                    pins.extra = base.extra;
                 }
                 for (k, v) in base.overrides {
                     let own = pins.overrides.entry(k).or_default();
@@ -244,6 +255,7 @@ impl Spec {
                     own.shape = own.shape.or(v.shape);
                     own.land_width = own.land_width.or(v.land_width);
                     own.lead_width = own.lead_width.or(v.lead_width);
+                    own.lead_offset = own.lead_offset.or(v.lead_offset);
                 }
             }
             if family.is_none() {
@@ -325,6 +337,21 @@ fn notes(spec: &Spec, family: &spec::Family, shortened: bool) -> Vec<String> {
         out.push(format!(
             "rows not used by this family: {}",
             unused.join(", ")
+        ));
+    }
+    let grid = matches!(
+        family,
+        spec::Family::Bga { .. } | spec::Family::GridArray { .. }
+    );
+    let bare: Vec<&str> = (spec.pins.extra.iter())
+        .filter(|p| p.drill.is_none() && p.lead_height.is_none() && p.terminals.is_empty())
+        .map(|p| p.number.trim())
+        .filter(|n| !n.is_empty())
+        .collect();
+    if grid && !bare.is_empty() {
+        out.push(format!(
+            "extra pads without a contact in the 3D model: {}",
+            bare.join(", ")
         ));
     }
     if !family.takes_drawn_lands() && spec.footprint.drawn.is_some() {
@@ -415,6 +442,13 @@ pub fn generate_with(
     let mut body = spec.body.clone();
     let cut = built_in.as_ref().and_then(|o| o.chamfer);
     body.pin1_chamfer = body.pin1_chamfer.or(cut);
+    let bare = matches!(family, spec::Family::Custom { .. });
+    if bare && pinmap.extra.iter().any(|p| !p.terminals.is_empty()) {
+        // A body with terminals under it has upright sides.
+        body.draft = body.draft.or(Some(0.0));
+    }
+    let exit = built_in.as_ref().and_then(|o| o.lead_exit);
+    body.lead_exit = body.lead_exit.or(exit);
     let corner = built_in.as_ref().and_then(|o| o.cut_corner);
     body.cut_corner = body.cut_corner.or(corner);
     let opts = family::Options {
@@ -432,7 +466,7 @@ pub fn generate_with(
     };
     let mut raw = family::generate(&family, &dims, pick, &opts)?;
     match family {
-        spec::Family::Tab { .. } => family::cut_leads(&mut raw, &pinmap),
+        spec::Family::Tab { .. } => family::cut_leads(&mut raw, &pinmap, &dims, pick),
         spec::Family::Header { .. } | spec::Family::DualInLine { .. } => {
             family::block_openings(&mut raw, &pinmap);
         }
@@ -532,7 +566,9 @@ pub fn generate_with(
             spec::Silkscreen::Outer => footprint::SilkOutline::Outer,
             spec::Silkscreen::Edge => footprint::SilkOutline::Edge,
             spec::Silkscreen::Under => {
-                smallest = family::generate(&family, &dims, Pick::Min, &opts)?.body;
+                let least = family::generate(&family, &dims, Pick::Min, &opts)?.body;
+                let usual = family::generate(&family, &dims, Pick::Nom, &opts)?.body;
+                smallest = least.within(&usual);
                 footprint::SilkOutline::Under(&smallest)
             }
         },
@@ -772,6 +808,7 @@ fn resistance_code(
 
 fn palette(spec: &Spec, family: &spec::Family, own: Option<&jedec::Outline>) -> model::Palette {
     let c = |o: &Option<spec::Color>| o.as_ref().and_then(spec::Color::rgba);
+    let form = own.and_then(|o| o.form);
     let own = own.and_then(|o| o.color);
     let own = own.and_then(|text| spec::Color::Hex(text.to_owned()).rgba());
     let body_default = own.unwrap_or(match family {
@@ -790,6 +827,9 @@ fn palette(spec: &Spec, family: &spec::Family, own: Option<&jedec::Outline>) -> 
             model::colors::DARK_CERAMIC
         }
         spec::Family::ChipCarrier { prefix, .. } if prefix.starts_with("LCC") => {
+            model::colors::DARK_CERAMIC
+        }
+        _ if family::is_ceramic_grid(family, spec.body.form.or(form)) => {
             model::colors::DARK_CERAMIC
         }
         spec::Family::Chip { prefix }
@@ -818,6 +858,9 @@ fn palette(spec: &Spec, family: &spec::Family, own: Option<&jedec::Outline>) -> 
         body: c(&spec.body.color).unwrap_or(body_default),
         lead: c(&spec.body.lead_color).unwrap_or(match family {
             spec::Family::Header { .. } => model::colors::GOLD,
+            spec::Family::DualInLine { prefix, .. } if prefix.starts_with("DIPC") => {
+                model::colors::GOLD
+            }
             spec::Family::Dfn { prefix, .. }
             | spec::Family::ChipCarrier { prefix, .. }
             | spec::Family::CornerConcave { prefix }

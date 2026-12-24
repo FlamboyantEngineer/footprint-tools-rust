@@ -12,6 +12,7 @@ mod headers;
 mod inductors;
 mod lamps;
 mod rounds;
+mod slug;
 mod surface;
 mod through;
 
@@ -21,10 +22,12 @@ use crate::Error;
 use crate::dim::{Dim, Pick, Table};
 use crate::ipc::{Ipc, IpcOverrides, LandPair, LeadFamily};
 use crate::package::{Aperture, Body, BodyKind, Land, LandShape, Lead, Side};
+use crate::panel::Panel;
 use crate::pinmap::grid_in;
 use crate::solid::{Material, Rgba};
 use crate::spec::{
-    BodyOptions, Corners, DrawnLands, Family, Form, LandShapeSpec, MountingHole, Settings, Through,
+    BodyOptions, Corners, DrawnLands, Face, Family, Form, LandShapeSpec, MountingHole, Settings,
+    Through,
 };
 use crate::validate::MAX_PER_PAD;
 
@@ -291,6 +294,7 @@ fn lay_out(family: &Family, d: &Dims, pick: Pick, o: &Options) -> Result<Raw, Er
                 cols: *cols,
                 staggered: *staggered || prefix == "BGAS",
                 square: *square,
+                ceramic: is_ceramic_grid(family, o.form),
             };
             grid::grid_array(d, pick, o, grid)
         }
@@ -405,6 +409,11 @@ fn polarity_band(x: f64, draft: f64, from_edge: bool) -> [f64; 2] {
 
 /// How far metal in the top of a body stands out of it, so that it is seen.
 const SHOWN: f64 = 0.005;
+/// The least gap between the terminals of a no-lead package, and to its exposed pad, in the model.
+const LEAST_METAL_GAP: f64 = 0.1;
+/// Highest that the underside of an exposed pad is above the board, so that solder reaches it: the
+/// pad stands out of a body that is higher.
+const HIGHEST_PAD: f64 = 0.095;
 
 pub(crate) use surface::has_lid;
 
@@ -424,13 +433,13 @@ pub(crate) fn block_openings(raw: &mut Raw, map: &crate::spec::PinMap) {
 }
 
 /// Leaves the stubs of the leads of a package with a tab that its pin map cuts off.
-pub(crate) fn cut_leads(raw: &mut Raw, map: &crate::spec::PinMap) {
+pub(crate) fn cut_leads(raw: &mut Raw, map: &crate::spec::PinMap, d: &Dims, pick: Pick) {
     let kept: Vec<usize> = crate::pinmap::present(raw, map).map(|(i, _)| i).collect();
     let absent: Vec<&Slot> = (raw.slots.iter().enumerate())
         .filter(|(i, _)| !kept.contains(i))
         .map(|(_, slot)| slot)
         .collect();
-    surface::cut_leads(&mut raw.body, &absent);
+    surface::cut_leads(&mut raw.body, &absent, [d.get("b5"), d.get("L4")], pick);
 }
 
 /// The default draft: sides that lean 9 degrees over the higher of the two halves of a body.
@@ -439,19 +448,42 @@ fn slant([x, y]: [f64; 2], [z0, parting, top]: [f64; 3]) -> f64 {
     (0.16 * high).min(0.08 * x.min(y))
 }
 
+/// Where leads leave a molded body, as a share of its height.
+const LEAD_EXIT: f64 = 0.4;
+/// The same on four sides, where both halves of the body lean alike.
+const LEAD_EXIT_QUAD: f64 = 0.5;
+/// How far the sides of a quad flat pack lean in for each millimetre up or down: 12 degrees.
+const QUAD_LEAN: f64 = 0.2126;
+
+/// The parting line and the draft of a quad flat pack, unless the spec has its own.
+fn quad_sides(body: &mut Body, o: &Options) {
+    if let BodyKind::Molded { parting, draft } = &mut body.kind {
+        if o.body.parting.is_none() && o.body.lead_exit.is_none() {
+            *parting = body.z0 + LEAD_EXIT_QUAD * (body.z1 - body.z0);
+        }
+        if o.body.draft.is_none() {
+            let high = (body.z1 - *parting).max(*parting - body.z0).max(0.0);
+            *draft = (QUAD_LEAN * high).min(0.08 * body.x.min(body.y));
+        }
+    }
+}
+
 fn molded_body(d: &Dims, pick: Pick, o: &Options, x: f64, y: f64, z0: f64) -> Body {
     let top = match (d.get("A2"), d.get("A")) {
         (Some(a2), a) => {
             let v = z0 + a2.pick(pick);
-            a.map_or(v, |a| v.min(a.maximum()))
+            a.map_or(v, |a| v.max(a.min.unwrap_or(v)).min(a.maximum()))
         }
         (None, Some(a)) => a.pick(pick),
         (None, None) => z0 + 1.0,
     };
     // Not `clamp`, which panics on a body without height, refused later with a message.
-    let parting = (o.body.parting.unwrap_or(z0 + (top - z0) * 0.4))
-        .min(top)
-        .max(z0);
+    let parting = (o
+        .body
+        .parting
+        .unwrap_or(z0 + (top - z0) * o.body.lead_exit.unwrap_or(LEAD_EXIT)))
+    .min(top)
+    .max(z0);
     let draft = (o.body.draft).unwrap_or_else(|| slant([x, y], [z0, parting, top]));
     // Metal that shows in the top, for a heat sink.
     let metal = d.get("D3").zip(d.get("E3")).map(|(along, across)| {
@@ -471,6 +503,19 @@ fn molded_body(d: &Dims, pick: Pick, o: &Options, x: f64, y: f64, z0: f64) -> Bo
         pin1_chamfer: o.body.pin1_chamfer.unwrap_or(0.0),
         parts: metal.into_iter().collect(),
         ..Body::new([x, y], z0, top, BodyKind::Molded { parting, draft })
+    }
+}
+
+/// Puts the widest part of a body whose leads lie on the board at their top, unless the spec says
+/// where it is.
+fn split_at_leads(body: &mut Body, thick: f64, o: &Options) {
+    if o.body.parting.is_some() || o.body.lead_exit.is_some() {
+        return;
+    }
+    if let BodyKind::Molded { parting, draft } = &mut body.kind {
+        *parting = (body.z0 + thick).min(body.z1);
+        *draft =
+            (o.body.draft).unwrap_or_else(|| slant([body.x, body.y], [body.z0, *parting, body.z1]));
     }
 }
 
@@ -512,6 +557,10 @@ fn gull_wing(d: &Dims, pick: Pick, o: &Options, sides: &[(Side, usize)]) -> Resu
         body_y.pick(pick),
         a1.pick(pick),
     );
+    if quad {
+        quad_sides(&mut body, o);
+    }
+    slug::ends(d, pick, &mut body)?;
     if let (true, BodyKind::Molded { draft, .. }) = (diode && o.polarized, body.kind) {
         body.band = Some(polarity_band(body.x, draft, false));
     }
@@ -552,6 +601,7 @@ fn gull_wing(d: &Dims, pick: Pick, o: &Options, sides: &[(Side, usize)]) -> Resu
                 thickness: c.pick(pick),
                 exit_z,
                 edge: bodyw / 2.0,
+                shoulder: None,
             };
             slots.push(Slot {
                 id,
@@ -594,6 +644,9 @@ fn gull_wing(d: &Dims, pick: Pick, o: &Options, sides: &[(Side, usize)]) -> Resu
         )
     };
     let exposed = exposed_pad(d, pick, o, &body, n, false)?;
+    if let Some((_, metal)) = &exposed {
+        body.reach = slug::reach(metal, &body);
+    }
     Ok(Raw {
         slots,
         body,
@@ -630,6 +683,17 @@ fn no_lead(d: &Dims, pick: Pick, o: &Options, sides: &[(Side, usize)]) -> Result
         },
         o.ipc,
     );
+    // `L` runs from the edge of the body, so that it contains the pullback.
+    let l = back.map_or(l, |p| {
+        let less = |v: f64| (v - p.nominal()).max(0.0);
+        Dim::new(less(l.minimum()), less(l.nominal()), less(l.maximum()))
+    });
+    if l.minimum() <= 0.0 {
+        return Err(Error::Invalid(
+            "the pullback (L1) leaves nothing of the terminals (L, from the edge of the body)"
+                .into(),
+        ));
+    }
     let span = |v: Dim| match back {
         Some(p) => Dim::new(
             v.minimum() - 2.0 * p.nominal(),
@@ -653,6 +717,16 @@ fn no_lead(d: &Dims, pick: Pick, o: &Options, sides: &[(Side, usize)]) -> Result
             ));
         }
     }
+    let small = [(&mut pair_x, true), (&mut pair_y, quad)];
+    for (pair, _) in small.into_iter().filter(|(_, used)| *used) {
+        if o.drawn.is_none() && pair.g < LandPair::LEAST_GAP - 1e-9 {
+            pair.g = LandPair::LEAST_GAP;
+            notes.push(format!(
+                "the lands across the package are shortened under it, to keep {} mm between them",
+                LandPair::LEAST_GAP
+            ));
+        }
+    }
     let mut body = molded_body(
         d,
         pick,
@@ -666,6 +740,23 @@ fn no_lead(d: &Dims, pick: Pick, o: &Options, sides: &[(Side, usize)]) -> Result
         parting: body.z0,
         draft: 0.0,
     };
+    let thickness = a3.pick(pick).min(body.z1 * 0.9);
+    if let Some(cap) = d.get("E1").zip(d.get("D1")) {
+        body.kind = mold_cap(&body, [cap.0.pick(pick), cap.1.pick(pick)], thickness, o)?;
+        let ([x, y], inset) = ([body.x, body.y], 2.0 * body.inset());
+        let flat = [x - inset, y - inset];
+        body.panels = Some(vec![Panel::flat(Face::Top, [0.0, 0.0, body.z1], flat)]);
+    }
+    // `inset` has a hair for the edge to be seen, which is not the terminal's.
+    let hair = if back.is_some() { 0.005 } else { 0.0 };
+    let length = (l.pick(pick) - hair).min(room_for_terminals(
+        d,
+        pick,
+        o,
+        sides,
+        &body,
+        [inset, pitch, b.pick(pick)],
+    )?);
     let shape = land_shape(o);
     let mut slots = Vec::new();
     let mut n = 0;
@@ -693,8 +784,8 @@ fn no_lead(d: &Dims, pick: Pick, o: &Options, sides: &[(Side, usize)]) -> Result
                 side,
                 along,
                 width: b.pick(pick),
-                length: l.pick(pick),
-                thickness: a3.pick(pick).min(body.z1 * 0.9),
+                length,
+                thickness,
                 edge,
             };
             slots.push(Slot {
@@ -733,6 +824,67 @@ fn no_lead(d: &Dims, pick: Pick, o: &Options, sides: &[(Side, usize)]) -> Result
         holes: Vec::new(),
         notes,
     })
+}
+
+/// The body of a no-lead package whose mold `cap` stands on a larger frame, `high` high.
+fn mold_cap(body: &Body, cap: [f64; 2], high: f64, o: &Options) -> Result<BodyKind, Error> {
+    let ledge = [(body.x - cap[0]) / 2.0, (body.y - cap[1]) / 2.0];
+    let frame = high.max(body.z0 + 0.01);
+    if ledge.iter().any(|v| *v < 0.0) || cap.iter().any(|v| *v <= 0.0) || frame >= body.z1 {
+        return Err(Error::Invalid(format!(
+            "the mold cap (E1 {:.2} by D1 {:.2} mm) does not fit on the frame (E {:.2} by D {:.2} mm, \
+             A3 {high:.2} mm)",
+            cap[0], cap[1], body.x, body.y
+        )));
+    }
+    let draft = (o.body.draft).unwrap_or_else(|| slant(cap, [frame, frame, body.z1]));
+    if 2.0 * draft >= cap[0].min(cap[1]) {
+        return Err(Error::Invalid(format!(
+            "body.draft of {draft} mm leaves no top face"
+        )));
+    }
+    Ok(BodyKind::Capped {
+        frame,
+        ledge,
+        draft,
+    })
+}
+
+/// The longest that terminals can be so that at every pick those next to a corner, and the exposed
+/// pad, stay [`LEAST_METAL_GAP`] away: a standard does not mean its largest rows to meet.
+fn room_for_terminals(
+    d: &Dims,
+    pick: Pick,
+    o: &Options,
+    sides: &[(Side, usize)],
+    body: &Body,
+    [inset, pitch, width]: [f64; 3],
+) -> Result<f64, Error> {
+    let half = [body.x / 2.0 - inset, body.y / 2.0 - inset];
+    let mut most = f64::INFINITY;
+    if let Some((_, e2, d2)) = exposed_size(d, o)? {
+        let at = o.exposed.at.unwrap_or([0.0; 2]);
+        for (k, pad) in [e2, d2].into_iter().enumerate().take(sides.len() / 2) {
+            let gap = half[k] - pad.pick(pick) / 2.0 - at[k].abs() - LEAST_METAL_GAP;
+            // Metal that reaches the terminals on purpose is one piece with them.
+            if gap > 0.0 {
+                most = most.min(gap);
+            }
+        }
+    }
+    if let [(_, left), (_, bottom), ..] = sides
+        && sides.len() == 4
+    {
+        let end = |n: usize| (n as f64 - 1.0) / 2.0 * pitch + width / 2.0;
+        // From the inner ends to the sides of the last terminals around the corner.
+        let [x, y] = [half[0] - end(*bottom), half[1] - end(*left)];
+        let diagonal = LEAST_METAL_GAP / std::f64::consts::SQRT_2;
+        let apart = (x.max(y) - LEAST_METAL_GAP).max(x.min(y) - diagonal);
+        if apart > 0.0 {
+            most = most.min(apart);
+        }
+    }
+    Ok(most)
 }
 
 /// Pulls the inner ends of the lands of a four-sided package back until those next to a corner
@@ -887,12 +1039,36 @@ fn exposed_pad(
         side: None,
     };
     let (px, py) = (e2.pick(pick) / 2.0, d2.pick(pick) / 2.0);
-    let z1 = if no_lead {
-        d.or("A3", Dim::basic(0.2)).pick(pick).min(body.z1 * 0.9)
+    // Under a leaded body the metal is flush with the plastic, and stands out just enough to show.
+    let (z0, z1) = if no_lead {
+        (
+            0.0,
+            d.or("A3", Dim::basic(0.2)).pick(pick).min(body.z1 * 0.9),
+        )
     } else {
-        body.z0 + 0.01
+        (
+            (body.z0 - SHOWN).clamp(0.0, HIGHEST_PAD),
+            body.z0 + (0.1 * (body.z1 - body.z0)).min(0.1),
+        )
     };
-    let lead = if chamfer > 0.0 {
+    let tongues = if no_lead {
+        None
+    } else {
+        slug::Tongues::of(d, pick, body)?
+    };
+    // One that stands out of the ends of a leaded body shows its thickness there.
+    let z1 = if !no_lead && tongues.is_none() && py + center[1].abs() > body.y / 2.0 {
+        slug::top(d, pick, body).max(z1)
+    } else {
+        z1
+    };
+    let lead = if let Some(t) = tongues {
+        Lead::Prism {
+            ring: t.ring([px, py], center, chamfer),
+            z0,
+            z1: t.top(body, z1),
+        }
+    } else if chamfer > 0.0 {
         Lead::Prism {
             ring: [
                 [-px, -py],
@@ -903,16 +1079,31 @@ fn exposed_pad(
             ]
             .map(|p| [p[0] + center[0], p[1] + center[1]])
             .to_vec(),
-            z0: 0.0,
+            z0,
             z1,
         }
     } else {
         Lead::Box {
-            min: [center[0] - px, center[1] - py, 0.0],
+            min: [center[0] - px, center[1] - py, z0],
             max: [center[0] + px, center[1] + py, z1],
         }
     };
     Ok(Some((land, lead)))
+}
+
+/// Whether the body of a grid of contacts is ceramic: when asked, and that of columns and pillars.
+pub(crate) fn is_ceramic_grid(family: &Family, form: Option<Form>) -> bool {
+    let columns = |prefix: &str| !["PGA", "LGA", "BGA"].iter().any(|p| prefix.starts_with(p));
+    match family {
+        Family::Bga { .. } => form == Some(Form::Ceramic),
+        Family::GridArray { prefix, .. } => form == Some(Form::Ceramic) || columns(prefix),
+        _ => false,
+    }
+}
+
+/// Whether a ball has kept its shape: it holds the body as high as it is wide.
+fn keeps_shape(ball: &Dim, stand: &Dim) -> bool {
+    stand.nominal() >= 0.95 * ball.nominal()
 }
 
 /// BGA row letters: A … Y without I, O, Q, S, X, Z, then AA, AB, …
@@ -964,7 +1155,11 @@ fn bga(d: &Dims, pick: Pick, o: &Options, rows: usize, cols: usize) -> Result<Ra
     let bx = d.need("E")?;
     let by = d.need("D")?;
     let ipc = Ipc::new(LeadFamily::NoLead { wall: 0.0 }, o.ipc);
-    let land_d = ipc.ball_land(&ball, o.ipc);
+    let own = IpcOverrides {
+        non_collapsible_balls: o.ipc.non_collapsible_balls || keeps_shape(&ball, &a1),
+        ..*o.ipc
+    };
+    let land_d = ipc.ball_land(&ball, &own);
     let courtyard = o.ipc.courtyard.unwrap_or(match ipc.density {
         crate::ipc::Density::A => 2.0,
         crate::ipc::Density::B => 1.0,
@@ -1009,7 +1204,16 @@ fn bga(d: &Dims, pick: Pick, o: &Options, rows: usize, cols: usize) -> Result<Ra
     let ledge = if small < 18.5 { 0.0 } else { 0.05 * small };
     let body = Body {
         pin1_chamfer: o.body.pin1_chamfer.unwrap_or(0.0),
-        ..Body::new([x, y], z0, z1, BodyKind::Bga { substrate, ledge })
+        ..Body::new(
+            [x, y],
+            z0,
+            z1,
+            if o.form == Some(Form::Ceramic) {
+                grid::ceramic_kind([x, y], z1 - z0)
+            } else {
+                BodyKind::Bga { substrate, ledge }
+            },
+        )
     };
     let stem = format!(
         "BGA{{n}}C{}P{}X{}_{}X{}X{}",
@@ -1189,7 +1393,10 @@ fn molded_flat(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Raw, E
         let draft = o.body.draft.unwrap_or(0.07 * (body.z1 - low));
         body.kind = BodyKind::Molded { parting, draft };
         exit = parting;
-        let half = tip - foot.pick(pick) - 0.2;
+        let between = tip - foot.pick(pick);
+        let half = d.get("D2").map_or(between - 0.2, |v| {
+            (v.pick(pick) / 2.0).min(between).min(body.x / 2.0 - draft)
+        });
         let deep = body.y / 2.0 - draft;
         if half > 0.1 && z0 - low > 0.01 {
             body.parts.push(forms::part(
@@ -1200,25 +1407,53 @@ fn molded_flat(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Raw, E
             ));
         }
     }
+    if !folded && !lamp && !powder {
+        split_at_leads(&mut body, thick, o);
+    }
     if let (true, BodyKind::Molded { draft, .. }) = (o.polarized, body.kind) {
         body.band = Some(polarity_band(body.x, draft, prefix.starts_with("CAP")));
     }
-    // How much further the first foot reaches under the body than the second.
-    let longer =
-        (d.get("L1").filter(|_| !folded)).map(|l| (l.pick(pick), l.nominal() - foot.nominal()));
+    // A flat lead 1 can stand out less than the other, be of another width, and reach further
+    // under the body, as a plate that is wider from a distance to its tip on.
+    let of_first = |symbol: &str| d.get(symbol).filter(|_| !folded);
+    if let Some(out) = of_first("L3") {
+        body.at[0] = out.pick(pick) - tip + body.x / 2.0;
+    }
+    let long = of_first("L1").unwrap_or(foot);
+    let neck = of_first("b1").unwrap_or(b);
+    let plate = of_first("E2").map(|wide| (wide, of_first("L2").unwrap_or(Dim::basic(0.0))));
+    if !folded && long.pick(pick) + foot.pick(pick) >= span.pick(pick) {
+        return Err(Error::Invalid(
+            "the first lead (L1) reaches the other one".into(),
+        ));
+    }
+    let mut more = long.nominal() - foot.nominal();
+    if o.drawn.is_none() {
+        more = more.min(pair.g - LandPair::EXPOSED_CLEARANCE);
+    }
+    let wider = plate.map_or(neck, |(wide, _)| wide).nominal() - b.nominal();
     let mut slots = Vec::new();
     for (i, side) in [Side::Left, Side::Right].into_iter().enumerate() {
         let id = (i + 1).to_string();
-        let width = b.pick(pick);
-        let edge = body.x / 2.0;
-        let (own, more) = (longer.filter(|_| i == 0)).unwrap_or((foot.pick(pick), 0.0));
+        let edge = body.x / 2.0 + side.out()[0] * body.at[0];
+        let (own, width, more, wider) = if i == 0 {
+            (long.pick(pick), neck.pick(pick), more, wider)
+        } else {
+            (foot.pick(pick), b.pick(pick), 0.0, 0.0)
+        };
+        let place = |width| forms::Place {
+            side,
+            along: 0.0,
+            width,
+        };
         let lead = if folded {
-            let place = forms::Place {
-                side,
-                along: 0.0,
-                width,
-            };
-            place.inward(edge, tip, foot.pick(pick), exit, thick)
+            place(width).inward(edge, tip, own, exit, thick)
+        } else if let Some((wide, from)) = plate.filter(|_| i == 0) {
+            let wide = wide.pick(pick).min(body.y);
+            let shoulder = tip - from.pick(pick).min(own);
+            let ends = [tip - own, shoulder, tip];
+            let shape = forms::stepped(place(width), ends, [wide / 2.0, width / 2.0], thick);
+            place(wide).lead(tip - own, tip, vec![shape])
         } else {
             Lead::Flat {
                 side,
@@ -1238,7 +1473,7 @@ fn molded_flat(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Raw, E
                 0.0,
                 (pair.pitch() - more) / 2.0,
                 pair.length() + more,
-                pair.x,
+                pair.x + wider,
                 shape.clone(),
                 o.paste_margin,
             ),
@@ -1268,11 +1503,19 @@ fn molded_flat(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Raw, E
     })
 }
 
+/// What the prefix of a custom package without leads contains.
+const NO_LEADS: [&str; 4] = ["QFN", "SON", "DFN", "LGA"];
+
 fn custom(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Raw, Error> {
     let bx = d.need("E")?;
     let by = d.need("D")?;
     let z0 = d.or("A1", Dim::basic(0.0)).pick(pick);
-    let body = molded_body(d, pick, o, bx.pick(pick), by.pick(pick), z0);
+    let mut body = molded_body(d, pick, o, bx.pick(pick), by.pick(pick), z0);
+    // The body of a package without leads has upright sides.
+    let upright = NO_LEADS.iter().any(|p| prefix.contains(p));
+    if let (true, None, BodyKind::Molded { draft, .. }) = (upright, o.body.draft, &mut body.kind) {
+        *draft = 0.0;
+    }
     let ipc = Ipc::new(LeadFamily::GullWing, o.ipc);
     let height = d.get("A").map_or(body.z1, |a| a.maximum());
     let stem = format!(

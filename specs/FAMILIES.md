@@ -13,20 +13,20 @@ rows with a label for a form.
 | `type` | Fields | Rows |
 | --- | --- | --- |
 | `chip` | `prefix` (`RESC`) | `L` `W` `T` `t` [`b`] |
-| `molded_flat` | `prefix` (`SODFL`) | `L` `Lp` `b` `D` `E` [`L1` `A` `A1` `A2` `c`] |
-| `gull_wing_dual` | `pins` | `e` `b` `L` `E` `E1` `D` [`A` `A1` `A2` `c` `D2` `E2` `D3` `E3`] |
+| `molded_flat` | `prefix` (`SODFL`) | `L` `Lp` `b` `D` `E` [`L1` `b1` `E2` `L2` `L3` `D2` `A` `A1` `A2` `c`] |
+| `gull_wing_dual` | `pins` | `e` `b` `L` `E` `E1` `D` [`A` `A1` `A2` `c` `D2` `E2` `D3` `E3` `E4` `D4` `D5` `A4`] |
 | `gull_wing_quad` | `pins_x`, `pins_y` | the same, and `D1` |
-| `no_lead_dual` | `pins` | `e` `b` `L` `E` `D` [`A` `A1` `A2` `A3` `D2` `E2`] |
+| `no_lead_dual` | `pins` | `e` `b` `L` `E` `D` [`L1` `A` `A1` `A2` `A3` `E1` `D1` `D2` `E2`] |
 | `no_lead_quad` | `pins_x`, `pins_y` | the same |
 | `bga` | `rows`, `cols` | `A` `A1` `b` `D` `E` and `e`, or `eD` and `eE` |
 | `melf` | `prefix` (`RESMELF`) | `L` `D` `t` |
 | `can` | `prefix` (`CAPAE`) | `E` `D` `A` `L` `Lp` `b` [`D1` `A1` `c`] |
-| `dfn` | `prefix` (`DIODFN`), `pins` 2 to 4 | `E` `D` `L` `b` `e`, with 3 or 4 terminals `e1`, with 3 `b1` [`L1` `A` `A1` `A2`] |
+| `dfn` | `prefix` (`DIODFN`), `pins` 2 to 4 | `E` `D` `L` `b` `e`, with 3 or 4 terminals `e1`, with 3 `b1` [`L1` `e2` `b3` `T` `A` `A1` `A2`] |
 | `chip_array` | `prefix`, `pins` | `e` `E` `D` `A` `L` `b` [`b1` `R` `E1` `A3` `A1`] |
 | `corner_concave` | `prefix` (`OSCCC`) | `E` `D` `A` `L` `b` [`A1`] |
-| `small_outline` | `prefix`, `pins` | `e` `b` `E` `E1` `D`, and `L` unless J-leads or butt leads [`E2` `A` `A1` `A2` `c`, and for `LED…` `L1` `D1` or `D3` `E3`] |
-| `chip_carrier` | `prefix` (`PLCC`), `pins_x`, `pins_y` | J-leads: `e` `b` `E` `E1` `D` `D1` [`E2` `D2` `A` `A1` `A2` `c`]; `LCC`: `e` `b` `L` `E` `D` [`L1` `A` `A1` `A2`]; `CQFP`: as `gull_wing_quad` |
-| `tab` | `prefix` (`TO`), `pins` | `e` `b` `L` `E` `E1` `D` `E2` `D2` [`L3` `A` `A1` `A2` `c`] |
+| `small_outline` | `prefix`, `pins` | `e` `b` `E` `E1` `D`, and `L` unless J-leads or butt leads [`E2` `D2` `L1` `A` `A1` `A2` `c`, for J-leads `b2` `A3`, and for `LED…` `L1` `D1` or `D3` `E3`] |
+| `chip_carrier` | `prefix` (`PLCC`), `pins_x`, `pins_y` | J-leads: `e` `b` `E` `E1` `D` `D1` [`E2` `D2` `b1` `A` `A1` `A2` `A3` `c`]; `LCC`: `e` `b` `L` `E` `D` [`L1` `R` `h` `h1` `A` `A1` `A2`]; `CQFP`: as `gull_wing_quad` |
+| `tab` | `prefix` (`TO`), `pins` | `e` `b` `L` `E` `E1` `D` `E2` `D2` [`L3` `A` `A1` `A2` `c` `b3` `c2` `D4` `b4` `b2` `L2` `b5` `L4`] |
 | `grid_array` | `prefix`, `rows`, `cols`, `staggered`, `square` | `A` `b` `D` `E` and `e`, or `eD` and `eE` [`A1`, and `L` for `PGA`] |
 | `axial` | `prefix` (`RESAD`), `vertical` | `b` `L`, `D` or `W` and `T` [`e` `A1` `L2`] |
 | `radial` | `prefix` (`CAPRD`), `pins` 2 to 4 | `b` `e` `A`, `D` or `L` and `W` [`c` `A1` `e1` `b1` `L2`], and for a round lamp [`D1` `A2` `L` `W`] |
@@ -57,20 +57,29 @@ rows with a label for a form.
 ## 2. Bodies
 
 - **FP-FAM-2.1** The body of every family but `chip` and `bga` stands at `A1` and ends at `A1 + A2`,
-  but no higher than the maximum of `A`. Without `A2` it ends at `A`, and without either it is 1 mm
+  but no higher than the maximum of `A`, and no lower than its minimum when it has one. Without `A2` it ends at `A`, and without either it is 1 mm
   high.
 - **FP-FAM-2.2** A molded body is `E1` by `D` (two rows), `E1` by `D1` (four sides), or `D` by `E` for
   `molded_flat`, whose length runs along X. No-lead and custom bodies are `E` by `D`.
-- **FP-FAM-2.3** A molded body has a parting line at 40 % of its height, or `body.parting`, and draws
-  in above and below it by `body.draft`. By default the sides lean 9 degrees over the higher of the
-  two halves, but not by more than 8 % of the shorter side.
+- **FP-FAM-2.3** A molded body has a parting line at 40 % of its height, or `body.lead_exit`, another share of it, or `body.parting`, and draws
+  in above and below it by `body.draft`. Where flat leads lie on the board it is at their top instead,
+  so that the sides have one slope from there up: `molded_flat`, `SOTFL`, and a `tab` in one plane with
+  its leads. By default the sides lean 9 degrees over the higher of the
+  two halves, but not by more than 8 % of the shorter side. Below a parting line lower than 39 % the
+  sides lean at most 9 degrees. With gull wings on four sides the line is at 50 % and the sides lean 12
+  degrees. Outlines of thin two-row packages have 50 % too.
 - **FP-FAM-2.4** No-lead bodies have upright sides. `body.parting` and `body.draft` do not apply. They
-  stand at least 0.005 mm above the board.
+  stand at least 0.005 mm above the board. With `E1` and `D1` a mold cap of that size stands on a frame
+  of `E` by `D` that is as high as the terminals, as of a package punched out of its strip, and
+  `body.draft` is the draft of the cap. A cap that does not fit on the frame is an error. A `custom` body
+  has upright sides too, unless `body.draft` is given, when it has bottom `terminals` or a prefix with
+  `QFN`, `SON`, `DFN` or `LGA` in it.
 - **FP-FAM-2.5** `body.pin1_chamfer` cuts the body's pin 1 corner in plan, the one that the silkscreen
   marks. It has no effect on `chip`.
 - **FP-FAM-2.6** A BGA body starts at `A1` and ends at `A`, at least 0.2 mm above. Its lower 35 %, at
   most 0.36 mm, is the substrate. From 18.5 mm up it is seen all around the mold cap, 5 % of the
-  shorter side wide.
+  shorter side wide. With `body.form = "ceramic"` it is one piece of dark ceramic with a metal lid on
+  it, a fifth of the height but at most 0.6 mm, which leaves 19 % of the shorter side free all around.
 - **FP-FAM-2.7** A chip is a ceramic bar between two metal end caps of the length `t`, `T` high.
   With `b` the terminals are `b` wide on top and under it, and thin metal covers all of the ends;
   the lands are for `b`.
@@ -78,18 +87,35 @@ rows with a label for a form.
   flat); `A1` 0 to 0.10 mm (gull wing), 0 / 0.02 / 0.05 mm (no-lead) or 0; `A3` 0.2 mm.
 - **FP-FAM-2.9** `D3` and `E3` together put metal in the top of a molded body, as of a package that is
   cooled from above. It lies in the surface and has no land. `D2` and `E2` are independent of it.
+- **FP-FAM-2.10** `E4` makes the metal of `D2` and `E2`, or without them of `D3` and `E3`, a heat slug
+  that reaches both ends of the body, `E4` wide there. It is `A4` thick, by default 30 % of the body.
+  `D4` is the depth of a notch as wide in each end of the body, over its whole height, in which the
+  slug shows. `E4` has to be less than the width of the slug, and the notches must not reach its wide
+  part: `Error::Invalid`. The land stays `E2` by `D2`. `D5` is the length over ends that stand out of
+  the body, not less than the body's. Without `E4`, metal below that is longer than the body stands
+  out of it as wide as it is and `A4` thick.
 
 ## 3. Lead types
 
 - **FP-FAM-3.1** `molded_flat` takes flat leads, as of a SOD-123F, when its prefix starts with `SO`,
   and L-shaped leads folded under the body for every other prefix, such as `CAPMP` and `DIOM`. This
   chooses the [fillet goals](LANDS.md#2-fillet-goals). `L1` is the length of a flat lead 1 that
-  reaches further under the body than the other, and its land grows by the difference.
+  reaches further under the body than the other, and `b1` its width; its land grows by the
+  differences, but stays 0.2 mm from the other. With `E2` that lead is a plate as wide as that from
+  `L2` behind its tip on, and its land is as wide. `L3` is how far lead 1 sticks out of the body, which
+  is then off centre. `D2` is the length of the base that fills the room between folded leads; without
+  it the base ends 0.2 mm before them.
 - **FP-FAM-3.2** `D2` and `E2` together give an exposed pad to a gull-wing, no-lead or custom package,
   unless `pins.exposed.omit` is set. See [PIN-MAP.md](PIN-MAP.md#4-the-exposed-pad).
 - **FP-FAM-3.3** Every part has a polarity except a two-terminal one whose prefix starts with `RES`,
   `BEAD`, `THRM`, `VAR`, `IND`, `FUS`, `DION`, `XTAL`, `JUMP` or `CAP`, and a test point. `CAPAE`, `CAPP…`
   and `CAP…P` are polarized capacitors. `polarized` overrides it.
+- **FP-FAM-3.4** The `L` of a no-lead terminal is measured from the edge of the body. `L1` is how far the
+  terminals are pulled back from it, a part of `L`: they are `L - L1` long, in the model and for the
+  lands. An `L1` that leaves nothing of them is an error.
+- **FP-FAM-3.5** No standard means the largest `b`, `L`, `D2` and `E2` in one part. Terminals that would
+  come nearer than 0.1 mm to the exposed pad or, around a corner, to each other at a pick are drawn as
+  much shorter in the model. The lands do not change.
 
 ## 7. Surface-mount forms
 
@@ -104,7 +130,9 @@ rows with a label for a form.
   inductor, see 7.13.
 - **FP-FAM-7.3** `dfn` has its terminals wholly under the body, `e` apart along X from centre to
   centre and `e1` along Y. Numbers run counter-clockwise from the top left. With three, the single
-  terminal is 3, on the right, and `L1` by `b1`. `XTAL` and `OSC` are dark ceramic under a metal lid
+  terminal is 3, on the right, and `L1` by `b1`. With two, `L1` is the length of terminal 1. `e2` is the
+  distance from the middle of the body to the terminals on the right, by default half of `e`. `b3` and
+  `T` together put metal `b3` wide and `T` high on the ends of the body, joined to the terminals. `XTAL` and `OSC` are dark ceramic under a metal lid
   with a golden seam and have gold terminals. The lid has rounded corners and a rounded top edge,
   and in this family the ceramic has a round notch lined with gold in every corner. That look is
   theirs here, in 7.4 with concave ones and in 7.5, as `LCC` in 7.7.
@@ -122,21 +150,38 @@ rows with a label for a form.
 - **FP-FAM-7.5** `corner_concave` has a terminal in every corner, `L` along X and `b` along Y.
 - **FP-FAM-7.6** `small_outline` has J-leads (`SOJ`, `OSCJ`), flat leads (`SOTFL`), leads bent under the
   body (`SOL`, `OSCL`), leads that stand on their ends (`DIPB`), or gull wings (`CFP`). `LEDSOL` and
-  `LEDSOFL` are `SOL` and `SOTFL` for LEDs, see 7.12.
+  `LEDSOFL` are `SOL` and `SOTFL` for LEDs, see 7.12. With `E2` and `D2` the middle lead on the right of
+  an `SOTFL` is a plate `D2` wide that reaches `E2` in from its tip and goes on, as wide as the other
+  leads, up to the one that it faces, as of an SOT-89-5. Its land stays 0.2 mm from that lead's.
 - **FP-FAM-7.7** `chip_carrier` has J-leads (`PLCC`, and `PLCCS` for a socket, which is open at
   the top), castellations (`LCC`,
   `LCCS`) or gull wings (`CQFP`). Pin 1 is in the middle of the top side for `PLCC`, `PLCCS` and `LCC`,
   and at the top left for the others. `L1` lengthens terminal 1 of an `LCC`.
 - **FP-FAM-7.8** J-leads touch the board at the span `E2`, and `D2` across Y. Without it the span is
-  1.65 to 2.4 mm less than the overall one, but not below half of it.
+  1.65 to 2.4 mm less than the overall one, but not below half of it. They leave the body at its parting
+  line. Standards measure `A1` of these packages from the board to the top of the leads there. An `A1` over
+  0.45 of `A` is read so, and the standoff under the body is `A3`, or `A1 - A2` when `A2` is less than
+  `A1`, or 0.6 mm. A lower `A1` is the standoff, and the leads leave the body in the middle of its height
+  or at `body.lead_exit`. `b2` of a `small_outline` and `b1` of a `chip_carrier` are the width of the leads
+  from the body down to the bend. It is `b` to less than the pitch, or an error.
 - **FP-FAM-7.9** `tab` has `pins` leads on the left and a metal tab on the right, one number higher. `E`
   is measured from the lead tips to the end of the tab, and the footprint's origin is its middle. `L3`
   is how far the tab sticks out of the body, `E2` by `D2` its solderable metal. The leads are flat, in
-  one plane with the tab, when `A1` is 0, as of an SOT-89. A lead that the pin map leaves out keeps a
-  stub at the body.
+  one plane with the tab, when `A1` is 0, as of an SOT-89 or a TOLL. Outside the body the tab is `b3`
+  wide, by default `D2`, and it is `c2` thick, by default as the leads. `c2` that is not less than the
+  body's height is an error. The land is as wide as the widest of these and `D4`. `D4` and `b4` together are
+  wings at the inner end of the tab, `b4` long and `D4` over both, that show at the sides of the body.
+  The underside of the tab is level with that of the body, but at most 0.095 mm above the board. `b2`
+  and `L2` together are the width of the leads next to the body and how far they have it. A lead that
+  the pin map leaves out keeps a stub at the body, `b5` wide, by default as the leads there, and `L4`
+  long, by default `L2` or 35 % of what stands out of the body, at most 1 mm.
 - **FP-FAM-7.10** `grid_array` has round contacts, or square ones with `square`. `BGAS` has balls, `CGA`
   columns, `PCGA` square pillars, `LGA` flat lands and `PGA` pins through the board. `staggered` leaves
   out every other position. Positions are named as those of a BGA.
+  Columns and pillars have the ceramic body of 2.6, the others with `body.form = "ceramic"`, and
+  otherwise a laminate with a mold cap. `A` is measured from the board, for `PGA` too: a table that
+  measures it from the underside of the body, as those of pin grid arrays do, needs the standoff
+  (`Q` there, `A1` here) added to it. `L` is the length of the pins below the board's surface.
 - **FP-FAM-7.11** The standoff `A1` is by default 0.05 mm for flat and inward leads and `LGA`, 0.6 mm for
   J-leads and `DIPB`, 1 mm for columns and pins, 0.02 mm for a tab or ceramic body.
 - **FP-FAM-7.12** `LEDSOL`, `LEDSOFL` and `LEDM` are LEDs in a white housing that is open at the top,
@@ -155,6 +200,12 @@ rows with a label for a form.
   it, within the height `A`; `base` is a round shield on a square base with a box of solder on the wire at two corners.
   `D1` gives the core another diameter. Another form for either, or one of these for another family,
   is an error.
+
+- **FP-FAM-7.14** The top of a `PLCC` has a bevel along the side of pin 1, as wide as its cut corner. An
+  `LCC` has a half hole of the radius `R`, lined with metal, at each terminal, and cut corners: `h1` at pin
+  1 and `h` at the others, by default 0.38 and 1.02 mm, less where the terminals need the room. A `CQFP`,
+  as every gull-wing carrier whose prefix starts with `C`, is two upright slabs of ceramic with the leads
+  sealed in glass between them, and a lid.
 
 ## 8. Through-hole forms
 
@@ -178,27 +229,38 @@ is `L2` for `axial` and `radial`, whose `L` is the length of the body.
   bent in above the board to a body too narrow for them, and `-3` or `-4` at the end of its name.
   `b1` is the width of the stops on the leads of a lamp. With four `pins`, `e1` puts them in a
   square: 1 and 2 on the left, 3 and 4 on the right, `e1` apart.
-- **FP-FAM-8.3** `dual_in_line` has rows `eA` apart, bent down beside the body or straight under one as
-  wide as the row. `CDIP` and `DIPC` have upright sides, `DIPS` is a socket, an open
+- **FP-FAM-8.3** `dual_in_line` has rows `eA` apart. Its leads bend down beside the body, or go straight
+  down under one whose nominal width is that of the row, at every pick. Where a picked body leaves too
+  little room, they run down beside it and step in to the holes below it. `b1` is the width of the leads
+  above the board, and `b3` that of the four at the ends when they are half ones: their step is only on
+  the side of the next lead. The tips of the leads are chamfered. `CDIP` and `DIPC` have upright sides.
+  A `CDIP` is two halves with a seam where the leads leave. A `DIPC` has gold leads flat against its
+  sides and a gold lid, which its height includes. `DIPS` is a socket, an open
   frame with a contact for each pin, and `OSC` a metal can with rounded edges on a plate, whose corner
   at pin 1 is sharper than the others.
 - **FP-FAM-8.4** `single_in_line` has its pins along X, 1 on the left, behind the front of the body by
-  `Q`, half its depth by default. `e1` sets every second pin back, as in a `ZIP`. `e2` is the pitch
+  `Q`, half its depth by default. `e1` sets every second pin back. In a `ZIP` the odd pins go to the front and
+  the even ones to the back, half of `e1` each. `e2` is the pitch
   where the pins leave the body, when they are bent apart to `e` below it. `TO` is the half-round body
   of a TO-92, or, less than 0.45 as deep as wide, one that narrows to its front as a TO-92S.
   A prefix that starts with `RES` is a resistor array dipped in resin, with a round lobe over each pin
   and pins that are `b1` wide where they stand on the board. Its pin 1 dot is on the front.
 - **FP-FAM-8.5** `flange` is a transistor with a hole in its flange, standing, or with `lying` on its
   back with the leads bent down. `H` is the length of body and flange, `H1` that of the bare flange, `Q`
-  from the back of the flange to the leads, `L1` the lead between the body and the board, or the bend.
+  from the back of the flange to the near side of the leads, `L1` the lead between the body and the board, or the bend.
   A lying one has an unplated hole of the diameter `P` in the board. The flange is not a pad. With
   `face_down` it lies on its face, the metal up. `b1` is the width of the leads next to the body and
   `b2` that of the middle one of three; they narrow to `b` at the board. `e1` sets the even pins
-  forward and `e2` the odd ones. `body.form` is `open_tab`, `metal_back` or `full_pack`, see
+  forward and `e2` the odd ones. `body.form` is `open_tab`, `metal_back`, `full_pack` or
+  `metal_case`, whose leads are round unless `c` is given, see
   [MODELS.md](MODELS.md#6-round-parts-and-lamps). `H1` is then the thin part of a full pack and `A2`
-  its thickness.
+  its thickness. `D2` is the width of metal that is narrower than the body, with plastic beside it. A
+  metal back wider than 12 mm has a round notch in either side at the hole, with the radius `R` or 0.16
+  of the width, and none with 0. `R1` is the radius of a second pair, `Q2` nearer to the leads.
 - **FP-FAM-8.6** `round_can` has its pins on a circle of the diameter `e`, counter-clockwise from the
-  tab at the top. A three-pin can has 4 positions with one missing. With two pins and `E` it is a TO-3:
+  tab at the top. Cans of two and three pins have 4 positions with two or one missing, so that the tab is
+  45 degrees from pin 1. `A` is measured from the board, `A1` is what the can stands above it, `F1` the
+  thickness of its flange, and `j` and `k` the width and the length of the tab. With two pins and `E` it is a TO-3:
   `E` long, screws `Q` apart with holes of `P`, and the pins off the middle by `F`. The prefix `BR`
   is a bridge rectifier: a molded body, square with `E` and an optional screw hole `P`, or round with
   `D`, on four pins in a square of the side `e`.

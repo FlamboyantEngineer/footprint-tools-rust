@@ -6,21 +6,31 @@
 //! should replace them. A spec names an outline with `jedec = "<id>"` and its own `[dims]` rows win
 //! over the outline's.
 
+mod carriers;
 mod chips;
+mod diodes;
+mod grids;
 mod inductors;
+mod inner;
 mod lamps;
 mod leaded;
 mod leadless;
+mod nolead;
 mod passive;
+mod power;
+mod quads;
+mod signal;
 mod slugs;
 mod small;
+mod sops;
+mod thin;
 mod through;
 mod transistors;
 
 use std::sync::OnceLock;
 
 use crate::dim::{Dim, Table};
-use crate::spec::{Family, Form, PadOverride, PinMap};
+use crate::spec::{CustomPad, ExposedPad, Family, Form, PadOverride, PinMap};
 
 /// A built-in outline.
 #[derive(Debug, Clone)]
@@ -31,10 +41,12 @@ pub struct Outline {
     pub standard: &'static str,
     /// Short description.
     pub description: String,
-    family: Family,
+    pub(crate) family: Family,
     rows: Vec<(&'static str, Dim)>,
     numbers: Vec<&'static str>,
     overrides: Vec<(&'static str, PadOverride)>,
+    /// Positions of a grid without a contact: names and ranges such as `C3:F6`.
+    missing: Vec<String>,
     /// Other whole names of this outline, such as `SC-74A`.
     names: &'static [&'static str],
     /// What its kind is called before a pin count, such as `SOIC` and `SO`.
@@ -43,12 +55,18 @@ pub struct Outline {
     typical: &'static [&'static str],
     /// The id of another outline that it is a form of, whose names it goes by too.
     other: Option<&'static str>,
+    /// Pads that its family does not place: inner rows of terminals, and those of a custom family.
+    extra: Vec<CustomPad>,
+    /// What its pins are called before their number: the outer of two rows is `A1`, `A2` and on.
+    letter: Option<char>,
     /// The form of its body, when it is not the usual one of its family.
     pub(crate) form: Option<Form>,
     /// The color of its body, when it is not the usual one of its family.
     pub(crate) color: Option<&'static str>,
     /// Cut of the body's corner at pin 1.
     pub(crate) chamfer: Option<f64>,
+    /// Where its leads leave the body, as a share of its height, when it is not the usual one.
+    pub(crate) lead_exit: Option<f64>,
     /// The corner of an LED that is cut, when it is not the one at pin 1.
     pub(crate) cut_corner: Option<u8>,
     /// The body carries a pin 1 mark. Three leads, or a tab, tell the orientation without.
@@ -67,8 +85,11 @@ impl Outline {
             && self.table() == other.table()
             && self.numbers == other.numbers
             && self.overrides == other.overrides
+            && (&self.extra, self.letter) == (&other.extra, other.letter)
+            && self.missing == other.missing
             && (self.form, self.color, self.chamfer) == (other.form, other.color, other.chamfer)
-            && (self.cut_corner, self.pin1_mark) == (other.cut_corner, other.pin1_mark)
+            && (self.cut_corner, self.pin1_mark, self.lead_exit)
+                == (other.cut_corner, other.pin1_mark, other.lead_exit)
     }
 
     /// The family.
@@ -78,6 +99,11 @@ impl Outline {
 
     fn names(mut self, names: &'static [&'static str]) -> Self {
         self.names = names;
+        self
+    }
+
+    fn missing(mut self, positions: Vec<String>) -> Self {
+        self.missing = positions;
         self
     }
 
@@ -101,6 +127,12 @@ impl Outline {
         self
     }
 
+    /// Has the leads leave the body at a share of its height, from its bottom.
+    fn lead_exit(mut self, share: f64) -> Self {
+        self.lead_exit = Some(share);
+        self
+    }
+
     /// Other names of the outline, besides its id.
     pub fn aliases(&self) -> impl Iterator<Item = &'static str> + use<> {
         self.names.iter().copied().chain(self.other)
@@ -120,7 +152,14 @@ impl Outline {
     pub fn pin_count(&self) -> usize {
         let positions = self.family.positions();
         let empty = |n: &&&str| matches!(n.trim(), "" | "-");
-        positions - self.numbers.iter().filter(empty).count()
+        let empty = self.numbers.iter().filter(empty).count();
+        let missing = crate::pinmap::missing_of_grid(&self.family, &self.missing);
+        positions.saturating_sub(empty + missing) + self.extra.len()
+    }
+
+    /// Whether it has pads that its family does not place.
+    pub(crate) fn has_own_pads(&self) -> bool {
+        !self.extra.is_empty()
     }
 
     /// The outline's pin map defaults (SOT-23 numbering, the SOT-223 tab).
@@ -132,10 +171,24 @@ impl Outline {
                 .iter()
                 .map(|(k, v)| ((*k).to_owned(), v.clone()))
                 .collect(),
+            rename: (self.letter.iter())
+                .flat_map(|c| (1..=self.family.positions()).map(move |i| (c, i)))
+                .map(|(c, i)| (i.to_string(), format!("{c}{i}")))
+                .collect(),
+            extra: self.extra.clone(),
+            exposed: ExposedPad {
+                // What follows the last pin would be the number of none.
+                number: self.letter.map(|_| "EP".to_owned()),
+                ..ExposedPad::default()
+            },
+            missing: self.missing.clone(),
             ..PinMap::default()
         }
     }
 }
+
+/// Where the leads leave a thin body, such as that of a TSSOP, as a share of its height.
+const THIN_EXIT: f64 = 0.5;
 
 /// Other names of an outline.
 type Names = &'static [&'static str];
@@ -168,6 +221,11 @@ fn tol(v: f64, t: f64) -> Dim {
     Dim::new(v - t, v, v + t)
 }
 
+/// A length in inches, as many of these drawings have them.
+fn inch(v: f64) -> f64 {
+    (v * 25.4 * 1000.0).round() / 1000.0
+}
+
 fn outline(
     id: impl Into<String>,
     standard: &'static str,
@@ -183,6 +241,9 @@ fn outline(
         rows,
         numbers: Vec::new(),
         overrides: Vec::new(),
+        extra: Vec::new(),
+        letter: None,
+        missing: Vec::new(),
         names: &[],
         classes: &[],
         typical: &[],
@@ -191,6 +252,7 @@ fn outline(
         form: None,
         color: None,
         chamfer: None,
+        lead_exit: None,
         cut_corner: None,
     }
 }
@@ -230,7 +292,7 @@ pub fn search(query: &str) -> Vec<&'static Outline> {
 }
 
 /// The outlines, made once: every generation looks one up.
-fn built_in() -> &'static [Outline] {
+pub(crate) fn built_in() -> &'static [Outline] {
     static OUTLINES: OnceLock<Vec<Outline>> = OnceLock::new();
     OUTLINES.get_or_init(outlines)
 }
@@ -333,7 +395,7 @@ fn outlines() -> Vec<Outline> {
                     ("A1", r(0.10, 0.25)),
                     ("A2", r(1.25, 1.65)),
                     ("b", r(0.31, 0.51)),
-                    ("c", r(0.17, 0.25)),
+                    ("c", r(0.10, 0.25)),
                     ("D", d),
                     ("E", n(5.80, 6.00, 6.20)),
                     ("E1", n(3.80, 3.90, 4.00)),
@@ -363,7 +425,7 @@ fn outlines() -> Vec<Outline> {
                     ("A1", r(0.10, 0.30)),
                     ("A2", r(2.05, 2.55)),
                     ("b", r(0.31, 0.51)),
-                    ("c", r(0.20, 0.33)),
+                    ("c", r(0.10, 0.33)),
                     ("D", d),
                     ("E", n(10.00, 10.30, 10.65)),
                     ("E1", n(7.40, 7.50, 7.60)),
@@ -393,7 +455,7 @@ fn outlines() -> Vec<Outline> {
                     ("A", max(1.20)),
                     ("A1", r(0.05, 0.15)),
                     ("A2", n(0.80, 1.00, 1.05)),
-                    ("b", r(0.19, 0.30)),
+                    ("b", r(0.17, 0.30)),
                     ("c", r(0.09, 0.20)),
                     ("D", tol(d, 0.10)),
                     ("E", n(6.20, 6.40, 6.60)),
@@ -402,13 +464,14 @@ fn outlines() -> Vec<Outline> {
                     ("L", n(0.45, 0.60, 0.75)),
                 ],
             )
-            .classes(&["TSSOP", "HTSSOP"]),
+            .classes(&["TSSOP", "HTSSOP"])
+            .lead_exit(THIN_EXIT),
         );
     }
     // MO-187 MSOP.
     for (id, pins, e, b) in [
         ("MSOP-8", 8, 0.65, r(0.22, 0.38)),
-        ("MSOP-10", 10, 0.50, r(0.17, 0.27)),
+        ("MSOP-10", 10, 0.50, r(0.17, 0.33)),
     ] {
         out.push(
             outline(
@@ -418,7 +481,7 @@ fn outlines() -> Vec<Outline> {
                 Family::GullWingDual { pins },
                 vec![
                     ("A", max(1.10)),
-                    ("A1", r(0.05, 0.15)),
+                    ("A1", r(0.00, 0.15)),
                     ("A2", n(0.75, 0.85, 0.95)),
                     ("b", b),
                     ("c", r(0.08, 0.23)),
@@ -429,7 +492,8 @@ fn outlines() -> Vec<Outline> {
                     ("L", n(0.40, 0.60, 0.80)),
                 ],
             )
-            .classes(&["MSOP", "VSSOP", "TSSOP", "HMSOP", "HVSSOP"]),
+            .classes(&["MSOP", "VSSOP", "TSSOP", "HMSOP", "HVSSOP"])
+            .lead_exit(THIN_EXIT),
         );
     }
     // SOT-23 family, laid out as 6 positions (3 per side).
@@ -442,11 +506,16 @@ fn outlines() -> Vec<Outline> {
         // Single leads facing pairs: the outline has no pin 1 identifier.
         o.pin1_mark = !matches!(id, "SOT-23" | "SC-70" | "SOT-223");
         o.numbers = numbers;
+        o.lead_exit = match id {
+            "SOT-223" => None,
+            _ if id.starts_with("SC-70") => Some(0.62),
+            _ => Some(0.5),
+        };
         o.names = match id {
-            "SOT-23" => &["SOT-23-3", "TO-236", "TO-236AB", "TO-236-AB", "SC-59"],
+            "SOT-23" => &["SOT-23-3", "TO-236", "TO-236AB", "TO-236-AB"],
             "SOT-23-5" => &["SOT-25", "SC-74A", "MO-178-AA"],
-            "SOT-23-6" => &["SOT-26", "SC-74", "MO-178-AB"],
-            "SC-70" => &["SOT-323", "SC-70-3", "MO-203"],
+            "SOT-23-6" => &["SOT-26", "MO-178-AB"],
+            "SC-70" => &["SOT-323", "SC-70-3"],
             "SC-70-5" => &["SOT-353", "SC-88A", "MO-203-AA"],
             "SC-70-6" => &["SOT-363", "SC-88", "MO-203-AB"],
             _ => &[
@@ -470,11 +539,11 @@ fn outlines() -> Vec<Outline> {
             ("A1", r(0.01, 0.10)),
             ("b", r(0.30, 0.50)),
             ("c", r(0.08, 0.20)),
-            ("D", n(2.80, 2.92, 3.04)),
+            ("D", n(2.80, 2.90, 3.04)),
             ("E", n(2.10, 2.37, 2.64)),
             ("E1", n(1.20, 1.30, 1.40)),
             ("e", bsc(0.95)),
-            ("L", r(0.30, 0.60)),
+            ("L", tol(0.50, 0.10)),
         ],
     ));
     let sot23_5 = vec![
@@ -502,37 +571,40 @@ fn outlines() -> Vec<Outline> {
         Vec::new(),
         sot23_5,
     ));
-    let sc70 = vec![
-        ("A", r(0.80, 1.10)),
-        ("A1", r(0.00, 0.10)),
-        ("b", r(0.15, 0.30)),
-        ("c", r(0.08, 0.22)),
-        ("D", n(1.80, 2.00, 2.20)),
-        ("E", n(1.80, 2.10, 2.40)),
-        ("E1", n(1.15, 1.25, 1.35)),
-        ("e", bsc(0.65)),
-        ("L", r(0.26, 0.46)),
-    ];
+    let sc70 = |b: Dim, c: Dim, d: Dim| {
+        vec![
+            ("A", r(0.80, 1.10)),
+            ("A1", r(0.00, 0.10)),
+            ("b", b),
+            ("c", c),
+            ("D", d),
+            ("E", tol(2.10, 0.30)),
+            ("E1", tol(1.25, 0.10)),
+            ("e", bsc(0.65)),
+            ("L", r(0.26, 0.46)),
+        ]
+    };
+    let more = sc70(r(0.15, 0.30), r(0.08, 0.22), tol(2.00, 0.15));
     out.push(sot23(
         "SC-70",
-        "JEDEC MO-203 (SOT-323)",
+        "JEITA SC-70 (SOT-323)",
         "SC-70-3, 1.25 mm body, 0.65 mm pitch",
         vec!["1", "", "2", "", "3", ""],
-        sc70.clone(),
+        sc70(r(0.25, 0.40), r(0.10, 0.26), tol(2.00, 0.20)),
     ));
     out.push(sot23(
         "SC-70-5",
         "JEDEC MO-203-AA (SOT-353)",
         "SC-70-5, 1.25 mm body, 0.65 mm pitch",
         vec!["1", "2", "3", "4", "", "5"],
-        sc70.clone(),
+        more.clone(),
     ));
     out.push(sot23(
         "SC-70-6",
         "JEDEC MO-203-AB (SOT-363)",
         "SC-70-6, 1.25 mm body, 0.65 mm pitch",
         Vec::new(),
-        sc70,
+        more,
     ));
     let mut sot223 = sot23(
         "SOT-223",
@@ -542,8 +614,9 @@ fn outlines() -> Vec<Outline> {
         vec![
             ("A", max(1.80)),
             ("A1", r(0.02, 0.10)),
-            ("b", r(0.66, 0.84)),
-            ("c", r(0.23, 0.35)),
+            ("A2", tol(1.60, 0.10)),
+            ("b", n(0.66, 0.76, 0.84)),
+            ("c", n(0.23, 0.30, 0.35)),
             ("D", n(6.30, 6.50, 6.70)),
             ("E", n(6.70, 7.00, 7.30)),
             ("E1", n(3.30, 3.50, 3.70)),
@@ -642,8 +715,8 @@ fn outlines() -> Vec<Outline> {
                     ("b", n(0.18, 0.25, 0.30)),
                     ("D", bsc(body)),
                     ("E", bsc(body)),
-                    ("D2", tol(ep, 0.10)),
-                    ("E2", tol(ep, 0.10)),
+                    ("D2", tol(ep, 0.05)),
+                    ("E2", tol(ep, 0.05)),
                     ("e", bsc(0.5)),
                     ("L", n(0.30, 0.40, 0.50)),
                 ],
@@ -653,7 +726,19 @@ fn outlines() -> Vec<Outline> {
         );
     }
     // MO-229 DFN.
-    for (id, pins, d, e_body, e, b, d2, e2) in [
+    let long = n(0.30, 0.40, 0.50);
+    for (id, pins, d, e_body, e, b, d2, e2, l) in [
+        (
+            "DFN-6-2x2-0.65",
+            6,
+            2.0,
+            2.0,
+            0.65,
+            n(0.25, 0.30, 0.35),
+            1.50,
+            0.70,
+            n(0.20, 0.30, 0.45),
+        ),
         (
             "DFN-8-3x3-0.65",
             8,
@@ -663,6 +748,7 @@ fn outlines() -> Vec<Outline> {
             n(0.25, 0.30, 0.35),
             2.40,
             1.65,
+            long,
         ),
         (
             "DFN-10-3x3-0.5",
@@ -673,16 +759,7 @@ fn outlines() -> Vec<Outline> {
             n(0.18, 0.25, 0.30),
             2.40,
             1.65,
-        ),
-        (
-            "DFN-6-2x2-0.65",
-            6,
-            2.0,
-            2.0,
-            0.65,
-            n(0.25, 0.30, 0.35),
-            1.60,
-            0.90,
+            long,
         ),
     ] {
         out.push(
@@ -704,75 +781,36 @@ fn outlines() -> Vec<Outline> {
                     ("b", b),
                     ("D", bsc(d)),
                     ("E", bsc(e_body)),
-                    ("D2", tol(d2, 0.10)),
-                    ("E2", tol(e2, 0.10)),
+                    ("D2", tol(d2, 0.05)),
+                    ("E2", tol(e2, 0.05)),
                     ("e", bsc(e)),
-                    ("L", n(0.30, 0.40, 0.50)),
+                    ("L", l),
                 ],
             )
             .classes(DFN)
             .typical(&["D2", "E2"]),
         );
     }
-    // Typical BGAs (not fixed by MO-275 variations; replace with the datasheet's table).
-    for (id, rows, body, e, ball, a, a1) in [
-        (
-            "BGA-256-17x17-1.0",
-            16,
-            17.0,
-            1.0,
-            n(0.40, 0.50, 0.60),
-            max(1.70),
-            n(0.30, 0.40, 0.50),
-        ),
-        (
-            "BGA-121-8x8-0.65",
-            11,
-            8.0,
-            0.65,
-            n(0.25, 0.30, 0.35),
-            max(1.20),
-            n(0.16, 0.21, 0.26),
-        ),
-        (
-            "BGA-64-5x5-0.5",
-            8,
-            5.0,
-            0.5,
-            n(0.25, 0.30, 0.35),
-            max(1.00),
-            n(0.15, 0.20, 0.25),
-        ),
-    ] {
-        out.push(
-            outline(
-                id,
-                "JEDEC MO-275 style (typical)",
-                format!("BGA, {rows} x {rows} balls, {body:.0} x {body:.0} mm body, {e} mm pitch"),
-                Family::Bga { rows, cols: rows },
-                vec![
-                    ("A", a),
-                    ("A1", a1),
-                    ("b", ball),
-                    ("D", bsc(body)),
-                    ("E", bsc(body)),
-                    ("e", bsc(e)),
-                ],
-            )
-            .classes(BGA)
-            .typical(&["A", "A1", "b"]),
-        );
-    }
+    out.extend(grids::all());
     out.extend(leaded::all());
+    out.extend(diodes::all());
+    out.extend(signal::all());
     out.extend(leadless::all());
+    out.extend(carriers::all());
+    out.extend(nolead::all());
+    out.extend(thin::all());
+    out.extend(inner::all());
     out.extend(passive::all());
     out.extend(through::all());
     out.extend(transistors::all());
+    out.extend(power::all());
     out.extend(slugs::all());
     out.extend(small::all());
     out.extend(lamps::all());
     out.extend(chips::all());
     out.extend(inductors::all());
+    out.extend(quads::all());
+    out.extend(sops::all());
     out
 }
 
