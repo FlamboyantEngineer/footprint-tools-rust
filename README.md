@@ -169,6 +169,22 @@ exactly that board or names the rule it breaks. See
 [specs/EXPLICIT.md](specs/EXPLICIT.md) and
 [`explicit_qfn.rs`](crates/footprint-tools/examples/explicit_qfn.rs).
 
+## Mechanical parts
+
+Use a custom body without extra or exposed pads for a spacer, cover or other mechanical part.
+This example makes a 4 mm wide, 6 mm deep, 2 mm high spacer. Add `footprint.holes` for unplated
+mounting holes. With no lands to align to, a supplied model keeps its own orientation and origin
+unless you specify `model.rotation` or `model.offset`.
+
+```toml
+name = "Spacer_6x4"
+family = { type = "custom" }
+dims = { A = 2, D = 6, E = 4 }
+```
+
+A matching mechanical symbol uses `"pins":[]`. For a custom drawing, also give an empty
+`drawing.pins` and at least one shape.
+
 ## Schematic symbols
 
 Enable `features = ["symbols"]` on the `footprint-tools` dependency. Give

@@ -22,8 +22,10 @@ on triangles and needs no feature. Reading files needs `models`, and STEP files 
   millimetres. The board's surface is at height 0.
 - **FP-SUP-2.2** With both `rotation` and `offset` the model is placed as given, and whether it fits is not
   checked. Every angle and offset is a finite number of at most 1000, or the model is refused.
-- **FP-SUP-2.3** Without `rotation`, the 24 quarter turns are tried. With `rotation` only that turn is
-  tried. An `offset` given alone replaces the one found.
+- **FP-SUP-2.3** On footprints with lands, without `rotation` the 24 quarter turns are tried.
+  With `rotation` only that turn is tried. An `offset` given alone replaces the one found.
+  Without lands, `place` and `place_on_board` use the model's own frame. Each missing transform
+  defaults to zero and no contact fit is returned.
 - **FP-SUP-2.4** On a footprint with plated holes, the model is cut at each level from its lowest point
   up. Every piece of a cut must stand in a hole of its own, plated or not. The highest cut with the
   most pieces gives the position, and the first level where something fits no hole is the seating

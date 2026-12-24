@@ -24,6 +24,49 @@ fn refused(text: &str) -> String {
 
 const CUSTOM: &str = "family = { type = \"custom\" }\ndims = { A = 1.0, D = 5.0, E = 5.0 }\n";
 
+/// FP-VAL-3.3, FP-FAM-1.8 and FP-EXP-2.1: the body defines a mechanical footprint.
+#[test]
+fn mechanical_parts_keep_the_body_without_inventing_a_contact() {
+    use footprint_tools::explicit::{self, Population};
+
+    let spec = Spec::from_toml(CUSTOM).expect("a spec");
+    let made = make(&spec.to_toml().expect("a TOML spec")).expect("a mechanical body");
+    assert_eq!(made.package.pins.len(), 0);
+    assert_eq!(made.footprint.lands.len(), 0);
+    assert!(!made.polarized);
+    assert!(made.model.solids.iter().any(|s| s.name == "body"));
+    assert!(!made.model.solids.iter().any(|s| s.name == "pin1_mark"));
+    let board = ecad::library_board(&made);
+    assert_eq!(board.pads.len(), 0);
+    assert_ne!(board.graphics.len(), 0);
+    assert_eq!(board.components[0].models.len(), 1);
+    let mounted = ecad::mounted(board, 1.0);
+    assert_eq!(mounted.outlines.len(), 1);
+    let explicit = explicit::from_generated(&made).expect("a recommendation");
+    assert_eq!(explicit.contacts.len(), 0);
+    assert_eq!(explicit.first_contact, "");
+    for population in [Population::Populated, Population::DoNotPopulate] {
+        let board = explicit::build(&explicit, population).expect("artwork without lands");
+        assert_eq!(board.pads.len(), 0);
+        assert_eq!(board.graphics.len(), 3);
+        explicit::verify(&explicit, &board, population).expect("unchanged board");
+    }
+    // A family with a specified electrical layout still needs a pad.
+    assert!(refused("jedec = '0805'\npins = { missing = ['1','2'] }").contains("no pads"));
+}
+
+#[test]
+fn mechanical_mounting_holes_stay_unplated() {
+    let hole = "[footprint]\nholes = [{ at = [0.0, 0.0], diameter = 1.5 }]";
+    let made = make(&format!("{CUSTOM}{hole}")).expect("a drilled mechanical part");
+    assert_eq!(made.package.pins.len(), 0);
+    assert_eq!(made.footprint.holes.len(), 1);
+    let board = ecad::library_board(&made);
+    assert_eq!(board.pads.len(), 1);
+    assert_eq!(board.pads[0].kind, ecad_model::board::PadKind::NonPlated);
+    assert_eq!(board.pads[0].number, "");
+}
+
 fn pad(number: &str, more: &str) -> String {
     format!("[[pins.extra]]\nnumber = \"{number}\"\nsize = [1.0, 1.0]\n{more}\n")
 }

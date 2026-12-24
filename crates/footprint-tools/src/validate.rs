@@ -390,9 +390,9 @@ pub(crate) mod symbol {
         {
             return invalid("With symbol.drawing omit units and pin side, unit and group".into());
         }
-        if !(1..=MAX_PINS).contains(&drawing.pins.len()) || spec.pins.len() != drawing.pins.len() {
+        if drawing.pins.len() > MAX_PINS || spec.pins.len() != drawing.pins.len() {
             return invalid(format!(
-                "Give one drawing.pins placement per symbol.pins entry (1 to {MAX_PINS})"
+                "Give one drawing.pins placement per symbol.pins entry (0 to {MAX_PINS})"
             ));
         }
         if !(1..=MAX_SHAPES).contains(&drawing.shapes.len()) {

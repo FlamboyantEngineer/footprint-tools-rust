@@ -357,6 +357,33 @@ fn a_step_file_is_placed() {
     assert!(supplied::place(&SuppliedModel::default(), b"nonsense", &g.footprint).is_err());
 }
 
+/// FP-SUP-2.3: without contacts, the model's own origin is the placement datum.
+#[cfg(feature = "models")]
+#[test]
+fn mechanical_models_default_to_their_own_frame() {
+    use ecad_model::geometry::{Point3, mm};
+    use footprint_tools::spec::SuppliedModel;
+    use footprint_tools::{ecad, export, supplied};
+
+    let made = generate("family = { type = 'custom' }\ndims = { A = 2, D = 6, E = 4 }");
+    let bytes = export::wrl::write(&made.model).into_bytes();
+    let mut spec = SuppliedModel {
+        file: "spacer.wrl".into(),
+        ..SuppliedModel::default()
+    };
+    let (placed, fit) = supplied::place(&spec, &bytes, &made.footprint).expect("as drawn");
+    assert!(fit.is_none());
+    assert_eq!(placed.rotation, [0.0; 3]);
+    assert_eq!(placed.offset, Point3::default());
+    let board = ecad::to_board(&made.footprint, Vec::new());
+    spec.offset = Some([0.0, 0.0, 1.25]);
+    let (placed, fit) = supplied::place_on_board(&spec, &bytes, &board).expect("shift");
+    assert!(fit.is_none());
+    assert_eq!(placed.offset.z, mm(1.25));
+    assert_eq!(placed.rotation, [0.0; 3]);
+    assert!(supplied::place(&spec, b"invalid model", &made.footprint).is_err());
+}
+
 #[test]
 fn a_generated_model_takes_colors_by_solid() {
     let text = "jedec = \"SOT-23\"\n[model]\ncolors = { body = \"#ffffff\", \"pin_*\" = \"#ff0000\", pin_3 = [0.0, 1.0, 0.0] }\n";

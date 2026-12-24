@@ -259,6 +259,9 @@ impl Plane {
         if count > triangles(&whole) {
             return None;
         }
+        if s.is_blended(i) {
+            return None;
+        }
         // A facet whose new corners leave its curve would lose its smooth shading.
         if let Some(c) = s.face_curve(i) {
             let on_it = |p: &P2| {

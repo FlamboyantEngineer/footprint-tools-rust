@@ -383,6 +383,19 @@ pub enum Shape {
         /// Bottom and top.
         z: [f64; 2],
     },
+    /// An upright round core that widens at both ends into rounded rectangles.
+    Waist {
+        /// Its middle in plan.
+        at: [f64; 2],
+        /// Bottom and top.
+        z: [f64; 2],
+        /// Radius of the round part.
+        radius: f64,
+        /// How far from each end it widens.
+        rise: f64,
+        /// Size and corner radius of the rectangles at the bottom and at the top.
+        ends: [([f64; 2], f64); 2],
+    },
     /// A box with square openings for the pins of a header.
     Socket {
         /// Lowest corner.
@@ -569,6 +582,7 @@ impl Shape {
                 }
                 *y = y.map(|v| v + by[1]);
             }
+            Shape::Waist { at, .. } => *at = [at[0] + by[0], at[1] + by[1]],
             Shape::Turned { base, .. } => {
                 *base = [base[0] + by[0], base[1] + by[1], base[2]];
             }

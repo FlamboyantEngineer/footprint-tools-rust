@@ -39,7 +39,8 @@ anything is made from it, and what is made before it is drawn. For `explicit`, s
   `dfn` has 2 to 4 terminals, a `round_can` 2 to 16 positions and a `header` 1 to 8 rows.
 - **FP-VAL-3.2** An exposed pad has 1 to 1024 paste windows in its grid, and its grid of vias at most
   1024.
-- **FP-VAL-3.3** A package has at least one pad.
+- **FP-VAL-3.3** A `custom` package can have zero pads for a mechanical part. Every other
+  family must retain at least one pad after the pin map is applied.
 
 ## 4. Results
 

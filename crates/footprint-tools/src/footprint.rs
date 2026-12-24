@@ -574,8 +574,29 @@ fn curved_silk(
             filled: false,
         }];
     }
-    (kept.into_iter())
-        .filter(|(a, b)| dist(*a, *b) > 0.05)
+    // Runs of edges, of which short ones are left out like the short pieces of a straight side.
+    let mut runs: Vec<Vec<([f64; 2], [f64; 2])>> = Vec::new();
+    for edge in kept {
+        match runs.last_mut() {
+            Some(run) if run.last().is_some_and(|last| same(last.1, edge.0)) => run.push(edge),
+            _ => runs.push(vec![edge]),
+        }
+    }
+    // The last one may go on in the first.
+    if runs.len() > 1
+        && let (Some(first), Some(last)) = (runs.first(), runs.last())
+        && let (Some(start), Some(end)) = (first.first(), last.last())
+        && same(start.0, end.1)
+        && let Some(last) = runs.pop()
+        && let Some(first) = runs.first_mut()
+    {
+        first.splice(0..0, last);
+    }
+    let long = |run: &Vec<_>| run.iter().map(|(a, b)| dist(*a, *b)).sum::<f64>();
+    (runs.into_iter())
+        .filter(|run| long(run) > 0.4f64.max(2.0 * width))
+        .flatten()
+        .filter(|(a, b)| !same(*a, *b))
         .map(|(a, b)| Draw::Line {
             layer: Layer::Silk,
             a,

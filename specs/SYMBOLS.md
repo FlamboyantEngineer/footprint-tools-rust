@@ -7,8 +7,8 @@ See the [capacitor example](../README.md#schematic-symbols) and
 ## 1. Electrical pins and layout
 
 - **FP-SYM-1.1** `symbol::SymbolSpec` accepts a symbol through Serde. It has a nonblank
-  `name`, a nonempty list of electrical `pins` and an optional `drawing`. The package
-  [spec](SPEC-FORMAT.md) is separate.
+  `name`, a list of electrical `pins` and an optional `drawing`. Use `"pins":[]` for a mechanical
+  part. The package [spec](SPEC-FORMAT.md) is separate.
 - **FP-SYM-1.2** Each pin has a list of `numbers` and an electrical `kind`. Give each
   package pin number once as a string. A pin without a `name` takes its first number as
   its name. List several numbers together to stack pins that share a connection.
@@ -25,7 +25,8 @@ See the [capacitor example](../README.md#schematic-symbols) and
 
 ## 2. Pin placement
 
-- **FP-SYM-2.1** `drawing.pins` has one placement for each entry in `pins`, from 1 to 4096.
+- **FP-SYM-2.1** `drawing.pins` has one placement for each entry in `pins`, from 0 to 4096.
+  A mechanical drawing has two empty pin lists and at least one shape.
   `number` is the first number of that entry. The order of placements does not matter.
   Missing, repeated and unknown placements are errors.
 - **FP-SYM-2.2** The wire connects at `at`, a point `[x, y]` in millimetres, X right and
@@ -36,7 +37,7 @@ See the [capacitor example](../README.md#schematic-symbols) and
   wire ends.
 - **FP-SYM-2.4** `drawing.showPinNames` and `drawing.showPinNumbers` default to `false`.
   They control the labels independently of the electrical names and numbers.
-- **FP-SYM-2.5** If every pin points up or down, the reference and value go to the right
+- **FP-SYM-2.5** With one or more pins all pointing up or down, the reference and value go to the right
   of the symbol. Otherwise the reference goes above and the value below.
 
 For a resistor with a horizontal zigzag, give the two passive pins these wire ends and draw

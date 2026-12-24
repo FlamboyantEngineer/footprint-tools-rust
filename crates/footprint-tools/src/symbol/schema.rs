@@ -50,7 +50,7 @@ pub fn drawing_schema() -> Value {
         "description":"Draw a single unit in place of the automatic box. All points are [x,y] in mm, X right, Y up. Omit units and per-pin group, side and unit.",
         "properties":{
             "shapes":shapes,
-            "pins":{"type":"array","minItems":1,"maxItems":MAX_PINS,"items":pin,"description":"Place each symbol.pins entry exactly once. Prefer wire ends on the 2.54 mm grid."},
+            "pins":{"type":"array","minItems":0,"maxItems":MAX_PINS,"items":pin,"description":"Place each symbol.pins entry exactly once. Use [] for a mechanical symbol without pins. Prefer wire ends on the 2.54 mm grid."},
             "showPinNames":{"type":"boolean","description":"Show pin names. Default false."},
             "showPinNumbers":{"type":"boolean","description":"Show pin numbers. Default false."}
         }

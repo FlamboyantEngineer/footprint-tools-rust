@@ -86,7 +86,7 @@ pub mod colors {
     pub const COPPER: Rgba = [0.60, 0.30, 0.14, 1.0];
     /// Ferrite, as in the cores and the shields of inductors.
     pub const FERRITE: Rgba = [0.33, 0.33, 0.34, 1.0];
-    /// Pressed metal powder.
+    /// Pressed metal powder, and the layers of chip inductors and beads.
     pub const POWDER: Rgba = [0.40, 0.38, 0.37, 1.0];
     /// Pin 1 dimple.
     pub const DIMPLE: Rgba = [0.30, 0.30, 0.32, 1.0];
@@ -210,7 +210,10 @@ pub fn build(
             solids.push(s);
         }
     }
-    let top = b.z1;
+    // The flat that text goes on, which a terminal over the top can stand above.
+    let top = (b.panels().iter())
+        .find(|p| p.face == Face::Top && p.round.is_none())
+        .map_or(b.z1, |p| p.center[2]);
     // What slopes or curves down around the flat of the top.
     let rim = match b.kind {
         BodyKind::Chip { radius, .. } => radius,
@@ -462,6 +465,7 @@ pub fn append(a: &mut Solid, b: Solid) {
     }
     a.vertices.extend(b.vertices);
     a.curves.extend(b.curves);
+    a.blends.extend(b.blends);
     a.faces.extend(
         b.faces
             .into_iter()
@@ -563,6 +567,13 @@ fn shape_solid(
         Shape::Can { ring, z, radius } => {
             Solid::cushion(name, color, material, ring, *z, *radius, true)
         }
+        Shape::Waist {
+            at,
+            z,
+            radius,
+            rise,
+            ends,
+        } => Solid::waist(name, color, material, *at, *z, *radius, *rise, *ends),
         Shape::Socket {
             min,
             max,
