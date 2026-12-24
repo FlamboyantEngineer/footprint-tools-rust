@@ -8,8 +8,12 @@ use crate::dim::{Dim, Pick};
 use crate::model::colors;
 use crate::package::{Body, PlateAxis, Section, Shape};
 use crate::panel::Panel;
+use crate::plan;
 use crate::solid::Material;
 use crate::spec::{Face, Form, MountingHole};
+
+/// Radius of the round edges of a metal case, as a share of its width.
+const CASE_EDGE: f64 = 0.12;
 
 /// How such a part is mounted.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -218,7 +222,7 @@ impl Case {
         match self.form {
             Form::OpenTab => self.open_tab(f),
             Form::FullPack => self.full_pack(f, o),
-            Form::MetalCase => self.metal_case(f),
+            Form::MetalCase => self.metal_case(f, o),
             _ => self.metal_back(f),
         }
     }
@@ -317,12 +321,14 @@ impl Case {
     }
 
     /// A metal case that is closed on all sides, on a metal plate that sticks out of it: TO-254,
-    /// TO-257, TO-258 and TO-267.
-    fn metal_case(&self, f: Frame) -> Vec<crate::package::Part> {
+    /// TO-257, TO-258 and TO-267. The four edges of the case that go away from the plate are round.
+    fn metal_case(&self, f: Frame, o: &Options) -> Vec<crate::package::Part> {
         let whole = slab(self.width, [0.0, self.length], [self.cut; 2]);
         let plate = f.across(whole, self.holes(), [0.0, self.metal]);
         let high = self.length - self.bare;
+        let radius = CASE_EDGE * self.width;
         let case = slab(self.width, [0.0, high], [0.0; 2]);
+        let case = plan::round(&case, &[radius; 4]);
         let reaches = |(s, p): &(f64, f64)| s - p / 2.0 < high;
         let around = if self.hole.as_ref().is_some_and(reaches) {
             self.holes()
@@ -330,9 +336,10 @@ impl Case {
             Vec::new()
         };
         let case = f.across(case, around, [self.metal, self.thickness]);
+        let color = o.body.color.is_none().then_some(colors::GOLD);
         vec![
-            part("body", Some(colors::CAN), Material::Metal, case),
-            part("flange", Some(colors::CAN), Material::Metal, plate),
+            part("body", color, Material::Metal, case),
+            part("flange", color, Material::Metal, plate),
         ]
     }
 

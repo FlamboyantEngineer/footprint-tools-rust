@@ -814,6 +814,9 @@ fn resistance_code(
 }
 
 fn palette(spec: &Spec, family: &spec::Family, own: Option<&jedec::Outline>) -> model::Palette {
+    // Metal cases are plated all over.
+    let form = spec.body.form.or(own.and_then(|o| o.form));
+    let gold_case = form == Some(spec::Form::MetalCase);
     let c = |o: &Option<spec::Color>| o.as_ref().and_then(spec::Color::rgba);
     let form = own.and_then(|o| o.form);
     let own = own.and_then(|o| o.color);
@@ -868,6 +871,7 @@ fn palette(spec: &Spec, family: &spec::Family, own: Option<&jedec::Outline>) -> 
             spec::Family::DualInLine { prefix, .. } if prefix.starts_with("DIPC") => {
                 model::colors::GOLD
             }
+            spec::Family::Flange { .. } if gold_case => model::colors::GOLD,
             spec::Family::Dfn { prefix, .. }
             | spec::Family::ChipCarrier { prefix, .. }
             | spec::Family::CornerConcave { prefix }
