@@ -34,7 +34,7 @@ fn half_round() -> Vec<Outline> {
     ];
     let wide: Names = &["TO-92_INLINE_WIDE"];
     // Pitch in the board and at the body, offset of the middle pin, standoff.
-    let all: [Half; 10] = [
+    let all: [Half; 11] = [
         (
             "TO-92",
             "TO-92, leads as they come, 1.27 mm apart",
@@ -46,6 +46,7 @@ fn half_round() -> Vec<Outline> {
                 "TO-226-AA",
                 "SOT-54",
                 "SC-43",
+                "SC-43A",
             ],
             3,
             usual,
@@ -113,6 +114,14 @@ fn half_round() -> Vec<Outline> {
             [2.54, 1.27, 0.0, 4.0],
         ),
         (
+            "SC-51",
+            "Large half-round transistor, 1.27 mm pitch",
+            &[],
+            3,
+            [n(5.70, 6.00, 6.30), r(4.50, 5.20), r(8.20, 8.80)],
+            [1.27, 1.27, 0.0, 2.0],
+        ),
+        (
             "TO-92S",
             "Flat TO-92 of sensors",
             &["TO-92FLAT", "SOT-33"],
@@ -159,6 +168,10 @@ fn half_round() -> Vec<Outline> {
             if own < e {
                 rows.push(("e2", bsc(own)));
             }
+            if id == "SC-51" {
+                rows.retain(|row| !matches!(row.0, "b" | "c"));
+                rows.extend([("b", r(0.40, 0.60)), ("c", r(0.40, 0.60))]);
+            }
             let family = Family::SingleInLine {
                 prefix: "TO".into(),
                 pins,
@@ -167,12 +180,13 @@ fn half_round() -> Vec<Outline> {
                 "TO-92" => "JEDEC TO-226-AA",
                 "TO-92-TRIANGLE" => "JEDEC TO-226-AB",
                 "TO-92-2" => "JEDEC TO-226-AC",
+                "SC-51" => "JEITA SC-51",
                 "TO-92S" | "TO-92-MINI" => "Common use (typical)",
                 _ => "JEDEC TO-226 (typical)",
             };
             outline(id, standard, what, family, rows)
                 .names(names)
-                .typical(if standard.starts_with("JEDEC TO-226-A") {
+                .typical(if standard.starts_with("JEDEC TO-226-A") || id == "SC-51" {
                     &["A1", "L"]
                 } else {
                     &["*"]

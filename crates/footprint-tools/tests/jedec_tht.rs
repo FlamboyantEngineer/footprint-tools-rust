@@ -240,3 +240,29 @@ fn kinds_of_dual_in_line_packages_are_found() {
         assert_eq!(found[0].name, id, "{name}");
     }
 }
+
+/// FP-OUT-2.4: a zig-zag package of 19 leads has 20 positions, without the tenth.
+#[test]
+fn a_zip_can_lack_a_lead() {
+    let g = built_in("ZIP-19", Pick::Nom);
+    let ids: Vec<&str> = g.footprint.lands.iter().map(|l| l.number.as_str()).collect();
+    assert_eq!((ids.len(), ids[8], ids[9]), (19, "9", "11"));
+    let at = |k: usize| g.footprint.lands[k].center;
+    assert!(near(at(9)[0] - at(8)[0], 2.54) && near(at(9)[1], at(8)[1]));
+}
+
+/// FP-NAME-2.2: diodes and small transistors go by the names of both standards.
+#[test]
+fn names_of_two_standards_mean_one_outline() {
+    for (name, id) in [
+        ("DO-204AA", "DO-7"),
+        ("SC-40", "DO-35"),
+        ("SC-39", "DO-15"),
+        ("SC-43A", "TO-92"),
+        ("DO-201AC", "DO-39"),
+        ("MO-072-AB", "ZIP-20"),
+    ] {
+        let found = footprint_tools::lookup::find(name).expect("a known name");
+        assert_eq!(found[0].name, id, "{name}");
+    }
+}

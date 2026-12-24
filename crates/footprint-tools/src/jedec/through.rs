@@ -2,11 +2,13 @@
 
 use super::{Names, Outline, Rows, bsc, max, n, outline, r, tol};
 use crate::dim::Dim;
-use crate::spec::Family;
+use crate::spec::{Family, Form};
 
 pub(super) fn all() -> Vec<Outline> {
     let mut out = dual_in_line();
     out.extend(in_line());
+    out.extend(zig_zag());
+    out.extend(small_in_line());
     out.extend(axial());
     out.extend(radial());
     out
@@ -1013,6 +1015,142 @@ fn in_line() -> Vec<Outline> {
     out
 }
 
+/// Zig-zag packages, whose leads go to the front and the back in turn: MO-054 and MO-072.
+fn zig_zag() -> Vec<Outline> {
+    // The positions of a package of 20 without the tenth.
+    let gap: &[&str] = &[
+        "1", "2", "3", "4", "5", "6", "7", "8", "9", "", "11", "12", "13", "14", "15", "16", "17",
+        "18", "19", "20",
+    ];
+    let usual = vec![
+        ("A", n(8.89, 9.53, 10.16)),
+        ("A1", n(0.76, 1.34, 1.91)),
+        ("b", n(0.40, 0.50, 0.60)),
+        ("c", n(0.20, 0.28, 0.36)),
+        ("E1", n(2.54, 2.80, 3.05)),
+        ("L", n(2.54, 3.18, 3.81)),
+    ];
+    let mut high = usual.clone();
+    high[0].1 = n(11.45, 12.08, 12.70);
+    let first = mm_rows(&[
+        ("A", 7.045, 9.652),
+        ("A1", 1.524, 3.048),
+        ("b", 0.356, 0.700),
+        ("c", 0.178, 0.305),
+        ("E1", 2.286, 3.302),
+        ("L", 2.54, 3.81),
+    ]);
+    let old = "JEDEC MO-054-AA";
+    [
+        (
+            16,
+            old,
+            &["MO-054-AA", "MO-054"] as Names,
+            r(19.558, 20.726),
+            first,
+        ),
+        (
+            19,
+            "JEDEC MO-072-AA",
+            &["MO-072-AA"],
+            n(24.89, 25.78, 26.67),
+            usual.clone(),
+        ),
+        (
+            20,
+            "JEDEC MO-072-AB",
+            &["MO-072-AB"],
+            n(24.89, 25.78, 26.67),
+            usual.clone(),
+        ),
+        (
+            24,
+            "JEDEC MO-072-AC",
+            &["MO-072-AC"],
+            n(29.97, 30.86, 31.75),
+            usual.clone(),
+        ),
+        (
+            28,
+            "JEDEC MO-072-AD",
+            &["MO-072-AD"],
+            n(35.05, 35.94, 36.83),
+            usual,
+        ),
+        (
+            40,
+            "JEDEC MO-072-AE",
+            &["MO-072-AE"],
+            n(50.29, 51.18, 52.07),
+            high,
+        ),
+    ]
+    .into_iter()
+    .map(|(pins, standard, names, long, mut rows)| {
+        rows.extend([("D", long), ("e", bsc(1.27)), ("e1", bsc(2.54))]);
+        let family = Family::SingleInLine {
+            prefix: "ZIP".into(),
+            pins: if pins == 19 { 20 } else { pins },
+        };
+        let what = format!("ZIP-{pins}, 1.27 mm pitch, two rows 2.54 mm apart");
+        let mut o = outline(format!("ZIP-{pins}"), standard, what, family, rows).names(names);
+        if pins == 19 {
+            o.numbers = gap.to_vec();
+        }
+        o
+    })
+    .collect()
+}
+
+/// Small transistors in a box with their leads in line, in the sizes of JEITA.
+fn small_in_line() -> Vec<Outline> {
+    // Width, depth, height, lead width and thickness, front to the middle of the leads, pitch.
+    [
+        (
+            "SC-71",
+            "JEITA SC-71",
+            [r(6.60, 7.10), r(2.20, 2.70), r(6.20, 6.70)],
+            [r(0.40, 0.65), r(0.35, 0.60)],
+            r(1.04, 1.44),
+            2.54,
+        ),
+        (
+            "SC-72",
+            "JEITA SC-72",
+            [r(3.80, 4.30), r(1.80, 2.60), r(4.80, 5.30)],
+            [r(0.30, 0.50), r(0.30, 0.50)],
+            r(0.55, 1.10),
+            1.27,
+        ),
+    ]
+    .into_iter()
+    .map(|(id, standard, [wide, deep, high], [b, c], front, pitch)| {
+        outline(
+            id,
+            standard,
+            format!("{id} small transistor, {pitch} mm pitch"),
+            Family::SingleInLine {
+                prefix: "SIP".into(),
+                pins: 3,
+            },
+            vec![
+                // On leads that show for 2 mm.
+                ("A", high),
+                ("A1", tol(2.00, 0.20)),
+                ("b", b),
+                ("c", c),
+                ("D", wide),
+                ("E1", deep),
+                ("Q", front),
+                ("e", bsc(pitch)),
+                ("L", tol(3.30, 0.30)),
+            ],
+        )
+        .typical(&["A1", "L"])
+    })
+    .collect()
+}
+
 fn axial() -> Vec<Outline> {
     let mut out = Vec::new();
     for (id, standard, names, l, d, b) in [
@@ -1027,7 +1165,7 @@ fn axial() -> Vec<Outline> {
         (
             "DO-35",
             "JEDEC DO-204-AH",
-            &["DO-204AH", "SOD-27", "DO-35_SOD27"],
+            &["DO-204AH", "SOD-27", "DO-35_SOD27", "SC-40", "SC-48"],
             n(3.05, 3.90, 4.25),
             r(1.53, 2.00),
             r(0.46, 0.56),
@@ -1043,7 +1181,7 @@ fn axial() -> Vec<Outline> {
         (
             "DO-15",
             "JEDEC DO-204-AC",
-            &["DO-204AC", "DO-204-AC"],
+            &["DO-204AC", "DO-204-AC", "SC-39"],
             r(5.80, 7.62),
             r(2.65, 3.55),
             r(0.69, 0.89),
@@ -1081,20 +1219,144 @@ fn axial() -> Vec<Outline> {
             r(8.60, 9.10),
             r(1.20, 1.30),
         ),
+        (
+            "DO-7",
+            "JEDEC DO-204-AA",
+            &["DO-204AA", "DO-204-AA", "SC-1A"],
+            r(5.85, 7.62),
+            r(2.16, 2.71),
+            r(0.46, 0.55),
+        ),
+        (
+            "DO-14",
+            "JEDEC DO-204-AB",
+            &["DO-204AB", "DO-204-AB"],
+            r(5.85, 7.62),
+            r(2.75, 3.55),
+            r(0.46, 0.55),
+        ),
+        (
+            "DO-16",
+            "JEDEC DO-204-AD",
+            &["DO-204AD", "DO-204-AD"],
+            r(1.27, 2.54),
+            max(1.27),
+            r(0.23, 0.33),
+        ),
+        (
+            "DO-26",
+            "JEDEC DO-204-AE",
+            &["DO-204AE", "DO-204-AE", "SC-3"],
+            r(8.75, 10.41),
+            r(5.59, 6.60),
+            r(0.69, 0.99),
+        ),
+        (
+            "DO-29",
+            "JEDEC DO-204-AF",
+            &["DO-204AF", "DO-204-AF"],
+            r(8.00, 9.14),
+            r(3.05, 3.81),
+            r(0.74, 0.83),
+        ),
+        (
+            "DO-204AK",
+            "JEDEC DO-204-AK",
+            &["DO-204-AK"],
+            r(3.81, 4.45),
+            r(1.66, 1.90),
+            r(0.36, 0.40),
+        ),
+        (
+            "DO-204AM",
+            "JEDEC DO-204-AM",
+            &["DO-204-AM"],
+            r(3.18, 5.20),
+            r(1.27, 2.79),
+            r(0.64, 0.91),
+        ),
+        (
+            "DO-204AN",
+            "JEDEC DO-204-AN",
+            &["DO-204-AN"],
+            r(5.08, 5.84),
+            r(2.54, 3.05),
+            r(0.71, 0.86),
+        ),
+        (
+            "DO-204AP",
+            "JEDEC DO-204-AP",
+            &["DO-204-AP"],
+            r(3.18, 4.57),
+            r(2.54, 3.81),
+            r(0.74, 0.89),
+        ),
+        (
+            "DO-204AR",
+            "JEDEC DO-204-AR",
+            &["DO-204-AR"],
+            r(9.27, 9.52),
+            r(6.10, 6.35),
+            r(1.22, 1.32),
+        ),
+        (
+            "DO-201AA",
+            "JEDEC DO-201-AA",
+            &["DO-201-AA"],
+            r(7.24, 9.52),
+            r(4.83, 5.33),
+            r(0.71, 0.91),
+        ),
+        (
+            "DO-32",
+            "JEDEC DO-201-AB",
+            &["DO-201AB", "DO-201-AB"],
+            r(8.72, 9.52),
+            r(5.97, 6.35),
+            r(0.71, 0.81),
+        ),
+        (
+            "DO-39",
+            "JEDEC DO-201-AC",
+            &["DO-201AC", "DO-201-AC"],
+            r(3.56, 4.06),
+            r(3.31, 3.81),
+            r(0.71, 0.91),
+        ),
+        (
+            "SC-47",
+            "JEITA SC-47",
+            &[],
+            r(4.90, 5.80),
+            max(2.80),
+            r(0.72, 0.87),
+        ),
+        (
+            "SC-54",
+            "JEITA SC-54",
+            &[],
+            n(6.50, 8.00, 10.00),
+            n(5.00, 6.00, 6.50),
+            n(1.20, 1.30, 1.40),
+        ),
     ] {
-        out.push(
-            outline(
-                id,
-                standard,
-                format!("{id} axial diode"),
-                Family::Axial {
-                    prefix: "DIOAD".into(),
-                    vertical: false,
-                },
-                vec![("L", l), ("D", d), ("b", b)],
-            )
-            .names(names),
-        );
+        let diode = outline(
+            id,
+            standard,
+            format!("{id} axial diode"),
+            Family::Axial {
+                prefix: "DIOAD".into(),
+                vertical: false,
+            },
+            vec![("L", l), ("D", d), ("b", b)],
+        )
+        .names(names);
+        // Whisker diodes in glass, wider than the usual ones of glass.
+        out.push(if matches!(id, "DO-7" | "DO-14") {
+            diode.form(Form::Glass)
+        } else {
+            diode
+        });
     }
     for (id, names, l, d, b) in [
         (

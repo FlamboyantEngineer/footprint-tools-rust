@@ -192,7 +192,9 @@ pub(crate) const KINDS: &[(&str, &[Type])] = &[
                 "glass",
                 More(
                     &[
-                        "DO-34", "DO-35", "DO-41", "DO-15", "DO-201*", "A-405", "P600",
+                        "DO-34", "DO-35", "DO-41", "DO-15", "DO-201*", "A-405", "P600", "DO-7",
+                        "DO-14", "DO-16", "DO-26", "DO-29", "DO-32", "DO-39", "DO-204*", "SC-47",
+                        "SC-54",
                     ],
                     &[
                         (
@@ -511,13 +513,17 @@ pub(crate) const KINDS: &[(&str, &[Type])] = &[
             ),
             ("DIP socket", "", One("DIPS762W48P254L1100H500Q8B")),
             ("SIP", "", Outlines(&["SIP-*"])),
-            ("ZIP", "", One("ZIP300W48P127L2100H900Q16B")),
+            ("ZIP", "", Outlines(&["ZIP-*"])),
         ],
     ),
     (
         "TO packages, through-hole",
         &[
-            ("TO-92", "", Outlines(&["TO-92*"])),
+            (
+                "TO-92",
+                "",
+                Outlines(&["TO-92*", "SC-51", "SC-71", "SC-72"]),
+            ),
             ("TO-126", "", Outlines(&["TO-126-*"])),
             ("TO-220", "", Outlines(&["TO-220-*"])),
             ("TO-220F", "full plastic", Outlines(&["TO-220F-*"])),
