@@ -1439,8 +1439,14 @@ pub(super) fn chip_carrier(
     })
 }
 
-/// Leaves the stub of each lead that is cut off a package with a tab, one of `absent`.
-pub(super) fn cut_leads(body: &mut Body, absent: &[&Slot]) {
+/// Leaves the stub of each lead that is cut off a package with a tab, one of `absent`: as wide and
+/// long as the rows say, or else as the part of the other leads next to the body.
+pub(super) fn cut_leads(
+    body: &mut Body,
+    absent: &[&Slot],
+    [wide, long]: [Option<Dim>; 2],
+    pick: Pick,
+) {
     for lead in absent.iter().filter_map(|s| s.lead.as_ref()) {
         if let Lead::GullWing {
             along,
@@ -1449,11 +1455,16 @@ pub(super) fn cut_leads(body: &mut Body, absent: &[&Slot]) {
             thickness,
             exit_z,
             edge,
+            shoulder,
             ..
         } = *lead
         {
-            let (w, t) = (0.8 * width, thickness / 2.0);
-            let out = edge + (0.35 * (tip - edge)).min(1.0);
+            let width = shoulder.map_or(width, |s| s[0]);
+            let w = wide.map_or(width, |v| v.pick(pick)) / 2.0;
+            let t = thickness / 2.0;
+            let reach = long.map(|v| v.pick(pick)).or(shoulder.map(|s| s[1]));
+            let usual = (0.35 * (tip - edge)).min(1.0);
+            let out = edge + reach.map_or(usual, |v| v.min(tip - edge));
             // The left side counts its leads downwards.
             let shape = block(
                 [-out, -along - w, exit_z - t],
@@ -1462,6 +1473,43 @@ pub(super) fn cut_leads(body: &mut Body, absent: &[&Slot]) {
             (body.parts).push(part("stub", Some(colors::TIN), Material::Metal, shape));
         }
     }
+}
+
+/// The metal of a tab: `metal` long from its end at `tip`, `half` of its width to each side, and
+/// `outer` from `step` on, where it is about to leave the body. `wings` is the reach and the
+/// length of the parts that stand out of the sides of the body at its inner end.
+fn tab_lead(
+    [tip, metal, step]: [f64; 3],
+    [half, outer]: [f64; 2],
+    wings: Option<[f64; 2]>,
+    [z0, z1]: [f64; 2],
+) -> Lead {
+    let inner = tip - metal;
+    // A pad that ends in front of the body has the outer width all along.
+    let half = if inner < step { half } else { outer };
+    let mut side = Vec::new();
+    if let Some([reach, long]) = wings {
+        let end = (inner + long).min(step).max(inner);
+        let reach = reach.max(half);
+        side.extend([[inner, -reach], [end, -reach], [end, -half]]);
+    } else {
+        side.push([inner, -half]);
+    }
+    side.extend([
+        [step.max(inner), -half],
+        [step.max(inner), -outer],
+        [tip, -outer],
+    ]);
+    side.dedup();
+    if wings.is_none() && (half - outer).abs() < 1e-9 {
+        return Lead::Box {
+            min: [inner, -half, z0],
+            max: [tip, half, z1],
+        };
+    }
+    let mut ring = side.clone();
+    ring.extend(side.iter().rev().map(|p| [p[0], -p[1]]));
+    Lead::Prism { ring, z0, z1 }
 }
 
 pub(super) fn tab(
@@ -1487,7 +1535,10 @@ pub(super) fn tab(
     let gull = Ipc::new(LeadFamily::GullWing, o.ipc);
     // The tab: its solderable metal all around by the lug's margin.
     let lug = Ipc::new(LeadFamily::Lug, o.ipc);
-    let size = [lug.around(tx.maximum()), lug.around(ty.maximum())];
+    let outer = d.or("b3", ty);
+    let across = d.or("D4", ty);
+    let widest = (ty.maximum().max(outer.maximum())).max(across.maximum());
+    let size = [lug.around(tx.maximum()), lug.around(widest)];
     let far = e.maximum() / 2.0 + lug.goals.toe;
     let mut pair = gull.pair(&e, &l, &b);
     // The leads keep clear of it.
@@ -1509,6 +1560,7 @@ pub(super) fn tab(
     let BodyKind::Molded { parting, .. } = body.kind else {
         return Err(Error::Invalid("a tabbed package is molded".into()));
     };
+    let shoulder = (d.get("b2").zip(d.get("L2"))).map(|(w, l)| [w.pick(pick), l.pick(pick)]);
     let mut slots = Vec::new();
     for along in along_positions(pins, pitch) {
         let id = (slots.len() + 1).to_string();
@@ -1538,6 +1590,7 @@ pub(super) fn tab(
                 thickness: t,
                 exit_z: parting.max(t / 2.0 + 0.01),
                 edge,
+                shoulder,
             }
         };
         slots.push(Slot {
@@ -1547,16 +1600,31 @@ pub(super) fn tab(
         });
     }
     let id = (pins + 1).to_string();
-    let half = ty.pick(pick) / 2.0;
+    let slug = d.or("c2", c).pick(pick);
+    if d.get("c2").is_some() && slug >= body.z1 {
+        return Err(Error::Invalid(format!(
+            "the tab (c2) is {slug} mm thick, not less than the height of the body"
+        )));
+    }
+    // The tab is level with the bottom of the body, and low enough for solder to reach it.
+    let low = if flat {
+        0.0
+    } else {
+        (z0 - super::SHOWN).clamp(0.0, super::HIGHEST_PAD)
+    };
+    let step = tip - out.pick(pick) - body.inset() - 0.02;
+    let wings = (d.get("D4").zip(d.get("b4"))).map(|(w, l)| [w.pick(pick) / 2.0, l.pick(pick)]);
     slots.push(Slot {
         land: Land {
             side: Some(Side::Right),
             ..free_land(&id, [far - size[0] / 2.0, 0.0], size, land_shape(o), o)
         },
-        lead: Some(Lead::Box {
-            min: [tip - metal, -half, 0.0],
-            max: [tip, half, t],
-        }),
+        lead: Some(tab_lead(
+            [tip, metal, step],
+            [ty, outer].map(|v| v.pick(pick) / 2.0),
+            wings,
+            [low, low + slug],
+        )),
         id,
     });
     let height = d.get("A").map_or(body.z1, |a| a.maximum());

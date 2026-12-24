@@ -447,19 +447,25 @@ pub(crate) const KINDS: &[(&str, &[Type])] = &[
     (
         "Power packages, SMT",
         &[
-            ("DPAK", "TO-252", Outlines(&["TO-252-*"])),
+            (
+                "DPAK",
+                "TO-252",
+                Outlines(&["TO-252-*", "TS-003-AA", "MO-306-AA", "SC-98*"]),
+            ),
             (
                 "D2PAK",
                 "TO-263",
                 More(
-                    &["TO-263-*"],
+                    &["TO-263-*", "TS-005-AA"],
                     &[("Three leads, 2.4 mm pitch", "TO240P1050X240-3N")],
                 ),
             ),
             ("D3PAK", "TO-268", Outlines(&["TO-268-*"])),
+            ("Header, wide", "MO-169", Outlines(&["MO-169-*"])),
             ("TO-277", "SMPC", Outlines(&["TO-277A"])),
-            ("LFPAK", "", Outlines(&["LFPAK-*"])),
-            ("TOLL", "", Outlines(&["TOLL"])),
+            ("TO-278", "SC-97", Outlines(&["TO-278-*", "SC-97"])),
+            ("LFPAK", "", Outlines(&["LFPAK-*", "MO-235-*"])),
+            ("TOLL", "TOLG", Outlines(&["TOLL", "MO-319", "MO-327-*"])),
             (
                 "DDPAK, QDPAK and TOLT",
                 "HDSOP top side cooling",

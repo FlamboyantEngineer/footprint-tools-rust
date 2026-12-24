@@ -26,14 +26,14 @@ const MAX_VALUE: f64 = 1000.0;
 const MIN_LENGTH: f64 = 0.001;
 
 /// Family symbols of lengths that no package has at zero.
-const POSITIVE: [&str; 37] = [
+const POSITIVE: [&str; 41] = [
     "A", "A2", "A3", "A4", "D", "D1", "D2", "D3", "D4", "D5", "E", "E1", "E2", "E3", "E4", "H",
     "L", "Lp", "N", "P", "S", "T", "W", "b", "b1", "b2", "c", "e", "eA", "eD", "eE", "t", "A1",
-    "b3", "F1", "j", "k",
+    "b3", "F1", "j", "k", "b4", "b5", "L4", "c2",
 ];
 /// Family symbols of distances and lengths that may be zero.
-const NOT_NEGATIVE: [&str; 11] = [
-    "F", "H1", "L1", "L3", "Q", "Q1", "Q2", "R", "R1", "e1", "e2",
+const NOT_NEGATIVE: [&str; 12] = [
+    "F", "H1", "L1", "L3", "Q", "Q1", "Q2", "R", "R1", "e1", "e2", "L2",
 ];
 
 fn invalid<T>(message: String) -> Result<T, Error> {

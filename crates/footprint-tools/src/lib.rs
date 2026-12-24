@@ -440,7 +440,7 @@ pub fn generate_with(
     };
     let mut raw = family::generate(&family, &dims, pick, &opts)?;
     match family {
-        spec::Family::Tab { .. } => family::cut_leads(&mut raw, &pinmap),
+        spec::Family::Tab { .. } => family::cut_leads(&mut raw, &pinmap, &dims, pick),
         spec::Family::Header { .. } | spec::Family::DualInLine { .. } => {
             family::block_openings(&mut raw, &pinmap);
         }
@@ -538,7 +538,9 @@ pub fn generate_with(
             spec::Silkscreen::Outer => footprint::SilkOutline::Outer,
             spec::Silkscreen::Edge => footprint::SilkOutline::Edge,
             spec::Silkscreen::Under => {
-                smallest = family::generate(&family, &dims, Pick::Min, &opts)?.body;
+                let least = family::generate(&family, &dims, Pick::Min, &opts)?.body;
+                let usual = family::generate(&family, &dims, Pick::Nom, &opts)?.body;
+                smallest = least.within(&usual);
                 footprint::SilkOutline::Under(&smallest)
             }
         },

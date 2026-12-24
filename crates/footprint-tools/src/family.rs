@@ -432,13 +432,13 @@ pub(crate) fn block_openings(raw: &mut Raw, map: &crate::spec::PinMap) {
 }
 
 /// Leaves the stubs of the leads of a package with a tab that its pin map cuts off.
-pub(crate) fn cut_leads(raw: &mut Raw, map: &crate::spec::PinMap) {
+pub(crate) fn cut_leads(raw: &mut Raw, map: &crate::spec::PinMap, d: &Dims, pick: Pick) {
     let kept: Vec<usize> = crate::pinmap::present(raw, map).map(|(i, _)| i).collect();
     let absent: Vec<&Slot> = (raw.slots.iter().enumerate())
         .filter(|(i, _)| !kept.contains(i))
         .map(|(_, slot)| slot)
         .collect();
-    surface::cut_leads(&mut raw.body, &absent);
+    surface::cut_leads(&mut raw.body, &absent, [d.get("b5"), d.get("L4")], pick);
 }
 
 /// The default draft: sides that lean 9 degrees over the higher of the two halves of a body.
@@ -471,7 +471,7 @@ fn molded_body(d: &Dims, pick: Pick, o: &Options, x: f64, y: f64, z0: f64) -> Bo
     let top = match (d.get("A2"), d.get("A")) {
         (Some(a2), a) => {
             let v = z0 + a2.pick(pick);
-            a.map_or(v, |a| v.min(a.maximum()))
+            a.map_or(v, |a| v.max(a.min.unwrap_or(v)).min(a.maximum()))
         }
         (None, Some(a)) => a.pick(pick),
         (None, None) => z0 + 1.0,
@@ -587,6 +587,7 @@ fn gull_wing(d: &Dims, pick: Pick, o: &Options, sides: &[(Side, usize)]) -> Resu
                 thickness: c.pick(pick),
                 exit_z,
                 edge: bodyw / 2.0,
+                shoulder: None,
             };
             slots.push(Slot {
                 id,

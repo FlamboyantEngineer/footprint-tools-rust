@@ -40,6 +40,7 @@ Main tests: the tests of [`src/model.rs`](../crates/footprint-tools/src/model.rs
 
   A span that is not wider than the body has no lead: `model::check` returns `Error::Invalid` with the
   dimensions, and so does generating at that pick.
+  The wide part of a lead with a shoulder ends where its first bend begins at the latest.
 - **FP-BODY-2.2** Bends are arcs of a 16-sided circle with a centre-line radius of up to 1.25 times the
   thickness. Where there is no room the corner is plain.
   The bends of round leads and of square pins shade smoothly.

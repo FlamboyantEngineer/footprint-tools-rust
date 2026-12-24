@@ -15,6 +15,7 @@ mod leaded;
 mod leadless;
 mod nolead;
 mod passive;
+mod power;
 mod quads;
 mod slugs;
 mod small;
@@ -795,6 +796,7 @@ fn outlines() -> Vec<Outline> {
     out.extend(passive::all());
     out.extend(through::all());
     out.extend(transistors::all());
+    out.extend(power::all());
     out.extend(slugs::all());
     out.extend(small::all());
     out.extend(lamps::all());

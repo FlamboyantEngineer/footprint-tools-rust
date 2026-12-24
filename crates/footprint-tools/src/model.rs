@@ -1027,12 +1027,25 @@ fn lead_solid(name: &str, color: Rgba, lead: &Lead, body: &Body) -> Option<Solid
             thickness,
             exit_z,
             edge,
+            shoulder,
         } => {
             if tip - edge < LEAST_LEAD {
                 return None;
             }
             let profile = lead_profile(*edge, *tip, *foot, *thickness, *exit_z);
-            plan_sweep(name, color, *side, *along, *width, &profile)
+            let lead = plan_sweep(name, color, *side, *along, *width, &profile);
+            match shoulder {
+                Some([wide, long]) if wide > width && *long > 0.0 => {
+                    let (o, a) = (side.out(), side.along());
+                    lead.widened(
+                        [o[0], o[1], 0.0],
+                        [a[0], a[1], 0.0],
+                        (wide - width) / 2.0,
+                        [*edge, edge + long],
+                    )
+                }
+                _ => lead,
+            }
         }
         Lead::Flat {
             side,
