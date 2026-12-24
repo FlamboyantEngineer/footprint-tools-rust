@@ -676,8 +676,10 @@ pub(super) fn side_lens(color: Rgba, y: f64, z: f64, d: f64) -> (Part, f64) {
     )
 }
 
-/// The metal inside a clear lamp: the anvil with the chip on it on the lead of pin 1, and a post on
-/// each other lead. `leads` are their places along X and `width` their size.
+/// The metal inside a clear lamp: a round reflecting cup in the middle, on the lead that the lights
+/// have in common, a post on each other lead, and the chips in the middle of the cup. The common lead
+/// is that of pin 1, or pin 2 of a lamp with more leads. `leads` are their places along X and `width`
+/// their size; `reach` is how far the lens goes from its middle.
 pub(super) fn lead_frame(
     leads: &[f64],
     width: f64,
@@ -685,8 +687,60 @@ pub(super) fn lead_frame(
     reach: f64,
 ) -> Vec<Part> {
     let w = width / 2.0;
+    let own = leads.len().saturating_sub(1) / 2;
+    let gap = 0.06 * reach;
+    // The posts at the ends can be thinner beside the cup, but not less than half as thick.
+    let far = leads.iter().map(|x| x.abs()).fold(0.0, f64::max);
+    let wide = (0.36 * reach).min(far - gap).max(0.12 * reach);
+    let deep = (0.95 * wide).min(0.4 * (high - low));
+    let bottom = high - deep;
+    let base = 0.25 * deep;
+    let into = bottom + base / 2.0;
     let mut parts = Vec::new();
-    let plate = |name, ring| {
+    for ((i, &x), name) in leads.iter().enumerate().zip(FRAME) {
+        // As if on the left: the ring is mirrored back for a lead on the right.
+        let side = if x > 0.0 { -1.0 } else { 1.0 };
+        let at = side * x;
+        let beside = at + w / 2.0 < -wide;
+        let clear = (at + w).min(-wide - gap);
+        let ring = if i == own && at + w < -0.4 * wide {
+            let mut ring = vec![
+                [at - w, low],
+                [at + w, low],
+                [at + w, (bottom - 0.7 * wide).max(low)],
+                [0.4 * wide, bottom - 0.05 * wide],
+                [0.4 * wide, into],
+            ];
+            if beside {
+                // The post goes on to the edge of the cup, and touches it there.
+                let edge = (at + w).min(-0.92 * wide);
+                ring.extend([[edge, into], [edge, high], [at - w, high]]);
+            } else {
+                ring.push([at - w, into]);
+            }
+            ring
+        } else if i == own {
+            crate::plan::rect([at - w, low, at + w, into])
+        } else if clear < at + w - 1e-9 && clear > at - w / 2.0 {
+            let under = bottom - gap;
+            vec![
+                [at - w, low],
+                [at + w, low],
+                [at + w, under],
+                [clear, under],
+                [clear, high],
+                [at - w, high],
+            ]
+        } else if clear < at + w - 1e-9 {
+            // No room beside the cup.
+            crate::plan::rect([at - w, low, at + w, bottom - 0.8 * wide])
+        } else {
+            crate::plan::rect([at - w, low, at + w, high])
+        };
+        let mut ring: Vec<[f64; 2]> = ring.iter().map(|p| [side * p[0], p[1]]).collect();
+        if side < 0.0 {
+            ring.reverse();
+        }
         let shape = Shape::Plate {
             ring,
             holes: Vec::new(),
@@ -694,44 +748,132 @@ pub(super) fn lead_frame(
             to: w,
             facing: PlateAxis::Front,
         };
-        part(name, Some(colors::TIN), Material::Metal, shape)
-    };
-    let knee = low + 0.35 * (high - low);
-    for (i, x) in leads.iter().enumerate().take(FRAME.len()) {
-        let ring = if i == 0 && leads.len() == 2 {
-            vec![
-                [x - w, low],
-                [x + w, low],
-                [x + w, knee],
-                [0.1 * reach, high - 0.25 * reach],
-                [0.1 * reach, high],
-                [-0.6 * reach, high],
-                [x - w, knee],
-            ]
-        } else if leads.len() == 2 && 0.3 * reach < x - w - 0.01 {
-            vec![
-                [x - w, low],
-                [x + w, low],
-                [x + w, high],
-                [0.3 * reach, high],
-                [0.3 * reach, high - 0.2 * reach],
-                [x - w, high - 0.3 * reach],
-            ]
-        } else {
-            crate::plan::rect([x - w, low, x + w, high])
-        };
-        parts.push(plate(FRAME[i], ring));
+        parts.push(part(name, Some(colors::TIN), Material::Metal, shape));
     }
-    if leads.len() == 2 {
-        let s = 0.12 * reach;
-        let at = -0.25 * reach;
-        let chip = block([at - s, -s.min(w), high], [at + s, s.min(w), high + s]);
-        parts.push(part("chip", Some(colors::CHIP), Material::Body, chip));
-    }
+    let on = Axis::standing([0.0; 2], bottom);
+    parts.push(cup(on, [base, deep], wide));
+    parts.extend(
+        lights(leads.len(), wide)
+            .into_iter()
+            .map(|(name, x, half)| {
+                let z = bottom + base;
+                let shape = block([x - half, -half, z], [x + half, half, z + half]);
+                part(name, Some(colors::CHIP), Material::Body, shape)
+            }),
+    );
     parts
 }
 
 const FRAME: [&str; 4] = ["frame_1", "frame_2", "frame_3", "frame_4"];
+
+/// A reflecting cup, `wide` in radius at its edge, whose floor is `base` over its bottom and its edge
+/// `deep`.
+pub(super) fn cup(on: Axis, [base, deep]: [f64; 2], wide: f64) -> Part {
+    let shape = Profile::new([0.0, 0.68 * wide])
+        .to(deep, wide)
+        .to(deep, 0.86 * wide)
+        .to(base, 0.5 * wide)
+        .to(base, 0.0)
+        .shape(on);
+    part("cup", Some(colors::TIN), Material::Metal, shape)
+}
+
+/// The chips in a cup, one for each lead but the common one: name, place along X, and half the size.
+fn lights(leads: usize, wide: f64) -> Vec<(&'static str, f64, f64)> {
+    const CHIPS: [&str; 3] = ["chip_1", "chip_2", "chip_3"];
+    let count = leads.saturating_sub(1).clamp(1, CHIPS.len());
+    let half = if count == 1 { 0.2 } else { 0.12 } * wide;
+    let place = |k: usize| (k as f64 - (count as f64 - 1.0) / 2.0) * 0.32 * wide;
+    let made = CHIPS.into_iter().take(count).enumerate();
+    made.map(|(k, name)| (name, place(k), half)).collect()
+}
+
+/// The metal inside a clear lamp that shines to the front: as [`lead_frame`], with the cup on its side
+/// in front of the metal, behind the lens at the height `z`. `deep` is how far the front is.
+pub(super) fn front_frame(
+    leads: &[f64],
+    width: f64,
+    [low, z]: [f64; 2],
+    [reach, front]: [f64; 2],
+) -> Vec<Part> {
+    let w = width / 2.0;
+    let own = leads.len().saturating_sub(1) / 2;
+    let far = leads.iter().map(|x| x.abs()).fold(0.0, f64::max);
+    let wide = (0.36 * reach).min(far - 0.06 * reach).max(0.12 * reach);
+    let mut parts = Vec::new();
+    for ((i, &x), name) in leads.iter().enumerate().zip(FRAME) {
+        let post = [x - w, x + w];
+        let ring = if i == own {
+            // A plate behind the cup, up to the lead on its side.
+            let (lo, hi) = (z - 0.4 * wide, z + 0.4 * wide);
+            let [a, b] = [post[0].min(-0.4 * wide), post[1].max(0.4 * wide)];
+            vec![
+                [post[0], low],
+                [post[1], low],
+                [post[1], lo],
+                [b, lo],
+                [b, hi],
+                [a, hi],
+                [a, lo],
+                [post[0], lo],
+            ]
+        } else {
+            let top = if x.abs() - w < wide {
+                z - 1.2 * wide
+            } else {
+                z
+            };
+            crate::plan::rect([post[0], low, post[1], top])
+        };
+        let shape = Shape::Plate {
+            ring: plain(ring),
+            holes: Vec::new(),
+            from: -w,
+            to: w,
+            facing: PlateAxis::Front,
+        };
+        parts.push(part(name, Some(colors::TIN), Material::Metal, shape));
+    }
+    // The cup starts in the metal, and its floor is just in front of that.
+    let on = Axis {
+        base: [0.0, -0.5 * w, z],
+        along: [0.0, -1.0, 0.0],
+    };
+    let deep = (0.88 * front - 0.5 * w).min(0.95 * wide);
+    let base = (0.5 * w + 0.03).min(0.8 * deep);
+    parts.push(cup(on, [base, deep], wide));
+    parts.extend(
+        lights(leads.len(), wide)
+            .into_iter()
+            .map(|(name, x, half)| {
+                let y = -0.5 * w - base;
+                let shape = block([x - half, y - half, z - half], [x + half, y, z + half]);
+                part(name, Some(colors::CHIP), Material::Body, shape)
+            }),
+    );
+    parts
+}
+
+/// A ring of upright and level sides without points where it does not turn.
+fn plain(ring: Vec<[f64; 2]>) -> Vec<[f64; 2]> {
+    let same = |a: f64, b: f64| (a - b).abs() < 1e-9;
+    let mut out: Vec<[f64; 2]> = Vec::new();
+    for p in ring {
+        if let [.., a, b] = out.as_slice()
+            && (0..2).any(|k| same(a[k], b[k]) && same(b[k], p[k]))
+        {
+            out.pop();
+        }
+        out.push(p);
+    }
+    // The last point is in line with the first, too.
+    if let ([first, ..], [.., a, b]) = (out.as_slice(), out.as_slice())
+        && (0..2).any(|k| same(a[k], b[k]) && same(b[k], first[k]))
+    {
+        out.pop();
+    }
+    out
+}
 
 /// A lead straight up from the board at `at`, drawn in below a body whose lead leaves it at `to`.
 pub(super) fn drawn_in([x, y]: [f64; 2], to: f64, z: [f64; 3], section: Section) -> Shape {

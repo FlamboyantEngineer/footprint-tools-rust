@@ -1362,10 +1362,17 @@ mod tests {
         click(&mut h, "Resistive element");
         h.run_steps(20);
         assert!(h.query_by_label("Increase Element thickness").is_some());
-        // A metal can has nothing to draw.
-        assert!(h.state_mut().open_listed("TO-18-3"));
+        assert!(h.state_mut().open_listed("XTAL-3225-4"));
         h.run_steps(4);
         assert!(h.query_by_label("Resistive element").is_none());
+        click(&mut h, "Mounts and quartz");
+        h.run_steps(20);
+        assert!(alpha(&h) < 0.5);
+        assert!(h.query_by_label("Increase Quartz thickness").is_some());
+        // A round bridge has nothing to draw.
+        assert!(h.state_mut().open_listed("WOB"));
+        h.run_steps(4);
+        assert!(h.query_by_label("Nothing").is_none());
     }
 
     /// FP-VIEW-2.9: a pin of a header is removed with its pad and put back; a header made shorter

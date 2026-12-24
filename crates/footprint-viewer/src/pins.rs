@@ -43,7 +43,7 @@ impl Pins {
             .retain(|n| board.pads.iter().any(|p| p.number == *n));
         let inside = |v: &Option<View>| {
             let mut meshes = v.iter().flat_map(|v| &v.meshes);
-            meshes.any(|m| m.name == "die" || m.name == "pellet")
+            meshes.any(|m| ["die", "pellet", "quartz"].contains(&m.name.as_str()))
         };
         // It is asked for to be seen.
         self.through |= inside(&view) && !inside(&self.view);

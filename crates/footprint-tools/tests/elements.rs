@@ -49,6 +49,16 @@ fn a_package_comes_apart_into_its_elements() {
     let film = count("CAP-FILM-7.2x2.5x6.5");
     assert_eq!(film, BTreeMap::from([(Kind::Lead, 2), (Kind::Housing, 1)]));
 
+    let case = count("TO-254-3");
+    let expected = [(Kind::Metal, 1), (Kind::Insulator, 3), (Kind::Lead, 3)];
+    assert!(
+        expected.iter().all(|(k, n)| case.get(k) == Some(n)),
+        "{case:?}"
+    );
+    let dip = count("CDIP-16");
+    assert_eq!((dip[&Kind::Housing], dip[&Kind::Lead]), (3, 16));
+    assert_eq!(count("CBGA-256-21x21-1.27")[&Kind::Substrate], 1);
+
     let bga = include_str!("../../../examples/specs/bga-depop.toml");
     let mut spec = Spec::from_toml(bga).expect("a spec");
     spec.inside = Some(footprint_tools::spec::Inside::default());

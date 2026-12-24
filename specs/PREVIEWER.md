@@ -56,7 +56,7 @@ views between them. The docks and their widgets are those of rusty-components.
   its face. A built-in outline gives way to the one that is mounted so, with its own leads.
 - **FP-VIEW-2.13** "Inside", where the package can have one, has nothing, the die, or the frame and the
   die, with the size, the thickness and the center of the die (`inside` of the spec). A chip resistor has
-  its resistive element there, and a tantalum capacitor its pellet.
+  its resistive element there, a tantalum capacitor its pellet, and a crystal its quartz.
 
 ## 3. The views
 

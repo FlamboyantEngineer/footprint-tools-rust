@@ -66,18 +66,14 @@ pub(super) fn sort(
         if is_chip(&s.name) {
             s.name = DIE.into();
             inner.push(s);
-        } else if s.name.starts_with("frame_") || s.name.starts_with("stud_") {
+        } else if s.name.starts_with("frame_") || s.name.starts_with("stud_") || s.name == "cup" {
             frame.push(s);
         } else {
             all.push(s);
         }
     }
     if inner.is_empty() {
-        if matches!(family, Family::Radial { .. }) {
-            inner.extend(on_common(&frame));
-        } else {
-            between_leads(family, all, &mut frame, &mut inner);
-        }
+        between_leads(family, all, &mut frame, &mut inner);
     }
     if let (Family::SmallOutline { .. } | Family::MoldedFlat { .. }, true) =
         (family, asked.leadframe)
@@ -89,6 +85,15 @@ pub(super) fn sort(
             }
         }
         frame.extend(plates);
+    }
+    // The cup of a round lamp is of the lead that holds it up.
+    if let Some(at) = frame.iter().position(|s| s.name == "cup") {
+        let mut cup = frame.remove(at);
+        if let Some(post) = frame.iter().find(|p| touch(p, &cup)) {
+            cup.name.clone_from(&post.name);
+            frame.push(cup);
+            frame = joined(frame);
+        }
     }
     // Each piece of metal is of the lead that it is on.
     for mut s in frame {
@@ -150,20 +155,6 @@ fn apart(all: &mut [Solid]) {
             *s = left;
         }
     }
-}
-
-/// The dies of a lamp with a lead for each colour, on the longest or the middle one, that they have in
-/// common.
-fn on_common(frame: &[Solid]) -> Vec<Solid> {
-    let Some(common) = frame.get(frame.len() / 2) else {
-        return Vec::new();
-    };
-    let (lo, hi) = common.bounds();
-    let half = 0.3 * (hi[0] - lo[0]).min(hi[1] - lo[1]);
-    let at = [0, 1].map(|k| f64::midpoint(lo[k], hi[k]));
-    let area = Area::about(at, [2.0 * half; 2]);
-    let z = [hi[2], hi[2] + half];
-    vec![area.solid(DIE, colors::SILICON, Material::Body, z)]
 }
 
 /// The die of a round diode between two studs on its leads or caps.

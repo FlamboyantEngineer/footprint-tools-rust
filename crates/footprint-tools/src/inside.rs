@@ -12,25 +12,38 @@ use crate::package::{Body, BodyKind, Lead, Package, Section, Shape, Side};
 use crate::solid::{Material, P3, Solid};
 use crate::spec::{Family, Inside};
 
+mod can;
 mod clips;
+mod crystal;
 mod drawn;
+mod dual;
 mod flange;
+mod hollow;
 mod passive;
 
 /// The solids of [`build`] that belong to no pin.
-pub(crate) const NAMES: [&str; 5] = [PADDLE, TIE_BAR, DIE, RESISTIVE, PELLET];
+pub(crate) const NAMES: [&str; 8] = [
+    PADDLE, TIE_BAR, DIE, RESISTIVE, PELLET, INSULATOR, QUARTZ, MOUNT,
+];
 const PADDLE: &str = "paddle";
 const TIE_BAR: &str = "tie_bar";
 pub(crate) const DIE: &str = "die";
 /// The film of a chip resistor.
 pub(crate) const RESISTIVE: &str = "resistive";
 
+/// A ring of ceramic around a lead in the wall of a metal case.
+pub(crate) const INSULATOR: &str = "insulator";
+
+/// The plate of a crystal or an oscillator, and what it lies on.
+pub(crate) const QUARTZ: &str = "quartz";
+const MOUNT: &str = "mount";
+
 /// The block of a tantalum capacitor.
 pub(crate) const PELLET: &str = "pellet";
 
 /// Whether a solid is the working part of the package, which its body is hollow for.
 pub(crate) fn is_core(s: &Solid) -> bool {
-    [DIE, RESISTIVE, PELLET].contains(&s.name.as_str())
+    [DIE, RESISTIVE, PELLET, QUARTZ].contains(&s.name.as_str())
 }
 
 /// Share of an exposed pad, or of a lead that carries the die, that the usual die covers each way.
@@ -59,12 +72,15 @@ pub(crate) fn on_flange(body: &Body) -> bool {
 
 impl Family {
     /// The name of the solids in a model of this family that its body is hollow for: `die`, or
-    /// `resistive` for the element of a chip resistor, or `pellet` for that of a tantalum capacitor.
+    /// `resistive` for the element of a chip resistor, `pellet` for that of a tantalum capacitor, or
+    /// `quartz` for that of a crystal.
     pub fn core_name(&self) -> &'static str {
         if self.resistive() {
             RESISTIVE
         } else if self.has_pellet() {
             PELLET
+        } else if crystal::is_quartz(self) {
+            QUARTZ
         } else {
             DIE
         }
@@ -73,17 +89,35 @@ impl Family {
     /// Whether [`Spec::inside`](crate::spec::Spec::inside) draws something in a `body` of this family:
     /// one of mold compound over a lead frame or a substrate, or a [resistor chip](Self::resistive).
     pub fn takes_inside(&self, body: &Body) -> bool {
+        if crystal::holder(self, body).is_some() {
+            return true;
+        }
         match self {
             Family::Flange { prefix, pins, .. } if prefix.starts_with("BR") => {
                 return *pins == 4 && clips::bridge_body(body);
             }
             Family::Flange { .. } => {
-                return on_flange(body) || flange::full_pack(body).is_some();
+                return on_flange(body)
+                    || hollow::is_case(body)
+                    || flange::full_pack(body).is_some();
             }
             Family::SingleInLine { .. } => return !self.passive(),
+            Family::RoundCan { .. } => return can::is_can(body),
+            Family::Bga { .. } | Family::GridArray { .. }
+                if matches!(body.kind, BodyKind::Ceramic { .. }) =>
+            {
+                return true;
+            }
             _ if self.passive() => return self.resistive() || self.has_pellet(),
             _ if self.has_drawn_die() => return drawn::has_die(self, body),
             _ => {}
+        }
+        // The case of these is ceramic, and an open frame or a can is no case around a die.
+        if let Family::DualInLine { prefix, .. } = self {
+            let is = |names: &[&str]| names.iter().any(|p| prefix.starts_with(p));
+            if is(&["CDIP", "DIPC"]) || is(&["DIPS", "OSC"]) {
+                return is(&["CDIP", "DIPC"]);
+            }
         }
         let molded = match body.kind {
             BodyKind::Molded { .. } | BodyKind::Capped { .. } | BodyKind::Bga { .. } => true,
@@ -511,6 +545,26 @@ pub(crate) fn add(
     if family.has_drawn_die() && family.takes_inside(&pkg.body) {
         return Ok(drawn::sort(asked, family, pkg, all).into_iter().collect());
     }
+    if crystal::holder(family, &pkg.body).is_some() {
+        let (solids, note) = crystal::build(asked, family, pkg, all)?;
+        let failed = fit(all, solids, asked.leadframe);
+        return Ok(note.into_iter().chain(failed).collect());
+    }
+    let grid = matches!(family, Family::Bga { .. } | Family::GridArray { .. });
+    let own = if family.takes_inside(&pkg.body) && hollow::is_case(&pkg.body) {
+        Some(hollow::case(asked, pkg, all)?)
+    } else if matches!(family, Family::RoundCan { .. }) && can::is_can(&pkg.body) {
+        Some(can::build(asked, pkg, all)?)
+    } else if grid && matches!(pkg.body.kind, BodyKind::Ceramic { .. }) {
+        Some(hollow::board(asked, &pkg.body, all)?)
+    } else if family.takes_inside(&pkg.body) && dual::is_dip(family, pkg) {
+        Some(dual::build(asked, pkg, all)?)
+    } else {
+        None
+    };
+    if let Some(solids) = own {
+        return Ok(fit(all, solids, asked.leadframe).into_iter().collect());
+    }
     let (solids, note) = build(asked, family, pkg)?;
     let failed = fit(all, solids, asked.leadframe);
     Ok(note.into_iter().chain(failed).collect())
@@ -675,6 +729,10 @@ fn one_body(all: &mut Vec<Solid>) {
         let pieces = ["body", "base", "back", "side_1", "side_2"];
         s.material == Material::Body && !s.sheet && pieces.contains(&s.name.as_str())
     };
+    // The halves of a ceramic body are apart, with the seal between them.
+    if all.iter().any(|s| s.name == "seam") {
+        return;
+    }
     // The board of a chip lamp is not of the resin over it.
     let mut colors = all.iter().filter(|s| piece(s)).map(|s| s.color);
     let color = colors.next();
@@ -770,6 +828,12 @@ fn fit(all: &mut Vec<Solid>, inner: Vec<Solid>, leadframe: bool) -> Option<Strin
     let names = failed.join(", ");
     (!failed.is_empty())
         .then(|| format!("the solids of {names} still overlap with the inside of the package"))
+}
+
+/// Width of the bars that hold a paddle in a body.
+fn wide(body: Area) -> f64 {
+    let [x, y] = body.size();
+    (0.08 * x.min(y)).clamp(0.05, 0.3)
 }
 
 /// The lead frame as it is made.
@@ -910,8 +974,7 @@ impl Frame<'_> {
     /// Bars from the paddle to the sides without leads, or else to the corners, where `terminals`
     /// leave room for them.
     fn tie_bars(&mut self, paddle: Area, z: [f64; 2], terminals: &[(Side, Area)]) {
-        let [x, y] = self.outline.size();
-        let wide = (0.08 * x.min(y)).clamp(0.05, 0.3);
+        let wide = wide(self.outline);
         let sides = [Side::Left, Side::Bottom, Side::Right, Side::Top];
         let free = sides
             .into_iter()

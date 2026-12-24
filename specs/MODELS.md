@@ -173,7 +173,10 @@ files have the true surfaces: cylinders, balls and tori.
 - **FP-BODY-6.3** A glass body shows `stud_1`, `stud_2` and `chip`. `body.color` tints the glass.
 - **FP-BODY-6.4** A lamp is `diffused`, or `clear` or `opaque` with `body.finish`. The alpha of a
   `body.color` with one wins. A clear lamp without a colour is water-clear. Lenses that light goes
-  through show the lead frame, `frame_1` onwards, with the `chip` on pin 1.
+  through show the lead frame, `frame_1` onwards. In a through-hole lamp of any lens shape the light is in the
+  middle of a round reflecting `cup`, on its axis: `chip_1`, or one chip for each colour. The cup is on
+  the lead of pin 1, the cathode, or on pin 2 of a lamp with 3 or 4 leads in a row, and touches no other
+  lead. Where the lamp shines to the side, so does the cup.
 - **FP-BODY-6.5** `CAPPRD` has a sleeve rolled in around the seal, a metal `top` inside its edge, with
   the score lines of a `vent` above 6 mm, and a stripe with minus signs, `minus_1` onwards, over pin 2.
   The can of a `CAPAE` is bare. Discs have rounded edges and a `coating` down their leads,
@@ -193,14 +196,17 @@ frames, and their sizes are estimates from the package around them, but for what
   families `gull_wing_dual`, `gull_wing_quad`, `no_lead_dual`, `no_lead_quad`, `small_outline`,
   `chip_carrier`, `dual_in_line`, `tab`, `molded_flat`, `dfn`, `single_in_line` and `flange`; for `bga`
   and a `grid_array` with a substrate, which the die is on; and for a `custom` one named as a QFN, SON or
-  DFN. Passive parts, lamps and round diodes are in 7.10 to 7.15. Any other package, such as one of
-  ceramic or metal, gets a note and no inside. The footprint and the outside of the model stay as they are.
+  DFN. Passive parts, lamps and round diodes are in 7.10 to 7.15, ceramic DIPs in 7.18, metal cases with a
+  flange in 7.19, ceramic grid arrays in 7.20, crystals and oscillators in 7.21, and metal cans in 7.22.
+  Any other package gets a note and no inside. The footprint and the outside of the model stay as they
+  are.
 - **FP-BODY-7.2** `die` is its size and `die_at` its middle, X and Y from the footprint's origin. On a
   `flange` that stands, the second number is along Z. `die_thickness` is 0.25 mm unless given, or half
   of the room over what the die lies on where that is less. The usual place is the middle of the body,
   or on a `flange` that of the metal between the leads and the hole. The usual size is 0.7 of the
-  exposed pad each way, 0.6 of the metal of a `flange`, or 0.45 of the body, or what fits there. A
-  die that does not fit into the body is an error that says how much room there is.
+  exposed pad each way, 0.6 of the metal of a `flange`, 0.35 of the shorter side of a DIP both ways, 0.75
+  of the room between the leads of a can, or 0.45 of the body, or what fits there. A die that does not
+  fit into the body is an error that says how much room there is.
 - **FP-BODY-7.3** Solids of different pins never touch each other.
 - **FP-BODY-7.4** The die lies on the exposed pad where there is one; on the single lead of a side, as on
   a SOT-23 or SOT-223, which widens to a plate; or else on a `paddle`. A paddle below the leads is
@@ -232,18 +238,40 @@ frames, and their sizes are estimates from the package around them, but for what
   and the minus. Two dies are on the first, and one on each of the next two. A clip goes from a die to
   the plate of the next lead in the circuit. `die` is the size of each, and their places are fixed.
 - **FP-BODY-7.15** The chip that is drawn in a lamp or a glass diode is its `die`, with the size it is drawn
-  with, and the metal under it is one solid with its lead. A lamp in a housing gets plates under its
+  with, and the metal under it, with the cup of a through-hole lamp, is one solid with its lead. A lamp in a housing gets plates under its
   dies. Any other round diode has its die between two studs on its leads.
 - **FP-BODY-7.16** A `single_in_line` part has an upright frame with the die on its front. Its middle lead of
   three, five or seven, or the first of two, is one piece with the metal under the die. A full pack has the
   metal of its flange inside the plastic.
 - **FP-BODY-7.17** The die of a `dfn` package is on a ledge from the terminal that is alone on its side, or
   from the first, towards the others.
+- **FP-BODY-7.18** A DIP is a `dual_in_line` package, also a ceramic or a side-brazed one, or a
+  `gull_wing_dual` one with a pitch of 2.54 mm and a body over 3 mm high. Its paddle is a small pad on two
+  bars that go to the ends of the body. The leads next to the ends go in, turn, and run along the body to
+  the ends of the pad; those in the middle go to its sides. Ceramic is hollow over the pad.
+- **FP-BODY-7.19** A `flange` part with a metal `body` is a hollow case. The die is on the flange. Every lead
+  goes through the wall in an `insulator`, a ring of ceramic, and ends in the hollow: none touches the case.
+- **FP-BODY-7.20** The ceramic of a `bga` or a `grid_array` is a `substrate`, the interconnect board, up to
+  half of its height, and a frame on it that the lid closes. The die is on the board in the hollow under
+  the lid.
+- **FP-BODY-7.21** A crystal (`XTAL`) has a `quartz` in place of the die, which `die`, `die_at` and
+  `die_thickness` are for. In ceramic it lies on two `mount` pieces at one end of the hollow under the lid.
+  In a can its two leads go through the base in an `insulator` of glass each and hold it as clips: a disc
+  that stands where the can is over 6 mm high, or else a strip that lies. An oscillator (`OSC`) has the
+  `quartz` and a `die`, which the three are for: in ceramic the die is in a pit under the quartz, and in a
+  can both are on a `substrate` that the leads go through.
+- **FP-BODY-7.22** A `round_can` of the prefix `TO` or with two screws is a hollow cap on a header, one solid
+  with its `flange`. The header of a round one is a cup of sheet, up to 0.4 of the height of the cap, that
+  an `insulator` of glass fills; that of the other is a thick plate. Every lead goes through it in glass,
+  touches no metal, and ends over it. The die is on the header, in the middle. Under a `window` the cap
+  is open.
 
 ## Known gaps
 
-- Bond wires are not drawn, nor the inside of ceramic packages, metal cases, crystals, chip diodes, round and
-  square bridges, and sockets.
+- Bond wires are not drawn, nor the inside of ceramic chip carriers and flat packs,
+  chip diodes, round and square bridges, and sockets. The layers and vias of a substrate are not drawn.
+- The lead of a can or a case that is welded to its metal is drawn isolated as the others: which one it is
+  depends on the part, not on the outline.
 - Logos and images cannot be marked. Text uses the glyphs of one stroke font.
 - Bodies are boxes with draft and sharp edges, where standards allow small radii. The optional bevel
   along pin 1 of an SOIC, ejector marks, and notches other than those of a heat slug are not drawn.

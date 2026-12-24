@@ -599,6 +599,10 @@ pub(super) fn radial(
                 0.48 * x
             }
         } - thick / 2.0;
+        if pins > 2 && matches!(foot, Foot::Flange(_)) {
+            // They go on up beside the cup, in the lens.
+            within = within.min(0.42 * lp - thick / 2.0);
+        }
         if shade[3] < 1.0 {
             // The metal starts in the foot, and ends under the top of the lens or the block.
             let block = matches!(foot, Foot::Block(_));
@@ -659,18 +663,27 @@ pub(super) fn radial(
         if lamp {
             let shade = lamp_color(o);
             parts[0].color = Some(shade);
+            let mut front = None;
             if o.form == Some(Form::SideView) {
                 let across = (0.75 * lp).min(0.75 * (top - z0));
                 let z = top - 0.55 * across.max(0.5 * (top - z0));
                 let (lens, out) = rounds::side_lens(shade, -wp / 2.0, z, across);
                 parts.push(lens);
+                front = Some(z);
                 reach = Some([[-across / 2.0, -wp / 2.0 - out], [across / 2.0, wp / 2.0]]);
             }
             within = 0.45 * lp - thick / 2.0;
             if shade[3] < 1.0 {
                 let high = z0 + 0.6 * (top - z0);
                 let reach = 0.5 * lp.min(top - z0);
-                parts.extend(rounds::lead_frame(&places, thick, [enter, high], reach));
+                let frame = if let Some(z) = front {
+                    rounds::front_frame(&places, thick, [enter, z], [reach, wp / 2.0])
+                } else {
+                    // The cup is not wider than the lamp is deep.
+                    let reach = reach.min(1.25 * wp);
+                    rounds::lead_frame(&places, thick, [enter, high], reach)
+                };
+                parts.extend(frame);
             }
         } else {
             panels = boxed(lp, wp, z0, top).panels_first(Face::Front);
@@ -1453,6 +1466,9 @@ fn rhombic(d: &Dims, pick: Pick, o: &Options, prefix: &str, e: Dim) -> Result<Ra
     })
 }
 
+/// Radius of the opening in the top of a metal can, as a share of that of its cap.
+pub(crate) const OPENING: f64 = 0.78;
+
 /// The heights of the rim of a metal can, `flange` thick if it is given, and of the top of its side,
 /// `cap` in radius.
 fn can_side(form: Option<Form>, flange: Option<f64>, [z0, top]: [f64; 2], cap: f64) -> [f64; 2] {
@@ -1460,7 +1476,7 @@ fn can_side(form: Option<Form>, flange: Option<f64>, [z0, top]: [f64; 2], cap: f
     let rim = z0 + flange.unwrap_or(usual).min(0.8 * (top - z0));
     // A lens is a part of a ball that rises out of the opening.
     let rise = match form {
-        Some(Form::Lens) => (0.6 * 0.78 * cap).min(0.4 * (top - rim)),
+        Some(Form::Lens) => (0.6 * OPENING * cap).min(0.4 * (top - rim)),
         _ => 0.0,
     };
     [rim, top - rise]
@@ -1478,7 +1494,7 @@ fn metal_can(
     let metal = |name, shape| part(name, Some(colors::CAN), Material::Metal, shape);
     let glass = |shape| part("window", Some(colors::GLASS), Material::Body, shape);
     let upright = |from: f64, to: f64, r: f64| bar([0.0, 0.0, from], [0.0, 0.0, to], 2.0 * r);
-    let (open, rise) = (0.78 * cap, top - shoulder);
+    let (open, rise) = (OPENING * cap, top - shoulder);
     let mut parts = vec![
         metal("flange", upright(z0, rim, r)),
         metal("body", upright(rim, shoulder, cap)),

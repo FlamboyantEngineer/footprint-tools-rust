@@ -14,9 +14,10 @@
 //!     let conductivity = match e.kind {
 //!         Kind::Die => 148.0, // W/(m K)
 //!         Kind::Resistive => 5.0,
+//!         Kind::Quartz => 8.0,
 //!         Kind::Pellet => 50.0,
 //!         Kind::Frame | Kind::Pad | Kind::Lead | Kind::Ball | Kind::Metal => 260.0,
-//!         Kind::Substrate | Kind::Encapsulant | Kind::Housing => 0.9,
+//!         Kind::Substrate | Kind::Insulator | Kind::Encapsulant | Kind::Housing => 0.9,
 //!     };
 //!     let (vertices, triangles) = e.surface(); // watertight, in millimetres
 //!     assert!(conductivity > 0.0 && !vertices.is_empty() && !triangles.is_empty());
@@ -42,10 +43,12 @@ pub enum Kind {
     Die,
     /// The film of a chip resistor, on its ceramic.
     Resistive,
+    /// The plate of a crystal or an oscillator.
+    Quartz,
     /// The pellet of a tantalum capacitor.
     Pellet,
     /// The lead frame but for the leads: the paddle and its tie bars, or the metal flange that the
-    /// die lies on.
+    /// die lies on, and the mounts of a crystal.
     Frame,
     /// The exposed pad.
     Pad,
@@ -55,8 +58,10 @@ pub enum Kind {
     Ball,
     /// Other metal of the body, such as a can or a lid.
     Metal,
-    /// The laminate under the die of a grid array.
+    /// The laminate or the ceramic board under the die of a grid array.
     Substrate,
+    /// The ceramic or the glass around a lead in the wall of a metal case.
+    Insulator,
     /// Mold compound around a die.
     Encapsulant,
     /// Any other body: ceramic, the plastic of a connector, glass.
@@ -110,6 +115,8 @@ pub fn of(made: &Generated) -> Vec<Element> {
     let molded = match body.kind {
         BodyKind::Molded { .. } | BodyKind::Capped { .. } | BodyKind::Bga { .. } => true,
         BodyKind::Chip { .. } | BodyKind::Ceramic { .. } => false,
+        // The halves of a ceramic case, or one with a lid.
+        BodyKind::Parts if body.parts.iter().any(|p| ["seam", "lid"].contains(&p.name)) => false,
         BodyKind::Parts => {
             inside::on_flange(body)
                 || made
@@ -129,7 +136,9 @@ pub fn of(made: &Generated) -> Vec<Element> {
                 (Some(_), _) => Kind::Lead,
                 (None, _) if s.name == inside::DIE => Kind::Die,
                 (None, _) if s.name == inside::RESISTIVE => Kind::Resistive,
+                (None, _) if s.name == inside::QUARTZ => Kind::Quartz,
                 (None, _) if s.name == inside::PELLET => Kind::Pellet,
+                (None, _) if s.name == inside::INSULATOR => Kind::Insulator,
                 (None, Material::Metal) if inside::NAMES.contains(&s.name.as_str()) => Kind::Frame,
                 (None, Material::Metal) if molded && s.name == "flange" => Kind::Frame,
                 (None, Material::Metal) => Kind::Metal,
@@ -156,6 +165,7 @@ pub fn of(made: &Generated) -> Vec<Element> {
         let name = match e.kind {
             Kind::Die => "die",
             Kind::Resistive => "resistive",
+            Kind::Quartz => "quartz",
             Kind::Pellet => "pellet",
             Kind::Frame => "frame",
             Kind::Pad => "pad",
@@ -163,6 +173,7 @@ pub fn of(made: &Generated) -> Vec<Element> {
             Kind::Ball => "ball",
             Kind::Metal => "metal",
             Kind::Substrate => "substrate",
+            Kind::Insulator => "insulator",
             Kind::Encapsulant => "encapsulant",
             Kind::Housing => "housing",
         };
