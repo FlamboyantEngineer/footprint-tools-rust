@@ -44,5 +44,8 @@ Lands follow IPC-7352 from the package dimensions. When the datasheet draws an e
 Example, a QFN-32 whose datasheet gives its own thickness and exposed pad:
 {"jedec":"QFN-32-5x5-0.5","dims":{"A":[0.8,0.85,0.9],"D2":[3.35,3.45,3.55],"E2":[3.35,3.45,3.55]},"pins":{"exposed":{"number":"33","chamfer":0.4,"paste_grid":[3,3]}},"values":{"part":"ACME42"},"markings":[{"name":"part","text":"{part}"}]}
 
+For a mechanical part use the `custom` family without `pins.extra`, `D2` or `E2`. Give the body width `E`, depth `D` and height `A`. Add unplated mounting holes with `footprint.holes` if needed. With no lands a supplied model uses its own origin and orientation unless `offset` or `rotation` is given.
+{"name":"Spacer_6x4","family":{"type":"custom"},"dims":{"A":2,"D":6,"E":4}}
+
 Example, two pads of a custom package:
 {"family":{"type":"custom","prefix":"QFN50P"},"dims":{"A":[1.3,1.4,1.5],"A1":[0,0.02,0.05],"A3":"0.2 REF","D":[4.9,5,5.1],"E":[5.9,6,6.1]},"pins":{"extra":[{"number":"1","at":[-2.875,0.5],"size":[0.65,0.25],"terminals":[{"edge":"left","at":0.5,"width":[0.2,0.25,0.3],"length":[0.35,0.45,0.55]}]},{"number":"2","boxes":[[-3.2,-0.6,-2.55,-0.35],[-2.8,-1.2,-2.55,-0.35]]}]}}

@@ -468,9 +468,6 @@ fn change_pads(board: &mut Board, edit: &FootprintEdit) -> Result<(), Error> {
     let mut gone = removed.iter();
     (board.pads).retain(|_| !gone.next().is_some_and(|gone| *gone));
     board.pads.extend(added);
-    if !known.is_empty() && board.pads.iter().all(|p| p.number.is_empty()) {
-        return invalid("a footprint needs a pad with a number");
-    }
     Ok(())
 }
 
@@ -512,6 +509,16 @@ pub fn apply(
     if let Some(model) = &edit.model {
         let models = change_model(&board, model, file)?;
         board.components[0].models = models;
+    }
+    // An explicit removal may leave only the mechanical part. Check after
+    // changing models so that an edit cannot remove the last pad and body together.
+    if (!edit.remove_pads.is_empty() || edit.model.as_ref().is_some_and(|m| m.remove))
+        && board.pads.is_empty()
+        && board.holes.is_empty()
+        && board.graphics.is_empty()
+        && board.components[0].models.is_empty()
+    {
+        return invalid("a footprint needs a pad, hole, drawing or model");
     }
     if board == *before {
         return invalid("the edit changes nothing");

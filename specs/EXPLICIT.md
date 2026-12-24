@@ -18,7 +18,9 @@ house style, the density level and the spec file do not apply.
 ## 2. Input
 
 - **FP-EXP-2.1** Every contact has one land with the same id, compared exactly, and the reverse. Ids
-  and positions of contacts are unique. `first_contact` names one of them.
+  and positions of contacts are unique. `first_contact` names one of them. For a mechanical
+  part, leave `contacts`, `lands` and `first_contact` empty. The body and free holes still
+  define the artwork. There is no first-contact mark.
 - **FP-EXP-2.2** `Mounting::Surface`: no land has a drill or a mask opening on the opposite face.
   `Mounting::Through`: every land has a plated drill, round or slotted, and no paste. Mixing both is
   not supported.
@@ -39,7 +41,7 @@ The limits are constants of `explicit::limits`:
 | `MAX_FEATURE` | 100 mm: contacts, lands, windows, drills |
 | `MAX_MARGIN` | 10 mm: margins and minima |
 | `MIN_COURTYARD` | 0.12 mm |
-| `CONTACTS` | 1 to 2048 |
+| `CONTACTS` | 1 to 2048 for an electrical package, none for a mechanical footprint |
 | `WINDOWS_PER_LAND`, `MAX_WINDOWS` | 1 to 64, 512 in all |
 | `MAX_HOLES`, `MAX_KEEPOUTS`, `MAX_VOIDS` | 32, 32, 8 |
 | `RING_SEGMENTS` | 3 to 64 |

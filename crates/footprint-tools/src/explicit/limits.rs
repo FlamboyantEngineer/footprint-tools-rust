@@ -16,7 +16,7 @@ pub const MAX_FEATURE: Coord = 100_000_000;
 pub const MAX_MARGIN: Coord = 10_000_000;
 /// Smallest courtyard margin.
 pub const MIN_COURTYARD: Coord = 120_000;
-/// How many contacts a package has.
+/// How many contacts an electrical package has. A mechanical footprint has none.
 pub const CONTACTS: RangeInclusive<usize> = 1..=2048;
 /// How many windows a segmented land has.
 pub const WINDOWS_PER_LAND: RangeInclusive<usize> = 1..=64;
@@ -51,8 +51,13 @@ pub(super) fn check(spec: &Spec) -> Result<(), Error> {
     if spec.revision.schema != SCHEMA {
         return fail(Rule::Schema, "only schema 1 is supported");
     }
-    if !CONTACTS.contains(&spec.contacts.len()) {
-        return fail(Rule::Count, "expected 1 to 2048 contacts");
+    let mechanical =
+        spec.contacts.is_empty() && spec.lands.is_empty() && spec.first_contact.is_empty();
+    if !mechanical && !CONTACTS.contains(&spec.contacts.len()) {
+        return fail(
+            Rule::Count,
+            "expected 1 to 2048 contacts or a mechanical footprint without lands or a first contact",
+        );
     }
     if spec.lands.len() > *CONTACTS.end() {
         return fail(Rule::Count, "at most 2048 lands");
@@ -112,7 +117,9 @@ pub(super) fn check(spec: &Spec) -> Result<(), Error> {
             "model offset must be within 500 mm and rotations within 359 degrees",
         );
     }
-    contacts(spec)?;
+    if !mechanical {
+        contacts(spec)?;
+    }
     for (i, h) in spec.holes.iter().enumerate() {
         let fail = |rule, detail: &str| Err(Error::new(rule, Subject::Hole(i), detail));
         if !bounded(h.position) {

@@ -29,6 +29,36 @@ fn spec(value: Value) -> SymbolSpec {
     serde_json::from_value(value).unwrap()
 }
 
+/// FP-SYM-1.1 and FP-SYM-2.1: automatic and drawn mechanical symbols have no wire ends.
+#[test]
+fn mechanical_symbols_keep_empty_pin_lists_across_serialization() {
+    let mut input = json!({"name":"Spacer","reference":"H","pins":[]});
+    let automatic = spec(input.clone()).build().unwrap().symbol;
+    assert_eq!(automatic.pins.len(), 0);
+    assert_ne!(automatic.graphics.len(), 0);
+    input["drawing"] = json!({
+        "pins": [],
+        "shapes":[{"kind":"circle","center":[0,0],"radius":2.54}]
+    });
+    let drawing = spec(input.clone());
+    let saved = serde_json::to_value(&drawing).unwrap();
+    assert_eq!(saved["pins"], json!([]));
+    assert_eq!(saved["drawing"]["pins"], json!([]));
+    let drawn = spec(saved).build().unwrap().symbol;
+    assert_eq!(drawn.pins.len(), 0);
+    assert!(matches!(drawn.graphics.as_slice(), [g] if matches!(g.shape, Shape::Circle { .. })));
+    let reference = drawn
+        .fields
+        .iter()
+        .find(|f| f.role == FieldRole::Reference)
+        .unwrap();
+    assert_eq!(reference.text.position.x, 0);
+    assert!(reference.text.position.y > mm(2.54));
+    assert_eq!(drawing_schema()["properties"]["pins"]["minItems"], 0);
+    input["drawing"]["shapes"] = json!([]);
+    assert!(spec(input).build().is_err());
+}
+
 #[test]
 fn vertical_pins_meet_the_plates_and_leave_space_for_both_fields() {
     let c = spec(capacitor());

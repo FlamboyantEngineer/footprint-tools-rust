@@ -53,7 +53,8 @@ Main tests: the tests of [`src/edit.rs`](../crates/footprint-tools/src/edit.rs).
 - **FP-EDIT-2.10** A mask or paste opening of its own shape is a pad without number and copper. It belongs
   to the smallest numbered pad that contains it, to 0.1 mm, a pad without a hole first. It moves, turns,
   is copied and is removed with that pad. A new size or shape for a pad with such openings is an error.
-- **FP-EDIT-2.11** A footprint that had a pad with a number keeps one.
+- **FP-EDIT-2.11** Removing every numbered pad can leave a mechanical footprint. Removing
+  pads or models must leave at least one pad, hole, graphic or model.
 
 ## 3. The 3D model
 
