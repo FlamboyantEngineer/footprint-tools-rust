@@ -1,0 +1,26 @@
+# Elements
+
+The solids of a [generated model](MODELS.md) one by one, for a simulation that gives each a material
+and a mesh. `footprint_tools::elements`.
+
+- **FP-ELEM-1.1** `of` gives every solid but the markings as an element of one kind: `Die`; `Frame`, the
+  paddle, its tie bars and the flange that a die lies on; `Pad`, the exposed one; `Lead`; `Ball`;
+  `Metal`, any other metal of the body; `Substrate`; `Encapsulant`, the mold compound of a package that
+  has a die; and `Housing`, any other body.
+- **FP-ELEM-1.2** An element of a pin has its number. A lead and what continues it inside the package are
+  elements with one number: one conductor.
+- **FP-ELEM-1.3** The id of an element is its own in the package, `die`, `encapsulant`, `lead_3`, then
+  `lead_3_2` for another of the same, and stays the same when the package is generated again.
+- **FP-ELEM-1.4** Every element is closed. `surface` gives its vertices and triangles without gaps, in
+  millimetres. Where elements overlap, the first in the list has the volume. The die comes first,
+  then metal, the substrate, and last the encapsulant, which is given without the hollows for what is in
+  it. Metal of different pins does not overlap.
+- **FP-ELEM-1.5** `model` gives elements to the [exporters](EXPORTS.md). A STEP file has one solid for each,
+  by its id and in the order of the list, which holds for a mesher that does not read the names.
+
+## Known gaps
+
+- The die and the lead frame are [estimates](MODELS.md#7-inside-the-package), and only there with `inside`
+  in the spec. Bond wires, die attach and plating are not modelled.
+- An element has no material properties: its kind says what it is, not which compound or alloy.
+- A supplied model is not taken apart. Its [parts](SUPPLIED-MODELS.md) have names and colours.

@@ -228,6 +228,17 @@ impl Layers {
         &self.whole
     }
 
+    /// Draws the meshes of the package in other colors, given in their order, and gives what is shown.
+    /// Nothing is loaded again.
+    pub(crate) fn color(&mut self, colors: impl Iterator<Item = [f32; 4]>) -> Arc<Scene3dData> {
+        let whole = Arc::make_mut(&mut self.whole);
+        let package = whole.meshes.iter_mut().filter(|m| m.component.is_some());
+        for (mesh, color) in package.zip(colors) {
+            mesh.color = color;
+        }
+        self.visible()
+    }
+
     fn visible(&self) -> Arc<Scene3dData> {
         let on = |layer: &str| self.shown.get(layer).copied().unwrap_or(true);
         let mut keep = (self.meshes.iter()).map(|(layer, on_it)| on(layer) && on_it.is_none_or(on));

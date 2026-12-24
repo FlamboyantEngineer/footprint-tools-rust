@@ -177,6 +177,11 @@ pub(crate) fn spec(
             crate::family::MOST_SPACERS
         )));
     }
+    if let Some(inside) = &spec.inside {
+        let short = inside.die.map(|[x, y]| x.min(y));
+        least("inside.die", short, MIN_LENGTH)?;
+        least("inside.die_thickness", inside.die_thickness, MIN_LENGTH)?;
+    }
     if let Some(Pin1Mark::Dot { diameter, .. }) = &spec.pin1 {
         least("pin1.diameter", *diameter, MIN_LENGTH)?;
     }

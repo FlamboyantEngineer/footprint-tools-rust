@@ -56,6 +56,7 @@ text = "{part}"
 | `markings` | list | none, or a resistance code | [MODELS.md](MODELS.md#4-markings) |
 | `values` | table of texts | none | [MODELS.md](MODELS.md#4-markings) |
 | `footprint` | table | below | [LANDS.md](LANDS.md), [FOOTPRINT.md](FOOTPRINT.md) |
+| `inside` | table: `leadframe`, `die`, `die_at`, `die_thickness` | nothing inside | [MODELS.md](MODELS.md#7-inside-the-package) |
 | `model` | table: `file`, `rotation`, `offset`, `colors` | the generated model | [SUPPLIED-MODELS.md](SUPPLIED-MODELS.md) |
 
 ## 3. `pins`

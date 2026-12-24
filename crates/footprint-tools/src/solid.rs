@@ -346,6 +346,32 @@ pub struct Mesh {
     pub indices: Vec<u32>,
 }
 
+impl Mesh {
+    /// Where a ray first meets a triangle, from either side: how many times `direction` it is from
+    /// `origin`.
+    pub fn hit(&self, origin: P3, direction: P3) -> Option<f64> {
+        let at = |i: u32| Some(self.positions.get(i as usize)?.map(f64::from));
+        let (triangles, _) = self.indices.as_chunks::<3>();
+        let hits = triangles.iter().filter_map(|&[a, b, c]| {
+            let (a, b, c) = (at(a)?, at(b)?, at(c)?);
+            // Moeller and Trumbore: the place in the triangle's own coordinates.
+            let (ab, ac) = (sub(b, a), sub(c, a));
+            let p = cross(direction, ac);
+            let det = dot(ab, p);
+            if det == 0.0 {
+                return None;
+            }
+            let from = sub(origin, a);
+            let u = dot(from, p) / det;
+            let q = cross(from, ab);
+            let v = dot(direction, q) / det;
+            let far = dot(ac, q) / det;
+            (u >= 0.0 && v >= 0.0 && u + v <= 1.0 && far >= 0.0).then_some(far)
+        });
+        hits.min_by(f64::total_cmp)
+    }
+}
+
 impl Solid {
     fn new(name: &str, color: Rgba, material: Material) -> Self {
         Solid {

@@ -11,7 +11,7 @@ Main tests: the tests of [`src/model.rs`](../crates/footprint-tools/src/model.rs
   except the marking ink, which is a sheet: flat, or around a body for the bands of an axial or MELF part.
 - **FP-BODY-1.2** The names are `body`, `substrate` (BGA), `base`, `top`, `lid`, `flange`, `back`, `tab` and
   `heatsink`, `seam`, `side_1`, `side_2`, `glaze`, `stub`, `rail_2`, `bar_1` onwards and `corner_1` onwards for other pieces of a body, those of section 6, `polarity_band`, `polarity_stripe` and `polarity_mark`, `pin_<number>` for every lead with its pad's
-  number, `pin1_mark`, and `marking_<name>`. Several leads of one pad share a name.
+  number, `pin1_mark`, `marking_<name>`, and `paddle`, `tie_bar` and `die` inside (section 7). Several leads of one pad share a name.
 - **FP-BODY-1.3** Each solid has a material: body, metal, substrate or marking.
 - **FP-BODY-1.4** Default colours: black mold compound; tan for chips with a `CAP` prefix; near black
   for other chips; the warm gray `#66615E` for chip and molded inductors and beads; white ceramic for resistor arrays and tan for `CAP` ones; dark ceramic for bodies with
@@ -183,8 +183,40 @@ files have the true surfaces: cylinders, balls and tori.
   the `filling`, the `chip_1` onwards and a `window` of resin, yellow with phosphor unless
   `body.color` says otherwise.
 
+## 7. Inside the package
+
+Outline drawings do not show the lead frame and the die. Their shapes follow pictures of common
+frames, and their sizes are estimates from the package around them, but for what the spec gives.
+
+- **FP-BODY-7.1** The table `inside` of the spec adds the lead frame and the die to the model; without it
+  nothing is added. `leadframe = false` leaves the die alone. It is for molded packages of the
+  families `gull_wing_dual`, `gull_wing_quad`, `no_lead_dual`, `no_lead_quad`, `small_outline`,
+  `chip_carrier`, `dual_in_line` and `tab`, for `bga`, whose die is on the substrate, and for a
+  `flange` whose die in plastic lies on the metal that shows. Any other package gets a note and no
+  inside. The rest of the model and the footprint stay as they are.
+- **FP-BODY-7.2** `die` is its size and `die_at` its middle, X and Y from the footprint's origin. On a
+  `flange` that stands, the second number is along Z. `die_thickness` is 0.25 mm unless given, or half
+  of the room over what the die lies on where that is less. The usual place is the middle of the body,
+  or on a `flange` that of the metal between the leads and the hole. The usual size is 0.7 of the
+  exposed pad each way, 0.6 of the metal of a `flange`, or 0.45 of the body, or what fits there. A
+  die that does not fit into the body is an error that says how much room there is.
+- **FP-BODY-7.3** Solids of different pins never touch each other.
+- **FP-BODY-7.4** The die lies on the exposed pad where there is one; on the single lead of a side, as on
+  a SOT-23 or SOT-223, which widens to a plate; or else on a `paddle`. A paddle below the leads is
+  held by a `tie_bar` to each side without leads, or to each corner. The leads run in towards it,
+  closer together at their ends, and stop short of it by 0.05 of the body's shorter side, at most 1 mm.
+- **FP-BODY-7.5** What continues a lead is named after its pin. The paddle, the bars and the die belong to
+  no pin.
+- **FP-BODY-7.6** Every solid is closed and within the body. An opaque body hides them in exported files.
+- **FP-BODY-7.7** The exposed pad of a no-lead package has a rim at its top and tie bars from there, all
+  of them half as thick as the pad, where the terminals leave room.
+- **FP-BODY-7.8** On a `flange` the middle lead of an odd number, or the first of two, goes to the metal.
+  The others end beside it in a wider pad. Where the plastic covers the metal but for its back, a
+  `paddle` is the rest of it.
+
 ## Known gaps
 
+- Bond wires are not drawn, nor the inside of full packs, metal cases, sockets and single in-line parts.
 - Logos and images cannot be marked. Text uses the glyphs of one stroke font.
 - Bodies are boxes with draft and sharp edges, where standards allow small radii. The optional bevel
   along pin 1 of an SOIC, ejector marks, and notches other than those of a heat slug are not drawn.

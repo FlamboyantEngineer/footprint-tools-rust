@@ -1,0 +1,767 @@
+//! What is inside a molded package: the lead frame and the die.
+//!
+//! Outline drawings do not show it, so all of it is an estimate from the package around it, but for
+//! the size and the place of the die that a spec gives.
+
+use crate::Error;
+use crate::model::{colors, shape_solid};
+use crate::package::{Body, BodyKind, Lead, Package, Section, Shape, Side};
+use crate::solid::{Material, P3, Solid};
+use crate::spec::{Family, Inside};
+
+mod flange;
+
+/// The solids of [`build`] that belong to no pin.
+pub(crate) const NAMES: [&str; 3] = [PADDLE, TIE_BAR, DIE];
+const PADDLE: &str = "paddle";
+const TIE_BAR: &str = "tie_bar";
+pub(crate) const DIE: &str = "die";
+
+/// Share of an exposed pad, or of a lead that carries the die, that the usual die covers each way.
+const ON_PAD: f64 = 0.7;
+/// Share of the body that the usual die covers each way without such a pad.
+const IN_BODY: f64 = 0.45;
+/// Share of the body, each way, that a contact under it covers at least to carry the die.
+const LEAST_PAD: f64 = 0.2;
+/// Thickness of a die, ground to the usual one, mm.
+const DIE_THICKNESS: f64 = 0.25;
+/// Least mold compound around the die, mm.
+const WALL: f64 = 0.1;
+/// Between a paddle and the lead fingers over it, mm.
+const DOWNSET: f64 = 0.02;
+/// Between the metal under the die and the fingers, as a share of the shorter side of the body, and
+/// the most of it, mm: the bond wires go over it.
+const GAP: f64 = 0.05;
+const MOST_GAP: f64 = 1.0;
+/// Shortest finger that is drawn, mm.
+const LEAST_FINGER: f64 = 0.05;
+
+/// Whether a body is plastic with its die on the metal that it shows.
+pub(crate) fn on_flange(body: &Body) -> bool {
+    flange::plate(body).is_some()
+}
+
+impl Family {
+    /// Whether [`Spec::inside`](crate::spec::Spec::inside) draws something in a `body` of this family:
+    /// one of mold compound over a lead frame or a substrate.
+    pub fn takes_inside(&self, body: &Body) -> bool {
+        if matches!(self, Family::Flange { .. }) {
+            return on_flange(body);
+        }
+        let molded = match body.kind {
+            BodyKind::Molded { .. } | BodyKind::Capped { .. } | BodyKind::Bga { .. } => true,
+            BodyKind::Chip { .. } | BodyKind::Ceramic { .. } | BodyKind::Parts => false,
+        };
+        let framed = match self {
+            Family::SmallOutline { prefix, .. } | Family::ChipCarrier { prefix, .. } => {
+                !prefix.starts_with("LED")
+            }
+            Family::GullWingDual { .. }
+            | Family::GullWingQuad { .. }
+            | Family::NoLeadDual { .. }
+            | Family::NoLeadQuad { .. }
+            | Family::DualInLine { .. }
+            | Family::Tab { .. }
+            | Family::Bga { .. } => true,
+            _ => false,
+        };
+        molded && framed
+    }
+}
+
+/// A rectangle in plan.
+#[derive(Debug, Clone, Copy)]
+struct Area {
+    lo: [f64; 2],
+    hi: [f64; 2],
+}
+
+impl Area {
+    fn about(at: [f64; 2], size: [f64; 2]) -> Self {
+        Self {
+            lo: [0, 1].map(|k| at[k] - size[k] / 2.0),
+            hi: [0, 1].map(|k| at[k] + size[k] / 2.0),
+        }
+    }
+
+    fn ring(self) -> Vec<[f64; 2]> {
+        let ([x0, y0], [x1, y1]) = (self.lo, self.hi);
+        vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1]]
+    }
+
+    /// Size of the usual die at a place of this area: as much of `most` as fits around it, in steps
+    /// of 10 um.
+    fn usual(self, at: [f64; 2], most: [f64; 2]) -> [f64; 2] {
+        [0, 1].map(|k| {
+            let half = (at[k] - self.lo[k]).min(self.hi[k] - at[k]).max(0.0);
+            let most = most[k].min(2.0 * half);
+            ((most * 100.0).floor() / 100.0).max(most.min(0.01))
+        })
+    }
+
+    fn grown(self, by: f64) -> Self {
+        Self {
+            lo: self.lo.map(|v| v - by),
+            hi: self.hi.map(|v| v + by),
+        }
+    }
+
+    fn within(self, o: Self) -> Self {
+        Self {
+            lo: [0, 1].map(|k| self.lo[k].max(o.lo[k])),
+            hi: [0, 1].map(|k| self.hi[k].min(o.hi[k])),
+        }
+    }
+
+    fn with(self, o: Self) -> Self {
+        Self {
+            lo: [0, 1].map(|k| self.lo[k].min(o.lo[k])),
+            hi: [0, 1].map(|k| self.hi[k].max(o.hi[k])),
+        }
+    }
+
+    fn size(self) -> [f64; 2] {
+        [0, 1].map(|k| self.hi[k] - self.lo[k])
+    }
+
+    fn center(self) -> [f64; 2] {
+        [0, 1].map(|k| f64::midpoint(self.lo[k], self.hi[k]))
+    }
+
+    fn holds(self, o: Self) -> bool {
+        (0..2).all(|k| self.lo[k] <= o.lo[k] + 1e-9 && o.hi[k] <= self.hi[k] + 1e-9)
+    }
+
+    fn meets(self, o: Self) -> bool {
+        (0..2).all(|k| self.lo[k] < o.hi[k] && o.lo[k] < self.hi[k])
+    }
+
+    /// Whether a rectangle that is turned lies over part of it: no line along a side of either
+    /// has them apart.
+    fn crossed_by(self, ring: &[[f64; 2]; 4]) -> bool {
+        let own = self.ring();
+        let [p, q, r, _] = *ring;
+        let ways = [
+            [1.0, 0.0],
+            [0.0, 1.0],
+            [q[0] - p[0], q[1] - p[1]],
+            [r[0] - q[0], r[1] - q[1]],
+        ];
+        let span = |points: &[[f64; 2]], way: [f64; 2]| {
+            let on = points.iter().map(|p| p[0] * way[0] + p[1] * way[1]);
+            on.fold([f64::INFINITY, f64::NEG_INFINITY], |[lo, hi], v| {
+                [lo.min(v), hi.max(v)]
+            })
+        };
+        ways.into_iter().all(|way| {
+            let ([a, b], [c, d]) = (span(&own, way), span(ring, way));
+            a < d && c < b
+        })
+    }
+
+    /// How far it reaches out to a side from the origin.
+    fn reach(self, side: Side) -> f64 {
+        match side {
+            Side::Left => -self.lo[0],
+            Side::Bottom => -self.lo[1],
+            Side::Right => self.hi[0],
+            Side::Top => self.hi[1],
+        }
+    }
+
+    /// Its extent along a side.
+    fn along(self, side: Side) -> [f64; 2] {
+        let a = side.along();
+        let ends = [self.lo, self.hi].map(|p| p[0] * a[0] + p[1] * a[1]);
+        [ends[0].min(ends[1]), ends[0].max(ends[1])]
+    }
+
+    fn solid(
+        self,
+        name: &str,
+        color: crate::solid::Rgba,
+        material: Material,
+        z: [f64; 2],
+    ) -> Solid {
+        let at = |p: [f64; 2], z: f64| -> P3 { [p[0], p[1], z] };
+        Solid::cuboid(name, color, material, at(self.lo, z[0]), at(self.hi, z[1]))
+    }
+}
+
+/// Where a lead goes on inside the body.
+#[derive(Debug, Clone, Copy)]
+struct Entry<'a> {
+    number: &'a str,
+    side: Side,
+    along: f64,
+    width: f64,
+    /// Bottom and top.
+    z: [f64; 2],
+    /// Distance from the origin to where the metal of the lead ends.
+    end: f64,
+}
+
+/// Where a lead goes on inside the body; `None` for a contact under it.
+fn entry<'a>(number: &'a str, lead: &Lead, body: Area, floor: f64) -> Option<Entry<'a>> {
+    let made = |side, along, width, z: f64, thickness: f64, end| Entry {
+        number,
+        side,
+        along,
+        width,
+        z: [(z - thickness / 2.0).max(floor + 0.01), z + thickness / 2.0],
+        end,
+    };
+    match lead {
+        Lead::GullWing {
+            side,
+            along,
+            width,
+            thickness,
+            exit_z,
+            edge,
+            ..
+        } => Some(made(*side, *along, *width, *exit_z, *thickness, *edge)),
+        Lead::Flat {
+            side,
+            along,
+            width,
+            tip,
+            foot,
+            thickness,
+            edge,
+            ..
+        } => {
+            let end = (tip - foot).min(*edge);
+            let z = thickness / 2.0;
+            Some(made(*side, *along, *width, z, *thickness, end))
+        }
+        Lead::Formed { shapes, .. } => shapes.iter().find_map(|s| {
+            let Shape::Rod {
+                path,
+                section: Section::Flat { width, thickness },
+                ..
+            } = s
+            else {
+                return None;
+            };
+            // The level end of its line that is inside the body.
+            let ends = [
+                path.first().zip(path.get(1)),
+                path.last().zip(path.iter().rev().nth(1)),
+            ];
+            ends.into_iter().flatten().find_map(|(p, next)| {
+                let out = [next[0] - p[0], next[1] - p[1]];
+                let side = [Side::Left, Side::Bottom, Side::Right, Side::Top]
+                    .into_iter()
+                    .find(|s| {
+                        let o = s.out();
+                        out[0] * o[0] + out[1] * o[1] > 1e-6
+                    })?;
+                let at = Area {
+                    lo: [p[0], p[1]],
+                    hi: [p[0], p[1]],
+                };
+                if (next[2] - p[2]).abs() > 1e-6 || !body.holds(at) {
+                    return None;
+                }
+                let (o, a) = (side.out(), side.along());
+                let along = p[0] * a[0] + p[1] * a[1];
+                let end = p[0] * o[0] + p[1] * o[1];
+                Some(made(side, along, *width, p[2], *thickness, end))
+            })
+        }),
+        Lead::EndCap { .. }
+        | Lead::NoLead { .. }
+        | Lead::Ball { .. }
+        | Lead::Box { .. }
+        | Lead::Prism { .. } => None,
+    }
+}
+
+/// The terminals of a no-lead package in plan, with their sides.
+fn terminals(pkg: &Package) -> Vec<(Side, Area)> {
+    let areas = pkg.leads().filter_map(|(_, lead)| match lead {
+        Lead::NoLead {
+            side,
+            along,
+            width,
+            length,
+            edge,
+            ..
+        } => {
+            let (o, a) = (side.out(), side.along());
+            let at = [0, 1].map(|k| o[k] * (edge - length / 2.0) + a[k] * along);
+            let size = [0, 1].map(|k| (o[k] * length).abs() + (a[k] * width).abs());
+            Some((*side, Area::about(at, size)))
+        }
+        _ => None,
+    });
+    areas.collect()
+}
+
+/// A contact that is a plate under the body.
+struct Plate {
+    /// Its plan, counter-clockwise, and what that covers.
+    ring: Vec<[f64; 2]>,
+    area: Area,
+    top: f64,
+}
+
+/// The contact as a plate under the body, when it is one.
+fn plate(lead: &Lead) -> Option<Plate> {
+    match lead {
+        Lead::Box { min, max } => {
+            let area = Area {
+                lo: [min[0], min[1]],
+                hi: [max[0], max[1]],
+            };
+            Some(Plate {
+                ring: area.ring(),
+                area,
+                top: max[2],
+            })
+        }
+        Lead::Prism { ring, z1, .. } => {
+            let corner = |p: &[f64; 2]| Area { lo: *p, hi: *p };
+            let area = ring.iter().map(corner).reduce(Area::with)?;
+            Some(Plate {
+                ring: ring.clone(),
+                area,
+                top: *z1,
+            })
+        }
+        _ => None,
+    }
+}
+
+/// The lead that the die sits on: the only one of its side, where the other side has more, as on a
+/// SOT-23 or SOT-223, or the first of two.
+fn carrier<'a>(entries: &[Entry<'a>]) -> Option<Entry<'a>> {
+    let on = |side: Side| entries.iter().filter(|e| e.side == side).count();
+    let quad = [Side::Bottom, Side::Top].iter().any(|s| on(*s) > 0);
+    let single = entries.iter().find(|e| on(e.side) == 1)?;
+    (!quad && entries.len() < 8).then_some(*single)
+}
+
+/// What the die lies on.
+struct Support {
+    /// The metal under it, or the die itself on a substrate.
+    area: Area,
+    /// Height that the die starts from.
+    top: f64,
+}
+
+/// The error of a die that does not fit.
+fn unfit(die: Area, room: Area) -> Error {
+    let ([w, l], [cx, cy]) = (die.size(), die.center());
+    let ([x, y], [mx, my]) = (room.size(), room.center());
+    Error::Invalid(format!(
+        "the die of {w:.3} x {l:.3} mm at {cx:.3}, {cy:.3} does not fit into the body, which has \
+         room for {x:.3} x {y:.3} mm around {mx:.3}, {my:.3}"
+    ))
+}
+
+/// Thickness of the die, where there is room for `most`.
+fn thickness(asked: &Inside, most: f64) -> Result<f64, Error> {
+    let thick = asked.die_thickness.unwrap_or(DIE_THICKNESS.min(0.5 * most));
+    if thick > most || thick <= 0.0 {
+        return Err(Error::Invalid(format!(
+            "the die is {thick:.3} mm thick, and the body has room for {:.3} mm over what it lies on",
+            most.max(0.0)
+        )));
+    }
+    Ok(thick)
+}
+
+/// Builds the lead frame and the die; the text is a note for the author of the spec.
+///
+/// # Errors
+/// When the die does not fit into the body.
+pub(crate) fn build(
+    asked: &Inside,
+    family: &Family,
+    pkg: &Package,
+) -> Result<(Vec<Solid>, Option<String>), Error> {
+    let b = &pkg.body;
+    if !family.takes_inside(b) {
+        let note =
+            "inside is not used by this family: it has no lead frame or die in mold compound";
+        return Ok((Vec::new(), Some(note.into())));
+    }
+    if let (Family::Flange { .. }, Some(plate)) = (family, flange::plate(b)) {
+        return Ok((flange::build(asked, plate, pkg)?, None));
+    }
+    let outline = Area::about(b.at, [b.x, b.y]);
+    let short = b.x.min(b.y);
+    let height = b.z1 - b.z0;
+    // Small packages have thinner walls and finer frames.
+    let wall = WALL.min(0.05 * short).min(0.1 * height);
+    let gap = (GAP * short).min(MOST_GAP);
+    let room = outline.grown(-wall - b.inset());
+
+    let entries: Vec<Entry> = (pkg.leads())
+        .filter_map(|(n, l)| entry(n, l, outline, b.z0))
+        .collect();
+    let pad = (pkg.leads())
+        .filter_map(|(_, l)| plate(l))
+        .map(|p| Plate {
+            area: p.area.within(outline),
+            ..p
+        })
+        .filter(|p| {
+            let size = p.area.within(room).size();
+            size[0] > LEAST_PAD * b.x && size[1] > LEAST_PAD * b.y && p.top < b.z1
+        })
+        .max_by(|p, q| {
+            let of = |p: &Plate| p.area.size()[0] * p.area.size()[1];
+            of(p).total_cmp(&of(q))
+        });
+    let carrier = if pad.is_some() {
+        None
+    } else {
+        carrier(&entries)
+    };
+
+    // The usual die is in the middle, on whatever carries it.
+    let at = asked.die_at.unwrap_or(b.at);
+    let size = asked.die.unwrap_or_else(|| {
+        let usual = match &pad {
+            Some(p) => p.area.within(room).size().map(|v| ON_PAD * v),
+            None => [b.x, b.y].map(|v| IN_BODY * v),
+        };
+        let middle = Area { lo: at, hi: at };
+        let on = pad.as_ref().map(|p| p.area.within(room));
+        let on = on.filter(|area| area.holds(middle)).unwrap_or(room);
+        on.usual(at, usual)
+    });
+    let die = Area::about(at, size);
+    if !room.holds(die) || size.iter().any(|v| *v <= 0.0) {
+        return Err(unfit(die, room));
+    }
+
+    let mut frame = Frame {
+        solids: Vec::new(),
+        entries: &entries,
+        outline,
+        gap,
+        wall,
+    };
+    let around = die.grown(gap.min(0.15)).within(room);
+    let support = if let BodyKind::Bga { substrate, .. } = b.kind {
+        Support {
+            area: die,
+            top: b.z0 + substrate,
+        }
+    } else if let Some(pad) = &pad {
+        frame.on_pad(pad, die, around, pkg)
+    } else if let Some(carrier) = carrier {
+        frame.on_lead(carrier, around)
+    } else {
+        frame.on_paddle(b, die, around, pkg)
+    };
+    let most = b.z1 - wall - support.top;
+    let thick = thickness(asked, most)?;
+    let mut solids = Vec::new();
+    if asked.leadframe {
+        frame.fingers(support.area, carrier.map(|c| c.number));
+        solids = frame.solids;
+    }
+    let z = [support.top, support.top + thick];
+    solids.push(die.solid(DIE, colors::SILICON, Material::Body, z));
+    Ok((solids, None))
+}
+
+/// The lead frame as it is made.
+struct Frame<'a> {
+    solids: Vec<Solid>,
+    entries: &'a [Entry<'a>],
+    outline: Area,
+    gap: f64,
+    wall: f64,
+}
+
+impl Frame<'_> {
+    fn metal(&mut self, name: &str, area: Area, z: [f64; 2]) {
+        let solid = area.solid(name, colors::LEADFRAME, Material::Metal, z);
+        self.solids.push(solid);
+    }
+
+    /// The lowest underside of the leads in the body, and how thick they are.
+    fn leads(&self) -> Option<(f64, f64)> {
+        let low = self.entries.iter().map(|e| e.z[0]).reduce(f64::min)?;
+        let thick = self.entries.iter().map(|e| e.z[1] - e.z[0]);
+        Some((low, thick.reduce(f64::min)?))
+    }
+
+    /// The die on an exposed pad or a tab. One that is larger lies on a paddle over it, where the
+    /// leads leave room for that.
+    fn on_pad(&mut self, plate: &Plate, die: Area, around: Area, pkg: &Package) -> Support {
+        let (pad, top) = (plate.area, plate.top);
+        if !pad.holds(die)
+            && let Some((low, thick)) = self.leads()
+        {
+            let z = [top, (top + thick).min(low - DOWNSET)];
+            if z[1] - z[0] > DOWNSET {
+                self.metal(PADDLE, around, z);
+                return Support {
+                    area: around.with(pad),
+                    top: z[1],
+                };
+            }
+        }
+        let terminals = terminals(pkg);
+        if !terminals.is_empty() && self.outline.holds(pad) {
+            self.over_pad(plate, [f64::midpoint(pkg.body.z0, top), top], &terminals);
+        }
+        Support {
+            area: pad.with(die),
+            top,
+        }
+    }
+
+    /// The exposed pad of a no-lead package is wider at its top, which keeps it in the plastic, and
+    /// bars go from there to the sides without terminals, or to the corners. All of that is etched
+    /// from below.
+    fn over_pad(&mut self, plate: &Plate, z: [f64; 2], terminals: &[(Side, Area)]) {
+        if z[1] - z[0] < DOWNSET {
+            return;
+        }
+        let free = |a: Area| {
+            let near = |(_, t): &(Side, Area)| t.grown(self.gap / 2.0).meets(a);
+            !terminals.iter().any(near)
+        };
+        let pad = plate.area;
+        let rims = [1.0, 0.5].map(|share| pad.grown(share * self.gap));
+        let inner = self.outline.grown(-self.wall);
+        let rim = rims.into_iter().find(|r| inner.holds(*r) && free(*r));
+        if let Some(rim) = rim {
+            // Around the pad, whose top it is level with.
+            let shape = Shape::Frame {
+                ring: rim.ring(),
+                hole: plate.ring.clone(),
+                z,
+            };
+            let metal = Material::Metal;
+            let solid = shape_solid(PADDLE, colors::LEADFRAME, metal, &shape, None);
+            self.solids.push(solid);
+        }
+        self.tie_bars(rim.unwrap_or(pad), z, terminals);
+    }
+
+    /// The die on the end of a lead, which widens to a plate.
+    fn on_lead(&mut self, lead: Entry<'_>, around: Area) -> Support {
+        let name = format!("pin_{}", lead.number);
+        self.metal(&name, around, lead.z);
+        let inner = around.reach(lead.side);
+        if lead.end - inner > 0.0 {
+            let [low, high] = around.along(lead.side);
+            // It meets the plate also where that is off to one side.
+            let half = (lead.width).min(high - low) / 2.0;
+            let to = lead.along.clamp(low + half, high - half);
+            let from = [lead.along, lead.width];
+            self.strip(&name, lead, [inner, f64::INFINITY], from, [to, 2.0 * half]);
+        }
+        Support {
+            area: around,
+            top: lead.z[1],
+        }
+    }
+
+    /// The die on a paddle of its own: below the leads and held by bars where there is room for that,
+    /// else level with them.
+    fn on_paddle(&mut self, body: &Body, die: Area, around: Area, pkg: &Package) -> Support {
+        let floor = body.z0 + 0.05_f64.min(self.wall);
+        if let Some((low, thick)) = self.leads() {
+            let top = low - DOWNSET;
+            if top - floor > thick / 2.0 {
+                let z = [(top - thick).max(floor), top];
+                self.metal(PADDLE, around, z);
+                self.tie_bars(around, z, &[]);
+                return Support { area: around, top };
+            }
+            let level = self.entries.iter().map(|e| e.z[1]).fold(low, f64::max);
+            self.metal(PADDLE, around, [low, level]);
+            return Support {
+                area: around,
+                top: level,
+            };
+        }
+        // Between the terminals of a no-lead package, etched to half their thickness from below.
+        let terminals = terminals(pkg);
+        let thick = pkg.leads().filter_map(|(_, l)| match l {
+            Lead::NoLead { thickness, .. } => Some(*thickness),
+            _ => None,
+        });
+        let top = thick.fold(body.z0, f64::max);
+        let clear = terminals
+            .iter()
+            .all(|(_, t)| !t.grown(self.gap / 2.0).meets(around));
+        if clear && top - body.z0 > DOWNSET {
+            let z = [f64::midpoint(body.z0, top), top];
+            self.metal(PADDLE, around, z);
+            self.tie_bars(around, z, &terminals);
+            return Support { area: around, top };
+        }
+        Support { area: die, top }
+    }
+
+    /// Bars from the paddle to the sides without leads, or else to the corners, where `terminals`
+    /// leave room for them.
+    fn tie_bars(&mut self, paddle: Area, z: [f64; 2], terminals: &[(Side, Area)]) {
+        let [x, y] = self.outline.size();
+        let wide = (0.08 * x.min(y)).clamp(0.05, 0.3);
+        let sides = [Side::Left, Side::Bottom, Side::Right, Side::Top];
+        let free = sides
+            .into_iter()
+            .filter(|s| self.entries.iter().all(|e| e.side != *s))
+            .filter(|s| terminals.iter().all(|(side, _)| side != s));
+        let free: Vec<Side> = free.collect();
+        for side in &free {
+            let (o, a) = (side.out(), side.along());
+            let [low, high] = paddle.along(*side);
+            let middle = f64::midpoint(low, high);
+            let half = wide.min(high - low) / 2.0;
+            let [from, to] = [paddle.reach(*side), self.outline.reach(*side) - self.wall];
+            if to - from < LEAST_FINGER {
+                continue;
+            }
+            let corner = |s: f64, t: f64| [o[0] * s + a[0] * t, o[1] * s + a[1] * t];
+            let (p, q) = (corner(from, middle - half), corner(to, middle + half));
+            let bar = Area {
+                lo: [p[0].min(q[0]), p[1].min(q[1])],
+                hi: [p[0].max(q[0]), p[1].max(q[1])],
+            };
+            self.metal(TIE_BAR, bar, z);
+        }
+        if !free.is_empty() {
+            return;
+        }
+        for corner in [[0, 0], [1, 0], [1, 1], [0, 1]] {
+            // Narrower between terminals that are close to the corner.
+            let mut widths = [1.0, 0.7, 0.45].into_iter().map(|share| share * wide);
+            let ring = widths.find_map(|w| {
+                let ring = self.diagonal(paddle, corner, w)?;
+                let near = |(_, t): &(Side, Area)| t.grown(LEAST_FINGER).crossed_by(&ring);
+                (!terminals.iter().any(near)).then_some(ring)
+            });
+            let Some(ring) = ring else {
+                continue;
+            };
+            let bar = Solid::prism(
+                TIE_BAR,
+                colors::LEADFRAME,
+                Material::Metal,
+                &ring,
+                z[0],
+                z[1],
+            );
+            self.solids.push(bar);
+        }
+    }
+
+    /// The plan of a bar from a corner of the paddle to that of the body; `corner` says which.
+    fn diagonal(&self, paddle: Area, corner: [usize; 2], wide: f64) -> Option<[[f64; 2]; 4]> {
+        let [x, y] = corner;
+        let inner = self.outline.grown(-self.wall - wide);
+        let middle = paddle.center();
+        let pick = |a: Area| Some([*[a.lo[0], a.hi[0]].get(x)?, *[a.lo[1], a.hi[1]].get(y)?]);
+        let (from, to) = (pick(paddle.grown(-wide / 2.0))?, pick(inner)?);
+        let along = [to[0] - from[0], to[1] - from[1]];
+        let long = along[0].hypot(along[1]);
+        // One that would turn back into the paddle holds nothing.
+        let outward = (0..2).all(|k| along[k] * (from[k] - middle[k]) > 0.0);
+        if long < LEAST_FINGER || !outward {
+            return None;
+        }
+        let across = [-along[1] / long * wide / 2.0, along[0] / long * wide / 2.0];
+        Some([
+            [from[0] - across[0], from[1] - across[1]],
+            [to[0] - across[0], to[1] - across[1]],
+            [to[0] + across[0], to[1] + across[1]],
+            [from[0] + across[0], from[1] + across[1]],
+        ])
+    }
+
+    /// The leads go on to the metal under the die, closer together where that is shorter than their
+    /// row. `carrier` is the pin that is that metal.
+    fn fingers(&mut self, target: Area, carrier: Option<&str>) {
+        let entries = self.entries;
+        for side in [Side::Left, Side::Bottom, Side::Right, Side::Top] {
+            let row = || {
+                let own = entries.iter().filter(move |e| e.side == side);
+                own.filter(|e| carrier != Some(e.number))
+            };
+            let first = row().map(|e| e.along - e.width / 2.0).reduce(f64::min);
+            let last = row().map(|e| e.along + e.width / 2.0).reduce(f64::max);
+            let Some((first, last)) = first.zip(last) else {
+                continue;
+            };
+            let [low, high] = target.along(side);
+            // On four sides the rows keep off the corners.
+            let along_x = |s: Side| matches!(s, Side::Bottom | Side::Top);
+            let turned = entries.iter().any(|e| along_x(e.side) != along_x(side));
+            let trim = if turned { 0.05 * (high - low) } else { 0.0 };
+            let (low, high) = (low + trim, high - trim);
+            let fits = low <= first && last <= high;
+            let scale = ((high - low) / (last - first)).min(1.0);
+            let inner = target.reach(side) + self.gap;
+            // The row around the corner starts there, and both move over before they meet.
+            let [start, end] = self.outline.along(side);
+            let corner = 0.5 * (first - start).min(end - last);
+            let straight = if turned { corner } else { f64::INFINITY };
+            for e in row() {
+                if e.end - inner < LEAST_FINGER {
+                    continue;
+                }
+                let to = if fits {
+                    [e.along, e.width]
+                } else {
+                    let from_middle = e.along - f64::midpoint(first, last);
+                    let at = f64::midpoint(low, high) + scale * from_middle;
+                    [at, scale * e.width]
+                };
+                let name = format!("pin_{}", e.number);
+                self.strip(&name, *e, [inner, straight], [e.along, e.width], to);
+            }
+        }
+    }
+
+    /// A strip of the frame from the end of a lead in to the distance `inner`. It starts straight,
+    /// for `most` at the longest, and ends so, and moves over in between; `from` and `to` are its
+    /// middle along the side and its width. Strips that are apart at both ends are apart all along.
+    fn strip(
+        &mut self,
+        name: &str,
+        lead: Entry<'_>,
+        [inner, most]: [f64; 2],
+        from: [f64; 2],
+        to: [f64; 2],
+    ) {
+        let (o, a) = (lead.side.out(), lead.side.along());
+        let outer = lead.end;
+        let long = outer - inner;
+        let line = [
+            (inner, to),
+            (inner + 0.25 * long, to),
+            (outer - (0.15 * long).min(most), from),
+            (outer, from),
+        ];
+        let at = |(s, [along, width]): (f64, [f64; 2]), edge: f64| {
+            let t = along + edge * width / 2.0;
+            [o[0] * s + a[0] * t, o[1] * s + a[1] * t]
+        };
+        let straight = (0..2).all(|k| (from[k] - to[k]).abs() < 1e-9);
+        let line: Vec<_> = if straight {
+            vec![line[0], line[3]]
+        } else {
+            line.to_vec()
+        };
+        let there = line.iter().map(|p| at(*p, -1.0));
+        let ring: Vec<[f64; 2]> = there
+            .chain(line.iter().rev().map(|p| at(*p, 1.0)))
+            .collect();
+        let [z0, z1] = lead.z;
+        let solid = Solid::prism(name, colors::LEADFRAME, Material::Metal, &ring, z0, z1);
+        self.solids.push(solid);
+    }
+}

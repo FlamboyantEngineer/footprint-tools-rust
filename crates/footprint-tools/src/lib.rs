@@ -57,6 +57,7 @@
 //! | Name and colour its parts | [`parts`] |
 //! | Draw a symbol, its footprint and model together | `part` |
 //! | Model a part whose contacts are given | [`component`] |
+//! | Take it apart for simulation | [`elements`] |
 //! | Show it on its reel | [`carrier`] |
 //! | Change a footprint of a library | [`edit`] |
 //! | Write files | [`export`], and [`ecad`] for the KiCad and Altium writers and the viewers |
@@ -97,10 +98,12 @@ pub mod dim;
 pub mod drawing;
 pub mod ecad;
 pub mod edit;
+pub mod elements;
 pub mod explicit;
 pub mod export;
 pub mod family;
 pub mod footprint;
+mod inside;
 pub mod ipc;
 pub mod jedec;
 pub mod lookup;
@@ -679,6 +682,11 @@ pub fn generate_with(
     let mut fields = all_values.clone();
     fields.extend(code.map(|c| ("resistance_code".into(), c)));
     let mut model = model::build(&package, &pin1, &markings, &fields, palette);
+    if let Some(asked) = &spec.inside {
+        let (solids, note) = inside::build(asked, &family, &package)?;
+        model.solids.extend(solids);
+        notes.extend(note);
+    }
     // The colours of a supplied model are for its own parts.
     if let Some(own) = spec.model.as_ref().filter(|m| m.file.is_empty()) {
         parts::color_model(&mut model, &own.colors)?;

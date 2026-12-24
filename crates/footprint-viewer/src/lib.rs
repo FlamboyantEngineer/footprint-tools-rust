@@ -23,21 +23,24 @@ mod lab;
 mod legend;
 mod list;
 mod params;
+mod pins;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::sync::Arc;
 
 use ecad_draw::board::{BoardOptions, board_drawing};
-use ecad_egui::{DrawingView, Highlight, Projection, Scene3dData, Scene3dView};
+use ecad_egui::{DrawingView, Projection, Scene3dData, Scene3dView};
 use ecad_model::board::{Model3d, ModelFormat, ModelSource};
 use ecad_model::geometry::to_mm;
 use eframe::egui;
+use footprint_tools::component::{self, Faces};
 use footprint_tools::footprint::Footprint;
 use footprint_tools::ipc::Density;
-use footprint_tools::spec::{Marking, SuppliedModel};
+use footprint_tools::solid::Solid;
+use footprint_tools::spec::{Family, Marking, SuppliedModel};
 use footprint_tools::supplied::ModelFile;
-use footprint_tools::{Generated, Pick, Settings, Spec, export, generate_with};
+use footprint_tools::{Generated, Pick, Settings, Spec, generate_with};
 use list::{Asked, List};
 use pcb_scene3d::loaders::{LoadedModel, ModelLoader, load_bytes};
 use rusty_components::{
@@ -117,23 +120,33 @@ fn is_model(name: &str) -> bool {
 /// How long typing has to pause before the footprint is made again, seconds.
 const PAUSE: f64 = 0.2;
 
+/// The name of the generated model on the board. It has no file: [`LastModel`] has its meshes.
+const GENERATED: &str = "generated";
+
 /// Reads the model of the one component, and keeps the last one read: a supplied STEP file takes
 /// seconds, and [`ModelFile`] gives the same allocation while it stays the same.
 #[derive(Default)]
-struct LastModel(Option<(Arc<[u8]>, LoadedModel)>);
+struct LastModel {
+    read: Option<(Arc<[u8]>, LoadedModel)>,
+    /// The generated model, to be shown next.
+    generated: LoadedModel,
+}
 
 impl ModelLoader for LastModel {
     fn load(&mut self, model: &Model3d) -> Option<LoadedModel> {
-        let ModelSource::Embedded { data, .. } = &model.source else {
+        let ModelSource::Embedded { name, data } = &model.source else {
             return None;
         };
-        if let Some((last, read)) = &self.0
+        if name == GENERATED {
+            return Some(std::mem::take(&mut self.generated));
+        }
+        if let Some((last, read)) = &self.read
             && Arc::ptr_eq(last, data)
         {
             return Some(read.clone());
         }
         let read = load_bytes(data, model.format)?;
-        self.0 = Some((data.clone(), read.clone()));
+        self.read = Some((data.clone(), read.clone()));
         Some(read)
     }
 }
@@ -178,6 +191,7 @@ pub struct ViewerApp {
     refit: bool,
     /// Layers over the 2D view that start hidden: kind, label, shown.
     layers: legend::Layers,
+    pins: pins::Pins,
     /// Show the spec's text next: a draft was read that needs checking.
     show_text: bool,
     list: List,
@@ -217,6 +231,7 @@ impl ViewerApp {
             typed: None,
             refit: true,
             layers: legend::Layers::new(),
+            pins: pins::Pins::default(),
             show_text: false,
             list: List::new(),
             params: params::Params::default(),
@@ -276,6 +291,7 @@ impl ViewerApp {
         self.notes.clear();
         self.supplied = None;
         self.list.open = None;
+        self.pins.selected.clear();
         self.refit = true;
         self.dirty = true;
     }
@@ -333,13 +349,26 @@ impl ViewerApp {
                 return;
             }
         };
-        let model = supplied.unwrap_or_else(|| Model3d {
-            source: ModelSource::Embedded {
-                name: "model.wrl".to_owned(),
-                data: Arc::from(export::wrl::write(&g.model).into_bytes()),
-            },
-            format: ModelFormat::Wrl,
-            ..Model3d::from_path("model.wrl")
+        let mut drawn = None;
+        let model = supplied.unwrap_or_else(|| {
+            // What is inside is there to be seen through the body.
+            let faces = if spec.inside.is_some() {
+                Faces::All
+            } else {
+                Faces::Seen
+            };
+            let view = component::drawn(&g, faces);
+            // As matt as the exported VRML has them.
+            self.model.generated = view.scene_model(|m| if m.finish.slot == 1 { 0.4 } else { 0.9 });
+            drawn = Some(view);
+            Model3d {
+                source: ModelSource::Embedded {
+                    name: GENERATED.to_owned(),
+                    data: Arc::from([]),
+                },
+                format: ModelFormat::Wrl,
+                ..Model3d::from_path(GENERATED)
+            }
         });
         let board = footprint_tools::ecad::preview_board(&g.footprint, vec![model], 1.0);
         let drawing = Arc::new(board_drawing(&board, &BoardOptions::default()));
@@ -355,6 +384,7 @@ impl ViewerApp {
         }
         let scene = pcb_scene3d::build_scene(&board, &pcb_scene3d::SceneOptions::default());
         let whole = Scene3dData::from_scene(&scene, &board, &mut self.model);
+        self.pins.follow(board, drawn);
         let data = self.layers.follow(&scene, whole);
         if let Some(v) = &mut self.view3d {
             v.set_data(data);
@@ -397,6 +427,11 @@ impl ViewerApp {
         };
         let first = g.footprint.lands.first();
         self.params.hole = first.and_then(|l| Some([l.drill?, l.size[0].max(l.size[1])]));
+        let inner = |name: &str| g.model.solids.iter().find(|s| s.name == name);
+        self.params.die = inner("die").map(Solid::bounds);
+        let family = spec.resolved().map(|r| r.0);
+        self.params.takes_inside = family.as_ref().is_ok_and(|f| f.takes_inside(b));
+        self.params.stands = matches!(family, Ok(Family::Flange { lying: false, .. }));
         self.params.places = self.pins_of(&spec, &g);
         self.params.faces = b.panels().iter().map(|p| p.face).collect();
         self.status = Ok(Shown {
@@ -726,22 +761,28 @@ impl ViewerApp {
                 }
                 ui.advance_cursor_after_rect(rect);
             });
+        self.pins.end_frame(ui.ctx());
     }
 
     fn footprint_view(&mut self, ui: &mut egui::Ui) {
         let Some(v) = &mut self.view2d else { return };
         let rect = ui.max_rect();
         ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
-            v.show(ui, &Highlight::default(), &[]);
+            let events = v.show(ui, &self.pins.highlight(), &[]);
+            self.pins.on_footprint(&events);
         });
         legend::drawing(ui, rect, v);
     }
 
     fn model_view(&mut self, ui: &mut egui::Ui) {
         let Some(v) = &mut self.view3d else { return };
+        if let Some(colors) = self.pins.colors() {
+            v.set_data(self.layers.color(colors.into_iter()));
+        }
         let rect = ui.max_rect();
         ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
-            v.show(ui, &BTreeSet::new());
+            let events = v.show(ui, &BTreeSet::new());
+            self.pins.on_model(v, &events);
         });
         over(ui, rect, |ui| {
             let modes = [
@@ -753,6 +794,11 @@ impl ViewerApp {
             let wireframe = Checkbox::new(&mut v.wireframe, "Wireframe").size(Size::Sm);
             ui.add(wireframe)
                 .on_hover_text("The package as the edges of its triangles");
+            if self.pins.view.is_some() {
+                let through = Checkbox::new(&mut self.pins.through, "See-through body");
+                ui.add(through.size(Size::Sm))
+                    .on_hover_text("Shows the leads, and what is inside if the package has it");
+            }
         });
         self.layers.show(ui, rect, v);
         let count = model_triangles(self.layers.whole());
@@ -961,6 +1007,8 @@ mod tests {
     use egui_kittest::Harness;
     use egui_kittest::kittest::Queryable;
 
+    use footprint_tools::export;
+
     use super::*;
 
     fn text(app: &mut ViewerApp, text: &str) {
@@ -1056,7 +1104,7 @@ mod tests {
         app.open_bytes("part.step", step.into_bytes());
         app.regenerate();
         name(&app);
-        let kept = |app: &ViewerApp| app.model.0.as_ref().expect("a model").0.clone();
+        let kept = |app: &ViewerApp| app.model.read.as_ref().expect("a model").0.clone();
         let first = kept(&app);
         app.settings.density = Density::C;
         app.regenerate();
@@ -1178,6 +1226,131 @@ mod tests {
         assert!(wireframe(&h));
         click(&mut h, "Wireframe");
         assert!(!wireframe(&h));
+    }
+
+    /// The colors of the meshes in the 3D view that belong to a pin.
+    fn colors(h: &Harness<'_, ViewerApp>, pin: &str) -> Vec<[f32; 4]> {
+        let app = h.state();
+        let view = app.pins.view.as_ref().expect("a generated model");
+        let shown = app.view3d.as_ref().expect("a 3D view").data();
+        let package = shown.meshes.iter().filter(|m| m.component.is_some());
+        let named = view.meshes.iter().zip(package);
+        let own = named.filter(|(m, _)| m.contact.as_deref() == Some(pin));
+        own.map(|(_, m)| m.color).collect()
+    }
+
+    /// Where a point of the footprint, on the board or over it, is in the 3D view.
+    fn in_3d(h: &Harness<'_, ViewerApp>, p: [f32; 3]) -> egui::Pos2 {
+        let view = h.state().view3d.as_ref().expect("a 3D view");
+        let top = view.data().thickness / 2.0;
+        let at = view.data().from_board([p[0], p[1], p[2] + top]);
+        view.project(at).expect("in front of the camera")
+    }
+
+    fn click_at(h: &mut Harness<'_, ViewerApp>, at: egui::Pos2, modifiers: egui::Modifiers) {
+        h.hover_at(at);
+        h.run_steps(2);
+        for pressed in [true, false] {
+            h.event_modifiers(
+                egui::Event::PointerButton {
+                    pos: at,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers,
+                },
+                modifiers,
+            );
+            h.run_steps(1);
+        }
+        h.run_steps(3);
+    }
+
+    /// FP-VIEW-3.8: a pin lights up under the pointer, a click selects it in both views, and the
+    /// others keep their look and the model its geometry.
+    #[test]
+    fn pins_are_selected_in_both_views() {
+        let mut h = window([1700.0, 950.0], "MS-012-AA");
+        let vertices = |h: &Harness<'_, ViewerApp>| -> Vec<Arc<[f32]>> {
+            let view = h.state().view3d.as_ref().expect("a 3D view");
+            let meshes = view.data().meshes.iter();
+            meshes.map(|m| m.vertices.clone()).collect()
+        };
+        let selected = |h: &Harness<'_, ViewerApp>| -> Vec<String> {
+            h.state().pins.selected.iter().cloned().collect()
+        };
+        let lit = |h: &Harness<'_, ViewerApp>| h.state().pins.highlight().selected;
+        let (plain, second, before) = (colors(&h, "6"), colors(&h, "2"), vertices(&h));
+        // On the foot of pin 6, which is towards the viewer.
+        let foot = in_3d(&h, [2.6, -0.635, 0.175]);
+        h.hover_at(foot);
+        h.run_steps(4);
+        let hovered = colors(&h, "6");
+        assert_ne!(hovered, plain);
+        assert!(h.query_by_label("Pin 6").is_some());
+        assert!(selected(&h).is_empty() && lit(&h).len() == 1);
+
+        click_at(&mut h, foot, egui::Modifiers::NONE);
+        assert_eq!(selected(&h), ["6"]);
+        assert!(colors(&h, "6") != hovered && colors(&h, "2") == second);
+        // The same allocations: nothing is uploaded again.
+        let after = vertices(&h);
+        assert!(before.iter().zip(&after).all(|(a, b)| Arc::ptr_eq(a, b)));
+
+        // Another one in the 2D view, with the first.
+        let view = h.state().view2d.as_ref().expect("a 2D view");
+        let area = h.state().pins.area.expect("drawn");
+        let pad = view.camera.to_screen(area, [-2.7, 0.635]);
+        click_at(&mut h, pad, egui::Modifiers::COMMAND);
+        assert_eq!(selected(&h), ["2", "6"]);
+        assert_ne!(colors(&h, "2"), second);
+        click_at(&mut h, pad, egui::Modifiers::NONE);
+        assert_eq!(selected(&h), ["2"]);
+        // The body is no pin.
+        let body = in_3d(&h, [0.0, 0.0, 1.62]);
+        click_at(&mut h, body, egui::Modifiers::NONE);
+        assert!(selected(&h).is_empty() && lit(&h).is_empty());
+        assert_eq!(colors(&h, "6"), plain);
+    }
+
+    /// FP-VIEW-2.13 and 3.9: the lead frame and the die are switched on, are seen through the body,
+    /// and the die is resized.
+    #[test]
+    fn the_inside_is_shown() {
+        let mut h = window([1500.0, 2600.0], "MS-012-AA");
+        let alpha = |h: &Harness<'_, ViewerApp>| {
+            let view = h.state().view3d.as_ref().expect("a 3D view");
+            let mut package = view.data().meshes.iter().filter(|m| m.component.is_some());
+            package.next().expect("a body").color[3]
+        };
+        assert!(alpha(&h) > 0.99 && h.state().params.die.is_none());
+        click(&mut h, "Frame and die");
+        h.run_steps(20);
+        name(h.state());
+        let die = |h: &Harness<'_, ViewerApp>| {
+            let (lo, hi) = h.state().params.die.expect("a die");
+            hi[0] - lo[0]
+        };
+        let usual = die(&h);
+        assert!(alpha(&h) < 0.5 && colors(&h, "3").len() == 2);
+        // The end of pin 6 in the body is reached only through it.
+        let lead = in_3d(&h, [1.8, -0.635, 0.84]);
+        click_at(&mut h, lead, egui::Modifiers::NONE);
+        assert!(h.state().pins.selected.contains("6"));
+        click(&mut h, "See-through body");
+        click_at(&mut h, lead, egui::Modifiers::NONE);
+        assert!(h.state().pins.selected.is_empty());
+        click(&mut h, "See-through body");
+        click(&mut h, "Increase Die, along X");
+        h.run_steps(20);
+        assert!((die(&h) - usual - 0.05).abs() < 1e-6, "{}", die(&h));
+        click(&mut h, "See-through body");
+        assert!(alpha(&h) > 0.99);
+        click(&mut h, "Nothing");
+        h.run_steps(20);
+        assert!(h.state().params.die.is_none());
+        assert!(h.state_mut().open_listed("0603"));
+        h.run_steps(4);
+        assert!(h.query_by_label("Frame and die").is_none());
     }
 
     /// FP-VIEW-2.9: a pin of a header is removed with its pad and put back; a header made shorter

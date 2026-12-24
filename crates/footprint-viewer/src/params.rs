@@ -4,11 +4,11 @@ use std::collections::BTreeMap;
 
 use eframe::egui;
 use footprint_tools::dim::{Dim, Qualifier};
-use footprint_tools::spec::{Color, Face, Family, Finish, Form, Marking};
+use footprint_tools::spec::{Color, Face, Family, Finish, Form, Inside, Marking};
 use footprint_tools::{Spec, Table, jedec};
 use rusty_components::{Button, Input, PropertyRow, PropertySection, Size, ToggleButton};
 
-use crate::fields::{choice, color, count, number};
+use crate::fields::{choice, color, count, length, number};
 use crate::lab::{self, Mount};
 
 /// The parameters of a spec that reads.
@@ -32,6 +32,12 @@ pub(crate) struct Params {
     pub ink: [u8; 3],
     /// The sides of the body that take markings, the usual one first.
     pub faces: Vec<Face>,
+    /// Whether a lead frame and a die can be drawn in it.
+    pub takes_inside: bool,
+    /// Whether the package stands on its leads, with its die upright.
+    pub stands: bool,
+    /// The corners of the die, when there is one.
+    pub die: Option<([f64; 3], [f64; 3])>,
 }
 
 /// The fields of a dimension: what is in an empty one, and what it is.
@@ -52,6 +58,9 @@ const LINES: usize = 4;
 
 /// The greatest width of the button of a pin.
 const PIN: f32 = 40.0;
+
+/// The largest die that the fields take, mm: the package has less room, and says so.
+const MOST_DIE: f64 = 100.0;
 
 /// The most spacers that a header takes.
 const SPACERS: i64 = 8;
@@ -176,6 +185,12 @@ impl Params {
                 .description("An emptied field has the size for the pin again.")
                 .show(ui, |ui| self.holes(ui, &spec, made, &mut changed));
         }
+        if self.takes_inside {
+            PropertySection::new("Inside")
+                .meta("mm")
+                .description("An estimate: outline drawings do not show it. The die is in the middle unless it is moved.")
+                .show(ui, |ui| self.inside(ui, &spec, &mut changed));
+        }
         PropertySection::new("Dimensions")
             .meta("mm")
             .description("Least, nominal and greatest. An emptied row has its usual values again.")
@@ -220,6 +235,66 @@ impl Params {
         }
         self.drafts.insert(line.key.to_owned(), text.clone());
         Some(text)
+    }
+
+    /// The lead frame and the die.
+    fn inside(&self, ui: &mut egui::Ui, spec: &Spec, changed: &mut Option<Spec>) {
+        let of = |inside: &Option<Inside>| inside.as_ref().map(|i| i.leadframe);
+        let before = of(&spec.inside);
+        let mut shown = before;
+        let row = PropertyRow::new("Inside").keywords(["lead frame", "die", "paddle", "chip"]);
+        let all = [
+            (None, "Nothing"),
+            (Some(false), "Die"),
+            (Some(true), "Frame and die"),
+        ];
+        choice(ui, row, &mut shown, None, &all);
+        let mut next = shown.map(|leadframe| Inside {
+            leadframe,
+            ..spec.inside.clone().unwrap_or_default()
+        });
+        if let (Some(inside), Some((lo, hi))) = (&mut next, self.die) {
+            let rounded = |v: f64| (v * 1000.0).round() / 1000.0;
+            // On a part that stands, the die does too.
+            let (axes, second) = if self.stands {
+                ([0, 2, 1], "Z")
+            } else {
+                ([0, 1, 2], "Y")
+            };
+            let size = axes.map(|k| rounded(hi[k] - lo[k]));
+            let [across, along, _] = axes;
+            let at = [across, along].map(|k| rounded(f64::midpoint(lo[k], hi[k])));
+            let label = |name: &str| format!("{name}{second}");
+            let (mut new_size, mut new_at) = (size, at);
+            let least = 0.05;
+            let sizes = [
+                "Die, along X".to_owned(),
+                label("Die, along "),
+                "Die thickness".to_owned(),
+            ];
+            for (size, label) in new_size.iter_mut().zip(&sizes) {
+                length(ui, label, size, [least, MOST_DIE]);
+            }
+            let places = ["Die center X".to_owned(), label("Die center ")];
+            for (at, label) in new_at.iter_mut().zip(&places) {
+                length(ui, label, at, [-MOST_DIE, MOST_DIE]);
+            }
+            let other = |a: &[f64], b: &[f64]| a.iter().zip(b).any(|(a, b)| (a - b).abs() > 1e-9);
+            if other(&new_size[..2], &size[..2]) {
+                inside.die = Some([new_size[0], new_size[1]]);
+            }
+            if other(&new_size[2..], &size[2..]) {
+                inside.die_thickness = Some(new_size[2]);
+            }
+            if other(&new_at, &at) {
+                inside.die_at = Some(new_at);
+            }
+        }
+        if next != spec.inside {
+            let mut s = spec.clone();
+            s.inside = next;
+            *changed = Some(s);
+        }
     }
 
     /// The drill and the pad of the pins, as they were `made`.

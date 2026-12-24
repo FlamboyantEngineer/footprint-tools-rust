@@ -90,6 +90,10 @@ pub mod colors {
     pub const FERRITE: Rgba = [0.33, 0.33, 0.34, 1.0];
     /// Pressed metal powder, and the layers of chip inductors and beads.
     pub const POWDER: Rgba = [0.40, 0.38, 0.37, 1.0];
+    /// Bare copper alloy of a lead frame inside a package.
+    pub const LEADFRAME: Rgba = [0.80, 0.52, 0.34, 1.0];
+    /// A silicon die.
+    pub const SILICON: Rgba = [0.40, 0.44, 0.54, 1.0];
     /// Pin 1 dimple.
     pub const DIMPLE: Rgba = [0.30, 0.30, 0.32, 1.0];
 }
@@ -505,7 +509,7 @@ fn circle_of(diameter: f64, n: usize) -> Vec<[f64; 2]> {
 }
 
 /// The solid of a shape, whose round parts have `around` sides or the usual count for their size.
-fn shape_solid(
+pub(crate) fn shape_solid(
     name: &str,
     color: Rgba,
     material: Material,

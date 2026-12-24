@@ -54,6 +54,8 @@ views between them. The docks and their widgets are those of rusty-components.
   pins, `footprint.through.hole` and `pad` of the spec. An emptied one is that for the pin again.
 - **FP-VIEW-2.12** "Mounting" of a package with a flange has it upright, lying on its flange or lying on
   its face. A built-in outline gives way to the one that is mounted so, with its own leads.
+- **FP-VIEW-2.13** "Inside", where the package can have one, has nothing, the die, or the frame and the
+  die, with the size, the thickness and the center of the die (`inside` of the spec).
 
 ## 3. The views
 
@@ -73,6 +75,11 @@ views between them. The docks and their widgets are those of rusty-components.
   that shows or hides it, its color and its name, and "Show all" and "Hide all" above them. A right click
   on a row offers "Show only this layer". A click on a name draws that layer over the others in 2D, and
   shows or hides it in 3D. The next package keeps the choice.
+- **FP-VIEW-3.8** The pin under the pointer lights up in both views, with its pads, and a tooltip has its
+  number. A click selects it, or no longer when it was the only one. With Shift, Ctrl or Cmd it is added
+  or taken away. A click beside the pins selects none. The next package keeps the numbers it has.
+- **FP-VIEW-3.9** "See-through body" fades the body and its markings, and the pointer reaches the pins
+  through it. It is switched on when a package gets a die.
 
 ## 4. Dropped files
 
@@ -109,6 +116,7 @@ views between them. The docks and their widgets are those of rusty-components.
 
 ## Known gaps
 
+- The pins of a supplied model are not highlighted in 3D, only their pads in 2D.
 - Nothing can be saved or exported from the previewer. Copy the spec's text and use `fptool`.
 - glTF and OBJ models are not read.
 - The theme is always dark.
