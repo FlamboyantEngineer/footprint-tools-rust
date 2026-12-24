@@ -3,6 +3,9 @@
 //! A [`FootprintEdit`] says what changes; [`apply`] makes the changed footprint from the board a
 //! library reader gives, and the library writers put the difference into the file.
 
+mod describe;
+mod schema;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use ecad_model::board::{Board, Drill, Model3d, Pad, PadKind, PadShape};
@@ -14,6 +17,9 @@ use crate::package::{Land, LandShape};
 use crate::spec::{MountingHole, SuppliedModel};
 use crate::supplied::Fit;
 use crate::{Error, ecad, export};
+
+pub use describe::{FootprintDescription, ModelDescription, PadDescription, describe, shape_name};
+pub use schema::schema;
 
 /// What changes in a footprint. What is absent stays as it is. Lengths are in millimetres, x to
 /// the right and y up.
@@ -215,8 +221,11 @@ fn change(p: &mut Pad, e: &PadEdit) -> Result<(), Error> {
         p.size.width = mm(w);
         p.size.height = mm(h);
     }
-    if let Some(r) = e.rotation {
-        p.rotation = normalize_degrees(r);
+    // A library may write the same turn as -90.
+    if let Some(r) = e.rotation.map(normalize_degrees)
+        && (r - normalize_degrees(p.rotation)).abs() > 1e-9
+    {
+        p.rotation = r;
     }
     let side = p.size.width.min(p.size.height);
     let rounded = |r: f64| PadShape::RoundRect {
@@ -709,15 +718,9 @@ pub fn changes(before: &Board, after: &Board) -> Vec<String> {
     if old.footprint != new.footprint {
         out.push(format!("Name: {} is now {}", old.footprint, new.footprint));
     }
-    let text = |c: &ecad_model::board::Component| {
-        let keys = ["description", "Description"].iter();
-        keys.clone()
-            .find_map(|k| c.properties.get(*k))
-            .cloned()
-            .unwrap_or_default()
-    };
-    if text(old) != text(new) {
-        out.push(format!("Description: {}", text(new)));
+    let text = describe::description(new);
+    if describe::description(old) != text {
+        out.push(format!("Description: {text}"));
     }
     let mut left: Vec<&Pad> = (before.pads.iter())
         .filter(|p| !after.pads.contains(p))
@@ -850,6 +853,159 @@ mod tests {
         assert!(lines.contains(&"Pad 4: removed".to_owned()), "{lines:?}");
         assert!(lines.contains(&"Pad 9: added".to_owned()), "{lines:?}");
         assert!(lines[0].starts_with("Name:"), "{lines:?}");
+    }
+
+    /// FP-EDIT-4.3: what is described goes back into an edit as it is.
+    #[test]
+    fn a_described_pad_makes_an_edit_that_changes_nothing() {
+        for spec in [
+            "jedec = 'MS-012-AA'",
+            "jedec = 'QFN-32-5x5-0.5'",
+            "jedec = 'DIP-8'",
+            "jedec = 'SOT-223'",
+            "jedec = 'LQFP-48-7x7-0.5'",
+        ] {
+            let mut before = board(spec);
+            // KiCad writes some turns below zero.
+            before.pads[0].rotation -= 360.0;
+            let described = describe(&before);
+            let pads = described.pads.iter().filter(|p| !p.number.is_empty());
+            let pads: Vec<PadEdit> = pads
+                .map(|p| PadEdit {
+                    numbers: vec![p.number.clone()],
+                    at: Some(p.center),
+                    new_number: Some(p.number.clone()),
+                    center: Some(p.center),
+                    size: (!p.own_shape).then_some(p.size),
+                    rotation: Some(p.rotation),
+                    shape: serde_json::from_value(p.shape.into()).ok(),
+                    corner: p.corner,
+                    drill: p.drill,
+                    ..PadEdit::default()
+                })
+                .collect();
+            assert!(pads.len() >= 4, "{spec}");
+            let edit = FootprintEdit {
+                name: Some(described.name.clone()),
+                description: Some(described.description.clone()),
+                pads,
+                ..FootprintEdit::default()
+            };
+            let e = apply(&before, &edit, None).expect_err(spec).to_string();
+            assert!(e.contains("changes nothing"), "{spec}: {e}");
+        }
+    }
+
+    /// FP-EDIT-4.3
+    #[test]
+    fn a_description_tells_slots_openings_and_shapes() {
+        let mut b = board("jedec = 'DIP-8'");
+        let drill = b.pads[0].drill.as_mut().expect("a hole");
+        drill.slot_length = Some(mm(1.5));
+        drill.slot_rotation = 90.0;
+        drill.offset = Point::from_mm(0.1, 0.0);
+        b.pads[1].shape = PadShape::Octagon;
+        b.pads[2].number.clear();
+        b.pads[2].copper = None;
+        b.pads[3].number = "1".to_owned();
+        let component = &mut b.components[0].properties;
+        component.insert("description".into(), String::new());
+        component.insert("ki_description".into(), "A socket".into());
+        let d = describe(&b);
+        assert_eq!((d.description.as_str(), d.contacts()), ("A socket", 6));
+        let json = serde_json::to_value(&d).unwrap();
+        let first = &json["pads"][0];
+        assert_eq!(first["slot_length"], 1.5);
+        assert_eq!(first["slot_rotation"], 90.0);
+        assert_eq!(first["hole_offset"], serde_json::json!([0.1, 0.0]));
+        assert_eq!(json["pads"][1]["shape"], "octagon");
+        assert_eq!(json["pads"][1]["own_shape"], true);
+        assert_eq!(json["pads"][2]["opening"], true);
+        assert_eq!(json["pads"][2].get("number"), None);
+        let model = &json["models"][0];
+        assert_eq!(model["embedded"], true);
+        assert_eq!(model["file"], format!("{}.step", d.name));
+        // The names an edit takes are the names a description gives.
+        for (outline, shape) in [
+            (Outline::Rect, PadShape::Rect),
+            (Outline::RoundRect, PadShape::RoundRect { corner_radius: 1 }),
+            (Outline::Circle, PadShape::Circle),
+            (Outline::Oval, PadShape::Oval),
+        ] {
+            assert_eq!(serde_json::to_value(outline).unwrap(), shape_name(&shape));
+        }
+    }
+
+    /// Every key of a value and of its schema, objects within arrays included.
+    fn same_keys(value: &serde_json::Value, schema: &serde_json::Value, at: &str) {
+        match value {
+            serde_json::Value::Object(map) if schema["properties"].is_object() => {
+                let props = schema["properties"].as_object().unwrap();
+                let keys = |m: &serde_json::Map<String, serde_json::Value>| -> BTreeSet<String> {
+                    m.keys().cloned().collect()
+                };
+                assert_eq!(keys(map), keys(props), "{at}");
+                assert_eq!(schema["additionalProperties"], false, "{at}");
+                for (key, v) in map {
+                    same_keys(v, &props[key], &format!("{at}.{key}"));
+                }
+            }
+            serde_json::Value::Array(a) => a.iter().for_each(|v| {
+                same_keys(v, &schema["items"], &format!("{at}[]"));
+            }),
+            _ => {}
+        }
+    }
+
+    /// FP-EDIT-1.4
+    #[test]
+    fn the_schema_has_the_fields_of_the_type() {
+        let full = FootprintEdit {
+            name: Some("n".into()),
+            description: Some("d".into()),
+            pads: vec![PadEdit {
+                numbers: vec!["1".into()],
+                at: Some([0.0; 2]),
+                new_number: Some("2".into()),
+                center: Some([0.0; 2]),
+                shift: Some([0.0; 2]),
+                outward: Some(0.0),
+                size: Some([1.0; 2]),
+                rotation: Some(0.0),
+                shape: Some(Outline::Rect),
+                corner: Some(0.1),
+                drill: Some(0.1),
+            }],
+            add_pads: vec![NewPad {
+                number: "3".into(),
+                center: [0.0; 2],
+                like: "1".into(),
+                size: Some([1.0; 2]),
+                rotation: Some(0.0),
+            }],
+            remove_pads: vec!["4".into()],
+            model: Some(ModelEdit {
+                file: "a.step".into(),
+                rotation: Some([0.0; 3]),
+                offset: Some([0.0; 3]),
+                colors: BTreeMap::from([(
+                    "1".to_owned(),
+                    crate::spec::Color::Hex("#ffffff".into()),
+                )]),
+                remove: true,
+            }),
+        };
+        let schema = schema();
+        same_keys(&serde_json::to_value(full).unwrap(), &schema, "edit");
+        let pads = &schema["properties"]["pads"]["items"];
+        for name in pads["properties"]["shape"]["enum"].as_array().unwrap() {
+            serde_json::from_value::<Outline>(name.clone()).unwrap();
+        }
+        // What is required is enough.
+        edit(
+            r#"{"pads":[{"numbers":["1"]}],"add_pads":[{"number":"1","center":[0,0],"like":"1"}],"model":{}}"#,
+        );
+        assert_eq!(pads["required"], serde_json::json!(["numbers"]));
     }
 
     #[test]

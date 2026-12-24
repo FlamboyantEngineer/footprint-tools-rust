@@ -59,6 +59,8 @@ All writers return bytes or text and cannot fail. Heights are measured from the 
   [CLI.md](CLI.md#3-libraries).
 - **FP-FILE-3.6** The board shows the designator, `REF**`, where the footprint has `${REFERENCE}`, as the
   board that `kicad_tools` reads back does. The `.kicad_mod` has `${REFERENCE}`.
+- **FP-FILE-3.7** `ecad::number_pads` replaces the texts of a board by the number of each pad, in its
+  middle, for a picture. The largest of several pads with one number gets it.
 
 ## Tested with
 

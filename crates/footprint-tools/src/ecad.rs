@@ -1,9 +1,11 @@
 //! Conversion to `ecad-model`: a board holding the footprint as one component at the origin,
 //! the form the KiCad and Altium writers and the viewers take.
 
+use std::collections::BTreeMap;
+
 use ecad_model::board::{
-    Board, Component, Drill, Graphic, Model3d, ModelFormat, ModelSource, Pad, PadCopper, PadKind,
-    PadShape, TextRole,
+    Board, BoardText, Component, Drill, Graphic, Model3d, ModelFormat, ModelSource, Pad, PadCopper,
+    PadKind, PadShape, TextRole,
 };
 use ecad_model::geometry::{
     BBox, Contour, HAlign, Point, Polygon, Shape, Size, Stroke, Text, TextStyle, VAlign, mm,
@@ -276,7 +278,7 @@ pub fn to_board(fp: &Footprint, models: Vec<Model3d>) -> Board {
             FieldRole::Value => TextRole::Value,
             FieldRole::FabReference => TextRole::Plain,
         };
-        board.texts.push(ecad_model::board::BoardText {
+        board.texts.push(BoardText {
             layer: layer(f.layer),
             text: Text {
                 // The variable is a form of the file: a board holds what it stands for, as the
@@ -323,6 +325,45 @@ pub(crate) fn pad_bounds(p: &Pad) -> BBox {
         b.union(&drill.contour(p.position, p.rotation).bbox());
     }
     b
+}
+
+/// Writes the number of every pad on it, in place of the texts on the board, for a picture in which
+/// the pins are compared with a datasheet. Of several pads with one number, as an exposed pad and
+/// its vias, the largest gets it.
+pub fn number_pads(board: &mut Board) {
+    let area = |p: &Pad| i128::from(p.size.width) * i128::from(p.size.height);
+    let mut largest: BTreeMap<&str, &Pad> = BTreeMap::new();
+    for pad in board.pads.iter().filter(|p| !p.number.is_empty()) {
+        let best = largest.entry(&pad.number).or_insert(pad);
+        if area(pad) > area(best) {
+            *best = pad;
+        }
+    }
+    let texts = largest.into_values().map(|pad| {
+        let height = (pad.size.width.min(pad.size.height) * 7 / 10).clamp(mm(0.15), mm(0.8));
+        BoardText {
+            layer: Layer::Silkscreen(Side::Top),
+            text: Text {
+                text: pad.number.clone(),
+                position: pad.position,
+                rotation: 0.0,
+                style: TextStyle {
+                    height,
+                    width: height,
+                    thickness: height / 7,
+                    h_align: HAlign::Center,
+                    v_align: VAlign::Middle,
+                    ..TextStyle::default()
+                },
+                visible: true,
+            },
+            role: TextRole::Plain,
+            component: None,
+            knockout: false,
+            frame: None,
+        }
+    });
+    board.texts = texts.collect();
 }
 
 /// The footprint on a small two-layer board for previews: the board outline is the courtyard's

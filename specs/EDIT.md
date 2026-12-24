@@ -14,6 +14,8 @@ Main tests: the tests of [`src/edit.rs`](../crates/footprint-tools/src/edit.rs).
   number is finite and at most 1000 in size.
 - **FP-EDIT-1.3** Everything that cannot be done is `Error::Invalid` with a sentence, and nothing is
   changed then. An edit that changes nothing is an error too.
+- **FP-EDIT-1.4** `edit::schema()` is the JSON Schema of an edit, with the limits of its numbers and the
+  names of the shapes, for a model that writes one.
 
 | Key | Meaning |
 | --- | --- |
@@ -74,6 +76,10 @@ Main tests: the tests of [`src/edit.rs`](../crates/footprint-tools/src/edit.rs).
   [`supplied::fit_board`](SUPPLIED-MODELS.md#2-placement) takes the board itself.
 - **FP-EDIT-4.2** `changes` lists the differences of two versions for people, one line for pads that
   changed alike.
+- **FP-EDIT-4.3** `edit::describe` gives the name, the description, the pads and the models of a footprint
+  in the units and the words of an edit. A pad described so and put into an edit changes nothing. It
+  also has what an edit cannot give: the length, direction and offset of a slot, openings without
+  copper, and shapes of their own by their name (`edit::shape_name`).
 
 ## Known gaps
 

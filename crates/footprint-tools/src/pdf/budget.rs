@@ -194,7 +194,10 @@ fn is_image(stream: &Stream<'_>) -> bool {
 /// What drawing a page costs beside its forms: tiles that fill paths, glyphs that are drawings,
 /// soft masks and images.
 mod picture {
-    use super::*;
+    use super::{
+        Array, Budget, CANVAS, Cost, Dict, MAX_IMAGE_PIXELS, Name, Object, Resources, State,
+        Stream, TypedInstruction,
+    };
 
     /// Where the counting of a content stream is.
     pub(super) struct Content<'r, 'a> {
