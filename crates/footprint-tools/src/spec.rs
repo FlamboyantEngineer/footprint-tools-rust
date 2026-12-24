@@ -298,7 +298,9 @@ pub enum Family {
     ///
     /// Symbols: `E` span from the lead tips to the end of the tab, `E1` body (X), `D` body (Y),
     /// `L` foot, `b`, `c`, `e`, `A`, `E2` and `D2` the metal of the tab along X and Y, `L3` how
-    /// far the tab sticks out of the body.
+    /// far the tab sticks out of the body, `b3` its width there and `c2` its thickness. `D4` and
+    /// `b4` are its wings at the sides of the body, `b2` and `L2` the wider part of the leads next
+    /// to the body, `b5` and `L4` the stub of a lead that is cut off.
     Tab {
         /// IPC name prefix.
         #[serde(default = "default_transistor_prefix")]
@@ -743,7 +745,7 @@ pub enum LeadJoin {
 pub struct PadOverride {
     /// Land size `[x, y]` before rotation.
     pub size: Option<[f64; 2]>,
-    /// Shift of the land centre.
+    /// Shift of the land centre, and of a ball or another contact of a grid with it.
     pub offset: Option<[f64; 2]>,
     /// Shape.
     pub shape: Option<LandShapeSpec>,
@@ -908,6 +910,9 @@ pub struct BodyOptions {
     pub cut_corner: Option<u8>,
     /// Height of the parting line (where gull-wing leads leave the body) above the board.
     pub parting: Option<f64>,
+    /// The same as a share of the body's height, from 0 to 1, which holds at every pick: 0.4 when
+    /// both are absent.
+    pub lead_exit: Option<f64>,
     /// How many spacers are stacked under the housing of an upright header or socket through the
     /// board, each as high as its `A3`: none when absent.
     pub spacers: Option<u8>,
@@ -940,6 +945,8 @@ pub enum Form {
     MetalBack,
     /// Flange-mounted: no metal shows, and the part with the hole is thinner, as on a TO-220F.
     FullPack,
+    /// Flange-mounted: a metal case on a metal flange, with round leads, as on a TO-254.
+    MetalCase,
     /// Round metal can: glass flush in its top, as on light sensors.
     Window,
     /// Round metal can: a glass lens on its top.
@@ -952,6 +959,8 @@ pub enum Form {
     Corner,
     /// Inductor: a round shield on a square base.
     Base,
+    /// Contacts on a grid: one piece of ceramic under a metal lid, not a laminate with a mold cap.
+    Ceramic,
 }
 
 impl Form {
@@ -969,7 +978,13 @@ impl Form {
             Family::Can { prefix } if prefix.starts_with("IND") => {
                 &[Form::Shielded, Form::Tower, Form::Corner, Form::Base]
             }
-            Family::Flange { .. } => &[Form::OpenTab, Form::MetalBack, Form::FullPack],
+            Family::Bga { .. } | Family::GridArray { .. } => &[Form::Ceramic],
+            Family::Flange { .. } => &[
+                Form::OpenTab,
+                Form::MetalBack,
+                Form::FullPack,
+                Form::MetalCase,
+            ],
             Family::RoundCan { prefix, .. } if prefix.starts_with("TO") => {
                 &[Form::Window, Form::Lens]
             }

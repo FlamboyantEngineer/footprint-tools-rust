@@ -14,7 +14,7 @@ const CHIP_LEDS: &[&str] = &["LED-0*", "LED-1206", "LED-1210-4"];
 pub(crate) enum Kind {
     /// One package: a [package name](lookup::find) or a spec in TOML.
     One(&'static str),
-    /// The built-in outlines with these ids, or whose ids start with what is before a `*`. One
+    /// The built-in outlines with these ids, or whose ids start and end with what is around a `*`. One
     /// that fits several goes to the closest.
     Outlines(&'static [&'static str]),
     /// The same, and more packages with their titles.
@@ -170,20 +170,40 @@ pub(crate) const KINDS: &[(&str, &[Type])] = &[
             (
                 "SMA, SMB and SMC",
                 "DO-214",
-                Outlines(&["SMA", "SMB", "SMC"]),
+                Outlines(&["SMA", "SMB", "SMC", "DO-214*"]),
             ),
-            ("SMP", "", Outlines(&["SMP", "MICROSMP"])),
-            ("SOD, gull wings", "", Outlines(&["SOD-123", "SOD-323"])),
+            (
+                "SMP",
+                "flat, with a plate",
+                Outlines(&["SMP", "MICROSMP", "DO-221B*"]),
+            ),
+            (
+                "SOD, gull wings",
+                "",
+                Outlines(&["SOD-123", "SOD-323", "DO-215*", "SC-77*", "SC-78"]),
+            ),
             (
                 "SOD, flat leads",
                 "",
-                More(&["SOD-*", "SMF"], &[("2.5 x 1.2 mm", "SODFL2512X100N")]),
+                More(
+                    &[
+                        "SOD-*", "SMF", "DO-219*", "DO-221A*", "SC-80", "SC-90*", "SC-104*",
+                    ],
+                    &[("2.5 x 1.2 mm", "SODFL2512X100N")],
+                ),
             ),
             (
                 "DFN",
                 "",
                 More(
-                    &["DFN1006-2", "DFN0603-2"],
+                    &[
+                        "DFN1006-2",
+                        "DFN0603-2",
+                        "MO-343-*",
+                        "MO-236-AC",
+                        "MO-236-AD",
+                        "MO-236-EA",
+                    ],
                     &[("1.4 x 0.9 mm", "DIODFN140X90X50-2N")],
                 ),
             ),
@@ -192,7 +212,9 @@ pub(crate) const KINDS: &[(&str, &[Type])] = &[
                 "glass",
                 More(
                     &[
-                        "DO-34", "DO-35", "DO-41", "DO-15", "DO-201*", "A-405", "P600",
+                        "DO-34", "DO-35", "DO-41", "DO-15", "DO-201*", "A-405", "P600", "DO-7",
+                        "DO-14", "DO-16", "DO-26", "DO-29", "DO-32", "DO-39", "DO-204*", "SC-47",
+                        "SC-54",
                     ],
                     &[
                         (
@@ -231,6 +253,19 @@ pub(crate) const KINDS: &[(&str, &[Type])] = &[
                         ("Flat terminals, 1.8 x 1.2 mm", "LEDSF180X120X60-2N"),
                     ],
                 ),
+            ),
+            (
+                "SON",
+                "without exposed pad USON XSON",
+                Outlines(&[
+                    "MO-252-*",
+                    "MO-287-*",
+                    "MO-236-BA",
+                    "MO-236-DA",
+                    "MO-196-*",
+                    "MO-197-*",
+                    "MO-209-*",
+                ]),
             ),
             (
                 "PLCC",
@@ -321,33 +356,87 @@ pub(crate) const KINDS: &[(&str, &[Type])] = &[
             (
                 "SOT-23",
                 "TSOT SOT-26",
-                Outlines(&["SOT-23*", "TSOT-23-*", "SOT-26-*", "SOT-346"]),
+                Outlines(&[
+                    "SOT-23*",
+                    "TSOT-23-*",
+                    "SOT-26-*",
+                    "SOT-346",
+                    "HSOT-23-*",
+                    "TO-236-*",
+                    "SC-59*",
+                    "SC-95",
+                    "SC-96",
+                ]),
             ),
-            ("SC-70", "SOT-323 SOT-353 SOT-363", Outlines(&["SC-70*"])),
+            (
+                "SC-70",
+                "SOT-323 SOT-353 SOT-363",
+                Outlines(&["SC-70*", "MO-223-*"]),
+            ),
             (
                 "SOT-143 and SOT-343",
                 "",
-                Outlines(&["SOT-143", "SOT-343", "SC-82AA"]),
+                Outlines(&["SOT-143", "SOT-343", "SC-61*", "SC-82*"]),
             ),
-            ("SOT-416 and SOT-523", "", Outlines(&["SOT-416", "SOT-523"])),
+            (
+                "SOT-416 and SOT-523",
+                "",
+                Outlines(&["SOT-416", "SOT-523", "SC-75*"]),
+            ),
             (
                 "SOT, flat leads",
                 "",
-                Outlines(&["SOT-5*", "SOT-6*", "SOT-7*", "SOT-9*"]),
+                Outlines(&[
+                    "SOT-5*", "SOT-6*", "SOT-7*", "SOT-9*", "SOT-490", "SOT-323F", "MO-293-*",
+                    "SC-81", "SC-105*", "SC-106*", "SC-107*",
+                ]),
             ),
-            ("SOT-89", "", Outlines(&["SOT-89*"])),
+            ("SOT-89", "", Outlines(&["SOT-89*", "TO-243-*"])),
             ("SOT-223", "", Outlines(&["SOT-223*"])),
             (
                 "SOIC, SOP and HSOP",
                 "",
                 Outlines(&[
-                    "SOP-4*", "LSOP-4", "MS-012-*", "MS-013-*", "MO-119-*", "MO-155-*", "HSOP-*",
+                    "SOP-4*",
+                    "LSOP-4",
+                    "MS-012-*",
+                    "MS-013-*",
+                    "MO-119-*",
+                    "MO-155-*",
+                    "HSOP-*",
+                    "MO-046-*",
+                    "MO-059-*",
+                    "MO-099-*",
+                    "MO-120-*",
+                    "MO-166-*",
+                    "MO-174",
+                    "MO-175-*",
+                    "MO-180-*",
+                    "MO-184-*",
+                    "MO-189-AA-1",
+                    "MO-189-BA-1",
+                    "MO-189-BB-1",
+                    "MO-189-BC-1",
+                    "MO-226-*",
+                    "MO-230-*",
                 ]),
             ),
             (
                 "SSOP, HSSOP and PowerSSO",
                 "",
-                Outlines(&["MO-150-*", "MO-118-*", "HSSOP-*", "PowerSSO-*"]),
+                Outlines(&[
+                    "MO-150-*",
+                    "MO-118-*",
+                    "HSSOP-*",
+                    "PowerSSO-*",
+                    "MO-117-*",
+                    "MO-152-*",
+                    "MO-154-*",
+                    "MO-164-*",
+                    "MO-271-*",
+                    "MO-272-*",
+                    "MO-286-*",
+                ]),
             ),
             ("QSOP", "", Outlines(&["MO-137-*"])),
             (
@@ -355,17 +444,30 @@ pub(crate) const KINDS: &[(&str, &[Type])] = &[
                 "",
                 Outlines(&["TSSOP-*", "MO-153-*", "HTSSOP-*", "MO-194-*"]),
             ),
-            ("MSOP", "", Outlines(&["MSOP-*"])),
+            ("MSOP", "", Outlines(&["MSOP-*", "MO-187-*", "MO-345-*"])),
             (
                 "TSOP",
                 "TSOP I TSOP II",
-                Outlines(&["MO-142-*", "TSOP-II-*"]),
+                Outlines(&[
+                    "MO-142-*",
+                    "TSOP-II-*",
+                    "MS-024-*",
+                    "MS-025-*",
+                    "MO-135-*",
+                    "MO-182-*",
+                    "MO-183-*",
+                    "MO-249-*",
+                    "MO-259-*",
+                ]),
             ),
             (
                 "SOJ and SOL",
                 "J-leads",
                 More(
-                    &["MS-023-*", "MS-027-*"],
+                    &[
+                        "MS-023-*", "MS-027-*", "MO-077-*", "MO-088-*", "MO-091-*", "MO-105-*",
+                        "MO-121-*", "MO-123-*", "MO-124-*", "MO-165-*", "MO-181-*", "MO-199-*",
+                    ],
                     &[("SOL-26, leads bent in", "SOL127P900X380-26N")],
                 ),
             ),
@@ -375,23 +477,29 @@ pub(crate) const KINDS: &[(&str, &[Type])] = &[
     (
         "Power packages, SMT",
         &[
-            ("DPAK", "TO-252", Outlines(&["TO-252-*"])),
+            (
+                "DPAK",
+                "TO-252",
+                Outlines(&["TO-252-*", "TS-003-AA", "MO-306-AA", "SC-98*"]),
+            ),
             (
                 "D2PAK",
                 "TO-263",
                 More(
-                    &["TO-263-*"],
+                    &["TO-263-*", "TS-005-AA"],
                     &[("Three leads, 2.4 mm pitch", "TO240P1050X240-3N")],
                 ),
             ),
             ("D3PAK", "TO-268", Outlines(&["TO-268-*"])),
+            ("Header, wide", "MO-169", Outlines(&["MO-169-*"])),
             ("TO-277", "SMPC", Outlines(&["TO-277A"])),
-            ("LFPAK", "", Outlines(&["LFPAK-*"])),
-            ("TOLL", "", Outlines(&["TOLL"])),
+            ("TO-278", "SC-97", Outlines(&["TO-278-*", "SC-97"])),
+            ("LFPAK", "", Outlines(&["LFPAK-*", "MO-235-*"])),
+            ("TOLL", "TOLG", Outlines(&["TOLL", "MO-319", "MO-327-*"])),
             (
                 "DDPAK, QDPAK and TOLT",
                 "HDSOP top side cooling",
-                Outlines(&["HDSOP-*"]),
+                Outlines(&["HDSOP-*", "MO-359-*"]),
             ),
         ],
     ),
@@ -399,21 +507,54 @@ pub(crate) const KINDS: &[(&str, &[Type])] = &[
         "QFP, QFN and DFN",
         &[
             ("LQFP", "", Outlines(&["LQFP-*"])),
-            ("TQFP", "", Outlines(&["TQFP-*"])),
-            ("PQFP", "", Outlines(&["PQFP-*"])),
+            ("TQFP", "", Outlines(&["TQFP-*", "MO-212-*"])),
+            (
+                "PQFP",
+                "",
+                Outlines(&[
+                    "PQFP-*",
+                    "MS-022-*",
+                    "MS-029-*",
+                    "MO-071-*",
+                    "MO-108-*",
+                    "MO-112-*",
+                    "MO-189-AA",
+                    "MO-189-BA",
+                    "MO-189-BB",
+                    "MO-189-BC",
+                ]),
+            ),
             (
                 "Ceramic QFP",
                 "CQFP",
-                One(
-                    "[family]\ntype = \"chip_carrier\"\nprefix = \"CQFP\"\npins_x = 16\npins_y = 16\n\n[dims]\ne = 0.8\nb = [0.3, 0.45]\nL = [0.45, 0.75]\nE = 17.2\nE1 = 14\nD = 17.2\nD1 = 14\nA = 2.45\nA1 = 0.2\nc = 0.15\n",
-                ),
+                Outlines(&["MO-082-*", "MO-084-*", "MO-114-*"]),
             ),
-            ("QFN", "DHVQFN MO-241", Outlines(&["QFN-*", "MO-241-*"])),
+            (
+                "QFN",
+                "DHVQFN MO-241",
+                Outlines(&[
+                    "QFN-*", "MO-241-*", "WQFN-*", "UQFN-*", "MO-251-*", "MO-254-*", "MO-255-*",
+                    "MO-247-*", "MO-257-*", "MO-263-*",
+                ]),
+            ),
             (
                 "DFN",
                 "SON transistor",
                 More(
-                    &["DFN-*", "MO-240-*", "DFN1006-3"],
+                    &[
+                        "DFN-*",
+                        "UDFN-*",
+                        "MO-240-*",
+                        "MO-245-*",
+                        "MO-232-*",
+                        "MO-340-*",
+                        "MO-364-*",
+                        "DFN1006-3",
+                        "MO-236-AA",
+                        "MO-236-AB",
+                        "SC-102",
+                        "SC-103",
+                    ],
                     &[("Transistor, 1.2 x 0.8 mm", "TRXDFN120X80X50-3N")],
                 ),
             ),
@@ -421,7 +562,7 @@ pub(crate) const KINDS: &[(&str, &[Type])] = &[
                 "PLCC",
                 "chip carrier J-leads",
                 More(
-                    &["MS-018-*", "MS-016-*"],
+                    &["MS-018-*", "MS-016-*", "MO-047-*", "MO-087-*"],
                     &[
                         ("PLCC-36", "PLCC127P1500X1500X440-36N"),
                         ("PLCC-36, pin 1 at the side", "PLCCS127P1700X1700X440-36N"),
@@ -429,10 +570,15 @@ pub(crate) const KINDS: &[(&str, &[Type])] = &[
                 ),
             ),
             (
+                "Ceramic, three plates",
+                "TO-276 transistor",
+                Outlines(&["TO-276-*"]),
+            ),
+            (
                 "LCC",
                 "leadless chip carrier",
                 More(
-                    &["LCC-*"],
+                    &["LCC-*", "MO-041-*", "MS-014-*"],
                     &[("LCC-40, pin 1 at the side", "LCCS65P820X820X220-40N")],
                 ),
             ),
@@ -442,13 +588,29 @@ pub(crate) const KINDS: &[(&str, &[Type])] = &[
         "Grid arrays",
         &[
             (
-                "BGA",
-                "ball",
+                "BGA, 1 mm and wider",
+                "ball grid",
+                Outlines(&["BGA-*-1.0", "BGA-*-1.27", "BGA-*-1.5"]),
+            ),
+            (
+                "BGA, 0.65 to 0.8 mm",
+                "ball grid FBGA",
+                Outlines(&["BGA-*-0.8", "BGA-*-0.75", "BGA-*-0.7", "BGA-*-0.65"]),
+            ),
+            (
+                "BGA, 0.5 mm and finer",
+                "ball grid FBGA WLCSP",
+                Outlines(&["BGA-*-0.5", "BGA-*-0.4", "BGA-*-0.35"]),
+            ),
+            (
+                "BGA, other grids",
+                "ball staggered two pitches",
                 More(
                     &["BGA-*"],
                     &[("BGA-50, staggered", "BGAS50C80P10X10_900X900X120N")],
                 ),
             ),
+            ("BGA, ceramic", "ball CBGA", Outlines(&["CBGA-*"])),
             (
                 "LGA",
                 "land",
@@ -462,9 +624,9 @@ pub(crate) const KINDS: &[(&str, &[Type])] = &[
             ),
             (
                 "CGA",
-                "column pillar",
+                "column pillar CCGA",
                 More(
-                    &[],
+                    &["CGA-*"],
                     &[
                         ("CGA-64, columns", "CGA64C127P8X8_1100X1100X500N"),
                         ("CGA-64, pillars", "PCGA64S127P8X8_1100X1100X500N"),
@@ -474,14 +636,29 @@ pub(crate) const KINDS: &[(&str, &[Type])] = &[
             (
                 "PGA",
                 "pin through-hole",
-                One("PGA100P254C10R10L2700X2700H450B"),
+                More(
+                    &["MS-017-*"],
+                    &[("PGA-100, full grid", "PGA100P254C10R10L2700X2700H450B")],
+                ),
             ),
         ],
     ),
     (
         "DIP, SIP and ZIP",
         &[
-            ("DIP", "", Outlines(&["DIP-*"])),
+            (
+                "DIP",
+                "",
+                Outlines(&[
+                    "DIP-*", "MS-001-*", "MS-010-*", "MO-001-*", "MO-015-*", "MO-016-*",
+                    "MO-024-*", "MO-095-*", "MO-122-*",
+                ]),
+            ),
+            (
+                "Shrink DIP",
+                "SDIP",
+                Outlines(&["MS-019-*", "MS-020-*", "MS-021-*", "MO-026-*"]),
+            ),
             (
                 "DIP, SMT leads",
                 "SMDIP gull wings",
@@ -490,36 +667,53 @@ pub(crate) const KINDS: &[(&str, &[Type])] = &[
             (
                 "Ceramic DIP",
                 "CDIP",
-                More(
-                    &["CDIP-*"],
-                    &[("DIP-8, side-brazed", "DIPC762W48P254L1100H500Q8B")],
-                ),
+                Outlines(&["CDIP-*", "MS-030-*", "MS-031-*", "MS-032-*", "MO-103-*"]),
+            ),
+            (
+                "Side-brazed DIP",
+                "SBDIP",
+                Outlines(&["MS-015-*", "MO-037-*", "MO-038-*", "MO-039-*"]),
             ),
             ("DIP socket", "", One("DIPS762W48P254L1100H500Q8B")),
             ("SIP", "", Outlines(&["SIP-*"])),
-            ("ZIP", "", One("ZIP300W48P127L2100H900Q16B")),
+            ("ZIP", "", Outlines(&["ZIP-*"])),
         ],
     ),
     (
         "TO packages, through-hole",
         &[
-            ("TO-92", "", Outlines(&["TO-92*"])),
+            (
+                "TO-92",
+                "",
+                Outlines(&["TO-92*", "SC-51", "SC-71", "SC-72"]),
+            ),
             ("TO-126", "", Outlines(&["TO-126-*"])),
-            ("TO-220", "", Outlines(&["TO-220-*"])),
-            ("TO-220F", "full plastic", Outlines(&["TO-220F-*"])),
+            ("TO-220", "", Outlines(&["TO-220-*", "MO-048-*"])),
+            (
+                "TO-220F",
+                "full plastic",
+                Outlines(&["TO-220F-*", "TO-281-*", "MO-168-*"]),
+            ),
             ("TO-218 and TO-3P", "", Outlines(&["TO-218-*", "TO-3P*"])),
-            ("TO-247", "", Outlines(&["TO-247-*"])),
+            ("TO-247", "", Outlines(&["TO-247-*", "TO-274-*"])),
             ("TO-264", "", Outlines(&["TO-264-*"])),
             (
                 "TO-251 and TO-262",
                 "IPAK I2PAK",
-                Outlines(&["TO-251-*", "TO-262-*"]),
+                Outlines(&["TO-251-*", "TO-262-*", "TO-273-*"]),
+            ),
+            (
+                "Metal case, flange-mounted",
+                "TO-254 TO-257",
+                Outlines(&["TO-254-*", "TO-257-*", "TO-258-*", "TO-267-*"]),
             ),
             (
                 "Small metal can",
                 "TO-18 TO-46 TO-72",
                 More(
-                    &["TO-18-*", "TO-46-*", "TO-52-*", "TO-72-*", "TO-17-*"],
+                    &[
+                        "TO-18-*", "TO-46-*", "TO-52-*", "TO-72-*", "TO-17-*", "TO-206-*",
+                    ],
                     &[
                         (
                             "TO-18-3, glass window",
@@ -537,10 +731,14 @@ pub(crate) const KINDS: &[(&str, &[Type])] = &[
                 "TO-5 TO-39 TO-99",
                 Outlines(&[
                     "TO-39-*", "TO-5-*", "TO-11-*", "TO-8-*", "TO-99-*", "TO-75-*", "TO-78-*",
-                    "TO-100-*",
+                    "TO-100-*", "TO-205-*", "TO-80-*", "TO-101-*", "MO-006-*",
                 ]),
             ),
-            ("Flanged metal can", "TO-3", Outlines(&["TO-3", "TO-38-*"])),
+            (
+                "Flanged metal can",
+                "TO-3",
+                Outlines(&["TO-3", "TO-66", "TO-38-*"]),
+            ),
         ],
     ),
     (
@@ -694,10 +892,13 @@ pub(crate) fn packages() -> Vec<Vec<Vec<Package>>> {
             outline,
         })
         .collect();
-    // Chip sizes by their code, from 008004 up, before the arrays of them.
+    // Chip sizes by their code, from 008004 up, before the arrays of them, and grids by their
+    // balls.
     listed.sort_by_cached_key(|l| {
         let id = is_chip(&l.outline).then(|| l.outline.id.clone());
-        (id.is_none(), id)
+        let balls = matches!(l.outline.family(), Family::Bga { .. });
+        let balls = if balls { l.outline.pin_count() } else { 0 };
+        (id.is_none(), id, balls)
     });
     let built_in = |g: usize, k: usize| {
         let own = listed.iter().filter(|l| l.kind == Some((g, k)));
@@ -764,8 +965,8 @@ fn closest(o: &Outline) -> Option<(usize, usize)> {
                 continue;
             };
             for p in *patterns {
-                let fits = match p.strip_suffix('*') {
-                    Some(start) => o.id.starts_with(start),
+                let fits = match p.split_once('*') {
+                    Some((start, end)) => o.id.starts_with(start) && o.id.ends_with(end),
                     None => o.id == *p,
                 };
                 if fits && best.is_none_or(|(most, _)| p.len() > most) {

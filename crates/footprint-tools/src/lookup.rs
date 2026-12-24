@@ -17,13 +17,14 @@ mod template;
 mod usual;
 
 use std::collections::BTreeMap;
+use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
 
 use crate::dim::{Dim, Table};
 use crate::jedec::{self, Outline};
-use crate::spec::{Family, PinMap, Spec};
-use crate::{Error, ipc::Density};
+use crate::spec::{Family, Naming, PinMap, Settings, Spec};
+use crate::{Error, Pick, generate_with, ipc::Density};
 
 /// Longest name that is read, in bytes.
 pub const MAX_NAME: usize = 128;
@@ -97,10 +98,56 @@ pub fn find(name: &str) -> Result<Vec<Candidate>, Error> {
     if !named.is_empty() {
         return Ok(titled(named, name));
     }
+    if let Some(found) = by_own_pads(&text) {
+        return Ok(titled(found, name));
+    }
     if let Some(found) = ipc::read(&text) {
         return found.map(|c| titled(c, name));
     }
     common::read(&text).map(|c| titled(c, name))
+}
+
+/// The built-in outlines with pads of their own that generate a footprint of this name: what their
+/// family makes of a name has none of those pads.
+fn by_own_pads(text: &str) -> Option<Vec<Candidate>> {
+    static NAMES: OnceLock<Vec<([String; 2], Outline)>> = OnceLock::new();
+    let names = NAMES.get_or_init(|| {
+        (jedec::all().into_iter())
+            .filter(Outline::has_own_pads)
+            .filter_map(|o| {
+                let spec = Spec {
+                    jedec: Some(o.id.clone()),
+                    ..Spec::default()
+                };
+                let named = |naming| {
+                    let settings = Settings {
+                        naming,
+                        ..Settings::default()
+                    };
+                    generate_with(&spec, Pick::Nom, &BTreeMap::new(), &settings)
+                        .map(|g| g.footprint.name.to_uppercase())
+                };
+                Some(([named(Naming::Ipc).ok()?, named(Naming::Kicad).ok()?], o))
+            })
+            .collect()
+    });
+    let level = Density::ALL
+        .into_iter()
+        .find(|d| text.ends_with(d.suffix()));
+    let stem = |name: &str| name.strip_suffix(char::is_alphabetic).map(str::to_owned);
+    let found: Vec<Candidate> = (names.iter())
+        .filter_map(|([ipc, kicad], o)| {
+            // The last letter of an IPC name is the density level.
+            let same = level.is_some() && stem(ipc) == stem(text);
+            if !same && kicad != text {
+                return None;
+            }
+            let mut c = common::plain(o);
+            c.spec.footprint.ipc.density = level.filter(|_| same);
+            Some(c)
+        })
+        .collect();
+    (!found.is_empty()).then_some(found)
 }
 
 /// The prefixes of the IPC names that [`find`] reads, those with the same fields behind them
@@ -142,8 +189,14 @@ struct Named {
     /// Whether it has an exposed pad.
     exposed: bool,
     density: Option<Density>,
+    /// Whether the terminals under it stop short of the edge of the body.
+    set_in: bool,
     /// Positions without a lead.
     missing: Vec<String>,
+    /// What to say of contacts that are left out, when no outline says which.
+    left_out: Option<String>,
+    /// Whether the name says how many rows and columns its grid has.
+    grid: bool,
     notes: Vec<String>,
 }
 
@@ -156,7 +209,10 @@ impl Named {
             height: None,
             exposed: false,
             density: None,
+            set_in: false,
             missing: Vec::new(),
+            left_out: None,
+            grid: true,
             notes: Vec::new(),
         }
     }
@@ -180,9 +236,12 @@ fn slack(family: &Family) -> f64 {
 /// sizes, or one of usual dimensions.
 fn complete(n: &Named, fits: impl Fn(&Outline) -> bool) -> Vec<Candidate> {
     let slack = slack(&n.family);
-    let mut found: Vec<(f64, Outline)> = jedec::all()
-        .into_iter()
-        .filter(|o| o.pin_count() == n.pins && alike(&o.family(), &n.family) && fits(o))
+    let mut found: Vec<(f64, &Outline)> = jedec::built_in()
+        .iter()
+        .filter(|o| {
+            let any_grid = !n.grid && same_contacts(&o.family, &n.family);
+            (any_grid || alike(&o.family, &n.family)) && fits(o) && o.pin_count() == n.pins
+        })
         .filter_map(|o| {
             let t = o.table();
             let mut off = 0.0;
@@ -205,8 +264,8 @@ fn complete(n: &Named, fits: impl Fn(&Outline) -> bool) -> Vec<Candidate> {
         .collect();
     // Sizes for this kind of chip go before those for any.
     let own = |o: &Outline| o.family() == n.family;
-    if matches!(n.family, Family::Chip { .. }) && found.iter().any(|f| own(&f.1)) {
-        found.retain(|f| own(&f.1));
+    if matches!(n.family, Family::Chip { .. }) && found.iter().any(|f| own(f.1)) {
+        found.retain(|f| own(f.1));
     }
     found.sort_by(|a, b| a.0.total_cmp(&b.0));
     // One that fits to the hundredth leaves no doubt about the others.
@@ -220,6 +279,15 @@ fn complete(n: &Named, fits: impl Fn(&Outline) -> bool) -> Vec<Candidate> {
     found.iter().map(|(_, o)| standard(o, n)).collect()
 }
 
+/// Whether both are grids of the same contacts, whatever their rows and columns.
+fn same_contacts(a: &Family, b: &Family) -> bool {
+    match (a, b) {
+        (Family::Bga { .. }, Family::Bga { .. }) => true,
+        (Family::GridArray { prefix: a, .. }, Family::GridArray { prefix: b, .. }) => a == b,
+        _ => false,
+    }
+}
+
 /// Whether two families are the same but for the prefix of their names.
 fn alike(a: &Family, b: &Family) -> bool {
     match (a, b) {
@@ -229,6 +297,7 @@ fn alike(a: &Family, b: &Family) -> bool {
         (Family::Tab { prefix: a, .. }, Family::Tab { prefix: b, .. })
         | (Family::RoundCan { prefix: a, .. }, Family::RoundCan { prefix: b, .. })
         | (Family::DualInLine { prefix: a, .. }, Family::DualInLine { prefix: b, .. })
+        | (Family::SingleInLine { prefix: a, .. }, Family::SingleInLine { prefix: b, .. })
         | (Family::SmallOutline { prefix: a, .. }, Family::SmallOutline { prefix: b, .. }) => {
             a == b
         }
@@ -238,6 +307,10 @@ fn alike(a: &Family, b: &Family) -> bool {
         | (Family::GullWingQuad { .. }, Family::GullWingQuad { .. })
         | (Family::NoLeadQuad { .. }, Family::NoLeadQuad { .. })
         => true,
+        (
+            Family::ChipCarrier { prefix: a, .. },
+            Family::ChipCarrier { prefix: b, .. },
+        ) => a == b,
         // The sizes of resistors are those of any chip.
         (Family::Chip { prefix }, Family::Chip { .. }) if prefix == "RESC" => true,
         _ => a == b,
@@ -288,6 +361,11 @@ fn standard(o: &Outline, n: &Named) -> Candidate {
         })
         .collect();
     let mut notes = n.notes.clone();
+    if n.left_out.is_some() {
+        notes.push(
+            "the empty positions are those of the outline: compare them with the part".into(),
+        );
+    }
     let pad = n.family.takes_exposed_pad();
     if pad && !n.exposed && n.given.iter().any(|g| g.0 == "e") && table.0.remove("D2").is_some() {
         table.0.remove("E2");
@@ -398,6 +476,7 @@ fn assumed(n: &Named) -> Candidate {
         .map(|(k, _)| k.as_str())
         .collect();
     let mut notes = n.notes.clone();
+    notes.extend(n.left_out.clone());
     notes
         .push("no built-in outline has these dimensions, and the tolerances are usual ones".into());
     if !rows.is_empty() {

@@ -201,6 +201,8 @@ pub enum Lead {
         exit_z: f64,
         /// Distance from the package centre to the body edge on this side.
         edge: f64,
+        /// Width of its wider part next to the body, and how far that reaches out of the body.
+        shoulder: Option<[f64; 2]>,
     },
     /// A flat lead folded under a molded body.
     Flat {
@@ -466,6 +468,26 @@ pub enum Outline {
 }
 
 impl Lead {
+    /// Moves a contact that belongs to no row, such as a ball or a pin of a grid. Others stay: only
+    /// their land moves.
+    pub(crate) fn shift(&mut self, by: [f64; 2]) {
+        let moved = |p: [f64; 2]| [p[0] + by[0], p[1] + by[1]];
+        match self {
+            Lead::Ball { at, .. } => *at = moved(*at),
+            Lead::Formed {
+                side: None,
+                seat,
+                shapes,
+            } => {
+                seat.center = moved(seat.center);
+                for s in shapes {
+                    s.shift(by);
+                }
+            }
+            _ => {}
+        }
+    }
+
     /// Side of a row lead.
     pub fn side(&self) -> Option<Side> {
         match self {
@@ -513,6 +535,8 @@ impl Lead {
                 shapes,
             } => {
                 let v = side.along();
+                // A lead of two widths keeps their proportion.
+                let was = (seat.size[0] * v[0] + seat.size[1] * v[1]).abs();
                 let from = seat.center[0] * v[0] + seat.center[1] * v[1];
                 let by = [v[0] * (a - from), v[1] * (a - from)];
                 for k in 0..2 {
@@ -528,7 +552,11 @@ impl Lead {
                         ..
                     } = s
                     {
-                        *width = w;
+                        *width = if *width > was + 1e-9 && was > 0.0 {
+                            *width * w / was
+                        } else {
+                            w
+                        };
                     }
                 }
             }
@@ -633,6 +661,23 @@ pub enum BodyKind {
         /// 0 when the package is sawn through both.
         ledge: f64,
     },
+    /// A mold cap on a lead frame that is larger than it, as of a no-lead package that is punched
+    /// out of its strip.
+    Capped {
+        /// Height of the top of the frame.
+        frame: f64,
+        /// How much of the frame is seen beside the cap, along X and along Y.
+        ledge: [f64; 2],
+        /// Draft inset of the top of the cap.
+        draft: f64,
+    },
+    /// One piece of ceramic with a metal lid on it.
+    Ceramic {
+        /// Height of the lid.
+        lid: f64,
+        /// How much of the ceramic is seen around it.
+        rim: f64,
+    },
     /// Made of [`Body::parts`].
     Parts,
 }
@@ -652,6 +697,12 @@ pub struct Body {
     pub kind: BodyKind,
     /// Pin 1 corner chamfer in plan.
     pub pin1_chamfer: f64,
+    /// Width and depth of a notch in the middle of each end along Y, over the whole height, where a
+    /// heat slug shows.
+    pub notches: Option<[f64; 2]>,
+    /// Whether the back edge of the top of a molded body is beveled, as far as its corner is cut:
+    /// a carrier whose pin 1 is there.
+    pub beveled: bool,
     /// Centre in plan.
     pub at: [f64; 2],
     /// Outline in plan.
@@ -680,7 +731,22 @@ pub struct Body {
     pub cathode: Option<[f64; 2]>,
 }
 
+/// Share of the height of a body below which its parting line is low.
+const LOW: f64 = 0.39;
+
 impl Body {
+    /// This body as far as the rectangle of another covers it in plan.
+    pub(crate) fn within(mut self, other: &Body) -> Body {
+        let edge = |b: &Body, k: usize, to: f64| b.at[k] + to * [b.x, b.y][k] / 2.0;
+        if self.outline == Outline::Rect && other.outline == Outline::Rect {
+            let low = [0, 1].map(|k| edge(&self, k, -1.0).max(edge(other, k, -1.0)));
+            let high = [0, 1].map(|k| edge(&self, k, 1.0).min(edge(other, k, 1.0)));
+            self.at = [0, 1].map(|k| f64::midpoint(low[k], high[k]));
+            [self.x, self.y] = [0, 1].map(|k| (high[k] - low[k]).max(0.0));
+        }
+        self
+    }
+
     /// How far its top is drawn in from its outline.
     pub fn inset(&self) -> f64 {
         match self.kind {
@@ -688,8 +754,30 @@ impl Body {
             BodyKind::Bga { substrate, ledge } if ledge > 0.0 => {
                 ledge + 0.5 * (self.z1 - self.z0 - substrate)
             }
+            BodyKind::Capped { ledge, draft, .. } => ledge[0].max(ledge[1]) + draft,
+            BodyKind::Ceramic { rim, .. } => rim,
             _ => 0.0,
         }
+    }
+
+    /// How far its bottom is drawn in: as far as the top, or by 9 degrees where the parting line is
+    /// low, as at the top of leads that lie on the board.
+    pub(crate) fn inset_below(&self) -> f64 {
+        match self.kind {
+            BodyKind::Molded { parting, draft }
+                if parting - self.z0 < LOW * (self.z1 - self.z0) =>
+            {
+                draft.min(0.16 * (parting - self.z0))
+            }
+            _ => self.inset(),
+        }
+    }
+
+    /// Inner end of a lead that lies on the board, out from the centre: its foot is as long as asked
+    /// and at least goes in under the flat of the bottom, whose side is at `edge`.
+    pub(crate) fn flat_end(&self, edge: f64, tip: f64, foot: f64) -> f64 {
+        let into = ((0.2 * edge.min(foot)).min(0.1)).max(self.inset_below() + 0.02);
+        (tip - foot).min(edge - into)
     }
 
     /// Where it takes markings, the usual place first.
@@ -704,7 +792,8 @@ impl Body {
             from = end.clamp(from, to);
         }
         let center = [self.at[0] + f64::midpoint(from, to), self.at[1], self.z1];
-        let mut size = [to - from, self.y - 2.0 * draft];
+        let bevel = if self.beveled { self.pin1_chamfer } else { 0.0 };
+        let mut size = [to - from, self.y - 2.0 * (draft + bevel)];
         if self.outline == Outline::Circle {
             size = [0.8 * size[0], 0.6 * size[1]];
         }
@@ -720,6 +809,8 @@ impl Body {
             z1,
             kind,
             pin1_chamfer: 0.0,
+            notches: None,
+            beveled: false,
             at: [0.0; 2],
             outline: Outline::Rect,
             parts: Vec::new(),

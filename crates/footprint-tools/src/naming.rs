@@ -109,11 +109,20 @@ fn two_pin(outline: Option<&str>, family: &Family, d: &Dims, height: f64) -> Str
 
 /// Packages with gull wings that are known by the names of their outlines.
 const OWN: &[&str] = &[
-    "SOT", "TSOT", "SC", "TO-269", "ABS", "DFS", "SMDIP", "SOP-4", "LSOP",
+    "SOT", "TSOT", "HSOT", "SC", "TO-236", "TO-269", "DO-215", "ABS", "DFS", "SMDIP", "SOP-4",
+    "LSOP",
 ];
 
-/// Kinds of SOP that have a heat sink.
-const SLUGS: &[&str] = &["HSOP", "HSSOP", "HTSSOP", "PowerSSO", "HDSOP"];
+/// Kinds of SOP that have a heat sink, and those that their size does not tell from others.
+const KINDS: &[&str] = &[
+    "HSOP", "HSSOP", "HTSSOP", "PowerSSO", "HDSOP", "TSOP-I", "TSOP-II", "WSOP-I",
+];
+
+/// Which of [`KINDS`] the outline `id` is.
+fn kind_of(id: &str) -> Option<&'static str> {
+    let of = jedec::find(id)?.kinds().first().copied()?;
+    KINDS.iter().find(|k| k.eq_ignore_ascii_case(of)).copied()
+}
 
 /// A length without trailing zeros.
 fn num(v: f64) -> String {
@@ -209,8 +218,7 @@ pub fn kicad(spec: &Spec, family: &Family, d: &Dims, pkg: &Package, pins: usize)
             match outline.as_deref() {
                 Some(id) if OWN.iter().any(|k| id.starts_with(k)) => return id.to_owned(),
                 // Those with a heat sink go by their kind, and say where it is.
-                Some(id) if SLUGS.iter().any(|k| id.starts_with(k)) => {
-                    let class = id.split('-').next().unwrap_or(id);
+                Some(id) if let Some(class) = kind_of(id) => {
                     let name = full(class, nom("E1"), nom("D"), pkg.pitch);
                     return match d.get("D3").zip(d.get("E3")) {
                         Some((along, across)) => {
@@ -326,7 +334,12 @@ pub fn kicad(spec: &Spec, family: &Family, d: &Dims, pkg: &Package, pins: usize)
             num(pkg.pitch.unwrap_or_default())
         ),
         Family::DualInLine { prefix, pins } if prefix == "OSC" => format!("Oscillator_DIP-{pins}"),
-        Family::DualInLine { prefix, .. } => format!("{prefix}-{pins}_W{:.2}mm", nom("eA")),
+        Family::DualInLine { prefix, .. } => {
+            // Leads closer than the usual 2.54 mm make a shrink DIP.
+            let shrink = prefix == "DIP" && pkg.pitch.is_some_and(|e| e < 2.0);
+            let class = if shrink { "SDIP" } else { prefix };
+            format!("{class}-{pins}_W{:.2}mm", nom("eA"))
+        }
         Family::Tab { prefix, .. } | Family::RoundCan { prefix, .. } => match &outline {
             Some(id) => id.clone(),
             None => format!("{prefix}-{pins}_{}mm", num(nom("D"))),

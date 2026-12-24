@@ -723,12 +723,14 @@ fn form(f: Form) -> &'static str {
         Form::OpenTab => "Open tab",
         Form::MetalBack => "Metal back",
         Form::FullPack => "Full plastic",
+        Form::MetalCase => "Metal case",
         Form::Window => "Window",
         Form::Lens => "Lens",
         Form::Shielded => "Square",
         Form::Tower => "Tower",
         Form::Corner => "Corner",
         Form::Base => "Base",
+        Form::Ceramic => "Ceramic",
     }
 }
 

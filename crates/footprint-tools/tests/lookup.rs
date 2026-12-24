@@ -82,6 +82,9 @@ fn ipc_names_of_other_packages_come_back() {
         "QFN50P450X450X90-29T330N",
         "QFN40P400X600X80-49T250X450L",
         "SON50P210X310X80-9T90X160N",
+        "PSON50P210X310X80-9T90X160N",
+        "PQFN50P450X450X90-29T330N",
+        "CQFP65P2000X2000X300-80N",
         "BGA100C80P10X10_1000X1000X150N",
         "BGA60C100X80P6X10_800X1100X120N",
         "RESC4710X90-2N",
@@ -105,12 +108,12 @@ fn ipc_names_of_other_packages_come_back() {
         "OSCJ508P900X1400X470-4N",
         "SOJ127P900X380-26N",
         "SOL127P900X380-26N",
-        "SOTFL65P230X60-6N",
+        "SOTFL65P250X60-6N",
         "CFP127P1000X240-14N",
         "DIPB254P900X500-8N",
         "PLCC127P1500X1500X440-36N",
         "PLCCS127P1700X1700X440-36N",
-        "LCC127P1020X1020X220-24N",
+        "LCC127P1200X1200X220-24N",
         "LCCS65P820X820X220-40N",
         "TO240P1050X240-3N",
         "CGA64C127P8X8_1100X1100X500N",
@@ -184,9 +187,9 @@ fn other_ipc_forms() {
     assert_eq!(c.spec.dims.get("T").unwrap().maximum(), 2.8);
     let c = first("BGA100C80P10X10_900X900X150D43N");
     assert_eq!(c.spec.dims.get("b").unwrap().nominal(), 0.43);
-    let c = first("BGA90C80P9X15_800X1300X120N");
+    let c = first("BGA91C80P9X15_800X1300X120N");
     assert!(
-        c.notes.iter().any(|n| n.contains("45 of 135")),
+        c.notes.iter().any(|n| n.contains("44 of 135")),
         "{:?}",
         c.notes
     );

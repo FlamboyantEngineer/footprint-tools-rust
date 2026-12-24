@@ -17,6 +17,8 @@ enum Fields {
     Rows,
     /// Pitch, `P`, both spans, height, pins.
     Quad,
+    /// The same of a ceramic carrier with gull wings.
+    Carrier,
     /// Pitch, `P`, both body sizes, height, pins, exposed pad, on two sides.
     Son,
     /// The same on four sides.
@@ -50,8 +52,10 @@ const PREFIXES: &[(&str, Fields)] = &[
     ("RESC", Fields::Chip),
     ("THRMC", Fields::Chip),
     ("VARC", Fields::Chip),
-    ("CQFP", Fields::Quad),
+    ("CQFP", Fields::Carrier),
     ("QFP", Fields::Quad),
+    ("PQFN", Fields::Qfn),
+    ("PSON", Fields::Son),
     ("QFN", Fields::Qfn),
     ("SON", Fields::Son),
     ("SOIC", Fields::Rows),
@@ -249,6 +253,7 @@ fn parse(prefix: &str, fields: Fields, rest: &str) -> Result<Named, Error> {
         _ => rows(fields, &mut c)?,
     };
     n.density = density;
+    n.set_in = matches!(prefix, "PQFN" | "PSON");
     tail(&mut n, &mut c)?;
     if !c.rest.is_empty() {
         return unknown(format!("{:?} at its end means nothing", c.rest));
@@ -304,7 +309,13 @@ fn rows(fields: Fields, c: &mut Cursor) -> Result<Named, Error> {
                      a guess from the body"
                 ));
             }
-            if fields == Fields::Quad {
+            if fields == Fields::Carrier {
+                Family::ChipCarrier {
+                    prefix: "CQFP".into(),
+                    pins_x,
+                    pins_y,
+                }
+            } else if fields == Fields::Quad {
                 Family::GullWingQuad { pins_x, pins_y }
             } else {
                 Family::NoLeadQuad { pins_x, pins_y }
@@ -375,7 +386,8 @@ fn balls(c: &mut Cursor) -> Result<Named, Error> {
     }
     n.height = Some(height);
     if count < rows * cols {
-        n.notes.push(format!(
+        n.pins = count;
+        n.left_out = Some(format!(
             "{} of {} balls are left out: list them in pins.missing",
             rows * cols - count,
             rows * cols

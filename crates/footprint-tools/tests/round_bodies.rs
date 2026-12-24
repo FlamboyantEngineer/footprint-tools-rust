@@ -624,7 +624,7 @@ fn leds_on_the_board_have_a_white_housing() {
 #[test]
 fn a_cut_lead_leaves_its_stub() {
     assert!(has(&make("jedec = 'TO-252-3'"), "stub"));
-    assert!(has(&make("jedec = 'TO-263-7'"), "stub"));
+    assert!(has(&make("jedec = 'TO-263-6'"), "stub"));
     assert!(!has(&make("jedec = 'TO-263-5'"), "stub"));
 }
 

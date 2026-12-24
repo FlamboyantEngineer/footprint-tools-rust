@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use footprint_tools::package::Lead;
 use footprint_tools::{Generated, Pick, Spec, generate, jedec};
 
 const PICKS: [Pick; 3] = [Pick::Min, Pick::Nom, Pick::Max];
@@ -26,11 +27,23 @@ fn touches(what: &str, g: &Generated) {
         *ends = [ends[0].min(lo[2]), ends[1].max(hi[2])];
         assert!(s.is_closed() && s.volume() > 0.0, "{what}: {}", s.name);
     }
+    // The exposed pad of a leaded package is flush with its body, up to 0.095 mm above the board.
+    let is_pad = |number: &str| {
+        (g.package.leads())
+            .filter(|(n, _)| *n == number)
+            .any(|(_, l)| !matches!(l, Lead::GullWing { .. } | Lead::Flat { .. }))
+    };
     for (name, [lo, hi]) in leads {
         let number = name.trim_start_matches("pin_");
         let through = (g.footprint.lands.iter()).any(|l| l.number == number && l.drill.is_some());
         assert!(
-            if through { lo < -0.1 } else { lo.abs() < 1e-9 },
+            if through {
+                lo < -0.1
+            } else if is_pad(number) {
+                (-1e-9..0.0951).contains(&lo)
+            } else {
+                lo.abs() < 1e-9
+            },
             "{what}: {name} from {lo}"
         );
         assert!(
@@ -72,7 +85,11 @@ fn folded_leads_go_up_to_a_high_body() {
                     assert!((hi[0] - 2.5).abs() < 1e-9 && lo[0] > 0.0, "{what}");
                     // What goes into the body is under its bottom face, not beside it.
                     let bottom = g.package.body.z0;
-                    let side = g.package.body.x / 2.0 - draft;
+                    let side = (g.model.solids.iter())
+                        .filter(|s| s.name == "body")
+                        .flat_map(|s| &s.vertices)
+                        .filter(|v| (v[2] - bottom).abs() < 1e-9)
+                        .fold(0.0, |most: f64, v| most.max(v[0]));
                     // The leads of a `DIOM` go up beside the body instead.
                     if prefix == "SODFL" && pin.vertices.len() > 8 {
                         for v in pin.vertices.iter().filter(|v| v[2] > bottom) {

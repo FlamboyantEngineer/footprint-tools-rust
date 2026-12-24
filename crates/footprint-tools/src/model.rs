@@ -70,6 +70,8 @@ pub mod colors {
     pub const POLYFUSE: Rgba = [0.90, 0.66, 0.12, 1.0];
     /// Dark ceramic of crystals, oscillators and carriers with a metal lid.
     pub const DARK_CERAMIC: Rgba = [0.25, 0.23, 0.22, 1.0];
+    /// Glass that seals the leads of a ceramic package.
+    pub const GLAZE: Rgba = [0.50, 0.50, 0.47, 1.0];
     /// Housing of a surface-mount LED.
     pub const LED_HOUSING: Rgba = [0.95, 0.95, 0.93, 1.0];
     /// Resin with the phosphor of a white LED.
@@ -622,6 +624,11 @@ fn shape_solid(
     }
 }
 
+/// What is left of a cut corner when every side is moved in by `draft`.
+fn left_of(chamfer: f64, draft: f64) -> f64 {
+    chamfer - (2.0 - std::f64::consts::SQRT_2) * draft
+}
+
 /// The ring of [`rect_ring`] with every side moved in by `draft`. That shortens the cut corner;
 /// one that would shrink to less than nothing is a sharp corner, still of two points.
 fn inset(x: f64, y: f64, chamfer: f64, draft: f64) -> Vec<[f64; 2]> {
@@ -629,7 +636,7 @@ fn inset(x: f64, y: f64, chamfer: f64, draft: f64) -> Vec<[f64; 2]> {
     if chamfer <= 0.0 {
         return rect_ring(x, y, 0.0);
     }
-    let left = chamfer - (2.0 - std::f64::consts::SQRT_2) * draft;
+    let left = left_of(chamfer, draft);
     if left > 1e-6 {
         return rect_ring(x, y, left);
     }
@@ -650,6 +657,22 @@ fn turned(mut ring: Vec<[f64; 2]>, mirror: [f64; 2]) -> Vec<[f64; 2]> {
     ring
 }
 
+/// A ring about the origin with a notch in the middle of each end along Y, `half` as wide as that
+/// from the middle and down to `floor` from it.
+fn notched(ring: &[[f64; 2]], half: f64, floor: f64) -> Vec<[f64; 2]> {
+    let mut out = Vec::with_capacity(ring.len() + 8);
+    for (i, p) in ring.iter().enumerate() {
+        let q = ring[(i + 1) % ring.len()];
+        out.push(*p);
+        // The two sides along X that reach over the middle.
+        if (p[1] - q[1]).abs() < 1e-9 && p[0].min(q[0]) < -half && p[0].max(q[0]) > half {
+            let (x, y) = (half.copysign(q[0] - p[0]), floor.copysign(p[1]));
+            out.extend([[-x, p[1]], [-x, y], [x, y], [x, p[1]]]);
+        }
+    }
+    out
+}
+
 fn body_solids(b: &Body, palette: Palette, mirror: [f64; 2]) -> Vec<Solid> {
     let color = palette.body;
     // A cut of less than a nanometre is no cut.
@@ -667,15 +690,40 @@ fn body_solids(b: &Body, palette: Palette, mirror: [f64; 2]) -> Vec<Solid> {
     let ring = placed(rect_ring(b.x, b.y, chamfer));
     let mut solids = match b.kind {
         BodyKind::Molded { parting, draft } => {
-            let small = placed(inset(b.x, b.y, chamfer, draft));
+            let mut small = inset(b.x, b.y, chamfer, draft);
+            let mut low = inset(b.x, b.y, chamfer, b.inset_below());
+            let mut ring = rect_ring(b.x, b.y, chamfer);
+            // A notch that the draft takes away is none.
+            if let Some([width, depth]) = b.notches.filter(|n| n[1] > draft + 0.01) {
+                let floor = b.y / 2.0 - depth;
+                small = notched(&small, width / 2.0, floor);
+                low = notched(&low, width / 2.0, floor);
+                ring = notched(&ring, width / 2.0, floor);
+            }
+            let (small, low, ring) = (placed(small), placed(low), placed(ring));
             let mut sections: Vec<(&[[f64; 2]], f64)> = Vec::new();
             if parting > b.z0 + 1e-6 {
-                sections.push((&small, b.z0));
+                sections.push((&low, b.z0));
                 sections.push((&ring, parting));
             } else {
                 sections.push((&ring, b.z0));
             }
-            sections.push((&small, b.z1));
+            // The bevel is as wide and as high as what is left of the cut corner at the top.
+            let room = b.z1 - parting.max(b.z0);
+            let bevel = left_of(chamfer, draft);
+            let below = placed(inset(b.x, b.y, chamfer, draft * (1.0 - bevel / room)));
+            let mut top = inset(b.x, b.y, chamfer, draft);
+            if let (true, [.., back, first, last]) = (b.beveled, &mut top[..]) {
+                back[1] -= bevel;
+                *first = *last;
+            }
+            let top = placed(top);
+            if b.beveled && bevel > 1e-6 && bevel < room {
+                sections.push((&below, b.z1 - bevel));
+                sections.push((&top, b.z1));
+            } else {
+                sections.push((&small, b.z1));
+            }
             vec![Solid::loft("body", color, Material::Body, &sections)]
         }
         BodyKind::Chip { radius, .. } => vec![Solid::rounded_bar(
@@ -707,6 +755,29 @@ fn body_solids(b: &Body, palette: Palette, mirror: [f64; 2]) -> Vec<Solid> {
                 } else {
                     Solid::prism("body", color, Material::Body, &ring, mid, b.z1)
                 },
+            ]
+        }
+        BodyKind::Capped {
+            frame,
+            ledge: [lx, ly],
+            draft,
+        } => {
+            let foot = placed(rect_ring(b.x - 2.0 * lx, b.y - 2.0 * ly, 0.0));
+            let (x, y) = (b.x - 2.0 * (lx + draft), b.y - 2.0 * (ly + draft));
+            let top = placed(rect_ring(x, y, 0.0));
+            let sections: [(&[[f64; 2]], f64); 2] = [(&foot, frame), (&top, b.z1)];
+            vec![
+                Solid::prism("base", color, Material::Body, &ring, b.z0, frame),
+                Solid::loft("body", color, Material::Body, &sections),
+            ]
+        }
+        BodyKind::Ceramic { lid, rim } => {
+            let edge = b.z1 - lid;
+            let [x, y] = [b.x / 2.0 - rim, b.y / 2.0 - rim];
+            let cover = placed(crate::plan::rect([-x, -y, x, y]));
+            vec![
+                Solid::prism("body", color, Material::Body, &ring, b.z0, edge),
+                Solid::prism("lid", colors::CAN, Material::Metal, &cover, edge, b.z1),
             ]
         }
         BodyKind::Parts => Vec::new(),
@@ -883,9 +954,15 @@ pub fn check(pkg: &Package) -> Result<(), Error> {
 /// long. It is shorter only where that is more than stands out of the body, and longer, up to
 /// 1.12 thicknesses, only where that is too short to bend the lead in the room there is. A lead
 /// that stands out by less than that is a wall down the body's side, as thick as it stands out.
+///
+/// The slope is steep, so that the foot is as long at the gauge plane, 0.25 mm up, where the
+/// standards measure it, and the rest of the room is level. It leans more only where the foot is
+/// too short for the bend.
 fn lead_profile(edge: f64, tip: f64, foot: f64, t: f64, exit_z: f64) -> Vec<[f64; 2]> {
     // The part of the foot that the bend takes from its top at most, so that the tip has an end.
     const BEND: f64 = 0.9;
+    // Sideways for each millimetre down: 8 degrees from upright.
+    const LEAN: f64 = 0.14;
     let start = edge - (0.25f64).min(edge * 0.2);
     let (out, drop) = (tip - edge, exit_z - t / 2.0);
     // The top corner of the bend lies this much further out than the lower one.
@@ -897,10 +974,10 @@ fn lead_profile(edge: f64, tip: f64, foot: f64, t: f64, exit_z: f64) -> Vec<[f64
         thicken(&line, t / 2.0)
     };
     for foot in [foot.min(out), (t / BEND).min(out)] {
-        // The slope takes most of the room and at least a thickness, and leaves a little level.
+        // A little stays level.
         let room = out - foot;
         let most = room - (0.1 * room).min(0.01);
-        for run in [(0.7 * room).max(t).min(most), most] {
+        for run in [(LEAN * drop).min(most), (0.7 * room).max(t).min(most), most] {
             if fits(run, foot) {
                 return line(run, foot);
             }
@@ -945,6 +1022,10 @@ fn overlap(body: &Body) -> f64 {
     (0.5 * (body.z1 - body.z0)).min(0.05)
 }
 
+/// Height of a ball for each millimetre of its diameter from which it is drawn as a column. Up to
+/// there a ball that is higher than wide is drawn larger.
+const MOST_BALL: f64 = 1.15;
+
 fn lead_solid(name: &str, color: Rgba, lead: &Lead, body: &Body) -> Option<Solid> {
     let m = Material::Metal;
     Some(match lead {
@@ -957,12 +1038,25 @@ fn lead_solid(name: &str, color: Rgba, lead: &Lead, body: &Body) -> Option<Solid
             thickness,
             exit_z,
             edge,
+            shoulder,
         } => {
             if tip - edge < LEAST_LEAD {
                 return None;
             }
             let profile = lead_profile(*edge, *tip, *foot, *thickness, *exit_z);
-            plan_sweep(name, color, *side, *along, *width, &profile)
+            let lead = plan_sweep(name, color, *side, *along, *width, &profile);
+            match shoulder {
+                Some([wide, long]) if wide > width && *long > 0.0 => {
+                    let (o, a) = (side.out(), side.along());
+                    lead.widened(
+                        [o[0], o[1], 0.0],
+                        [a[0], a[1], 0.0],
+                        (wide - width) / 2.0,
+                        [*edge, edge + long],
+                    )
+                }
+                _ => lead,
+            }
         }
         Lead::Flat {
             side,
@@ -974,9 +1068,9 @@ fn lead_solid(name: &str, color: Rgba, lead: &Lead, body: &Body) -> Option<Solid
             edge,
             body_bottom,
         } => {
-            let s0 = (tip - foot).min(edge - (0.2 * edge.min(*foot)).min(0.1));
+            let s0 = body.flat_end(*edge, *tip, *foot);
             // The bottom of the body, which its draft makes smaller, ends here.
-            let rise = tip.min(edge - body.inset());
+            let rise = tip.min(edge - body.inset_below());
             if body_bottom > thickness && rise > 0.0 {
                 // The body stands higher: the lead goes up to it, just inside its side.
                 let top = body_bottom + overlap(body);
@@ -1024,9 +1118,9 @@ fn lead_solid(name: &str, color: Rgba, lead: &Lead, body: &Body) -> Option<Solid
             diameter,
             height,
         } => {
-            // The ball sits on the board, flattened a little where it was reflowed onto the
-            // package land, and reaches up to the substrate at `height`.
-            if height > diameter {
+            // The ball touches the board with its round end and is cut by the substrate at
+            // `height`, where it was reflowed onto the package land.
+            if *height > MOST_BALL * diameter {
                 // Higher than a ball can be: a column.
                 let foot = [at[0], at[1], 0.0];
                 return Some(Solid::cylinder(
@@ -1040,8 +1134,8 @@ fn lead_solid(name: &str, color: Rgba, lead: &Lead, body: &Body) -> Option<Solid
                 ));
             }
             // One that is hardly flattened is a little larger, so that it reaches the body.
-            let r = (diameter / 2.0).max(height / 1.9);
-            let center = [at[0], at[1], height - r * 0.94];
+            let r = (diameter / 2.0).max(height / 1.97);
+            let center = [at[0], at[1], 0.999 * r];
             Solid::truncated_sphere(name, color, m, center, r, (0.0, *height), 16, 6)
         }
         Lead::Box { min, max } => {
@@ -1227,7 +1321,7 @@ mod tests {
         }
         // Where it is not, no side turns around.
         let r = inset(2.0, 3.0, 0.05, 0.2);
-        assert_eq!(r[3], r[4]);
+        assert!((r[3][0] - r[4][0]).abs() < 1e-12 && (r[3][1] - r[4][1]).abs() < 1e-12);
         assert!((r[3][0] + 0.8).abs() < 1e-12 && (r[3][1] - 1.3).abs() < 1e-12);
     }
 }

@@ -10,12 +10,12 @@ Main tests: the tests of [`src/model.rs`](../crates/footprint-tools/src/model.rs
 - **FP-BODY-1.1** A model is a list of named, coloured solids. Every one is closed and faces outward,
   except the marking ink, which is a sheet: flat, or around a body for the bands of an axial or MELF part.
 - **FP-BODY-1.2** The names are `body`, `substrate` (BGA), `base`, `top`, `lid`, `flange`, `back`, `tab` and
-  `heatsink`, `seam`, `glaze`, `stub`, `rail_2`, `bar_1` onwards and `corner_1` onwards for other pieces of a body, those of section 6, `polarity_band`, `polarity_stripe` and `polarity_mark`, `pin_<number>` for every lead with its pad's
+  `heatsink`, `seam`, `side_1`, `side_2`, `glaze`, `stub`, `rail_2`, `bar_1` onwards and `corner_1` onwards for other pieces of a body, those of section 6, `polarity_band`, `polarity_stripe` and `polarity_mark`, `pin_<number>` for every lead with its pad's
   number, `pin1_mark`, and `marking_<name>`. Several leads of one pad share a name.
 - **FP-BODY-1.3** Each solid has a material: body, metal, substrate or marking.
 - **FP-BODY-1.4** Default colours: black mold compound; tan for chips with a `CAP` prefix; near black
   for other chips; the warm gray `#66615E` for chip and molded inductors and beads; white ceramic for resistor arrays and tan for `CAP` ones; dark ceramic for bodies with
-  a metal lid and for `CDIP`; metal for cans, lids and flanges; red for
+  a metal lid, for ceramic grid arrays and for `CDIP`, whose seam is grey; metal for cans, lids and flanges; red for
   `LED` lenses; matte tin for leads, gold for those of headers and of ceramic bodies with a lid; solder for balls. `body.color`, `body.lead_color` and
   `body.marking_color` replace them, given as `#rrggbb`, `[r, g, b]`, `[r, g, b, a]` or a name: the
   colours of the resistor code, `amber`, and `clear`. A colour that
@@ -29,8 +29,10 @@ Main tests: the tests of [`src/model.rs`](../crates/footprint-tools/src/model.rs
 - **FP-BODY-2.1** A gull-wing lead leaves the body at the parting line, runs level, slopes down through
   two bends, and has a foot of the picked length that ends at half the picked span. No part of the
   lead goes beyond the span. The foot is measured from the corner where the undersides of slope and
-  foot meet, drawn sharp. The slope gets as steep as the room asks for. The foot differs from the
-  picked `L` in two cases:
+  foot meet, drawn sharp. The slope is 8 degrees from upright, so that the foot is as long at the
+  gauge plane, and the rest of the room is level; it leans more only where the foot is too short for
+  its bend. The foot lies flat on the board, where standards let it tilt up to 8 degrees. It differs
+  from the picked `L` in two cases:
   - More than stands out of the body, `(E - E1) / 2` at the pick, is cut to that without a note. Some
     built-in outlines have such a foot at `Max`.
   - A foot too short to bend the lead in the room there is grows, to 1.12 thicknesses at most. When
@@ -38,19 +40,22 @@ Main tests: the tests of [`src/model.rs`](../crates/footprint-tools/src/model.rs
 
   A span that is not wider than the body has no lead: `model::check` returns `Error::Invalid` with the
   dimensions, and so does generating at that pick.
+  The wide part of a lead with a shoulder ends where its first bend begins at the latest.
 - **FP-BODY-2.2** Bends are arcs of a 16-sided circle with a centre-line radius of up to 1.25 times the
   thickness. Where there is no room the corner is plain.
   The bends of round leads and of square pins shade smoothly.
 - **FP-BODY-2.3** A no-lead terminal is a box from the body edge inward, `A3` thick, at most 90 % of the
   height. It stands out of the side by 0.005 mm so that it shows. It goes on up to a body that stands
   higher than that.
-- **FP-BODY-2.4** A ball is a sphere cut flat at the board and where it meets the body. One with `A1`
-  above 0.95 `b` is up to 5 % wider so that it reaches the body, and one with `A1` above `b` is a
-  column of the diameter `b`.
+- **FP-BODY-2.4** A ball is a sphere that touches the board and is cut flat where it meets the body, at
+  `A1`. One with `A1` above 0.985 `b` is wider so that it reaches the body, and one with `A1` above
+  1.15 `b` is a column of the diameter `b`.
 - **FP-BODY-2.5** End caps and the ceramic between them have rounded edges: 12 % of the shorter of width
   and height, at most 0.1 mm.
 - **FP-BODY-2.6** An exposed pad is a box, or a prism with a cut corner when it has a `chamfer`. On a
-  gull-wing package it ends 0.01 mm above the bottom of the body.
+  gull-wing package it is flush with the bottom of the body, 0.005 mm out of it, but never more than
+  0.095 mm above the board, and goes 0.1 mm into the body. A slug that reaches the ends of the body
+  ([FP-FAM-2.10](FAMILIES.md#2-bodies)) is a prism as thick as it is.
 - **FP-BODY-2.7** The lead of a molded flat package is a bar on the board. Under a body whose `A1` is
   above the lead's thickness it also rises, one thickness wide, just inside the body's side into its
   bottom.
@@ -60,13 +65,18 @@ Main tests: the tests of [`src/model.rs`](../crates/footprint-tools/src/model.rs
   in STEP.
 - **FP-BODY-2.9** The leads of the forms in [FAMILIES.md](FAMILIES.md#7-surface-mount-forms) follow the
   picked dimensions. Holes, and the pitch and row spacing between them, are nominal at every pick.
+- **FP-BODY-2.10** A J-lead curls in under the body in a half circle about the line on which it stands. Its
+  wide part ends 1 mm above the board, or at the curl where that is higher. On a carrier with four sides
+  the curl ends 0.05 mm before the last lead of the side around the corner: with picks that bring it
+  nearer, the lead stands further out.
 
 ## 3. Pin 1 mark
 
 - **FP-BODY-3.1** `pin1 = { kind = "dot" }` is a disc 0.01 mm high on the flat of the body top, with an optional
   `diameter` (12 % of the shorter side, 0.25 to 1 mm, but at most 60 % of the flat top) and
   centre `at` (near the corner of the body where [pin 1](FOOTPRINT.md#1-drawing) is, as on the
-  silkscreen). `{ kind = "none" }` leaves it out.
+  silkscreen). `{ kind = "none" }` leaves it out. The height of a package is that without the mark: a
+  model at `Max` is 0.01 mm higher than `A`.
 - **FP-BODY-3.2** Without `pin1` there is a dot, except on parts without polarity, on the
   [outlines](OUTLINES.md) that have none, and on cans, cylinders, headers and flange-mounted parts,
   which show it by a band, a stripe, a tab, their shape or the square pad. The dot of a dipped array is
@@ -150,6 +160,7 @@ files have the true surfaces: cylinders, balls and tori.
   | `open_tab` | flange-mounted, such as a TO-220 | A metal flange that sticks out of the plastic |
   | `metal_back` | TO-247 and others with plastic around the screw hole | Metal in the back of a plastic body |
   | `full_pack` | TO-220F | Plastic all over, thinner around the screw hole |
+  | `metal_case` | TO-254 to TO-267 | A closed metal case on a metal flange as wide, with round leads |
   | `window`, `lens` | none | Glass flush in the top of a round can, or a dome of it |
 
 - **FP-BODY-6.2** A round resistor has the colour bands of IEC 60062 for the values `resistance`
@@ -175,6 +186,7 @@ files have the true surfaces: cylinders, balls and tori.
 ## Known gaps
 
 - Logos and images cannot be marked. Text uses the glyphs of one stroke font.
-- Bodies are boxes with draft. Notches and ejector marks are not drawn.
+- Bodies are boxes with draft and sharp edges, where standards allow small radii. The optional bevel
+  along pin 1 of an SOIC, ejector marks, and notches other than those of a heat slug are not drawn.
 - Leads of `custom` through-hole parts are not generated, apart from `lead_height`. Use a
   [supplied model](SUPPLIED-MODELS.md).
