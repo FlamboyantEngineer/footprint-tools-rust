@@ -81,7 +81,7 @@ pub struct Spec {
     pub mounting: Mounting,
     /// The physical contacts, as the drawing dimensions them.
     pub contacts: Vec<Contact>,
-    /// Id of the first contact.
+    /// Id of the first contact. Leave this, contacts and lands empty for a mechanical part.
     pub first_contact: String,
     /// The recommended lands, one for each contact, in board order.
     pub lands: Vec<Land>,

@@ -434,9 +434,11 @@ pub fn generate_with(
     // Bottom terminals are inside the body, as those of a no-lead family are.
     let terminal = (dims.get("A3").map_or(0.2, |a3| a3.pick(pick))).min(raw.body.z1 * 0.9);
     let pins = pinmap::apply(&raw, &pinmap, pick, terminal, settings)?;
-    if pins.is_empty() {
+    if pins.is_empty() && !matches!(family, spec::Family::Custom { .. }) {
         return Err(Error::Invalid("the package has no pads".into()));
     }
+    // A mechanical body has no first contact to distinguish on the silk or the model.
+    let polarized = polarized && !pins.is_empty();
     validate::made(&raw.body, &pins)?;
     // The exposed pad is one of them, and so is an extra pad called `EP`.
     let numbered = pins.len();
@@ -593,10 +595,10 @@ pub fn generate_with(
     let palette = palette(spec, &family, built_in.as_ref());
     let marked = built_in.is_none_or(|o| o.pin1_mark);
     let pin1 = match &spec.pin1 {
-        Some(mark) => mark.clone(),
+        Some(mark) if !package.pins.is_empty() => mark.clone(),
         // Cans, bands, stripes and square pads tell the orientation of the others.
         None if polarized && marked && package.body.has_mark() => spec::Pin1Mark::default(),
-        None => spec::Pin1Mark::None,
+        _ => spec::Pin1Mark::None,
     };
     let mut markings = spec.markings.clone();
     let mut code = None;

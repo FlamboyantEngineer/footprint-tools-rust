@@ -225,6 +225,28 @@ fn a_shared_opening_stays() {
     assert_eq!(a.pads[2], b.pads[3]);
 }
 
+/// FP-EDIT-2.11: a footprint can keep its mechanical drawing without electrical contacts.
+#[test]
+fn removing_the_last_pads_keeps_the_artwork() {
+    let b = made("jedec = '0805'");
+    let a = edited(&b, r#"{"remove_pads":["1","2"]}"#).expect("a mechanical footprint");
+    assert_eq!(a.pads.len(), 0);
+    assert_eq!(a.graphics, b.graphics);
+    assert_ne!(a.graphics.len(), 0);
+    let mut model = board(vec![pad("1", 0.0, 1.0)]);
+    model.components[0]
+        .models
+        .push(ecad_model::board::Model3d::from_path("spacer.step"));
+    let only_model = edited(&model, r#"{"remove_pads":["1"]}"#).expect("the model remains");
+    assert_eq!(only_model.pads.len(), 0);
+    assert_eq!(only_model.components[0].models.len(), 1);
+    refused(
+        &model,
+        r#"{"remove_pads":["1"],"model":{"remove":true}}"#,
+        "needs a pad",
+    );
+}
+
 /// FP-EDIT-1.3: an edit leaves no pad without size, number, hole or copper.
 #[test]
 fn impossible_pads_are_refused() {

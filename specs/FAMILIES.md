@@ -51,6 +51,8 @@ rows with a label for a form.
   AB and on. Columns are numbered from the left, from 1.
 - **FP-FAM-1.7** `eE` is a BGA's pitch along X and `eD` along Y. Each falls back to `e`.
 - **FP-FAM-1.8** `custom` has no positions. Its pads are those of [`pins.extra`](PIN-MAP.md#3-extra-pads).
+  Without extra pads or an exposed pad, the mechanical body retains its artwork, mounting holes
+  and model. It has no pin 1 mark on the footprint or model.
 
 ## 2. Bodies
 

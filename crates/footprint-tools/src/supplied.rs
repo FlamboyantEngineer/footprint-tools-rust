@@ -115,12 +115,7 @@ pub fn fit_board(
     )
 }
 
-fn search(
-    triangles: &[Triangle],
-    site: &Site,
-    rotation: Option<[f64; 3]>,
-    work: &mut Work,
-) -> Result<Fit, Error> {
+fn check_geometry(triangles: &[Triangle]) -> Result<(), Error> {
     if triangles.iter().flatten().flatten().any(|v| !v.is_finite()) || triangles.is_empty() {
         return Err(Error::Invalid("the 3D model has no geometry".into()));
     }
@@ -129,6 +124,16 @@ fn search(
             "the 3D model reaches farther than {MAX_REACH} mm from its origin"
         )));
     }
+    Ok(())
+}
+
+fn search(
+    triangles: &[Triangle],
+    site: &Site,
+    rotation: Option<[f64; 3]>,
+    work: &mut Work,
+) -> Result<Fit, Error> {
+    check_geometry(triangles)?;
     if let Some(r) = rotation {
         possible("rotation", r)?;
     }
@@ -978,7 +983,8 @@ mod file {
     }
 
     /// Places a supplied model file on a footprint: as the spec says, and by
-    /// [`fit`](super::fit) for what it leaves out. The file is embedded as it is, inflated when it was compressed
+    /// [`fit`](super::fit) for what it leaves out. Without lands, missing rotations and offsets
+    /// default to zero. The file is embedded as it is, inflated when it was compressed
     /// (`.stpz`, `.wrz`), with the spec's colours written into it. [`ModelFile::place`] does the
     /// same several times without reading the file again.
     ///
@@ -1080,13 +1086,19 @@ mod file {
                         Some(t) => t,
                         None => triangles(&self.name, &self.bytes)?,
                     };
-                    let found = search(
-                        self.triangles.insert(read),
-                        site,
-                        rotation,
-                        &mut Work(MAX_WORK),
-                    )?;
-                    (found.rotation, offset.unwrap_or(found.offset), Some(found))
+                    let geometry = self.triangles.insert(read);
+                    if site.lands.is_empty() {
+                        // Without electrical contacts the model's own frame is the datum.
+                        super::check_geometry(geometry)?;
+                        (
+                            rotation.unwrap_or_default(),
+                            offset.unwrap_or_default(),
+                            None,
+                        )
+                    } else {
+                        let found = search(geometry, site, rotation, &mut Work(MAX_WORK))?;
+                        (found.rotation, offset.unwrap_or(found.offset), Some(found))
+                    }
                 }
             };
             let data = if spec.colors.is_empty() {

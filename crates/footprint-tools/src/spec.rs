@@ -1319,11 +1319,13 @@ mod tests {
             .lines()
             .filter(|l| l.starts_with("{\""))
             .collect();
-        assert_eq!(examples.len(), 2);
-        for text in examples {
+        // QFN with an exposed pad, mechanical spacer, custom two-pad package.
+        let land_counts = [33, 0, 2];
+        assert_eq!(examples.len(), land_counts.len());
+        for (text, count) in examples.into_iter().zip(land_counts) {
             let spec = Spec::from_json(text).unwrap();
             let made = generate(&spec, Pick::Nom, &std::collections::BTreeMap::new()).unwrap();
-            assert!(!made.footprint.lands.is_empty(), "{text}");
+            assert_eq!(made.footprint.lands.len(), count, "{text}");
         }
     }
 }

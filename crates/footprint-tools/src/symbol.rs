@@ -359,10 +359,11 @@ impl Drawing {
         }
 
         // Put both fields beside vertical passives, out of the way of their connecting wires.
-        let vertical = self
-            .pins
-            .iter()
-            .all(|p| matches!(p.direction, Direction::Up | Direction::Down));
+        let vertical = !self.pins.is_empty()
+            && self
+                .pins
+                .iter()
+                .all(|p| matches!(p.direction, Direction::Up | Direction::Down));
         let center = bounds.center();
         for field in &mut drawn.fields {
             let above = match field.role {
