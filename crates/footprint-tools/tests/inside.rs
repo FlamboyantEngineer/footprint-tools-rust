@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use footprint_tools::component::{self, Faces, Role};
-use footprint_tools::solid::Solid;
+use footprint_tools::solid::{Material, Solid};
 use footprint_tools::{Error, Generated, Pick, Spec, generate, jedec};
 
 fn made(text: &str, pick: Pick) -> Result<Generated, Error> {
@@ -15,13 +15,74 @@ fn part(id: &str, inside: &str) -> Generated {
     made(&text, Pick::Nom).unwrap_or_else(|e| panic!("{id}: {e}"))
 }
 
-/// What `[inside]` adds to the model.
+/// The solids that `[inside]` adds to the model or changes, but for the body.
 fn inner(with: &Generated, id: &str, pick: Pick) -> Vec<Solid> {
     let plain = made(&format!("jedec = \"{id}\""), pick).expect("generates");
-    let n = plain.model.solids.len();
-    assert_eq!(with.model.solids[..n], plain.model.solids, "{id}");
     assert_eq!(with.footprint, plain.footprint, "{id}");
-    with.model.solids[n..].to_vec()
+    let new = |s: &&Solid| !plain.model.solids.contains(s);
+    let body = |s: &&Solid| s.material == Material::Body && s.name != "die";
+    let added = with.model.solids.iter().filter(|s| new(s) && !body(s));
+    added.cloned().collect()
+}
+
+/// Whether a point is in a closed solid: a ray from it leaves one time more than it enters.
+fn holds(s: &Solid, p: [f64; 3]) -> bool {
+    let (lo, hi) = s.bounds();
+    if (0..3).any(|k| p[k] < lo[k] || p[k] > hi[k]) {
+        return false;
+    }
+    let way = [0.2137, 0.5311, 0.8197];
+    let minus = |a: [f64; 3], b: [f64; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+    let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let cross = |a: [f64; 3], b: [f64; 3]| {
+        [
+            a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0],
+        ]
+    };
+    let triangles = (0..s.faces.len()).flat_map(|i| s.face_triangles(i));
+    let crossed = triangles.filter(|t| {
+        let [a, b, c] = t.map(|i| s.vertices[i as usize]);
+        let (e, f) = (minus(b, a), minus(c, a));
+        let h = cross(way, f);
+        let det = dot(e, h);
+        let from = minus(p, a);
+        let u = dot(from, h) / det;
+        let q = cross(from, e);
+        let v = dot(way, q) / det;
+        u >= 0.0 && v >= 0.0 && u + v <= 1.0 && dot(f, q) / det > 0.0
+    });
+    crossed.count() % 2 == 1
+}
+
+/// Points all over a box, none of them on a plane that a part may have.
+fn points((lo, hi): ([f64; 3], [f64; 3])) -> impl Iterator<Item = [f64; 3]> {
+    (1..60).map(move |i| {
+        let share = [0.754_877_666, 0.569_840_291, 0.430_159_709];
+        [0, 1, 2].map(|k| lo[k] + (f64::from(i) * share[k]).fract() * (hi[k] - lo[k]))
+    })
+}
+
+/// FP-BODY-7.9: every point of the plain body is in one solid only, and none of the body is lost.
+fn fills(with: &Generated, id: &str, pick: Pick, leadframe: bool) {
+    let plain = made(&format!("jedec = \"{id}\""), pick).expect("generates");
+    let real = |s: &&Solid| !s.sheet && s.material != Material::Marking;
+    let plastic = |s: &&Solid| s.material == Material::Body;
+    for body in plain.model.solids.iter().filter(plastic) {
+        let bounds = body.bounds();
+        for p in points(bounds).filter(|p| holds(body, *p)) {
+            let solids = with.model.solids.iter().filter(real);
+            let of: Vec<&Solid> = solids.filter(|s| holds(s, p)).collect();
+            let die = of.iter().any(|s| s.name == "die");
+            let single = leadframe || die;
+            let names: Vec<&str> = of.iter().map(|s| s.name.as_str()).collect();
+            assert!(
+                !of.is_empty() && (!single || of.len() == 1),
+                "{id} {pick:?} leadframe {leadframe}: {p:?} is in {names:?}"
+            );
+        }
+    }
 }
 
 fn one<'a>(solids: &'a [Solid], name: &str) -> &'a Solid {
@@ -31,16 +92,15 @@ fn one<'a>(solids: &'a [Solid], name: &str) -> &'a Solid {
     first
 }
 
-/// The plan of a prism: its bottom face.
-fn plan(s: &Solid) -> Vec<[f64; 2]> {
-    let low = s.bounds().0[2];
-    let at = |i: &u32| s.vertices[*i as usize];
-    let bottom = s
-        .faces
-        .iter()
-        .find(|f| f.iter().all(|i| at(i)[2] <= low + 1e-9));
-    let ring = bottom.expect("a bottom").iter().map(at);
-    ring.map(|p| [p[0], p[1]]).collect()
+/// The heights and plans of its level faces.
+fn plans(s: &Solid) -> Vec<(f64, Vec<[f64; 2]>)> {
+    let level = s.faces.iter().filter(|f| s.face_normal(f)[2].abs() > 0.999);
+    let flat = |f: &Vec<u32>| {
+        let points = || f.iter().map(|i| s.vertices[*i as usize]);
+        let low = points().map(|p| p[2]).fold(f64::MAX, f64::min);
+        (low, points().map(|p| [p[0], p[1]]).collect())
+    };
+    level.map(flat).collect()
 }
 
 fn inside(ring: &[[f64; 2]], p: [f64; 2]) -> bool {
@@ -110,12 +170,24 @@ fn checked(id: &str) -> bool {
             [b.at[0] - b.x / 2.0, b.at[1] - b.y / 2.0, b.z0],
             [b.at[0] + b.x / 2.0, b.at[1] + b.y / 2.0, b.z1],
         );
+        fills(&with, id, pick, true);
+        let bare = format!("jedec = \"{id}\"\n[inside]\nleadframe = false");
+        fills(&made(&bare, pick).expect("generates"), id, pick, false);
+        let note = with.notes.iter().find(|n| n.contains("overlap"));
+        assert_eq!(note, None, "{id} {pick:?}");
+        for s in with.model.solids.iter().filter(|s| !s.sheet) {
+            assert!(s.is_closed(), "{id} {pick:?} {}", s.name);
+        }
         for s in &solids {
             assert!(
                 s.is_closed() && s.volume() > 0.0,
                 "{id} {pick:?} {}",
                 s.name
             );
+            // A pin and a flange go on outside.
+            if !["die", "paddle"].contains(&s.name.as_str()) {
+                continue;
+            }
             let (a, z) = s.bounds();
             for k in 0..3 {
                 let held = a[k] > lo[k] - 0.011 && z[k] < hi[k] + 0.011;
@@ -127,21 +199,26 @@ fn checked(id: &str) -> bool {
             }
         }
         one(&solids, "die");
-        let plans: Vec<_> = solids.iter().map(plan).collect();
+        let plans: Vec<_> = solids.iter().map(plans).collect();
         for (i, a) in solids.iter().enumerate() {
             for (k, b) in solids.iter().enumerate().skip(i + 1) {
                 let own = |s: &Solid| !s.name.starts_with("pin_");
                 let ((a0, a1), (b0, b1)) = (a.bounds(), b.bounds());
                 let apart = (0..3).any(|k| a1[k] <= b0[k] + 1e-9 || b1[k] <= a0[k] + 1e-9);
-                if a.name == b.name || own(a) && own(b) || apart {
+                // The die lies on the metal of its pin, and a lead goes to the flange.
+                let meant = |s: &Solid| ["die", "flange"].contains(&s.name.as_str());
+                if a.name == b.name || own(a) && own(b) || meant(a) || meant(b) || apart {
                     continue;
                 }
-                assert!(
-                    !cross(&plans[i], &plans[k]),
-                    "{id} {pick:?}: {} touches {}",
-                    a.name,
-                    b.name
-                );
+                // At one height that both have: the end of a J-lead is under the inside of others.
+                let common = a0[2].max(b0[2]) - 1e-9..a1[2].min(b1[2]) + 1e-9;
+                let touch = plans[i].iter().any(|(y, a)| {
+                    let mut level = (plans[k].iter()).filter(|(z, _)| {
+                        (y - z).abs() < 0.1 && common.contains(y) && common.contains(z)
+                    });
+                    level.any(|(_, b)| cross(a, b))
+                });
+                assert!(!touch, "{id} {pick:?}: {} touches {}", a.name, b.name);
             }
         }
     }
@@ -207,7 +284,7 @@ fn a_tab_or_an_exposed_pad_carries_the_die() {
     assert!(tab.name.starts_with("pin_"), "{}", tab.name);
     let pins = component::drawn(&sot, Faces::All);
     let area = |n: &str| pins.meshes.iter().filter(|m| m.name == n).count();
-    assert_eq!(area(&tab.name), 3, "the lead, its strip and the plate");
+    assert_eq!(area(&tab.name), 1, "the lead with its strip and the plate");
 
     let text = "jedec = \"MS-012-AA\"\ndims = { D2 = 3.0, E2 = 2.2 }\n[inside]\n";
     let soic = made(text, Pick::Nom).expect("generates");
@@ -280,29 +357,48 @@ fn a_component_knows_the_inside_from_the_body() {
             .iter()
             .filter(|m| m.contact.as_deref() == Some("3"));
         let roles: Vec<_> = third.map(|m| m.role).collect();
-        assert_eq!(roles, [Some(Role::Terminal); 2]);
+        assert_eq!(roles, [Some(Role::Terminal)]);
     }
 }
+
+/// The height of a level face, and its least and greatest corner seen from above.
+type Level = (f64, ([f64; 2], [f64; 2]));
 
 /// FP-BODY-7.7: the pad of a QFN has a rim at its top and a bar to every corner, etched from below;
 /// that of a two-row package has its bars at the ends without terminals.
 #[test]
 fn the_pad_of_a_no_lead_package_is_held_by_bars() {
-    for (id, bars) in [("QFN-32-5x5-0.5", 4), ("DFN-8-3x3-0.65", 2)] {
+    let levels = |s: &Solid, way: f64| -> Vec<Level> {
+        let faces = s.faces.iter().filter(|f| s.face_normal(f)[2] * way > 0.999);
+        let of = |f: &Vec<u32>| {
+            let points = || f.iter().map(|i| s.vertices[*i as usize]);
+            let least = |k: usize| points().map(|p| p[k]).fold(f64::MAX, f64::min);
+            let most = |k: usize| points().map(|p| p[k]).fold(f64::MIN, f64::max);
+            (least(2), ([least(0), least(1)], [most(0), most(1)]))
+        };
+        faces.map(of).collect()
+    };
+    for (id, bars) in [("QFN-32-5x5-0.5", [1, 1]), ("DFN-8-3x3-0.65", [0, 1])] {
         let g = part(id, "");
         let solids = inner(&g, id, Pick::Nom);
-        let all = g.model.solids.iter();
-        let mut pads: Vec<_> = all.filter(|s| s.name.starts_with("pin_")).collect();
-        pads.sort_by(|a, b| a.volume().total_cmp(&b.volume()));
-        let (lo, hi) = pads.last().expect("a pad").bounds();
-        let (rim_lo, rim_hi) = one(&solids, "paddle").bounds();
+        // What the inside changes is the pad.
+        assert_eq!(solids.len(), 2, "{id}");
+        let pad = solids.iter().find(|s| s.name.starts_with("pin_"));
+        let pad = pad.expect("a pad");
+        let (up, down) = (levels(pad, 1.0), levels(pad, -1.0));
+        assert_eq!((up.len(), down.len()), (1, 2), "{id}");
+        let low = down.iter().map(|d| d.0).fold(f64::MAX, f64::min);
+        let (contact, etched): (Vec<_>, Vec<_>) = down.into_iter().partition(|d| d.0 < low + 1e-9);
+        assert!(etched[0].0 > low + 0.05, "{id}");
+        let (lo, hi) = contact[0].1;
+        let (a, b) = up[0].1;
+        let body = &g.package.body;
         for k in 0..2 {
-            assert!(rim_lo[k] < lo[k] && rim_hi[k] > hi[k], "{id}");
-        }
-        let held: Vec<_> = solids.iter().filter(|s| s.name == "tie_bar").collect();
-        assert_eq!(held.len(), bars, "{id}");
-        for (a, b) in held.iter().map(|s| s.bounds()).chain([(rim_lo, rim_hi)]) {
-            assert!((b[2] - hi[2]).abs() < 1e-9 && a[2] > lo[2] + 0.05, "{id}");
+            assert!(a[k] < lo[k] && b[k] > hi[k], "{id}");
+            // The bars nearly reach the sides.
+            let side = [body.x, body.y][k] / 2.0;
+            let reached = b[k] > 0.85 * side && a[k] < -0.85 * side;
+            assert_eq!(reached, bars[k] == 1, "{id} {k}: {a:?} {b:?}");
         }
     }
 }
@@ -320,12 +416,14 @@ fn the_die_of_a_flange_mounted_part_lies_on_the_flange() {
     assert!((hi[0] - lo[0] - 3.0).abs() < 1e-9 && (hi[2] - lo[2] - 2.5).abs() < 1e-9);
     assert!((lo[0] + hi[0]).abs() < 1e-9);
     let of = |n: &str| {
-        let own = solids.iter().filter(|s| s.name == n).map(Solid::bounds);
-        let parts: Vec<_> = own.collect();
-        let back = parts.iter().map(|b| b.1[1]).fold(f64::MIN, f64::max);
-        let widths = parts.iter().map(|b| b.1[0] - b.0[0]);
-        let (thin, wide) = widths.fold((f64::MAX, 0.0), |(a, b), w| (w.min(a), w.max(b)));
-        (back, wide / thin)
+        let s = one(&solids, n);
+        let (_, hi) = s.bounds();
+        let level = |z: &dyn Fn(f64) -> bool| {
+            let there = s.vertices.iter().filter(|p| z(p[2])).map(|p| p[0]);
+            let [lo, hi] = there.fold([f64::MAX, f64::MIN], |[a, b], x| [a.min(x), b.max(x)]);
+            hi - lo
+        };
+        (hi[1], level(&|z| z > hi[2] - 1e-6) / level(&|z| z < 0.0))
     };
     assert!((of("pin_2").0 - flange[1]).abs() < 1e-9);
     for n in ["pin_1", "pin_3"] {
@@ -342,11 +440,11 @@ fn the_die_of_a_flange_mounted_part_lies_on_the_flange() {
     // Where the plastic covers the metal, there is more of it than its back, short of the hole.
     let g = part("TO-247-3", "");
     let solids = inner(&g, "TO-247-3", Pick::Nom);
-    let (paddle, die) = (
-        one(&solids, "paddle").bounds(),
+    let (flange, die) = (
+        one(&solids, "flange").bounds(),
         one(&solids, "die").bounds(),
     );
-    assert!((paddle.0[1] - die.1[1]).abs() < 1e-9 && paddle.1[1] - paddle.0[1] > 1.0);
+    assert!((flange.0[1] - die.1[1]).abs() < 1e-9 && flange.1[1] - flange.0[1] > 1.0);
     let too_high = "jedec = \"TO-220-3\"\n[inside]\ndie_at = [0.0, 17.0]";
     assert!(matches!(made(too_high, Pick::Nom), Err(Error::Invalid(_))));
 }

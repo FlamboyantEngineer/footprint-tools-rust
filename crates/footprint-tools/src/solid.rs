@@ -6,7 +6,7 @@
 //! consistently oriented shell: STEP writes it as a B-rep with exact planar faces, mesh
 //! formats triangulate the faces.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// A point or vector in millimetres.
 pub type P3 = [f64; 3];
@@ -1733,6 +1733,14 @@ impl Solid {
         let mut tris: Vec<u32> = Vec::new();
         earcut::Earcut::new().earcut(data, &starts, &mut tris);
         let mut out: Vec<[u32; 3]> = tris.as_chunks::<3>().0.to_vec();
+        // Those whose corners are all in line are nothing.
+        let area = |t: &[u32; 3]| {
+            let [p, q, r] = t.map(|k| self.vertices[corners[k as usize] as usize]);
+            let (a, b) = (sub(q, p), sub(r, p));
+            let turn = cross(a, b);
+            (dot(turn, turn), dot(a, a).max(dot(b, b)))
+        };
+        out.retain(|t| matches!(area(t), (turn, long) if turn > 1e-12 * long));
         // Earcut winds as it likes: make each triangle counter-clockwise about `n`.
         let pos = |k: u32| self.vertices[corners[k as usize] as usize];
         for t in &mut out {
@@ -1744,7 +1752,59 @@ impl Solid {
                 t.swap(1, 2);
             }
         }
+        if out.len() + 2 < corners.len() + 2 * holes.len() {
+            self.split_at_skipped(i, &corners, &mut out);
+        }
         out
+    }
+
+    /// Earcut leaves out corners that are in line with others. The triangles beside them, of corners of
+    /// face `i`, are split there, so that every edge of the face is one of a triangle.
+    fn split_at_skipped(&self, i: usize, corners: &[u32], triangles: &mut Vec<[u32; 3]>) {
+        let sides = |l: &[u32]| -> Vec<(u32, u32)> {
+            let next = l.iter().cycle().skip(1);
+            l.iter().copied().zip(next.copied()).collect()
+        };
+        let rings = std::iter::once(&self.faces[i]).chain(self.face_holes(i));
+        let border: HashSet<(u32, u32)> = rings.flat_map(|r| sides(r)).collect();
+        let vertex = |k: u32| corners[k as usize];
+        let of = |t: &[u32; 3]| sides(&t.map(vertex));
+        let mut edges: HashSet<(u32, u32)> = triangles.iter().flat_map(of).collect();
+        // Every split adds a triangle, and there are no more of them than corners.
+        let mut at = 0;
+        while let Some(&t) = triangles
+            .get(at)
+            .filter(|_| triangles.len() < 3 * corners.len())
+        {
+            let turned = [t, [t[1], t[2], t[0]], [t[2], t[0], t[1]]];
+            let split = turned.into_iter().find_map(|[a, b, c]| {
+                let edge = (vertex(a), vertex(b));
+                if border.contains(&edge) || edges.contains(&(edge.1, edge.0)) {
+                    return None;
+                }
+                let [p, q] = [edge.0, edge.1].map(|k| self.vertices[k as usize]);
+                let way = sub(q, p);
+                let between = (0..).zip(corners).filter_map(|(m, k)| {
+                    let to = sub(self.vertices[*k as usize], p);
+                    let share = dot(to, way) / dot(way, way);
+                    let off = sub(to, scale(way, share));
+                    let on = *k != edge.0 && *k != edge.1 && dot(off, off) < 1e-11;
+                    (on && share > 0.0 && share < 1.0).then_some((share, m))
+                });
+                let (_, m) = between.min_by(|a, b| a.0.total_cmp(&b.0))?;
+                Some([[a, m, c], [m, b, c]])
+            });
+            let Some([one, other]) = split else {
+                at += 1;
+                continue;
+            };
+            for edge in of(&t) {
+                edges.remove(&edge);
+            }
+            edges.extend([one, other].iter().flat_map(of));
+            triangles[at] = one;
+            triangles.push(other);
+        }
     }
 
     /// Triangles of face `i` as vertex indices (faces with holes need them in formats that

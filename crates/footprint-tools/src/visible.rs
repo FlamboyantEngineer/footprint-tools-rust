@@ -9,8 +9,9 @@ use i_overlay::float::single::SingleFloatOverlay;
 use i_overlay::mesh::float::outline::offset::OutlineOffset;
 use i_overlay::mesh::float::style::OutlineStyle;
 
+use crate::inside::DIE;
 use crate::model::Model;
-use crate::solid::{Solid, add, cross, dot, plane_axes, scale, signed_area};
+use crate::solid::{Material, Solid, add, cross, dot, plane_axes, scale, signed_area};
 
 type P2 = [f64; 2];
 type P3 = [f64; 3];
@@ -50,6 +51,36 @@ pub(crate) fn visible(model: &Model) -> Vec<Solid> {
         }
     }
     all
+}
+
+/// The solids of a model, but for the walls of what is hollow in its bodies: seen through a body, a wall
+/// and the metal against it would be two surfaces in one place.
+pub(crate) fn without_walls(model: &Model) -> Vec<Solid> {
+    let boxes: Vec<(P3, P3)> = model.solids.iter().map(Solid::bounds).collect();
+    let bodies = model.solids.iter().map(|s| {
+        if s.sheet || s.name == DIE || !matches!(s.material, Material::Body | Material::Substrate) {
+            return s.clone();
+        }
+        let others: Vec<(&Solid, (P3, P3))> = (model.solids.iter().zip(boxes.iter().copied()))
+            .filter(|(o, _)| o.material == Material::Metal || o.name == DIE)
+            .collect();
+        let mut out = s.clone();
+        out.faces.clear();
+        out.holes.clear();
+        for (f, face) in s.faces.iter().enumerate() {
+            let around = bounds(face.iter().map(|&k| s.vertices[k as usize]));
+            let near = others.iter().filter(|(_, own)| touch(around, *own));
+            if !Plane::of(s, face).is_covered(s, f, near.map(|(o, _)| *o)) {
+                push(&mut out, face.clone(), s.face_holes(f).to_vec());
+            }
+        }
+        if out.faces.len() < s.faces.len() {
+            out.exact = None;
+            out.drop_unused();
+        }
+        out
+    });
+    bodies.filter(|s| !s.faces.is_empty()).collect()
 }
 
 fn touch((a0, a1): (P3, P3), (b0, b1): (P3, P3)) -> bool {
@@ -220,6 +251,27 @@ impl Plane {
         rings
     }
 
+    /// Whether some solids together lie against all of face `i`.
+    fn is_covered<'a>(&self, s: &Solid, i: usize, by: impl Iterator<Item = &'a Solid>) -> bool {
+        let flat = |ring: &Vec<u32>| -> Vec<P2> {
+            let points = ring.iter().map(|&k| self.flat(s.vertices[k as usize]));
+            points.collect()
+        };
+        let rings = std::iter::once(&s.faces[i]).chain(s.face_holes(i));
+        let mut left: Shapes = vec![rings.map(flat).collect()];
+        for other in by {
+            let rings = self.section(other);
+            if !rings.is_empty() {
+                left = left.overlay(&rings, OverlayRule::Difference, FillRule::NonZero);
+                left.retain(|shape| shape.iter().map(|r| signed_area(r)).sum::<f64>() > SLIVER);
+            }
+            if left.is_empty() {
+                return true;
+            }
+        }
+        false
+    }
+
     /// What is left of face `i` without the covered areas: nothing, or less of it in no more
     /// triangles. `None` when the face is to stay as it is.
     fn kept(&self, s: &Solid, i: usize, covered: &[Vec<Vec<P2>>]) -> Option<Shapes> {
@@ -281,7 +333,7 @@ mod tests {
     use std::collections::BTreeMap;
 
     use super::*;
-    use crate::solid::{Material, normalize, sub};
+    use crate::solid::{normalize, sub};
     use crate::{Pick, Spec, generate, jedec};
 
     fn block(name: &str, alpha: f32, lo: P3, hi: P3) -> Solid {
@@ -316,6 +368,22 @@ mod tests {
         assert!((area(&made[0]) - (4.0 * (3.0 + OVERLAP) + 1.0)).abs() < 1e-5);
         // A hole in its side would take more triangles than it saves.
         assert_eq!(made[1].faces.len(), 6);
+    }
+
+    /// FP-COMP-7.3
+    #[test]
+    fn a_body_has_no_wall_where_the_die_is() {
+        let body = block("body", 1.0, [0.0; 3], [4.0; 3]);
+        let die = block(DIE, 1.0, [1.0; 3], [2.0; 3]);
+        let hollow = crate::boolean::cut(&body, &[&die]).expect("closed");
+        assert_eq!(hollow.faces.len(), 12);
+        let model = Model {
+            solids: vec![hollow, die.clone()],
+            markings: Vec::new(),
+        };
+        let made = without_walls(&model);
+        assert_eq!((made[0].faces.len(), &made[1]), (6, &die));
+        assert_eq!(made[0].bounds(), body.bounds());
     }
 
     #[test]

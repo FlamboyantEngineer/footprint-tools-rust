@@ -13,7 +13,7 @@ use crate::inside;
 use crate::seat;
 use crate::solid::{Material, Solid};
 use crate::spec::MountingHole;
-use crate::visible::visible;
+use crate::visible::{visible, without_walls};
 
 /// The 3D model that [`crate::generate`] made of any family, as a component in the package
 /// frame: every solid bound to its contact, with the bounds of the picked dimensions.
@@ -131,7 +131,8 @@ fn role(made: &Generated, solid: &Solid, contact: Option<&str>, exposed: Option<
 /// Which faces [`drawn`] gives.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Faces {
-    /// Every face, so that a body can be seen through.
+    /// Every face, so that a body can be seen through, but for the walls of the body around what is
+    /// inside it: that shows its own surface there.
     #[default]
     All,
     /// Those that no other solid covers: fewer triangles, for a body that stays opaque.
@@ -150,7 +151,7 @@ pub fn drawn(made: &Generated, faces: Faces) -> View {
     let mut bounds = [[f64::INFINITY; 3], [f64::NEG_INFINITY; 3]];
     let mut meshes = Vec::with_capacity(made.model.solids.len());
     let solids = match faces {
-        Faces::All => made.model.solids.clone(),
+        Faces::All => without_walls(&made.model),
         Faces::Seen => visible(&made.model),
     };
     for s in &solids {

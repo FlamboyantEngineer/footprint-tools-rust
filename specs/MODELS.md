@@ -193,7 +193,7 @@ frames, and their sizes are estimates from the package around them, but for what
   families `gull_wing_dual`, `gull_wing_quad`, `no_lead_dual`, `no_lead_quad`, `small_outline`,
   `chip_carrier`, `dual_in_line` and `tab`, for `bga`, whose die is on the substrate, and for a
   `flange` whose die in plastic lies on the metal that shows. Any other package gets a note and no
-  inside. The rest of the model and the footprint stay as they are.
+  inside. The footprint and the outside of the model stay as they are.
 - **FP-BODY-7.2** `die` is its size and `die_at` its middle, X and Y from the footprint's origin. On a
   `flange` that stands, the second number is along Z. `die_thickness` is 0.25 mm unless given, or half
   of the room over what the die lies on where that is less. The usual place is the middle of the body,
@@ -205,14 +205,19 @@ frames, and their sizes are estimates from the package around them, but for what
   a SOT-23 or SOT-223, which widens to a plate; or else on a `paddle`. A paddle below the leads is
   held by a `tie_bar` to each side without leads, or to each corner. The leads run in towards it,
   closer together at their ends, and stop short of it by 0.05 of the body's shorter side, at most 1 mm.
-- **FP-BODY-7.5** What continues a lead is named after its pin. The paddle, the bars and the die belong to
-  no pin.
-- **FP-BODY-7.6** Every solid is closed and within the body. An opaque body hides them in exported files.
+- **FP-BODY-7.5** With the lead frame, a lead and what continues it inside are one solid, named after its
+  pin. So are an exposed pad or a flange and the paddle, rim and bars on it. A paddle and its bars without
+  a pad are one solid that belongs to no pin, as the die does.
+- **FP-BODY-7.6** Every solid is closed, and the inside is within the body. An opaque body hides it in
+  exported files.
 - **FP-BODY-7.7** The exposed pad of a no-lead package has a rim at its top and tie bars from there, all
   of them half as thick as the pad, where the terminals leave room.
 - **FP-BODY-7.8** On a `flange` the middle lead of an odd number, or the first of two, goes to the metal.
   The others end beside it in a wider pad. Where the plastic covers the metal but for its back, a
-  `paddle` is the rest of it.
+  paddle is the rest of it, one solid with the `flange`.
+- **FP-BODY-7.9** The body is hollow where the die is and, with the lead frame, where any metal is: then no
+  two solids share space, and what is around the die and the metal touches them everywhere. With the die
+  alone the leads reach into the body, as they do without `inside`.
 
 ## Known gaps
 

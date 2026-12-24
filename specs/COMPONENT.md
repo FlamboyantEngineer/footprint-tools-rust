@@ -132,8 +132,9 @@ A manufacturer's model for a generated footprint is [another thing](SUPPLIED-MOD
   `export::step`, as it has no exact blocks.
 - **FP-COMP-7.3** `drawn` gives the generated model as a view, in the place it has on its footprint, for
   every package, also one whose pads share a number. Each mesh has the number of its pin. The slots
-  are 0 for the body, 1 for metal, 2 for markings and 3 for a substrate. `Faces::Seen` leaves out the
-  faces that another solid covers, for a body that stays opaque. What is inside a package, and metal
+  are 0 for the body, 1 for metal, 2 for markings and 3 for a substrate. `Faces::All` has every face but
+  the walls of the body that metal or the die lies against, whose own surface is there. `Faces::Seen`
+  leaves out all that another solid covers, for a body that stays opaque. What is inside a package, and metal
   beside its body such as the flange of a TO-220, has no contact and no role.
 
 ## 8. Styles of pins

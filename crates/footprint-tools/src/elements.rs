@@ -61,11 +61,11 @@ pub enum Kind {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Element {
     /// A name of its own in the package, the same each time it is generated: `die`, `encapsulant`,
-    /// `lead_3`, and `lead_3_2` for the second piece of that lead.
+    /// `lead_3`, and `lead_3_2` for a second one with that number.
     pub id: String,
     /// What it is.
     pub kind: Kind,
-    /// The number of the pin that it belongs to. Pieces with the same number are one conductor.
+    /// The number of the pin that it belongs to. Those with the same number are one conductor.
     pub pin: Option<String>,
     /// Its geometry, in millimetres and the place it has on the footprint. Its name is the
     /// [`id`](Self::id).
@@ -84,11 +84,11 @@ impl Element {
 
 /// The elements of a package. Markings, which have no thickness of their own, are left out.
 ///
-/// Leads, the frame and the die are inside the encapsulant, which is given as if they were not. Where
-/// two elements overlap, the one that is first in the list has the volume: cut each by those before
-/// it, or give a cell to the first element that holds it. Elements that only touch share a plane.
+/// With the lead frame of [`Spec::inside`](crate::Spec::inside) no two of them share space: the
+/// encapsulant is hollow where the die and the metal are, and touches them all around.
 ///
-/// Without [`Spec::inside`](crate::Spec::inside) there is neither a die nor a frame.
+/// With the die alone, or nothing inside, the leads reach into the body. There the element that is first
+/// in the list has the volume: cut each by those before it, or give a cell to the first that holds it.
 pub fn of(made: &Generated) -> Vec<Element> {
     let pad = made.package.pins.iter().find(|p| p.id == "EP");
     let pad = pad.and_then(|p| p.lands.first()).map(|l| l.number.as_str());

@@ -3,8 +3,11 @@
 //! Outline drawings do not show it, so all of it is an estimate from the package around it, but for
 //! the size and the place of the die that a spec gives.
 
+use std::collections::BTreeSet;
+
 use crate::Error;
-use crate::model::{colors, shape_solid};
+use crate::boolean::{cut, join, touch};
+use crate::model::{colors, lead_start, shape_solid};
 use crate::package::{Body, BodyKind, Lead, Package, Section, Shape, Side};
 use crate::solid::{Material, P3, Solid};
 use crate::spec::{Family, Inside};
@@ -202,13 +205,16 @@ struct Entry<'a> {
 }
 
 /// Where a lead goes on inside the body; `None` for a contact under it.
-fn entry<'a>(number: &'a str, lead: &Lead, body: Area, floor: f64) -> Option<Entry<'a>> {
+fn entry<'a>(number: &'a str, lead: &Lead, body: Area, own: &Body) -> Option<Entry<'a>> {
     let made = |side, along, width, z: f64, thickness: f64, end| Entry {
         number,
         side,
         along,
         width,
-        z: [(z - thickness / 2.0).max(floor + 0.01), z + thickness / 2.0],
+        z: [
+            (z - thickness / 2.0).max(own.z0 + 0.01),
+            z + thickness / 2.0,
+        ],
         end,
     };
     match lead {
@@ -220,7 +226,14 @@ fn entry<'a>(number: &'a str, lead: &Lead, body: Area, floor: f64) -> Option<Ent
             exit_z,
             edge,
             ..
-        } => Some(made(*side, *along, *width, *exit_z, *thickness, *edge)),
+        } => Some(made(
+            *side,
+            *along,
+            *width,
+            *exit_z,
+            *thickness,
+            lead_start(*edge),
+        )),
         Lead::Flat {
             side,
             along,
@@ -231,7 +244,7 @@ fn entry<'a>(number: &'a str, lead: &Lead, body: Area, floor: f64) -> Option<Ent
             edge,
             ..
         } => {
-            let end = (tip - foot).min(*edge);
+            let end = own.flat_end(*edge, *tip, *foot);
             let z = thickness / 2.0;
             Some(made(*side, *along, *width, z, *thickness, end))
         }
@@ -303,12 +316,30 @@ fn terminals(pkg: &Package) -> Vec<(Side, Area)> {
 struct Plate {
     /// Its plan, counter-clockwise, and what that covers.
     ring: Vec<[f64; 2]>,
+    whole: Area,
+    /// What it covers without a tongue at a side, such as that to the middle lead of a SOT-89.
     area: Area,
     top: f64,
 }
 
 /// The contact as a plate under the body, when it is one.
 fn plate(lead: &Lead) -> Option<Plate> {
+    let flat = |ring: &Vec<[f64; 2]>, top: f64| {
+        let corner = |p: &[f64; 2]| Area { lo: *p, hi: *p };
+        let whole = ring.iter().map(corner).reduce(Area::with)?;
+        // As long as its two sides along X.
+        let sides = ring.iter().filter(|p| {
+            let off = (p[1] - whole.lo[1]).min(whole.hi[1] - p[1]);
+            off < 0.25 * whole.size()[1]
+        });
+        let area = sides.map(corner).reduce(Area::with)?;
+        Some(Plate {
+            ring: ring.clone(),
+            whole,
+            area,
+            top,
+        })
+    };
     match lead {
         Lead::Box { min, max } => {
             let area = Area {
@@ -317,19 +348,16 @@ fn plate(lead: &Lead) -> Option<Plate> {
             };
             Some(Plate {
                 ring: area.ring(),
+                whole: area,
                 area,
                 top: max[2],
             })
         }
-        Lead::Prism { ring, z1, .. } => {
-            let corner = |p: &[f64; 2]| Area { lo: *p, hi: *p };
-            let area = ring.iter().map(corner).reduce(Area::with)?;
-            Some(Plate {
-                ring: ring.clone(),
-                area,
-                top: *z1,
-            })
-        }
+        Lead::Prism { ring, z1, .. } => flat(ring, *z1),
+        Lead::Formed { shapes, .. } => match shapes.as_slice() {
+            [Shape::Prism { ring, z1, .. }] => flat(ring, *z1),
+            _ => None,
+        },
         _ => None,
     }
 }
@@ -400,7 +428,7 @@ pub(crate) fn build(
     let room = outline.grown(-wall - b.inset());
 
     let entries: Vec<Entry> = (pkg.leads())
-        .filter_map(|(n, l)| entry(n, l, outline, b.z0))
+        .filter_map(|(n, l)| entry(n, l, outline, b))
         .collect();
     let pad = (pkg.leads())
         .filter_map(|(_, l)| plate(l))
@@ -471,6 +499,82 @@ pub(crate) fn build(
     Ok((solids, None))
 }
 
+/// Puts what [`build`] made into the solids of a model, so that none is in the space of another: what
+/// is one piece of metal becomes one solid, and the body is hollow where the die is and, with the
+/// `leadframe`, where any metal is. The text is a note on what could not be done.
+pub(crate) fn fit(all: &mut Vec<Solid>, inner: Vec<Solid>, leadframe: bool) -> Option<String> {
+    if inner.is_empty() {
+        return None;
+    }
+    let mut failed: Vec<String> = Vec::new();
+    let (die, mut metal): (Vec<Solid>, Vec<Solid>) = inner.into_iter().partition(|s| s.name == DIE);
+    if leadframe {
+        // The metal of the frame belongs to the pad or the flange that it is on.
+        let fingers: BTreeSet<String> = (metal.iter())
+            .filter(|s| s.name.starts_with("pin_"))
+            .map(|s| s.name.clone())
+            .collect();
+        let one = |a: &Solid, b: &Solid| {
+            let free = |s: &Solid| NAMES.contains(&s.name.as_str());
+            let holds = |s: &Solid| {
+                s.name == "flange" || s.name.starts_with("pin_") && !fingers.contains(&s.name)
+            };
+            a.name == b.name && (free(a) || fingers.contains(&a.name))
+                || free(a) && (free(b) || holds(b))
+                || free(b) && holds(a)
+        };
+        all.append(&mut metal);
+        let mut pieces: Vec<Option<Solid>> = std::mem::take(all).into_iter().map(Some).collect();
+        for i in 0..pieces.len() {
+            let Some(first) = pieces[i].take() else {
+                continue;
+            };
+            let mut group = vec![first];
+            let mut next = 0;
+            while let Some(from) = group.get(next).filter(|s| s.material == Material::Metal) {
+                let more: Vec<usize> = (pieces.iter().enumerate())
+                    .filter_map(|(k, p)| Some((k, p.as_ref()?)))
+                    .filter(|(_, p)| {
+                        p.material == Material::Metal && one(from, p) && touch(from, p)
+                    })
+                    .map(|(k, _)| k)
+                    .collect();
+                group.extend(more.into_iter().filter_map(|k| pieces[k].take()));
+                next += 1;
+            }
+            let parts: Vec<&Solid> = group.iter().collect();
+            if parts.len() < 2 {
+                all.append(&mut group);
+            } else if let Some(joined) = join(&parts) {
+                all.push(joined);
+            } else {
+                failed.push(group[0].name.clone());
+                all.append(&mut group);
+            }
+        }
+    }
+    let metal = all
+        .iter()
+        .filter(|s| leadframe && s.material == Material::Metal);
+    let tools: Vec<&Solid> = metal.chain(&die).collect();
+    let hollow = |s: &Solid| {
+        let filled = matches!(s.material, Material::Body | Material::Substrate) && !s.sheet;
+        filled.then(|| cut(s, &tools).ok_or_else(|| s.name.clone()))
+    };
+    let cuts: Vec<_> = all.iter().map(hollow).collect();
+    for (s, made) in all.iter_mut().zip(cuts) {
+        match made {
+            Some(Ok(made)) => *s = made,
+            Some(Err(name)) => failed.push(name),
+            None => {}
+        }
+    }
+    all.extend(die);
+    let names = failed.join(", ");
+    (!failed.is_empty())
+        .then(|| format!("the solids of {names} still overlap with the inside of the package"))
+}
+
 /// The lead frame as it is made.
 struct Frame<'a> {
     solids: Vec<Solid>,
@@ -497,6 +601,7 @@ impl Frame<'_> {
     /// leads leave room for that.
     fn on_pad(&mut self, plate: &Plate, die: Area, around: Area, pkg: &Package) -> Support {
         let (pad, top) = (plate.area, plate.top);
+        let whole = plate.whole.within(self.outline);
         if !pad.holds(die)
             && let Some((low, thick)) = self.leads()
         {
@@ -504,7 +609,7 @@ impl Frame<'_> {
             if z[1] - z[0] > DOWNSET {
                 self.metal(PADDLE, around, z);
                 return Support {
-                    area: around.with(pad),
+                    area: around.with(whole),
                     top: z[1],
                 };
             }
@@ -514,7 +619,7 @@ impl Frame<'_> {
             self.over_pad(plate, [f64::midpoint(pkg.body.z0, top), top], &terminals);
         }
         Support {
-            area: pad.with(die),
+            area: whole.with(die),
             top,
         }
     }
@@ -721,7 +826,15 @@ impl Frame<'_> {
                     [at, scale * e.width]
                 };
                 let name = format!("pin_{}", e.number);
-                self.strip(&name, *e, [inner, straight], [e.along, e.width], to);
+                // The lead itself goes on straight from the side of the body to its end.
+                let straight = straight - (self.outline.reach(side) - e.end);
+                self.strip(
+                    &name,
+                    *e,
+                    [inner, straight.max(0.0)],
+                    [e.along, e.width],
+                    to,
+                );
             }
         }
     }
@@ -753,6 +866,8 @@ impl Frame<'_> {
         let straight = (0..2).all(|k| (from[k] - to[k]).abs() < 1e-9);
         let line: Vec<_> = if straight {
             vec![line[0], line[3]]
+        } else if most <= 0.0 {
+            vec![line[0], line[1], line[3]]
         } else {
             line.to_vec()
         };

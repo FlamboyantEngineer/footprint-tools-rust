@@ -97,7 +97,8 @@ pub struct Spec {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Inside {
-    /// Whether the lead frame is drawn, and not only the die.
+    /// Whether the lead frame is drawn, and not only the die. Each lead is then one solid with what
+    /// continues it inside, and the body is hollow where the metal is, as it is for the die.
     pub leadframe: bool,
     /// Size of the die, X and Y. When absent, 0.7 of the exposed pad each way, 0.6 of the metal of a
     /// flange, or 0.45 of the body. On a flange that stands, the second number is along Z, here and

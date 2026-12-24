@@ -1331,7 +1331,7 @@ mod tests {
             hi[0] - lo[0]
         };
         let usual = die(&h);
-        assert!(alpha(&h) < 0.5 && colors(&h, "3").len() == 2);
+        assert!(alpha(&h) < 0.5 && colors(&h, "3").len() == 1);
         // The end of pin 6 in the body is reached only through it.
         let lead = in_3d(&h, [1.8, -0.635, 0.84]);
         click_at(&mut h, lead, egui::Modifiers::NONE);

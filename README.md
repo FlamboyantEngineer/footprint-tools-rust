@@ -162,6 +162,9 @@ jedec = "QFN-32-5x5-0.5"
 die = [2.4, 2.4]        # optional, mm; centered unless die_at says otherwise
 ```
 
+The die is carved out of the body. So is the lead frame, whose leads are one solid each with what
+continues them inside; `leadframe = false` leaves the frame out.
+
 For simulation, `elements::of` takes the generated package apart: the encapsulant, the die, the frame
 and every lead are closed solids that say what they are and which pin they belong to, each with a
 watertight surface or as a solid of its own in a STEP file. See [specs/ELEMENTS.md](specs/ELEMENTS.md).

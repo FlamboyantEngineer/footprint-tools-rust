@@ -91,6 +91,7 @@
     )
 )]
 
+mod boolean;
 pub mod carrier;
 pub mod component;
 pub mod datasheet;
@@ -684,8 +685,8 @@ pub fn generate_with(
     let mut model = model::build(&package, &pin1, &markings, &fields, palette);
     if let Some(asked) = &spec.inside {
         let (solids, note) = inside::build(asked, &family, &package)?;
-        model.solids.extend(solids);
         notes.extend(note);
+        notes.extend(inside::fit(&mut model.solids, solids, asked.leadframe));
     }
     // The colours of a supplied model are for its own parts.
     if let Some(own) = spec.model.as_ref().filter(|m| m.file.is_empty()) {

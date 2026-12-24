@@ -26,11 +26,11 @@ fn a_package_comes_apart_into_its_elements() {
         kinds
     };
     let soic = count("MS-012-AA");
-    // The paddle and two bars, and each lead outside and inside the body.
+    // The paddle has its bars, and each lead what continues it inside.
     let expected = [
         (Kind::Die, 1),
-        (Kind::Frame, 3),
-        (Kind::Lead, 16),
+        (Kind::Frame, 1),
+        (Kind::Lead, 8),
         (Kind::Encapsulant, 1),
     ];
     assert_eq!(soic, BTreeMap::from(expected));
@@ -53,49 +53,57 @@ fn a_package_comes_apart_into_its_elements() {
     let soic = elements::of(&made("MS-012-AA"));
     let third = soic.iter().filter(|e| e.pin.as_deref() == Some("3"));
     let ids: Vec<_> = third.map(|e| e.id.as_str()).collect();
-    assert_eq!(ids, ["lead_3", "lead_3_2"]);
+    assert_eq!(ids, ["lead_3"]);
 }
 
 /// FP-ELEM-1.3 and 1.4: in every built-in outline the ids are single, the surfaces are watertight,
 /// and what is within the encapsulant comes before it.
 #[test]
 fn every_element_can_be_meshed() {
-    for outline in jedec::all() {
-        let id = &outline.id;
-        let all = elements::of(&made(id));
-        let ids: BTreeSet<_> = all.iter().map(|e| &e.id).collect();
-        assert_eq!(ids.len(), all.len(), "{id}");
-        for e in &all {
-            let (vertices, triangles) = e.surface();
-            let mut edges = BTreeMap::new();
-            for t in &triangles {
-                for k in 0..3 {
-                    *edges.entry((t[k], t[(k + 1) % 3])).or_insert(0) += 1;
-                }
-            }
-            for ((a, b), n) in &edges {
-                let matched = *n == 1 && edges.get(&(*b, *a)) == Some(&1);
-                assert!(matched, "{id} {}: {a} {b}", e.id);
-            }
-            let at = |i: u32| vertices[i as usize];
-            let volume: f64 = (triangles.iter())
-                .map(|t| {
-                    let [a, b, c] = t.map(at);
-                    (a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0])
-                        + a[2] * (b[0] * c[1] - b[1] * c[0]))
-                        / 6.0
-                })
-                .sum();
-            assert!(volume > 0.0, "{id} {}: {volume}", e.id);
+    let outlines = jedec::all();
+    let threads = std::thread::available_parallelism().map_or(4, usize::from);
+    std::thread::scope(|scope| {
+        for k in 0..threads {
+            let own = outlines.iter().skip(k).step_by(threads);
+            scope.spawn(move || own.for_each(|o| meshable(&o.id)));
         }
-        let body = |e: &Element| matches!(e.kind, Kind::Encapsulant | Kind::Housing);
-        let first = all.iter().position(body).unwrap_or(all.len());
-        assert!(all[first..].iter().all(body), "{id}");
-        assert!(all[1..].iter().all(|e| e.kind != Kind::Die), "{id}");
-    }
+    });
 }
 
-/// FP-ELEM-1.5: the STEP file has a solid for each element, by its id.
+fn meshable(id: &str) {
+    let all = elements::of(&made(id));
+    let ids: BTreeSet<_> = all.iter().map(|e| &e.id).collect();
+    assert_eq!(ids.len(), all.len(), "{id}");
+    for e in &all {
+        let (vertices, triangles) = e.surface();
+        let mut edges = BTreeMap::new();
+        for t in &triangles {
+            for k in 0..3 {
+                *edges.entry((t[k], t[(k + 1) % 3])).or_insert(0) += 1;
+            }
+        }
+        for ((a, b), n) in &edges {
+            let matched = *n == 1 && edges.get(&(*b, *a)) == Some(&1);
+            assert!(matched, "{id} {}: {a} {b}", e.id);
+        }
+        let at = |i: u32| vertices[i as usize];
+        let volume: f64 = (triangles.iter())
+            .map(|t| {
+                let [a, b, c] = t.map(at);
+                (a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0])
+                    + a[2] * (b[0] * c[1] - b[1] * c[0]))
+                    / 6.0
+            })
+            .sum();
+        assert!(volume > 0.0, "{id} {}: {volume}", e.id);
+    }
+    let body = |e: &Element| matches!(e.kind, Kind::Encapsulant | Kind::Housing);
+    let first = all.iter().position(body).unwrap_or(all.len());
+    assert!(all[first..].iter().all(body), "{id}");
+    assert!(all[1..].iter().all(|e| e.kind != Kind::Die), "{id}");
+}
+
+/// FP-ELEM-1.5 and FP-FILE-1.1: the STEP file has a solid for each element, by its id.
 #[test]
 fn a_step_file_names_the_elements() {
     let all = elements::of(&made("MS-012-AA"));
@@ -103,5 +111,15 @@ fn a_step_file_names_the_elements() {
     for e in &all {
         assert!(step.contains(&format!("'{}'", e.id)), "{}", e.id);
     }
-    assert_eq!(step.matches("MANIFOLD_SOLID_BREP(").count(), all.len());
+    let solids = ["MANIFOLD_SOLID_BREP(", "BREP_WITH_VOIDS("].map(|k| step.matches(k).count());
+    assert_eq!(solids, [all.len() - 1, 1]);
+    // The die is all around in the plastic when the frame is not there.
+    let bare = "jedec = \"MS-012-AA\"\n[inside]\nleadframe = false";
+    let bare = Spec::from_toml(bare).expect("a spec");
+    let bare = generate(&bare, Pick::Nom, &BTreeMap::new()).expect("generates");
+    let step = export::step::write(&bare.model, &export::step::StepInfo::default());
+    let hollow = step
+        .lines()
+        .filter(|l| l.contains("BREP_WITH_VOIDS('body'"));
+    assert_eq!(hollow.count(), 1);
 }

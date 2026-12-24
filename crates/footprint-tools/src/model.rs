@@ -950,6 +950,11 @@ pub fn check(pkg: &Package) -> Result<(), Error> {
     Ok(())
 }
 
+/// How far from the centre a gull-wing lead starts, inside the body whose side is at `edge`.
+pub(crate) fn lead_start(edge: f64) -> f64 {
+    edge - 0.25_f64.min(edge * 0.2)
+}
+
 /// The outline of a gull-wing lead in its own plane, distances from the package's centre and
 /// heights: level out of the body's side at `edge` with its centre at `exit_z`, down, and along
 /// the board to `tip`. It never leaves that span.
@@ -967,7 +972,7 @@ fn lead_profile(edge: f64, tip: f64, foot: f64, t: f64, exit_z: f64) -> Vec<[f64
     const BEND: f64 = 0.9;
     // Sideways for each millimetre down: 8 degrees from upright.
     const LEAN: f64 = 0.14;
-    let start = edge - (0.25f64).min(edge * 0.2);
+    let start = lead_start(edge);
     let (out, drop) = (tip - edge, exit_z - t / 2.0);
     // The top corner of the bend lies this much further out than the lower one.
     let bend = |run: f64| t * (drop.atan2(run) / 2.0).tan();
