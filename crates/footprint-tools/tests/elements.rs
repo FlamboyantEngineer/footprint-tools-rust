@@ -42,6 +42,13 @@ fn a_package_comes_apart_into_its_elements() {
     let chip = count("0603");
     assert_eq!(chip.keys().max(), Some(&Kind::Housing));
 
+    // What works in a passive part comes first, as a die does.
+    assert_eq!(chip.keys().min(), Some(&Kind::Resistive));
+    assert_eq!(count("EIA-7343-31")[&Kind::Pellet], 1);
+    assert_eq!(count("LED-3528-2")[&Kind::Housing], 3);
+    let film = count("CAP-FILM-7.2x2.5x6.5");
+    assert_eq!(film, BTreeMap::from([(Kind::Lead, 2), (Kind::Housing, 1)]));
+
     let bga = include_str!("../../../examples/specs/bga-depop.toml");
     let mut spec = Spec::from_toml(bga).expect("a spec");
     spec.inside = Some(footprint_tools::spec::Inside::default());
@@ -100,7 +107,8 @@ fn meshable(id: &str) {
     let body = |e: &Element| matches!(e.kind, Kind::Encapsulant | Kind::Housing);
     let first = all.iter().position(body).unwrap_or(all.len());
     assert!(all[first..].iter().all(body), "{id}");
-    assert!(all[1..].iter().all(|e| e.kind != Kind::Die), "{id}");
+    // A bridge and a lamp of several colors have more than one.
+    assert!(all.is_sorted_by_key(|e| e.kind != Kind::Die), "{id}");
 }
 
 /// FP-ELEM-1.5 and FP-FILE-1.1: the STEP file has a solid for each element, by its id.

@@ -1,9 +1,11 @@
 //! The inside of a flange-mounted part: the die on the metal that its flange is, and the leads that
 //! end beside it in pads for the bond wires.
 //!
+//! Full packs have that metal inside the plastic, and single in-line parts an upright lead frame.
+//!
 //! The plane is that of the flange: across the part, and along it from its leads to its other end.
 
-use super::{Area, DIE, LEAST_FINGER, PADDLE, WALL, thickness, unfit};
+use super::{Area, DIE, LEAST_FINGER, PADDLE, TIE_BAR, WALL, thickness, unfit};
 use crate::Error;
 use crate::model::{colors, shape_solid};
 use crate::package::{Body, Lead, Package, PlateAxis, Section, Shape};
@@ -34,32 +36,101 @@ pub(super) fn plate(body: &Body) -> Option<&Shape> {
     matches!(flange.shape, Shape::Plate { .. }).then_some(&flange.shape)
 }
 
+/// The metal inside a full pack.
+pub(super) struct Pack {
+    pub(super) plate: Shape,
+    /// Where the plastic over it gets thinner, along the part.
+    pub(super) end: f64,
+}
+
+/// Plastic behind the metal of a full pack, as a share of its thickness.
+const BEHIND: f64 = 0.12;
+
+/// The metal that a body has inside which is plastic on all sides; `None` for any other body.
+pub(super) fn full_pack(body: &Body) -> Option<Pack> {
+    if body.parts.iter().any(|p| p.material != Material::Body) {
+        return None;
+    }
+    let named = |name: &str| body.parts.iter().find(|p| p.name == name);
+    let face = named("body")?;
+    let Shape::Plate {
+        ring,
+        holes,
+        from,
+        to,
+        facing,
+    } = &named("back").unwrap_or(face).shape
+    else {
+        return None;
+    };
+    let mut space = Space {
+        facing: *facing,
+        face: *from,
+        up: 1.0,
+    };
+    let (all, [near, far]) = space.plastic(body)?;
+    let whole = far - near;
+    // The leads stand in front of the metal, and so does the thicker plastic.
+    if *facing == PlateAxis::Front || far - to < from - near {
+        (space.face, space.up) = (*to, -1.0);
+    }
+    let bounds = shape_solid("", colors::LEADFRAME, Material::Body, &face.shape, None).bounds();
+    let along = space.axes().0;
+    let end = bounds.1[along].min(all.hi[1]);
+    let [wide, long] = all.size();
+    let edge = 0.08 * wide;
+    let cut = 0.06 * wide;
+    let [x0, x1] = [all.lo[0] + edge, all.hi[0] - edge];
+    let [s0, s1] = [all.lo[1] + 0.18 * long, all.hi[1] - 0.06 * long];
+    if ring.len() < 3 {
+        return None;
+    }
+    let depth = [BEHIND * whole, (BEHIND + METAL) * whole].map(|d| space.face + space.up * d);
+    Some(Pack {
+        plate: Shape::Plate {
+            ring: vec![
+                [x0, s0],
+                [x1, s0],
+                [x1, s1 - cut],
+                [x1 - cut, s1],
+                [x0 + cut, s1],
+                [x0, s1 - cut],
+            ],
+            holes: holes.iter().map(|(at, d)| (*at, d + edge)).collect(),
+            from: depth[0].min(depth[1]),
+            to: depth[0].max(depth[1]),
+            facing: *facing,
+        },
+        end,
+    })
+}
+
 /// A lead where it enters the plastic.
-struct End<'a> {
-    number: &'a str,
-    across: f64,
-    width: f64,
+pub(super) struct End<'a> {
+    pub(super) number: &'a str,
+    pub(super) across: f64,
+    pub(super) width: f64,
     /// Where it ends in the plastic.
-    inner: f64,
+    pub(super) inner: f64,
     /// Its two faces, as depths over the metal.
-    depth: [f64; 2],
+    pub(super) depth: [f64; 2],
 }
 
 /// The space of the part over its metal.
-struct Space {
-    facing: PlateAxis,
+pub(super) struct Space {
+    pub(super) facing: PlateAxis,
     /// Where the face of the metal is, along the way it faces, and which way the plastic is.
-    face: f64,
-    up: f64,
+    pub(super) face: f64,
+    pub(super) up: f64,
 }
 
 impl Space {
-    fn depth(&self, at: f64) -> f64 {
+    pub(super) fn depth(&self, at: f64) -> f64 {
         (at - self.face) * self.up
     }
 
     /// A plate between two depths.
-    fn solid(
+    pub(super) fn solid(
         &self,
         (name, color, material): (&str, Rgba, Material),
         ring: Vec<[f64; 2]>,
@@ -108,7 +179,7 @@ impl Space {
         }
     }
 
-    fn end<'a>(&self, number: &'a str, lead: &Lead) -> Option<End<'a>> {
+    pub(super) fn end<'a>(&self, number: &'a str, lead: &Lead) -> Option<End<'a>> {
         let Lead::Formed { shapes, .. } = lead else {
             return None;
         };
@@ -159,11 +230,17 @@ fn joined(count: usize) -> Option<usize> {
     }
 }
 
-/// Builds the leads and the die on the `flange` of a part.
+/// Builds the leads and the die on the `flange` of a part. In a full pack that metal is inside, and
+/// `pack` is where the plastic over it ends or gets thinner.
 ///
 /// # Errors
 /// When the die does not fit into the plastic over the metal.
-pub(super) fn build(asked: &Inside, flange: &Shape, pkg: &Package) -> Result<Vec<Solid>, Error> {
+pub(super) fn build(
+    asked: &Inside,
+    flange: &Shape,
+    pack: Option<f64>,
+    pkg: &Package,
+) -> Result<Vec<Solid>, Error> {
     let Shape::Plate {
         ring,
         holes,
@@ -196,7 +273,7 @@ pub(super) fn build(asked: &Inside, flange: &Shape, pkg: &Package) -> Result<Vec
     let shown = to - from;
     let least = under.unwrap_or(whole) - UNDER_LEADS;
     let hidden = (METAL * (whole + shown) - shown).min(least);
-    let covered = plastic.holds(metal) && hidden > 0.0;
+    let covered = pack.is_none() && plastic.holds(metal) && hidden > 0.0;
     let top = if covered { hidden } else { 0.0 };
 
     let long = plastic.size()[1];
@@ -205,6 +282,9 @@ pub(super) fn build(asked: &Inside, flange: &Shape, pkg: &Package) -> Result<Vec
     let end = (start + LEAD * long).max(metal.lo[1] + BESIDE * long);
     let mut room = metal.within(plastic.grown(-WALL));
     room.lo[1] = room.lo[1].max(end + gap);
+    if let Some(end) = pack {
+        room.hi[1] = room.hi[1].min(end - gap);
+    }
     for ([_, s], d) in holes {
         // The die is between the leads and the hole.
         if s - d / 2.0 < plastic.hi[1] {
@@ -217,7 +297,7 @@ pub(super) fn build(asked: &Inside, flange: &Shape, pkg: &Package) -> Result<Vec
         .unwrap_or_else(|| room.usual(at, room.size().map(|v| ON_PLATE * v)));
     let die = Area::about(at, size);
     if !room.holds(die) || size.iter().any(|v| *v <= 0.0) {
-        return Err(unfit(die, room));
+        return Err(unfit(DIE, die, room));
     }
     let most = (1.0 - SLOPE) * (whole - top) - WALL;
     let thick = thickness(asked, most)?;
@@ -229,6 +309,13 @@ pub(super) fn build(asked: &Inside, flange: &Shape, pkg: &Package) -> Result<Vec
             solids.push(space.solid(of, ring.clone(), holes, [0.0, top]));
         }
         let one = joined(ends.len());
+        if pack.is_some() {
+            // One piece of metal with that lead.
+            let name = one.and_then(|i| ends.get(i));
+            let name = name.map_or_else(|| PADDLE.to_owned(), |e| format!("pin_{}", e.number));
+            let (color, metal) = (colors::LEADFRAME, Material::Metal);
+            solids.push(shape_solid(&name, color, metal, flange, None));
+        }
         let pitch = ends.windows(2).filter_map(|w| match w {
             [a, b] => Some(b.across - a.across),
             _ => None,
@@ -273,5 +360,112 @@ pub(super) fn build(asked: &Inside, flange: &Shape, pkg: &Package) -> Result<Vec
     }
     let of = (DIE, colors::SILICON, Material::Body);
     solids.push(space.solid(of, die.ring(), &[], [top, top + thick]));
+    Ok(solids)
+}
+
+/// Share of an upright body, from its foot, that the leads take, and that the metal under the die is
+/// wide.
+const FOOT: f64 = 0.28;
+const ACROSS: f64 = 0.62;
+/// Share of the metal that the usual die covers each way.
+const ON_PADDLE: f64 = 0.6;
+
+/// Builds the upright lead frame of a single in-line part, with the die on its front. The middle lead of
+/// a few goes to the metal under the die; that of many is held at its sides.
+///
+/// # Errors
+/// When the die does not fit into the plastic in front of the metal.
+pub(super) fn upright(asked: &Inside, pkg: &Package) -> Result<Vec<Solid>, Error> {
+    let b = &pkg.body;
+    let level = Space {
+        facing: PlateAxis::Front,
+        face: 0.0,
+        up: -1.0,
+    };
+    let mut ends: Vec<End> = (pkg.leads()).filter_map(|(n, l)| level.end(n, l)).collect();
+    ends.sort_by(|p, q| p.across.total_cmp(&q.across));
+    let Some(first) = ends.first() else {
+        return Ok(Vec::new());
+    };
+    // Depths count from its front, and the metal is as thick as flat leads are, or thinner than wires.
+    let sheet = (first.depth[1] - first.depth[0]).min(0.4);
+    let middle = f64::midpoint(first.depth[0], first.depth[1]);
+    let space = Space {
+        face: -(middle + sheet / 2.0),
+        ..level
+    };
+    let metal = [-sheet, 0.0];
+    let wall = WALL.max(0.03 * b.x.min(b.z1 - b.z0));
+    let plastic = Area {
+        lo: [b.at[0] - b.x / 2.0, b.z0],
+        hi: [b.at[0] + b.x / 2.0, b.z1],
+    };
+    let high = plastic.size()[1];
+    let foot = plastic.lo[1] + FOOT * high;
+    let top = plastic.hi[1] - wall.max(0.1 * high);
+    let half = ACROSS * b.x / 2.0;
+    let paddle = Area {
+        lo: [b.at[0] - half, foot + 0.05 * high],
+        hi: [b.at[0] + half, top],
+    };
+    let at = asked.die_at.unwrap_or(paddle.center());
+    let size = asked
+        .die
+        .unwrap_or_else(|| paddle.usual(at, paddle.size().map(|v| ON_PADDLE * v)));
+    let die = Area::about(at, size);
+    if !paddle.holds(die) || size.iter().any(|v| *v <= 0.0) {
+        return Err(unfit(DIE, die, paddle));
+    }
+    let front = space.depth(b.at[1] - b.y / 2.0) - WALL;
+    let thick = thickness(asked, front)?;
+    let mut solids = Vec::new();
+    if asked.leadframe {
+        let one = joined(ends.len()).filter(|_| ends.len() < 8);
+        let of = one.and_then(|i| ends.get(i));
+        let name = of.map_or_else(|| PADDLE.to_owned(), |e| format!("pin_{}", e.number));
+        let frame = |name: &str, area: Area| {
+            let of = (name, colors::LEADFRAME, Material::Metal);
+            space.solid(of, area.ring(), &[], metal)
+        };
+        solids.push(frame(&name, paddle));
+        if one.is_none() {
+            let z = [paddle.hi[1] - 0.2 * paddle.size()[1], paddle.hi[1]];
+            let sides = [
+                [plastic.lo[0] + wall, paddle.lo[0]],
+                [paddle.hi[0], plastic.hi[0] - wall],
+            ];
+            for x in sides {
+                let bar = Area {
+                    lo: [x[0], z[0]],
+                    hi: [x[1], z[1]],
+                };
+                solids.push(frame(TIE_BAR, bar));
+            }
+        }
+        let pitch = ends.windows(2).filter_map(|w| match w {
+            [a, b] => Some(b.across - a.across),
+            _ => None,
+        });
+        let pitch = pitch.reduce(f64::min).unwrap_or(f64::INFINITY);
+        for (i, e) in ends.iter().enumerate() {
+            let own = one == Some(i);
+            let wide = if own {
+                e.width
+            } else {
+                (BOND_PAD * e.width).min(0.75 * pitch).max(e.width)
+            };
+            let most = plastic.grown(-wall);
+            let pad = Area {
+                lo: [(e.across - wide / 2.0).max(most.lo[0]), e.inner],
+                hi: [
+                    (e.across + wide / 2.0).min(most.hi[0]),
+                    if own { paddle.lo[1] } else { foot },
+                ],
+            };
+            solids.push(frame(&format!("pin_{}", e.number), pad));
+        }
+    }
+    let of = (DIE, colors::SILICON, Material::Body);
+    solids.push(space.solid(of, die.ring(), &[], [0.0, thick]));
     Ok(solids)
 }

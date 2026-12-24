@@ -68,7 +68,9 @@ fn points((lo, hi): ([f64; 3], [f64; 3])) -> impl Iterator<Item = [f64; 3]> {
 fn fills(with: &Generated, id: &str, pick: Pick, leadframe: bool) {
     let plain = made(&format!("jedec = \"{id}\""), pick).expect("generates");
     let real = |s: &&Solid| !s.sheet && s.material != Material::Marking;
-    let plastic = |s: &&Solid| s.material == Material::Body;
+    // The mark of a chip lamp is paint, and the glaze of a resistor array a coat.
+    let coat = |s: &Solid| ["cathode_mark", "glaze"].contains(&s.name.as_str());
+    let plastic = |s: &&Solid| s.material == Material::Body && !coat(s);
     for body in plain.model.solids.iter().filter(plastic) {
         let bounds = body.bounds();
         for p in points(bounds).filter(|p| holds(body, *p)) {
@@ -147,7 +149,7 @@ fn every_outline_has_an_inside_that_shorts_nothing() {
             .collect();
         work.into_iter().map(|w| w.join().expect("checked")).sum()
     });
-    assert!(filled > 300, "only {filled} of {}", outlines.len());
+    assert!(filled > 1700, "only {filled} of {}", outlines.len());
 }
 
 /// Checks one outline, and says whether it has an inside.
@@ -160,8 +162,20 @@ fn checked(id: &str) -> bool {
         let with = made(&format!("jedec = \"{id}\"\n[inside]\n"), pick);
         let with = with.unwrap_or_else(|e| panic!("{id} {pick:?}: {e}"));
         let solids = inner(&with, id, pick);
-        if solids.is_empty() {
-            assert!(with.notes.iter().any(|n| n.starts_with("inside")), "{id}");
+        if with.model.solids.iter().all(|s| s.name != "die") {
+            let said = with.notes.iter().any(|n| n.starts_with("inside"));
+            let film = with
+                .model
+                .solids
+                .iter()
+                .any(|s| ["resistive", "pellet"].contains(&s.name.as_str()));
+            assert!(said != film, "{id}: {:?}", with.notes);
+            if film || with.notes.iter().any(|n| n.ends_with("is one block")) {
+                fills(&with, id, pick, true);
+                for s in with.model.solids.iter().filter(|s| !s.sheet) {
+                    assert!(s.is_closed(), "{id} {pick:?} {}", s.name);
+                }
+            }
             continue;
         }
         any = true;
@@ -198,7 +212,7 @@ fn checked(id: &str) -> bool {
                 );
             }
         }
-        one(&solids, "die");
+        assert!(solids.iter().any(|s| s.name == "die"), "{id}");
         let plans: Vec<_> = solids.iter().map(plans).collect();
         for (i, a) in solids.iter().enumerate() {
             for (k, b) in solids.iter().enumerate().skip(i + 1) {
@@ -214,7 +228,7 @@ fn checked(id: &str) -> bool {
                 let common = a0[2].max(b0[2]) - 1e-9..a1[2].min(b1[2]) + 1e-9;
                 let touch = plans[i].iter().any(|(y, a)| {
                     let mut level = (plans[k].iter()).filter(|(z, _)| {
-                        (y - z).abs() < 0.1 && common.contains(y) && common.contains(z)
+                        (y - z).abs() < 0.04 && common.contains(y) && common.contains(z)
                     });
                     level.any(|(_, b)| cross(a, b))
                 });
@@ -312,11 +326,10 @@ fn the_lead_frame_is_optional() {
     assert_eq!(names(&bare, "MS-012-AA"), ["die"]);
     let chip = part("0603", "");
     assert_eq!(names(&chip, "0603"), Vec::<String>::new());
-    assert!(
-        chip.notes[0].starts_with("inside is not used"),
-        "{:?}",
-        chip.notes
-    );
+    let can = part("TO-18-3", "");
+    assert_eq!(names(&can, "TO-18-3"), Vec::<String>::new());
+    let note = can.notes.first().expect("a note");
+    assert!(note.starts_with("inside is not used"), "{note}");
     let bga = made(
         include_str!("../../../examples/specs/bga-depop.toml"),
         Pick::Nom,
@@ -447,4 +460,163 @@ fn the_die_of_a_flange_mounted_part_lies_on_the_flange() {
     assert!((flange.0[1] - die.1[1]).abs() < 1e-9 && flange.1[1] - flange.0[1] > 1.0);
     let too_high = "jedec = \"TO-220-3\"\n[inside]\ndie_at = [0.0, 17.0]";
     assert!(matches!(made(too_high, Pick::Nom), Err(Error::Invalid(_))));
+}
+
+fn bounds(g: &Generated, name: &str) -> ([f64; 3], [f64; 3]) {
+    one(&g.model.solids, name).bounds()
+}
+
+/// FP-BODY-7.10: the body of a passive part is one block, whatever it is drawn as.
+#[test]
+fn a_passive_part_is_one_block() {
+    for id in [
+        "CAPAE-6.3x5.8",
+        "CAP-RADIAL-5x11",
+        "CAP-FILM-7.2x2.5x6.5",
+        "INDUCTOR-SHIELDED-6033",
+        "DIN0207",
+        "MMA0204",
+    ] {
+        let g = part(id, "");
+        let solids = g.model.solids.iter().filter(|s| !s.sheet);
+        let own = solids.filter(|s| s.material != Material::Marking && !s.name.starts_with("pin_"));
+        let names: Vec<_> = own.map(|s| (s.name.as_str(), s.material)).collect();
+        assert_eq!(names, [("body", Material::Body)], "{id}");
+        assert!(g.notes.iter().any(|n| n.contains("one block")), "{id}");
+    }
+}
+
+/// FP-BODY-7.11: a chip resistor has its element on the ceramic from one terminal to the other, and an
+/// array one for each pair.
+#[test]
+fn a_resistor_has_its_element_on_the_ceramic() {
+    let g = part("0805", "");
+    let (lo, hi) = bounds(&g, "resistive");
+    let (body, first, second) = (bounds(&g, "body"), bounds(&g, "pin_1"), bounds(&g, "pin_2"));
+    assert!((hi[2] - body.1[2]).abs() < 1e-9 && (hi[2] - lo[2] - 0.01).abs() < 1e-9);
+    assert!((lo[0] - first.1[0]).abs() < 1e-9 && (hi[0] - second.0[0]).abs() < 1e-9);
+    let set = part("0805", "die = [0.8, 0.5]\ndie_thickness = 0.02");
+    let (lo, hi) = bounds(&set, "resistive");
+    assert!((hi[0] - lo[0] - 0.8).abs() < 1e-9 && (hi[2] - lo[2] - 0.02).abs() < 1e-9);
+    let large = "jedec = \"0805\"\n[inside]\ndie = [0.8, 2.0]";
+    let Err(Error::Invalid(said)) = made(large, Pick::Nom) else {
+        panic!("a wide element is taken");
+    };
+    assert!(said.contains("resistive element"), "{said}");
+
+    let array = part("4X0603-CONCAVE", "");
+    let film = |s: &&Solid| s.name == "resistive";
+    assert_eq!(array.model.solids.iter().filter(film).count(), 4);
+}
+
+/// FP-BODY-7.12: the other lead of a flat diode goes over the die in a clip that lies on it.
+#[test]
+fn a_flat_diode_has_a_clip() {
+    for id in ["SMA", "SOD-123W", "SMP"] {
+        let g = part(id, "");
+        let die = bounds(&g, "die");
+        let clip = one(&g.model.solids, "pin_2");
+        let on = plans(clip).into_iter().any(|(z, ring)| {
+            let over = ring
+                .iter()
+                .any(|p| (0..2).all(|k| p[k] > die.0[k] && p[k] < die.1[k]));
+            over && (z - die.1[2]).abs() < 1e-9
+        });
+        assert!(on, "{id}");
+    }
+}
+
+/// FP-BODY-7.13: a tantalum capacitor has its pellet between the wire of the anode and the frame of
+/// the cathode, which lies on it.
+#[test]
+fn a_tantalum_capacitor_has_a_pellet() {
+    let g = part("EIA-7343-31", "");
+    let pellet = bounds(&g, "pellet");
+    let (anode, cathode) = (bounds(&g, "pin_1"), bounds(&g, "pin_2"));
+    assert!(
+        (anode.1[0] - pellet.0[0]).abs() < 1e-9,
+        "{anode:?} {pellet:?}"
+    );
+    assert!(cathode.0[0] < pellet.1[0] && cathode.1[2] > pellet.1[2]);
+    let large = "jedec = \"EIA-7343-31\"\n[inside]\ndie_thickness = 5.0";
+    assert!(matches!(made(large, Pick::Nom), Err(Error::Invalid(_))));
+}
+
+/// FP-BODY-7.14: an in-line bridge has two dies on the plate of its first lead, and one on each of the
+/// two in the middle.
+#[test]
+fn a_bridge_has_four_dies() {
+    let g = part("GBU", "");
+    let solids = &g.model.solids;
+    let dies: Vec<&Solid> = solids.iter().filter(|s| s.name == "die").collect();
+    let on = |n: &str| {
+        let plate = one(solids, &format!("pin_{n}"));
+        let under = |d: &&&Solid| {
+            let (lo, hi) = d.bounds();
+            let middle = [0, 1, 2].map(|k| f64::midpoint(lo[k], hi[k]));
+            // It stands, with the dies in front.
+            holds(plate, [middle[0], hi[1] + 0.01, middle[2]])
+        };
+        dies.iter().filter(under).count()
+    };
+    assert_eq!(["1", "2", "3", "4"].map(on), [2, 1, 1, 0]);
+    let moved = part("GBU", "die_at = [1.0, 1.0]");
+    assert!(moved.notes.iter().any(|n| n.contains("four dies")));
+}
+
+/// FP-BODY-7.15: the chip that a lamp or a glass diode shows is its die, and the metal under it is one
+/// piece with its lead.
+#[test]
+fn what_shows_through_the_body_is_put_together() {
+    for id in [
+        "LED-5MM",
+        "LED-5MM-3",
+        "LED-3528-2",
+        "LED-0603",
+        "DO-35",
+        "DO-41",
+        "DO-213AB",
+    ] {
+        let g = part(id, "");
+        let names: Vec<&str> = g.model.solids.iter().map(|s| s.name.as_str()).collect();
+        assert!(names.contains(&"die"), "{id}: {names:?}");
+        for loose in ["frame", "stud", "chip"] {
+            assert!(
+                !names.iter().any(|n| n.starts_with(loose)),
+                "{id}: {names:?}"
+            );
+        }
+    }
+    let sized = part("LED-5MM", "die = [0.2, 0.2]");
+    assert!(sized.notes.iter().any(|n| n.contains("of its drawing")));
+}
+
+/// FP-BODY-7.16: a part in a single line stands on its leads with the die in front of the middle one,
+/// and a full pack has its metal inside.
+#[test]
+fn an_upright_part_has_its_die_on_the_middle_lead() {
+    for id in ["TO-92", "TO-220F-3"] {
+        let g = part(id, "");
+        let (die, body) = (bounds(&g, "die"), bounds(&g, "body"));
+        let lead = one(&g.model.solids, "pin_2");
+        let at = [0, 2].map(|k| f64::midpoint(die.0[k], die.1[k]));
+        assert!(holds(lead, [at[0], die.1[1] + 0.01, at[1]]), "{id}");
+        let (lo, hi) = lead.bounds();
+        assert!(
+            hi[2] < body.1[2] && lo[0] > body.0[0] && hi[0] < body.1[0],
+            "{id}"
+        );
+        assert!(lo[1] > body.0[1] && hi[1] < body.1[1], "{id}");
+    }
+    let zip = part("ZIP-20", "");
+    assert!(zip.model.solids.iter().any(|s| s.name == "paddle"));
+}
+
+/// FP-BODY-7.17: the die of a small DFN lies on what one terminal goes on as, short of the other.
+#[test]
+fn a_small_dfn_has_its_die_on_a_ledge() {
+    let g = part("DFN1006-2", "");
+    let (die, own, other) = (bounds(&g, "die"), bounds(&g, "pin_1"), bounds(&g, "pin_2"));
+    assert!((die.0[2] - own.1[2]).abs() < 1e-9);
+    assert!(own.0[0] < die.0[0] && die.1[0] < own.1[0] && own.1[0] < other.0[0]);
 }

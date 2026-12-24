@@ -37,7 +37,6 @@ use eframe::egui;
 use footprint_tools::component::{self, Faces};
 use footprint_tools::footprint::Footprint;
 use footprint_tools::ipc::Density;
-use footprint_tools::solid::Solid;
 use footprint_tools::spec::{Family, Marking, SuppliedModel};
 use footprint_tools::supplied::ModelFile;
 use footprint_tools::{Generated, Pick, Settings, Spec, generate_with};
@@ -427,11 +426,20 @@ impl ViewerApp {
         };
         let first = g.footprint.lands.first();
         self.params.hole = first.and_then(|l| Some([l.drill?, l.size[0].max(l.size[1])]));
-        let inner = |name: &str| g.model.solids.iter().find(|s| s.name == name);
-        self.params.die = inner("die").map(Solid::bounds);
         let family = spec.resolved().map(|r| r.0);
+        self.params.core = family.as_ref().map_or("die", Family::core_name);
+        let mut cores = (g.model.solids.iter()).filter(|s| s.name == self.params.core);
+        // One of several, or one that is as it is drawn, has no size to set here.
+        let set = family.as_ref().is_ok_and(|f| !f.has_drawn_die());
+        self.params.die = match (cores.next(), cores.next()) {
+            (Some(one), None) if set => Some(one.bounds()),
+            _ => None,
+        };
         self.params.takes_inside = family.as_ref().is_ok_and(|f| f.takes_inside(b));
-        self.params.stands = matches!(family, Ok(Family::Flange { lying: false, .. }));
+        self.params.stands = matches!(
+            family,
+            Ok(Family::Flange { lying: false, .. } | Family::SingleInLine { .. })
+        );
         self.params.places = self.pins_of(&spec, &g);
         self.params.faces = b.panels().iter().map(|p| p.face).collect();
         self.status = Ok(Shown {
@@ -1351,6 +1359,13 @@ mod tests {
         assert!(h.state_mut().open_listed("0603"));
         h.run_steps(4);
         assert!(h.query_by_label("Frame and die").is_none());
+        click(&mut h, "Resistive element");
+        h.run_steps(20);
+        assert!(h.query_by_label("Increase Element thickness").is_some());
+        // A metal can has nothing to draw.
+        assert!(h.state_mut().open_listed("TO-18-3"));
+        h.run_steps(4);
+        assert!(h.query_by_label("Resistive element").is_none());
     }
 
     /// FP-VIEW-2.9: a pin of a header is removed with its pad and put back; a header made shorter

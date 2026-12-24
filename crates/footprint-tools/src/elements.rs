@@ -13,6 +13,8 @@
 //! for e in &elements {
 //!     let conductivity = match e.kind {
 //!         Kind::Die => 148.0, // W/(m K)
+//!         Kind::Resistive => 5.0,
+//!         Kind::Pellet => 50.0,
 //!         Kind::Frame | Kind::Pad | Kind::Lead | Kind::Ball | Kind::Metal => 260.0,
 //!         Kind::Substrate | Kind::Encapsulant | Kind::Housing => 0.9,
 //!     };
@@ -38,6 +40,10 @@ use crate::solid::{Material, P3, Solid};
 pub enum Kind {
     /// The semiconductor die.
     Die,
+    /// The film of a chip resistor, on its ceramic.
+    Resistive,
+    /// The pellet of a tantalum capacitor.
+    Pellet,
     /// The lead frame but for the leads: the paddle and its tie bars, or the metal flange that the
     /// die lies on.
     Frame,
@@ -82,6 +88,14 @@ impl Element {
     }
 }
 
+impl Generated {
+    /// Whether a body is what a lamp stands in or on, and not the resin over its die.
+    fn is_housing(&self, name: &str) -> bool {
+        let opening = self.model.solids.iter().any(|s| s.name == "window");
+        name == "base" || opening && (name == "body" || name.starts_with("wall_"))
+    }
+}
+
 /// The elements of a package. Markings, which have no thickness of their own, are left out.
 ///
 /// With the lead frame of [`Spec::inside`](crate::Spec::inside) no two of them share space: the
@@ -96,7 +110,14 @@ pub fn of(made: &Generated) -> Vec<Element> {
     let molded = match body.kind {
         BodyKind::Molded { .. } | BodyKind::Capped { .. } | BodyKind::Bga { .. } => true,
         BodyKind::Chip { .. } | BodyKind::Ceramic { .. } => false,
-        BodyKind::Parts => inside::on_flange(body),
+        BodyKind::Parts => {
+            inside::on_flange(body)
+                || made
+                    .model
+                    .solids
+                    .iter()
+                    .any(|s| s.name == inside::DIE || s.name == inside::PELLET)
+        }
     };
     let kept = |s: &&Solid| !s.sheet && s.material != Material::Marking;
     let mut elements: Vec<Element> = (made.model.solids.iter().filter(kept))
@@ -107,10 +128,13 @@ pub fn of(made: &Generated) -> Vec<Element> {
                 (Some(n), Material::Metal) if pad == Some(n) => Kind::Pad,
                 (Some(_), _) => Kind::Lead,
                 (None, _) if s.name == inside::DIE => Kind::Die,
+                (None, _) if s.name == inside::RESISTIVE => Kind::Resistive,
+                (None, _) if s.name == inside::PELLET => Kind::Pellet,
                 (None, Material::Metal) if inside::NAMES.contains(&s.name.as_str()) => Kind::Frame,
                 (None, Material::Metal) if molded && s.name == "flange" => Kind::Frame,
                 (None, Material::Metal) => Kind::Metal,
                 (None, Material::Substrate) => Kind::Substrate,
+                (None, Material::Body) if made.is_housing(&s.name) => Kind::Housing,
                 (None, Material::Body | Material::Marking) if molded => Kind::Encapsulant,
                 (None, Material::Body | Material::Marking) => Kind::Housing,
             };
@@ -131,6 +155,8 @@ pub fn of(made: &Generated) -> Vec<Element> {
     for e in &mut elements {
         let name = match e.kind {
             Kind::Die => "die",
+            Kind::Resistive => "resistive",
+            Kind::Pellet => "pellet",
             Kind::Frame => "frame",
             Kind::Pad => "pad",
             Kind::Lead => "lead",

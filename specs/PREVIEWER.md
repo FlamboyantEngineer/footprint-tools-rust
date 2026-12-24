@@ -55,7 +55,8 @@ views between them. The docks and their widgets are those of rusty-components.
 - **FP-VIEW-2.12** "Mounting" of a package with a flange has it upright, lying on its flange or lying on
   its face. A built-in outline gives way to the one that is mounted so, with its own leads.
 - **FP-VIEW-2.13** "Inside", where the package can have one, has nothing, the die, or the frame and the
-  die, with the size, the thickness and the center of the die (`inside` of the spec).
+  die, with the size, the thickness and the center of the die (`inside` of the spec). A chip resistor has
+  its resistive element there, and a tantalum capacitor its pellet.
 
 ## 3. The views
 

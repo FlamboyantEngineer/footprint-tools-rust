@@ -76,7 +76,9 @@ All writers return bytes or text and cannot fail. Heights are measured from the 
   `Spec::for_analysis` that of the detailed one, with the `inside` of the spec or an estimated one. The
   footprint and its name are the same for both.
 - **FP-FILE-4.2** `ecad::analysis_model` gives the detailed model as `<name>.analysis.step`, for
-  `Component::analysis_models`, and `None` for a package whose inside is not drawn.
+  `Component::analysis_models`, without markings and color bands. It is `None` for a package whose inside is
+  not drawn, and for a passive part that is one block: the model that shows it serves for both, but for
+  what is named `marking_*`, `band_*` or `*_mark` there.
 - **FP-FILE-4.3** `analysis.file` names a detailed model for any package. It is read and placed as a
   [supplied model](SUPPLIED-MODELS.md), and can go beside a generated or another supplied one.
 - **FP-FILE-4.4** `kicad_tools` stores it in the footprint without a 3D model entry, so that KiCad does not

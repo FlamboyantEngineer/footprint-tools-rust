@@ -1,4 +1,4 @@
-//! What is inside a molded package: the lead frame and the die.
+//! What is inside a molded package: the lead frame and the die. Parts without a die are in `passive`.
 //!
 //! Outline drawings do not show it, so all of it is an estimate from the package around it, but for
 //! the size and the place of the die that a spec gives.
@@ -12,13 +12,26 @@ use crate::package::{Body, BodyKind, Lead, Package, Section, Shape, Side};
 use crate::solid::{Material, P3, Solid};
 use crate::spec::{Family, Inside};
 
+mod clips;
+mod drawn;
 mod flange;
+mod passive;
 
 /// The solids of [`build`] that belong to no pin.
-pub(crate) const NAMES: [&str; 3] = [PADDLE, TIE_BAR, DIE];
+pub(crate) const NAMES: [&str; 5] = [PADDLE, TIE_BAR, DIE, RESISTIVE, PELLET];
 const PADDLE: &str = "paddle";
 const TIE_BAR: &str = "tie_bar";
 pub(crate) const DIE: &str = "die";
+/// The film of a chip resistor.
+pub(crate) const RESISTIVE: &str = "resistive";
+
+/// The block of a tantalum capacitor.
+pub(crate) const PELLET: &str = "pellet";
+
+/// Whether a solid is the working part of the package, which its body is hollow for.
+pub(crate) fn is_core(s: &Solid) -> bool {
+    [DIE, RESISTIVE, PELLET].contains(&s.name.as_str())
+}
 
 /// Share of an exposed pad, or of a lead that carries the die, that the usual die covers each way.
 const ON_PAD: f64 = 0.7;
@@ -45,26 +58,55 @@ pub(crate) fn on_flange(body: &Body) -> bool {
 }
 
 impl Family {
+    /// The name of the solids in a model of this family that its body is hollow for: `die`, or
+    /// `resistive` for the element of a chip resistor, or `pellet` for that of a tantalum capacitor.
+    pub fn core_name(&self) -> &'static str {
+        if self.resistive() {
+            RESISTIVE
+        } else if self.has_pellet() {
+            PELLET
+        } else {
+            DIE
+        }
+    }
+
     /// Whether [`Spec::inside`](crate::spec::Spec::inside) draws something in a `body` of this family:
-    /// one of mold compound over a lead frame or a substrate.
+    /// one of mold compound over a lead frame or a substrate, or a [resistor chip](Self::resistive).
     pub fn takes_inside(&self, body: &Body) -> bool {
-        if matches!(self, Family::Flange { .. }) {
-            return on_flange(body);
+        match self {
+            Family::Flange { prefix, pins, .. } if prefix.starts_with("BR") => {
+                return *pins == 4 && clips::bridge_body(body);
+            }
+            Family::Flange { .. } => {
+                return on_flange(body) || flange::full_pack(body).is_some();
+            }
+            Family::SingleInLine { .. } => return !self.passive(),
+            _ if self.passive() => return self.resistive() || self.has_pellet(),
+            _ if self.has_drawn_die() => return drawn::has_die(self, body),
+            _ => {}
         }
         let molded = match body.kind {
             BodyKind::Molded { .. } | BodyKind::Capped { .. } | BodyKind::Bga { .. } => true,
             BodyKind::Chip { .. } | BodyKind::Ceramic { .. } | BodyKind::Parts => false,
         };
         let framed = match self {
-            Family::SmallOutline { prefix, .. } | Family::ChipCarrier { prefix, .. } => {
-                !prefix.starts_with("LED")
+            // Flat packs and oscillators are cases of ceramic or metal.
+            Family::SmallOutline { prefix, .. }
+            | Family::ChipCarrier { prefix, .. }
+            | Family::MoldedFlat { prefix }
+            | Family::Dfn { prefix, .. } => {
+                let others = ["CFP", "OSC", "XTAL"];
+                !others.iter().any(|p| prefix.starts_with(p))
             }
+            // Its leads are not known, but the pads of one without leads are.
+            Family::Custom { prefix } => ["QFN", "SON", "DFN"].iter().any(|p| prefix.contains(p)),
             Family::GullWingDual { .. }
             | Family::GullWingQuad { .. }
             | Family::NoLeadDual { .. }
             | Family::NoLeadQuad { .. }
             | Family::DualInLine { .. }
             | Family::Tab { .. }
+            | Family::GridArray { .. }
             | Family::Bga { .. } => true,
             _ => false,
         };
@@ -371,6 +413,57 @@ fn carrier<'a>(entries: &[Entry<'a>]) -> Option<Entry<'a>> {
     (!quad && entries.len() < 8).then_some(*single)
 }
 
+/// The terminal of a small no-lead package that carries the die, as far as it goes on in the body.
+struct Ledge {
+    /// The name of its solids.
+    name: String,
+    area: Area,
+    z: [f64; 2],
+}
+
+/// The ledge from the terminal that is alone on its side, or else from the first, towards the others,
+/// etched to half the thickness of the terminal from below.
+fn ledge(pkg: &Package, room: Area, gap: f64) -> Option<Ledge> {
+    let under = pkg.leads().filter_map(|(n, lead)| {
+        let shown = match lead {
+            Lead::Box { .. } => plate(lead)?,
+            Lead::Formed { shapes, .. } => match shapes.first()? {
+                Shape::Prism { ring, z0, z1 } => plate(&Lead::Prism {
+                    ring: ring.clone(),
+                    z0: *z0,
+                    z1: *z1,
+                })?,
+                _ => return None,
+            },
+            _ => return None,
+        };
+        Some((n, shown))
+    });
+    let under: Vec<(&str, Plate)> = under.collect();
+    let middle = pkg.body.at[0];
+    let right = |p: &Plate| p.whole.center()[0] > middle;
+    let on = |side: bool| under.iter().filter(|(_, p)| right(p) == side).count();
+    let alone = under.iter().find(|(_, p)| on(right(p)) == 1);
+    let (name, own) = alone.or(under.first())?;
+    let side = right(own);
+    let mut area = own.whole;
+    // The others are on the far side, or beside it.
+    let others = || under.iter().filter(|(_, p)| right(p) != side);
+    if side {
+        let far = others().map(|(_, p)| p.whole.hi[0]).reduce(f64::max)?;
+        area.lo[0] = area.lo[0].min(far + gap);
+    } else {
+        let far = others().map(|(_, p)| p.whole.lo[0]).reduce(f64::min)?;
+        area.hi[0] = area.hi[0].max(far - gap);
+    }
+    let bottom = pkg.body.z0;
+    Some(Ledge {
+        name: format!("pin_{name}"),
+        area: area.within(room),
+        z: [f64::midpoint(bottom, own.top), own.top],
+    })
+}
+
 /// What the die lies on.
 struct Support {
     /// The metal under it, or the die itself on a substrate.
@@ -380,11 +473,11 @@ struct Support {
 }
 
 /// The error of a die that does not fit.
-fn unfit(die: Area, room: Area) -> Error {
+fn unfit(what: &str, die: Area, room: Area) -> Error {
     let ([w, l], [cx, cy]) = (die.size(), die.center());
     let ([x, y], [mx, my]) = (room.size(), room.center());
     Error::Invalid(format!(
-        "the die of {w:.3} x {l:.3} mm at {cx:.3}, {cy:.3} does not fit into the body, which has \
+        "the {what} of {w:.3} x {l:.3} mm at {cx:.3}, {cy:.3} does not fit into the body, which has \
          room for {x:.3} x {y:.3} mm around {mx:.3}, {my:.3}"
     ))
 }
@@ -401,11 +494,33 @@ fn thickness(asked: &Inside, most: f64) -> Result<f64, Error> {
     Ok(thick)
 }
 
+/// Adds to the solids of a model what is inside the package, and makes room for it in the body. The texts
+/// are notes for the author of the spec.
+///
+/// # Errors
+/// When the die, or what a passive part has instead, does not fit.
+pub(crate) fn add(
+    asked: &Inside,
+    family: &Family,
+    pkg: &Package,
+    all: &mut Vec<Solid>,
+) -> Result<Vec<String>, Error> {
+    if family.passive() && !family.has_pellet() {
+        return Ok(passive::fit(asked, family, pkg, all)?.into_iter().collect());
+    }
+    if family.has_drawn_die() && family.takes_inside(&pkg.body) {
+        return Ok(drawn::sort(asked, family, pkg, all).into_iter().collect());
+    }
+    let (solids, note) = build(asked, family, pkg)?;
+    let failed = fit(all, solids, asked.leadframe);
+    Ok(note.into_iter().chain(failed).collect())
+}
+
 /// Builds the lead frame and the die; the text is a note for the author of the spec.
 ///
 /// # Errors
 /// When the die does not fit into the body.
-pub(crate) fn build(
+fn build(
     asked: &Inside,
     family: &Family,
     pkg: &Package,
@@ -416,8 +531,26 @@ pub(crate) fn build(
             "inside is not used by this family: it has no lead frame or die in mold compound";
         return Ok((Vec::new(), Some(note.into())));
     }
-    if let (Family::Flange { .. }, Some(plate)) = (family, flange::plate(b)) {
-        return Ok((flange::build(asked, plate, pkg)?, None));
+    match family {
+        Family::Flange { prefix, .. } if prefix.starts_with("BR") => {
+            let note = asked.die_at.is_some().then(|| {
+                "inside: the four dies of a bridge have their places on its frame".to_owned()
+            });
+            return Ok((clips::bridge(asked, pkg)?, note));
+        }
+        Family::Flange { .. } => {
+            if let Some(plate) = flange::plate(b) {
+                return Ok((flange::build(asked, plate, None, pkg)?, None));
+            }
+            if let Some(pack) = flange::full_pack(b) {
+                return Ok((
+                    flange::build(asked, &pack.plate, Some(pack.end), pkg)?,
+                    None,
+                ));
+            }
+        }
+        Family::SingleInLine { .. } => return Ok((flange::upright(asked, pkg)?, None)),
+        _ => {}
     }
     let outline = Area::about(b.at, [b.x, b.y]);
     let short = b.x.min(b.y);
@@ -430,6 +563,9 @@ pub(crate) fn build(
     let entries: Vec<Entry> = (pkg.leads())
         .filter_map(|(n, l)| entry(n, l, outline, b))
         .collect();
+    if family.has_pellet() {
+        return Ok((clips::pellet(asked, pkg, &entries)?, None));
+    }
     let pad = (pkg.leads())
         .filter_map(|(_, l)| plate(l))
         .map(|p| Plate {
@@ -444,18 +580,34 @@ pub(crate) fn build(
             let of = |p: &Plate| p.area.size()[0] * p.area.size()[1];
             of(p).total_cmp(&of(q))
         });
-    let carrier = if pad.is_some() {
+    let small = matches!(family, Family::Dfn { .. });
+    let ledge = if small { ledge(pkg, room, gap) } else { None };
+    let pad = pad.filter(|_| ledge.is_none());
+    let carrier = if pad.is_some() || ledge.is_some() {
         None
     } else {
         carrier(&entries)
     };
 
+    // The other lead of a flat diode reaches in below the die.
+    let mut room = room;
+    if let (Family::MoldedFlat { .. }, Some(own)) = (family, carrier) {
+        for e in entries.iter().filter(|e| e.number != own.number) {
+            let most = e.end - 1.5 * gap;
+            if e.side.out()[0] > 0.0 {
+                room.hi[0] = room.hi[0].min(most);
+            } else {
+                room.lo[0] = room.lo[0].max(-most);
+            }
+        }
+    }
     // The usual die is in the middle, on whatever carries it.
-    let at = asked.die_at.unwrap_or(b.at);
+    let at = (asked.die_at).unwrap_or_else(|| ledge.as_ref().map_or(b.at, |l| l.area.center()));
     let size = asked.die.unwrap_or_else(|| {
-        let usual = match &pad {
-            Some(p) => p.area.within(room).size().map(|v| ON_PAD * v),
-            None => [b.x, b.y].map(|v| IN_BODY * v),
+        let usual = match (&pad, &ledge) {
+            (Some(p), _) => p.area.within(room).size().map(|v| ON_PAD * v),
+            (None, Some(l)) => l.area.size().map(|v| ON_PAD * v),
+            (None, None) => [b.x, b.y].map(|v| IN_BODY * v),
         };
         let middle = Area { lo: at, hi: at };
         let on = pad.as_ref().map(|p| p.area.within(room));
@@ -464,7 +616,7 @@ pub(crate) fn build(
     });
     let die = Area::about(at, size);
     if !room.holds(die) || size.iter().any(|v| *v <= 0.0) {
-        return Err(unfit(die, room));
+        return Err(unfit(DIE, die, room));
     }
 
     let mut frame = Frame {
@@ -479,6 +631,12 @@ pub(crate) fn build(
         Support {
             area: die,
             top: b.z0 + substrate,
+        }
+    } else if let Some(ledge) = &ledge {
+        frame.metal(&ledge.name, ledge.area, ledge.z);
+        Support {
+            area: ledge.area,
+            top: ledge.z[1],
         }
     } else if let Some(pad) = &pad {
         frame.on_pad(pad, die, around, pkg)
@@ -495,19 +653,58 @@ pub(crate) fn build(
         solids = frame.solids;
     }
     let z = [support.top, support.top + thick];
+    if let (true, Family::MoldedFlat { .. }) = (asked.leadframe, family) {
+        // The other lead of a diode goes over the die.
+        let other = entries
+            .iter()
+            .find(|e| Some(e.number) != carrier.map(|c| c.number));
+        if let Some(other) = other {
+            let inner = support.area.reach(other.side) + gap;
+            let side = outline.reach(other.side) - wall - b.inset();
+            let up = [z[1], b.z1 - wall];
+            solids.extend(clips::over_die(*other, die, inner, up, side));
+        }
+    }
     solids.push(die.solid(DIE, colors::SILICON, Material::Body, z));
     Ok((solids, None))
+}
+
+/// Makes one solid of the pieces that a plastic body is drawn as.
+fn one_body(all: &mut Vec<Solid>) {
+    let piece = |s: &Solid| {
+        let pieces = ["body", "base", "back", "side_1", "side_2"];
+        s.material == Material::Body && !s.sheet && pieces.contains(&s.name.as_str())
+    };
+    // The board of a chip lamp is not of the resin over it.
+    let mut colors = all.iter().filter(|s| piece(s)).map(|s| s.color);
+    let color = colors.next();
+    if colors.any(|c| Some(c) != color) {
+        return;
+    }
+    let parts: Vec<&Solid> = all.iter().filter(|s| piece(s)).collect();
+    if parts.len() < 2 {
+        return;
+    }
+    let Some(first) = all.iter().position(piece) else {
+        return;
+    };
+    if let Some(body) = join(&parts) {
+        all.retain(|s| !piece(s));
+        let name = "body".into();
+        all.insert(first.min(all.len()), Solid { name, ..body });
+    }
 }
 
 /// Puts what [`build`] made into the solids of a model, so that none is in the space of another: what
 /// is one piece of metal becomes one solid, and the body is hollow where the die is and, with the
 /// `leadframe`, where any metal is. The text is a note on what could not be done.
-pub(crate) fn fit(all: &mut Vec<Solid>, inner: Vec<Solid>, leadframe: bool) -> Option<String> {
+fn fit(all: &mut Vec<Solid>, inner: Vec<Solid>, leadframe: bool) -> Option<String> {
     if inner.is_empty() {
         return None;
     }
+    one_body(all);
     let mut failed: Vec<String> = Vec::new();
-    let (die, mut metal): (Vec<Solid>, Vec<Solid>) = inner.into_iter().partition(|s| s.name == DIE);
+    let (die, mut metal): (Vec<Solid>, Vec<Solid>) = inner.into_iter().partition(is_core);
     if leadframe {
         // The metal of the frame belongs to the pad or the flange that it is on.
         let fingers: BTreeSet<String> = (metal.iter())

@@ -46,7 +46,7 @@ pub(super) fn stepped(place: Place, ends: [f64; 3], halves: [f64; 2], thickness:
 }
 
 /// A straight round bar.
-pub(super) fn bar(from: [f64; 3], to: [f64; 3], diameter: f64) -> Shape {
+pub(crate) fn bar(from: [f64; 3], to: [f64; 3], diameter: f64) -> Shape {
     let (dx, dy) = (to[0] - from[0], to[1] - from[1]);
     let l = dx.hypot(dy);
     Shape::Rod {

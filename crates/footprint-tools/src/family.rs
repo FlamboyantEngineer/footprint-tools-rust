@@ -7,6 +7,7 @@
 mod castellated;
 mod flanges;
 mod forms;
+pub(crate) use forms::bar;
 mod grid;
 mod headers;
 mod inductors;

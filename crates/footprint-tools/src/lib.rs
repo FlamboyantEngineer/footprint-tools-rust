@@ -684,9 +684,7 @@ pub fn generate_with(
     fields.extend(code.map(|c| ("resistance_code".into(), c)));
     let mut model = model::build(&package, &pin1, &markings, &fields, palette);
     if let Some(asked) = &spec.inside {
-        let (solids, note) = inside::build(asked, &family, &package)?;
-        notes.extend(note);
-        notes.extend(inside::fit(&mut model.solids, solids, asked.leadframe));
+        notes.extend(inside::add(asked, &family, &package, &mut model.solids)?);
     }
     // The colours of a supplied model are for its own parts.
     if let Some(own) = spec.model.as_ref().filter(|m| m.file.is_empty()) {

@@ -36,7 +36,9 @@ pub(crate) struct Params {
     pub takes_inside: bool,
     /// Whether the package stands on its leads, with its die upright.
     pub stands: bool,
-    /// The corners of the die, when there is one.
+    /// What its working part is called, see [`Family::core_name`].
+    pub core: &'static str,
+    /// The corners of the die, or of that part, when there is one whose size can be set.
     pub die: Option<([f64; 3], [f64; 3])>,
 }
 
@@ -188,7 +190,7 @@ impl Params {
         if self.takes_inside {
             PropertySection::new("Inside")
                 .meta("mm")
-                .description("An estimate: outline drawings do not show it. The die is in the middle unless it is moved.")
+                .description("An estimate: outline drawings do not show it.")
                 .show(ui, |ui| self.inside(ui, &spec, &mut changed));
         }
         PropertySection::new("Dimensions")
@@ -243,12 +245,29 @@ impl Params {
         let before = of(&spec.inside);
         let mut shown = before;
         let row = PropertyRow::new("Inside").keywords(["lead frame", "die", "paddle", "chip"]);
-        let all = [
-            (None, "Nothing"),
-            (Some(false), "Die"),
-            (Some(true), "Frame and die"),
-        ];
-        choice(ui, row, &mut shown, None, &all);
+        let (core, choices): (_, &[_]) = match self.core {
+            "resistive" => (
+                "Element",
+                &[(None, "Nothing"), (Some(true), "Resistive element")],
+            ),
+            "pellet" => (
+                "Pellet",
+                &[
+                    (None, "Nothing"),
+                    (Some(false), "Pellet"),
+                    (Some(true), "Frame and pellet"),
+                ],
+            ),
+            _ => (
+                "Die",
+                &[
+                    (None, "Nothing"),
+                    (Some(false), "Die"),
+                    (Some(true), "Frame and die"),
+                ],
+            ),
+        };
+        choice(ui, row, &mut shown, None, choices);
         let mut next = shown.map(|leadframe| Inside {
             leadframe,
             ..spec.inside.clone().unwrap_or_default()
@@ -266,16 +285,23 @@ impl Params {
             let at = [across, along].map(|k| rounded(f64::midpoint(lo[k], hi[k])));
             let label = |name: &str| format!("{name}{second}");
             let (mut new_size, mut new_at) = (size, at);
-            let least = 0.05;
+            let least = if self.core == "resistive" {
+                0.001
+            } else {
+                0.05
+            };
             let sizes = [
-                "Die, along X".to_owned(),
-                label("Die, along "),
-                "Die thickness".to_owned(),
+                format!("{core}, along X"),
+                label(&format!("{core}, along ")),
+                format!("{core} thickness"),
             ];
             for (size, label) in new_size.iter_mut().zip(&sizes) {
                 length(ui, label, size, [least, MOST_DIE]);
             }
-            let places = ["Die center X".to_owned(), label("Die center ")];
+            let places = [
+                format!("{core} center X"),
+                label(&format!("{core} center ")),
+            ];
             for (at, label) in new_at.iter_mut().zip(&places) {
                 length(ui, label, at, [-MOST_DIE, MOST_DIE]);
             }
