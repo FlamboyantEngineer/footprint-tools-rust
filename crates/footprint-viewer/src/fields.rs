@@ -53,8 +53,13 @@ pub(crate) fn count(
 pub(crate) fn length(ui: &mut egui::Ui, label: &str, now: &mut f64, [least, most]: [f64; 2]) {
     let decimal = |v: f64| number(v).parse::<Decimal>().ok();
     let mut value = decimal(*now);
+    // Steps that the size it has is on.
+    let steps = [(0.05, (5, 2)), (0.01, (1, 2))];
+    let on = |(step, _): &(f64, _)| ((*now / step).round() * step - *now).abs() < 1e-6;
+    let (step, places) = steps.into_iter().find(on).map_or((1, 3), |s| s.1);
     let changed = PropertyRow::new(label).unit("mm").show(ui, |ui| {
-        let mut field = NumberField::new(label, &mut value).step(Decimal::from_scaled(5, 2));
+        let mut field =
+            NumberField::new(label, &mut value).step(Decimal::from_scaled(step, places));
         if let (Some(least), Some(most)) = (decimal(least), decimal(most)) {
             field = field.min(least).max(most).scale(3);
         }

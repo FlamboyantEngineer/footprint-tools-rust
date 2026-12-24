@@ -13,7 +13,9 @@ use ecad_model::geometry::{
 use ecad_model::layer::{Layer, LayerSpan, Side};
 
 use crate::footprint::{self, Draw, FieldRole, Footprint};
+use crate::inside;
 use crate::package::{Aperture, Land, LandShape};
+use crate::solid::Material;
 
 fn pt(p: [f64; 2]) -> Point {
     Point::from_mm(p[0], p[1])
@@ -187,7 +189,8 @@ pub fn library_board(g: &crate::Generated) -> Board {
 }
 
 /// The model of a package with something inside, for [`Component::analysis_models`]: a STEP file
-/// named as the KiCad reader finds it. `None` when nothing is drawn inside, as in a chip resistor.
+/// named as the KiCad reader finds it, without the markings. `None` when nothing is drawn inside, as in a
+/// ceramic capacitor, whose shown model is a block already.
 ///
 /// ```
 /// use std::collections::BTreeMap;
@@ -202,10 +205,13 @@ pub fn library_board(g: &crate::Generated) -> Board {
 /// # Ok::<(), footprint_tools::Error>(())
 /// ```
 pub fn analysis_model(g: &crate::Generated) -> Option<Model3d> {
-    let mut solids = g.model.solids.iter();
-    solids
-        .any(|s| s.name == "die")
-        .then(|| step_model(g, ".analysis"))
+    if !g.model.solids.iter().any(inside::is_core) {
+        return None;
+    }
+    let mut plain = g.clone();
+    plain.model.markings.clear();
+    (plain.model.solids).retain(|s| !s.sheet && s.material != Material::Marking);
+    Some(step_model(&plain, ".analysis"))
 }
 
 /// The STEP file of a generated model, with `mark` in its name.

@@ -11,7 +11,7 @@ Main tests: the tests of [`src/model.rs`](../crates/footprint-tools/src/model.rs
   except the marking ink, which is a sheet: flat, or around a body for the bands of an axial or MELF part.
 - **FP-BODY-1.2** The names are `body`, `substrate` (BGA), `base`, `top`, `lid`, `flange`, `back`, `tab` and
   `heatsink`, `seam`, `side_1`, `side_2`, `glaze`, `stub`, `rail_2`, `bar_1` onwards and `corner_1` onwards for other pieces of a body, those of section 6, `polarity_band`, `polarity_stripe` and `polarity_mark`, `pin_<number>` for every lead with its pad's
-  number, `pin1_mark`, `marking_<name>`, and `paddle`, `tie_bar` and `die` inside (section 7). Several leads of one pad share a name.
+  number, `pin1_mark`, `marking_<name>`, and `paddle`, `tie_bar`, `die`, `resistive` and `pellet` inside (section 7). Several leads of one pad share a name.
 - **FP-BODY-1.3** Each solid has a material: body, metal, substrate or marking.
 - **FP-BODY-1.4** Default colours: black mold compound; tan for chips with a `CAP` prefix; near black
   for other chips; the warm gray `#66615E` for chip and molded inductors and beads; white ceramic for resistor arrays and tan for `CAP` ones; dark ceramic for bodies with
@@ -189,11 +189,12 @@ Outline drawings do not show the lead frame and the die. Their shapes follow pic
 frames, and their sizes are estimates from the package around them, but for what the spec gives.
 
 - **FP-BODY-7.1** The table `inside` of the spec adds the lead frame and the die to the model; without it
-  nothing is added. `leadframe = false` leaves the die alone. It is for molded packages of the
+  nothing is added. `leadframe = false` leaves the die alone. It is for the plastic packages of the
   families `gull_wing_dual`, `gull_wing_quad`, `no_lead_dual`, `no_lead_quad`, `small_outline`,
-  `chip_carrier`, `dual_in_line` and `tab`, for `bga`, whose die is on the substrate, and for a
-  `flange` whose die in plastic lies on the metal that shows. Any other package gets a note and no
-  inside. The footprint and the outside of the model stay as they are.
+  `chip_carrier`, `dual_in_line`, `tab`, `molded_flat`, `dfn`, `single_in_line` and `flange`; for `bga`
+  and a `grid_array` with a substrate, which the die is on; and for a `custom` one named as a QFN, SON or
+  DFN. Passive parts, lamps and round diodes are in 7.10 to 7.15. Any other package, such as one of
+  ceramic or metal, gets a note and no inside. The footprint and the outside of the model stay as they are.
 - **FP-BODY-7.2** `die` is its size and `die_at` its middle, X and Y from the footprint's origin. On a
   `flange` that stands, the second number is along Z. `die_thickness` is 0.25 mm unless given, or half
   of the room over what the die lies on where that is less. The usual place is the middle of the body,
@@ -218,10 +219,31 @@ frames, and their sizes are estimates from the package around them, but for what
 - **FP-BODY-7.9** The body is hollow where the die is and, with the lead frame, where any metal is: then no
   two solids share space, and what is around the die and the metal touches them everywhere. With the die
   alone the leads reach into the body, as they do without `inside`.
+- **FP-BODY-7.10** With `inside`, the body of a resistor, capacitor, inductor, fuse or varistor is one block,
+  hollow where its terminals are, whatever pieces it is drawn as. A note says so.
+- **FP-BODY-7.11** A chip resistor or an array has a `resistive` element for each pair of terminals at the
+  top of its ceramic, from one terminal to the other, 0.7 of their width and 0.01 mm thick. `die`,
+  `die_at` and `die_thickness` are for it, and `die_at` moves those of an array together.
+- **FP-BODY-7.12** In a `molded_flat` diode the lead of pin 1 carries the die, and the other goes over it as
+  a clip that lies on it.
+- **FP-BODY-7.13** A `CAPMP` capacitor has a `pellet`, which `die`, `die_at` and `die_thickness` are for. A
+  wire goes to it from the lead of pin 1, the anode, and the frame of the cathode lies on it.
+- **FP-BODY-7.14** An in-line bridge of four leads has a plate on each: the plus, both of the alternating ones
+  and the minus. Two dies are on the first, and one on each of the next two. A clip goes from a die to
+  the plate of the next lead in the circuit. `die` is the size of each, and their places are fixed.
+- **FP-BODY-7.15** The chip that is drawn in a lamp or a glass diode is its `die`, with the size it is drawn
+  with, and the metal under it is one solid with its lead. A lamp in a housing gets plates under its
+  dies. Any other round diode has its die between two studs on its leads.
+- **FP-BODY-7.16** A `single_in_line` part has an upright frame with the die on its front. Its middle lead of
+  three, five or seven, or the first of two, is one piece with the metal under the die. A full pack has the
+  metal of its flange inside the plastic.
+- **FP-BODY-7.17** The die of a `dfn` package is on a ledge from the terminal that is alone on its side, or
+  from the first, towards the others.
 
 ## Known gaps
 
-- Bond wires are not drawn, nor the inside of full packs, metal cases, sockets and single in-line parts.
+- Bond wires are not drawn, nor the inside of ceramic packages, metal cases, crystals, chip diodes, round and
+  square bridges, and sockets.
 - Logos and images cannot be marked. Text uses the glyphs of one stroke font.
 - Bodies are boxes with draft and sharp edges, where standards allow small radii. The optional bevel
   along pin 1 of an SOIC, ejector marks, and notches other than those of a heat slug are not drawn.

@@ -9,7 +9,7 @@ use i_overlay::float::single::SingleFloatOverlay;
 use i_overlay::mesh::float::outline::offset::OutlineOffset;
 use i_overlay::mesh::float::style::OutlineStyle;
 
-use crate::inside::DIE;
+use crate::inside::is_core;
 use crate::model::Model;
 use crate::solid::{Material, Solid, add, cross, dot, plane_axes, scale, signed_area};
 
@@ -58,11 +58,11 @@ pub(crate) fn visible(model: &Model) -> Vec<Solid> {
 pub(crate) fn without_walls(model: &Model) -> Vec<Solid> {
     let boxes: Vec<(P3, P3)> = model.solids.iter().map(Solid::bounds).collect();
     let bodies = model.solids.iter().map(|s| {
-        if s.sheet || s.name == DIE || !matches!(s.material, Material::Body | Material::Substrate) {
+        if s.sheet || is_core(s) || !matches!(s.material, Material::Body | Material::Substrate) {
             return s.clone();
         }
         let others: Vec<(&Solid, (P3, P3))> = (model.solids.iter().zip(boxes.iter().copied()))
-            .filter(|(o, _)| o.material == Material::Metal || o.name == DIE)
+            .filter(|(o, _)| o.material == Material::Metal || is_core(o))
             .collect();
         let mut out = s.clone();
         out.faces.clear();
@@ -333,6 +333,7 @@ mod tests {
     use std::collections::BTreeMap;
 
     use super::*;
+    use crate::inside::DIE;
     use crate::solid::{normalize, sub};
     use crate::{Pick, Spec, generate, jedec};
 

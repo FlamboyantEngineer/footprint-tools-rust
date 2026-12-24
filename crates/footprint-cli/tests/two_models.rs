@@ -96,7 +96,7 @@ fn a_package_has_a_simple_and_a_detailed_model() {
 fn a_detailed_model_can_be_supplied() {
     let dir = fixture::folder("own-detailed");
     let run = ["generate", "a.toml", "--kicad", "k", "--out", "o"];
-    let spec = "jedec = \"0603\"\nname = \"R\"\n";
+    let spec = "jedec = \"CAP-FILM-7.2x2.5x6.5\"\nname = \"R\"\n";
     std::fs::write(dir.join("a.toml"), spec).expect("writes");
     let said = done(&fptool(&dir, &[&run[..], &["--analysis"]].concat()));
     assert!(
