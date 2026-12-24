@@ -137,25 +137,6 @@ fn small() -> Vec<Outline> {
         Size("AA", 16, 0.5, r(0.11, 0.31), bsc(4.20), vec![]),
         Size("AB", 14, 0.5, r(0.11, 0.31), bsc(4.20), vec![]),
     ]));
-    let g = Group {
-        id: "MO-370",
-        standard: "JEDEC MO-370",
-        kinds: &["SOT-23", "SOT", "HSOT-23", "HSOT"],
-        rows: vec![
-            ("A", r(0.90, 1.25)),
-            ("A1", r(0.00, 0.13)),
-            ("A2", r(0.90, 1.12)),
-            ("c", r(0.08, 0.22)),
-            ("D2", r(1.55, 1.75)),
-            ("E", bsc(2.85)),
-            ("E1", bsc(1.60)),
-            ("E2", r(0.70, 0.90)),
-            ("L", r(0.30, 0.56)),
-        ],
-        exit: None,
-        typical: &[],
-    };
-    out.push(g.outline(Size("B", 6, 0.95, r(0.30, 0.50), bsc(2.90), vec![])));
     out
 }
 

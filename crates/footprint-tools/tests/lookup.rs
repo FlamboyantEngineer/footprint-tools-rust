@@ -108,7 +108,7 @@ fn ipc_names_of_other_packages_come_back() {
         "OSCJ508P900X1400X470-4N",
         "SOJ127P900X380-26N",
         "SOL127P900X380-26N",
-        "SOTFL65P230X60-6N",
+        "SOTFL65P250X60-6N",
         "CFP127P1000X240-14N",
         "DIPB254P900X500-8N",
         "PLCC127P1500X1500X440-36N",

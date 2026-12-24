@@ -1137,22 +1137,49 @@ pub(super) fn small_outline(
     };
     let (t, tip) = (c.pick(pick), e.pick(pick) / 2.0);
     let edge = body.x / 2.0;
-    if flat && body.kind != PARTS {
-        let parting = (body.z0 + t).min(body.z1);
-        let slant = || super::slant([body.x, body.y], [body.z0, parting, body.z1]);
-        body.kind = BodyKind::Molded {
-            parting,
-            draft: o.body.draft.unwrap_or_else(slant),
-        };
+    if flat {
+        super::split_at_leads(&mut body, t, o);
     }
     let exit = height_of_j.max(t);
     let foot = d.get("L").map_or(0.5, |v| v.pick(pick));
     // The leads of the first side can be longer than the others.
     let first = d.get("L1").filter(|_| !j && !kind.starts_with("DIPB"));
     let first = first.map(|l| (o.lands(&ipc, &e, &l, &b, false), l.pick(pick)));
+    // The middle flat lead on the right can be a plate that goes through to the one it faces.
+    let middle = pins / 2 + pins / 4;
+    let through = (d.get("E2").zip(d.get("D2")))
+        .filter(|_| flat && pins % 4 == 2 && !kind.starts_with("LED"));
     let mut slots = Vec::new();
     for (i, (side, along)) in dual(pins, pitch).into_iter().enumerate() {
         let id = (i + 1).to_string();
+        if let Some((reach, wide)) = through.filter(|_| i == middle) {
+            let mut own = o.lands(&ipc, &e, &reach, &wide, false);
+            if o.drawn.is_none() {
+                own.g = own.g.max(2.0 * LandPair::EXPOSED_CLEARANCE - pair.g);
+            }
+            // A hair from the lead that it faces, so that each is a contact of its own.
+            let facing = first.map_or(foot, |f| f.1);
+            let far = 0.02 - body.flat_end(edge, tip, facing);
+            let inner = tip - reach.pick(pick);
+            if inner <= far {
+                return Err(Error::Invalid(
+                    "the plate (E2) reaches over the lead that it faces".into(),
+                ));
+            }
+            let place = Place {
+                side,
+                along,
+                width: wide.pick(pick),
+            };
+            let [half, neck] = [&wide, &b].map(|v| v.pick(pick) / 2.0);
+            let shape = super::forms::stepped(place, [far, inner, tip], [neck, half], t);
+            slots.push(Slot {
+                land: land_of(&id, place, own, o),
+                lead: Some(place.lead(inner, tip, vec![shape])),
+                id,
+            });
+            continue;
+        }
         let (pair, foot) = match (&first, side) {
             (Some((pair, foot)), Side::Left) => (*pair, *foot),
             _ => (pair, foot),
@@ -1557,6 +1584,9 @@ pub(super) fn tab(
     let edge = body.x / 2.0 - body.at[0];
     // A body that stands on the board has its leads in one plane with the tab.
     let flat = d.get("A1").is_some_and(|v| v.maximum() <= 0.0);
+    if flat {
+        super::split_at_leads(&mut body, t, o);
+    }
     let BodyKind::Molded { parting, .. } = body.kind else {
         return Err(Error::Invalid("a tabbed package is molded".into()));
     };

@@ -275,7 +275,7 @@ fn the_silkscreen_stays_inside_the_courtyard() {
     let a_dfn = |text: &str| {
         [
             "DFN", "XTAL-", "OSC-", "MO-196", "MO-197", "MO-209", "MO-232", "MO-236", "MO-240",
-            "MO-245", "MO-252", "MO-287", "MO-340", "MO-343",
+            "MO-245", "MO-252", "MO-287", "MO-340", "MO-343", "SC-102", "SC-103",
         ]
         .iter()
         .any(|p| text.contains(p))

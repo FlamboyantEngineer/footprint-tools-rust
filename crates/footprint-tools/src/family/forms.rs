@@ -13,6 +13,38 @@ pub(super) fn block(min: [f64; 3], max: [f64; 3]) -> Shape {
     }
 }
 
+/// A flat lead on the board that changes its width: its inner end, where it changes and its outer
+/// end, out along the side of its place, and half its width before and after that.
+pub(super) fn stepped(place: Place, ends: [f64; 3], halves: [f64; 2], thickness: f64) -> Shape {
+    let [inner, shoulder, outer] = ends;
+    let [near, far] = halves;
+    let (o, a) = (place.side.out(), place.side.along());
+    let line = [
+        (inner, -near),
+        (shoulder, -near),
+        (shoulder, -far),
+        (outer, -far),
+        (outer, far),
+        (shoulder, far),
+        (shoulder, near),
+        (inner, near),
+    ];
+    let at = |(s, w): (f64, f64)| {
+        let w = w + place.along;
+        [o[0] * s + a[0] * w, o[1] * s + a[1] * w]
+    };
+    let mut ring: Vec<[f64; 2]> = line.into_iter().map(at).collect();
+    if o[0] * a[1] - o[1] * a[0] < 0.0 {
+        ring.reverse();
+    }
+    ring.dedup();
+    Shape::Prism {
+        ring,
+        z0: 0.0,
+        z1: thickness,
+    }
+}
+
 /// A straight round bar.
 pub(super) fn bar(from: [f64; 3], to: [f64; 3], diameter: f64) -> Shape {
     let (dx, dy) = (to[0] - from[0], to[1] - from[1]);

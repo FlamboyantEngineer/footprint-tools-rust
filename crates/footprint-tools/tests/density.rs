@@ -116,8 +116,9 @@ fn every_outline_has_three_levels() {
 fn a_wide_tab_follows_the_level() {
     let s = spec("jedec = \"SOT-223\"");
     let [a, b, c] = Density::ALL.map(|d| at(&s, d).footprint.lands[3].size[1]);
-    // A 3.0 mm tab, 3.09 mm at the most, with side fillets of 0.05, 0.03 and 0.00.
-    for (got, want) in [(a, 3.19), (b, 3.15), (c, 3.09)] {
+    // A 3.0 mm tab, 3.08 mm at the most, with side fillets of 0.05, 0.03 and 0.00.
+    for (got, want) in [(a, 0.10), (b, 0.06), (c, 0.00)] {
+        let want = 3.08 + want;
         assert!((got - want).abs() < 1e-6, "{got} is not {want}");
     }
 }

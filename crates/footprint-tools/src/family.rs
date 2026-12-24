@@ -505,6 +505,19 @@ fn molded_body(d: &Dims, pick: Pick, o: &Options, x: f64, y: f64, z0: f64) -> Bo
     }
 }
 
+/// Puts the widest part of a body whose leads lie on the board at their top, unless the spec says
+/// where it is.
+fn split_at_leads(body: &mut Body, thick: f64, o: &Options) {
+    if o.body.parting.is_some() || o.body.lead_exit.is_some() {
+        return;
+    }
+    if let BodyKind::Molded { parting, draft } = &mut body.kind {
+        *parting = (body.z0 + thick).min(body.z1);
+        *draft =
+            (o.body.draft).unwrap_or_else(|| slant([body.x, body.y], [body.z0, *parting, body.z1]));
+    }
+}
+
 fn gull_wing(d: &Dims, pick: Pick, o: &Options, sides: &[(Side, usize)]) -> Result<Raw, Error> {
     let quad = sides.len() == 4;
     // One lead on each side is a diode, without a pitch.
@@ -1351,7 +1364,10 @@ fn molded_flat(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Raw, E
         let draft = o.body.draft.unwrap_or(0.07 * (body.z1 - low));
         body.kind = BodyKind::Molded { parting, draft };
         exit = parting;
-        let half = tip - foot.pick(pick) - 0.2;
+        let between = tip - foot.pick(pick);
+        let half = d.get("D2").map_or(between - 0.2, |v| {
+            (v.pick(pick) / 2.0).min(between).min(body.x / 2.0 - draft)
+        });
         let deep = body.y / 2.0 - draft;
         if half > 0.1 && z0 - low > 0.01 {
             body.parts.push(forms::part(
@@ -1362,25 +1378,53 @@ fn molded_flat(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Raw, E
             ));
         }
     }
+    if !folded && !lamp && !powder {
+        split_at_leads(&mut body, thick, o);
+    }
     if let (true, BodyKind::Molded { draft, .. }) = (o.polarized, body.kind) {
         body.band = Some(polarity_band(body.x, draft, prefix.starts_with("CAP")));
     }
-    // How much further the first foot reaches under the body than the second.
-    let longer =
-        (d.get("L1").filter(|_| !folded)).map(|l| (l.pick(pick), l.nominal() - foot.nominal()));
+    // A flat lead 1 can stand out less than the other, be of another width, and reach further
+    // under the body, as a plate that is wider from a distance to its tip on.
+    let of_first = |symbol: &str| d.get(symbol).filter(|_| !folded);
+    if let Some(out) = of_first("L3") {
+        body.at[0] = out.pick(pick) - tip + body.x / 2.0;
+    }
+    let long = of_first("L1").unwrap_or(foot);
+    let neck = of_first("b1").unwrap_or(b);
+    let plate = of_first("E2").map(|wide| (wide, of_first("L2").unwrap_or(Dim::basic(0.0))));
+    if !folded && long.pick(pick) + foot.pick(pick) >= span.pick(pick) {
+        return Err(Error::Invalid(
+            "the first lead (L1) reaches the other one".into(),
+        ));
+    }
+    let mut more = long.nominal() - foot.nominal();
+    if o.drawn.is_none() {
+        more = more.min(pair.g - LandPair::EXPOSED_CLEARANCE);
+    }
+    let wider = plate.map_or(neck, |(wide, _)| wide).nominal() - b.nominal();
     let mut slots = Vec::new();
     for (i, side) in [Side::Left, Side::Right].into_iter().enumerate() {
         let id = (i + 1).to_string();
-        let width = b.pick(pick);
-        let edge = body.x / 2.0;
-        let (own, more) = (longer.filter(|_| i == 0)).unwrap_or((foot.pick(pick), 0.0));
+        let edge = body.x / 2.0 + side.out()[0] * body.at[0];
+        let (own, width, more, wider) = if i == 0 {
+            (long.pick(pick), neck.pick(pick), more, wider)
+        } else {
+            (foot.pick(pick), b.pick(pick), 0.0, 0.0)
+        };
+        let place = |width| forms::Place {
+            side,
+            along: 0.0,
+            width,
+        };
         let lead = if folded {
-            let place = forms::Place {
-                side,
-                along: 0.0,
-                width,
-            };
-            place.inward(edge, tip, foot.pick(pick), exit, thick)
+            place(width).inward(edge, tip, own, exit, thick)
+        } else if let Some((wide, from)) = plate.filter(|_| i == 0) {
+            let wide = wide.pick(pick).min(body.y);
+            let shoulder = tip - from.pick(pick).min(own);
+            let ends = [tip - own, shoulder, tip];
+            let shape = forms::stepped(place(width), ends, [wide / 2.0, width / 2.0], thick);
+            place(wide).lead(tip - own, tip, vec![shape])
         } else {
             Lead::Flat {
                 side,
@@ -1400,7 +1444,7 @@ fn molded_flat(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Raw, E
                 0.0,
                 (pair.pitch() - more) / 2.0,
                 pair.length() + more,
-                pair.x,
+                pair.x + wider,
                 shape.clone(),
                 o.paste_margin,
             ),

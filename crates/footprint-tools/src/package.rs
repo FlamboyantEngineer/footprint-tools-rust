@@ -704,6 +704,9 @@ pub struct Body {
     pub cathode: Option<[f64; 2]>,
 }
 
+/// Share of the height of a body below which its parting line is low.
+const LOW: f64 = 0.39;
+
 impl Body {
     /// This body as far as the rectangle of another covers it in plan.
     pub(crate) fn within(mut self, other: &Body) -> Body {
@@ -727,6 +730,26 @@ impl Body {
             BodyKind::Capped { ledge, draft, .. } => ledge[0].max(ledge[1]) + draft,
             _ => 0.0,
         }
+    }
+
+    /// How far its bottom is drawn in: as far as the top, or by 9 degrees where the parting line is
+    /// low, as at the top of leads that lie on the board.
+    pub(crate) fn inset_below(&self) -> f64 {
+        match self.kind {
+            BodyKind::Molded { parting, draft }
+                if parting - self.z0 < LOW * (self.z1 - self.z0) =>
+            {
+                draft.min(0.16 * (parting - self.z0))
+            }
+            _ => self.inset(),
+        }
+    }
+
+    /// Inner end of a lead that lies on the board, out from the centre: its foot is as long as asked
+    /// and at least goes in under the flat of the bottom, whose side is at `edge`.
+    pub(crate) fn flat_end(&self, edge: f64, tip: f64, foot: f64) -> f64 {
+        let into = ((0.2 * edge.min(foot)).min(0.1)).max(self.inset_below() + 0.02);
+        (tip - foot).min(edge - into)
     }
 
     /// Where it takes markings, the usual place first.

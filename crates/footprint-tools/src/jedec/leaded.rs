@@ -11,7 +11,6 @@ pub(super) fn all() -> Vec<Outline> {
     out.extend(tsop());
     out.extend(soic());
     out.extend(transistors());
-    out.extend(diodes());
     out.extend(quad_flat());
     out.extend(tabs());
     out
@@ -442,13 +441,13 @@ fn soic() -> Vec<Outline> {
 
 /// Small transistor outlines besides the most common ones.
 fn transistors() -> Vec<Outline> {
-    let sot23 = |b: Dim, e: f64, a: Dim, a1: Dim, a2: Dim| -> Rows {
+    let sot23 = |b: Dim, c: Dim, e: f64, a: Dim, a1: Dim, a2: Dim| -> Rows {
         vec![
             ("A", a),
             ("A1", a1),
             ("A2", a2),
             ("b", b),
-            ("c", r(0.08, 0.22)),
+            ("c", c),
             ("D", tol(2.90, 0.10)),
             ("E", tol(2.80, 0.20)),
             ("E1", tol(1.60, 0.10)),
@@ -456,8 +455,14 @@ fn transistors() -> Vec<Outline> {
             ("L", n(0.30, 0.45, 0.60)),
         ]
     };
-    let thick = |b, e| sot23(b, e, max(1.45), r(0.00, 0.15), n(0.90, 1.15, 1.30));
-    let thin = |b, e| sot23(b, e, max(1.10), r(0.00, 0.10), n(0.70, 0.90, 1.00));
+    let thick = |b, e| {
+        let a2 = n(0.90, 1.15, 1.30);
+        sot23(b, r(0.08, 0.22), e, max(1.45), r(0.00, 0.15), a2)
+    };
+    let thin = |b, e| {
+        let a2 = n(0.70, 0.90, 1.00);
+        sot23(b, r(0.08, 0.20), e, max(1.10), r(0.00, 0.10), a2)
+    };
     let (wide, narrow) = (r(0.30, 0.50), r(0.22, 0.38));
     let mut out = Vec::new();
     for (id, standard, what, pins, rows, names) in [
@@ -513,14 +518,17 @@ fn transistors() -> Vec<Outline> {
             &["MO-203-BA", "SC-8"],
         ),
     ] {
-        let mut o = outline(id, standard, what, Family::GullWingDual { pins }, rows).names(names);
+        let exit = if id == "SC-70-8" { 0.62 } else { 0.5 };
+        let mut o = outline(id, standard, what, Family::GullWingDual { pins }, rows)
+            .names(names)
+            .lead_exit(exit);
         if id == "TSOT-23-5" {
             o.numbers = vec!["1", "2", "3", "4", "", "5"];
         }
         out.push(o);
     }
     // Four leads, of which the first is wider and closer to the second.
-    let mut four = |id: &str, standard, names, rows: Rows, wide: f64, inwards: f64| {
+    let mut four = |id: &str, standard, names, rows: Rows, exit: f64, [wide, inwards]: [f64; 2]| {
         let mut o = outline(
             id,
             standard,
@@ -528,7 +536,8 @@ fn transistors() -> Vec<Outline> {
             Family::GullWingDual { pins: 4 },
             rows,
         )
-        .names(names);
+        .names(names)
+        .lead_exit(exit);
         o.pin1_mark = false;
         o.overrides = vec![(
             "1",
@@ -543,25 +552,26 @@ fn transistors() -> Vec<Outline> {
     four(
         "SOT-143",
         "JEDEC TO-253-AA",
-        &["SOT-143B", "TO-253", "TO-253-AA", "TO-253AA", "SC-61"],
+        &["SOT-143B", "TO-253", "TO-253-AA", "TO-253AA"],
         vec![
             ("A", r(0.80, 1.22)),
-            ("A1", r(0.02, 0.10)),
-            ("b", r(0.30, 0.51)),
+            ("A1", r(0.05, 0.15)),
+            ("A2", n(0.75, 0.90, 1.07)),
+            ("b", r(0.30, 0.50)),
             ("c", r(0.08, 0.20)),
-            ("D", n(2.80, 2.92, 3.04)),
+            ("D", n(2.80, 2.90, 3.04)),
             ("E", n(2.10, 2.37, 2.64)),
             ("E1", n(1.20, 1.30, 1.40)),
             ("e", bsc(1.92)),
-            ("L", r(0.30, 0.60)),
+            ("L", tol(0.50, 0.10)),
         ],
-        0.83,
-        0.20,
+        0.5,
+        [0.80, 0.20],
     );
     four(
         "SOT-343",
-        "JEITA SC-82 (typical)",
-        &["SC-70-4", "SC-82", "SC-82AB", "SOT-343N"],
+        "Common use (typical)",
+        &["SC-70-4", "SOT-343N"],
         vec![
             ("A", r(0.80, 1.10)),
             ("A1", r(0.00, 0.10)),
@@ -573,301 +583,11 @@ fn transistors() -> Vec<Outline> {
             ("e", bsc(1.30)),
             ("L", n(0.15, 0.30, 0.45)),
         ],
-        0.60,
-        0.15,
+        0.62,
+        [0.60, 0.15],
     );
     if let Some(o) = out.last_mut() {
         o.typical = &["b", "L"];
-    }
-    out
-}
-
-/// Id, standard, other names, sizes, height above the board, prefix.
-type Flat = (
-    &'static str,
-    &'static str,
-    Names,
-    [Dim; 6],
-    Dim,
-    &'static str,
-);
-
-/// Two-terminal diode outlines, with gull wings and with leads folded under the body.
-fn diodes() -> Vec<Outline> {
-    let mut out = Vec::new();
-    for (id, names, a, b, d, e, e1, l) in [
-        (
-            "SOD-123",
-            &["SOD123"] as Names,
-            r(0.94, 1.35),
-            r(0.45, 0.65),
-            r(1.40, 1.80),
-            r(3.55, 3.85),
-            r(2.55, 2.85),
-            r(0.25, 0.60),
-        ),
-        (
-            "SOD-323",
-            &["SC-76", "SOD323"],
-            r(0.80, 1.10),
-            r(0.25, 0.40),
-            r(1.15, 1.35),
-            r(2.30, 2.70),
-            r(1.60, 1.80),
-            r(0.15, 0.45),
-        ),
-    ] {
-        out.push(
-            outline(
-                id,
-                "JEITA and common use",
-                format!("{id} diode with two gull-wing leads"),
-                Family::GullWingDual { pins: 2 },
-                vec![
-                    ("A", a),
-                    ("A1", r(0.00, 0.10)),
-                    ("b", b),
-                    ("c", r(0.08, 0.20)),
-                    ("D", d),
-                    ("E", e),
-                    ("E1", e1),
-                    ("L", l),
-                ],
-            )
-            .names(names),
-        );
-    }
-    // Body length and width, span, foot, lead width, height.
-    let flat: [Flat; 13] = [
-        (
-            "SMA",
-            "JEDEC DO-214-AC",
-            &["DO-214AC", "DO-214-AC"],
-            [
-                r(3.99, 4.50),
-                r(2.54, 2.79),
-                r(4.93, 5.28),
-                r(0.76, 1.52),
-                r(1.25, 1.65),
-                r(1.98, 2.29),
-            ],
-            r(0.152, 0.305),
-            "DIOM",
-        ),
-        (
-            "SMB",
-            "JEDEC DO-214-AA",
-            &["DO-214AA", "DO-214-AA"],
-            [
-                r(4.06, 4.57),
-                r(3.30, 3.94),
-                r(5.21, 5.59),
-                r(0.76, 1.52),
-                r(1.95, 2.20),
-                r(2.13, 2.44),
-            ],
-            r(0.152, 0.305),
-            "DIOM",
-        ),
-        (
-            "SMC",
-            "JEDEC DO-214-AB",
-            &["DO-214AB", "DO-214-AB"],
-            [
-                r(6.60, 7.11),
-                r(5.59, 6.22),
-                r(7.75, 8.13),
-                r(0.76, 1.52),
-                r(2.90, 3.20),
-                r(2.06, 2.62),
-            ],
-            r(0.152, 0.305),
-            "DIOM",
-        ),
-        (
-            "SOD-123F",
-            "Common use",
-            &["SOD123F"],
-            [
-                r(2.50, 2.70),
-                r(1.50, 1.70),
-                r(3.40, 3.60),
-                r(0.30, 0.55),
-                r(0.55, 0.70),
-                r(1.00, 1.20),
-            ],
-            r(0.10, 0.25),
-            "SODFL",
-        ),
-        (
-            "SOD-123W",
-            "Common use",
-            &["SOD123W", "CFP3"],
-            [
-                r(2.40, 2.80),
-                r(1.50, 1.90),
-                r(3.30, 3.70),
-                r(0.40, 0.80),
-                r(0.80, 1.05),
-                r(0.90, 1.10),
-            ],
-            r(0.10, 0.22),
-            "SODFL",
-        ),
-        (
-            "SOD-128",
-            "Common use",
-            &["SOD128", "CFP5", "SOD-128F"],
-            [
-                r(3.60, 4.00),
-                r(2.30, 2.70),
-                r(4.40, 5.00),
-                r(0.40, 0.80),
-                r(1.60, 1.90),
-                r(0.90, 1.10),
-            ],
-            r(0.10, 0.22),
-            "SODFL",
-        ),
-        (
-            "SMP",
-            "JEDEC DO-220-AA",
-            &["DO-220AA", "DO-220-AA", "SMP_DO-220AA"],
-            [
-                r(3.19, 3.61),
-                r(1.88, 2.18),
-                r(3.70, 4.00),
-                r(0.40, 0.80),
-                r(0.61, 0.91),
-                r(0.85, 1.15),
-            ],
-            r(0.10, 0.35),
-            "SODFL",
-        ),
-        (
-            "MICROSMP",
-            "JEDEC DO-219-AD",
-            &["DO-219AD", "DO-219-AD"],
-            [
-                r(2.10, 2.30),
-                r(1.20, 1.40),
-                r(2.40, 2.70),
-                r(0.20, 0.45),
-                r(0.70, 0.90),
-                r(0.65, 0.75),
-            ],
-            r(0.10, 0.20),
-            "SODFL",
-        ),
-        (
-            "SMF",
-            "JEDEC DO-219-AB",
-            &["DO-219AB", "DO-219-AB", "SOD-123FL"],
-            [
-                r(2.70, 2.90),
-                r(1.70, 1.90),
-                r(3.50, 3.90),
-                r(0.35, 0.85),
-                r(0.80, 1.10),
-                r(0.88, 1.08),
-            ],
-            r(0.10, 0.25),
-            "SODFL",
-        ),
-        (
-            "SOD-323F",
-            "JEITA SC-90",
-            &["SC-90", "SC-90A", "SOD323F"],
-            [
-                r(1.60, 1.80),
-                r(1.15, 1.35),
-                r(2.30, 2.70),
-                r(0.20, 0.45),
-                r(0.25, 0.40),
-                r(0.65, 0.80),
-            ],
-            r(0.10, 0.25),
-            "SODFL",
-        ),
-        (
-            "SOD-523",
-            "JEITA SC-79",
-            &["SC-79", "SOD523"],
-            [
-                r(1.10, 1.30),
-                r(0.75, 0.85),
-                r(1.50, 1.70),
-                r(0.15, 0.25),
-                r(0.26, 0.34),
-                r(0.58, 0.65),
-            ],
-            r(0.11, 0.17),
-            "SODFL",
-        ),
-        (
-            "SOD-723",
-            "Common use",
-            &["SOD723"],
-            [
-                r(0.95, 1.05),
-                r(0.55, 0.65),
-                r(1.35, 1.45),
-                r(0.15, 0.25),
-                r(0.25, 0.32),
-                r(0.49, 0.55),
-            ],
-            r(0.08, 0.15),
-            "SODFL",
-        ),
-        (
-            "SOD-923",
-            "Common use",
-            &["SOD923"],
-            [
-                r(0.75, 0.85),
-                r(0.55, 0.65),
-                r(0.95, 1.05),
-                r(0.05, 0.15),
-                r(0.15, 0.25),
-                r(0.34, 0.40),
-            ],
-            r(0.07, 0.17),
-            "SODFL",
-        ),
-    ];
-    for (id, standard, names, [d, e, l, lp, b, a], c, prefix) in flat {
-        let mut o = outline(
-            id,
-            standard,
-            format!("{id} diode with leads folded under the body"),
-            Family::MoldedFlat {
-                prefix: prefix.into(),
-            },
-            vec![
-                ("A", a),
-                ("A1", r(0.00, 0.10)),
-                ("b", b),
-                ("c", c),
-                ("D", d),
-                ("E", e),
-                ("L", l),
-                ("Lp", lp),
-            ],
-        )
-        .names(names)
-        .typical(if id.starts_with("SOD") { &["Lp"] } else { &[] });
-        if id == "SMP" {
-            // The chip sits on the cathode, which is wider and reaches over most of the body.
-            o.rows.push(("L1", r(2.20, 2.60)));
-            o.overrides = vec![(
-                "1",
-                PadOverride {
-                    lead_width: Some(1.20),
-                    ..PadOverride::default()
-                },
-            )];
-        }
-        out.push(o);
     }
     out
 }
@@ -1072,7 +792,23 @@ fn tabs() -> Vec<Outline> {
     };
     let mut d2pak_3 = d2pak(2.54, r(0.51, 0.99));
     d2pak_3.extend([("b2", r(1.14, 1.78)), ("L2", max(1.78))]);
-    let all: [Tab; 10] = [
+    let sot89 = || -> Rows {
+        vec![
+            ("A", r(1.40, 1.60)),
+            ("A1", bsc(0.0)),
+            ("b", r(0.36, 0.48)),
+            ("c", r(0.35, 0.44)),
+            ("D", r(4.40, 4.60)),
+            ("D2", r(1.62, 1.83)),
+            ("E", r(3.94, 4.25)),
+            ("E1", r(2.29, 2.60)),
+            ("E2", r(2.60, 2.90)),
+            ("e", bsc(1.50)),
+            ("L", r(0.89, 1.20)),
+            ("L3", r(0.35, 0.50)),
+        ]
+    };
+    let all: [Tab; 11] = [
         (
             "TO-252-3",
             "JEDEC TO-252-AA",
@@ -1178,20 +914,16 @@ fn tabs() -> Vec<Outline> {
             &["SOT-89-3", "TO-243", "TO-243AA", "TO-243-AA", "SC-62"],
             3,
             &["1", "2", "3", "4"],
-            vec![
-                ("A", r(1.40, 1.60)),
-                ("A1", bsc(0.0)),
-                ("b", r(0.36, 0.53)),
-                ("c", r(0.23, 0.44)),
-                ("D", r(4.40, 4.60)),
-                ("D2", r(1.40, 1.80)),
-                ("E", r(3.75, 4.25)),
-                ("E1", r(2.40, 2.60)),
-                ("E2", r(2.60, 2.90)),
-                ("e", bsc(1.50)),
-                ("L", r(0.80, 1.20)),
-                ("L3", r(0.35, 0.50)),
-            ],
+            sot89(),
+        ),
+        (
+            "TO-243-AB",
+            "JEDEC TO-243-AB",
+            "SOT-89 with two leads, 3 mm apart, and a tab",
+            &["TO-243AB"],
+            3,
+            &["1", "", "3", "2"],
+            sot89(),
         ),
         (
             "TO-277A",
@@ -1259,9 +991,17 @@ fn tabs() -> Vec<Outline> {
                 _ if id.starts_with("TO-263") => &["D2", "E2", "b3"],
                 _ => &["D2", "E2"],
             };
-            tabbed(id, standard, what, pins, numbers, rows)
+            let mut o = tabbed(id, standard, what, pins, numbers, rows)
                 .names(names)
-                .typical(typical)
+                .typical(typical);
+            if id == "SOT-89" {
+                let wide = PadOverride {
+                    lead_width: Some(0.50),
+                    ..PadOverride::default()
+                };
+                o.overrides = vec![("2", wide)];
+            }
+            o
         })
         .collect()
 }

@@ -29,17 +29,19 @@ that is how the package is known, and otherwise its common name.
 | `DIODE-…`, `BRIDGE-…`, `LED-0201` to `LED-1206`, `LED-0404-4` to `LED-1210-4` | `chip_array`, and `chip` for those LEDs with two caps | datasheets |
 | `FUSE-…` | `chip` | datasheets |
 | `INDUCTOR-MOLDED-…`, `-SHIELDED-…`, `-TOWER-…`, `-CORNER-…`, `-BASE-…` | `molded_flat`, `can` | datasheets; terminals of the corner form typical |
-| `MMU0102`, `MMA0204`, `MMB0207`; `DO-213AA`, `DO-213AB`, `MICROMELF` | `melf` | EN 140401-803; JEDEC DO-213 |
+| `MMU0102`, `MMA0204`, `MMB0207`; `DO-213AA`, `DO-213AB`, `DO-213AC`, `MICROMELF` | `melf` | EN 140401-803; JEDEC DO-213 |
 | `EIA-1608-10` to `EIA-7361-38` (tantalum) | `molded_flat`, prefix `CAPMP` | EIA-535BAAC |
 | `CAPAE-3x5.4` to `CAPAE-18x21.5`, `HC-49-SMD` | `can` | typical |
-| `SMA`, `SMB`, `SMC`, `SMF`, `SMP`, `MICROSMP`, `SOD-123F`, `-123W`, `-128`, `-323F`, `-523`, `-723`, `-923` | `molded_flat` | JEDEC DO-214, DO-219, DO-220, JEITA |
-| `SOD-123`, `SOD-323` | gull wing, two rows | JEITA |
+| `DO-214BA`, `DO-219AA`, `-AC`, `-AE`, `DO-221AA` to `-AC`, `DO-221BA` to `-BC`, `SC-80`, `SC-90A`, `SC-104B` | `molded_flat` | JEDEC DO-214, DO-219, DO-221, JEITA |
+| `SMA`, `SMB`, `SMC`, `SMF`, `SMP`, `MICROSMP`, `SOD-123F`, `-123W`, `-128`, `-323F`, `-523`, `-723`, `-923` | `molded_flat` | JEDEC DO-214, DO-219, DO-220, DO-221, JEITA SC-79, SC-90, SC-104 |
+| `SOD-123`, `SOD-323`, `DO-215AA` to `-AC`, `-AE`, `-BA`, `SC-77A`, `SC-78` | gull wing, two rows | JEDEC DO-215, JEITA SC-76 to SC-78 |
 | `MS-012-…`, `MS-013-…` (SOIC), `MO-046-…`, `MO-059-…`, `MO-099-…`, `MO-120-…`, `MO-174`, `MO-175-…`, `MO-180-…` (SOP) | gull wing, two rows | JEDEC, as the id |
 | `TSSOP-8` to `-28`, `MO-153-…`, `MO-194-…` | gull wing, two rows | JEDEC MO-153, MO-194; `T` after the letters has metal below |
 | `MSOP-8`, `MSOP-10`, `MO-187-…`, `MO-345-…`; `MO-150-…`, `MO-137-…`, `MO-118-…`, `MO-117-…`, `MO-152-…`, `MO-154-…`, `MO-164-…`, `MO-271-…`, `MO-272-…`, `MO-286-…` (SSOP) | gull wing, two rows | JEDEC, as the id; MO-187 |
-| `MO-142-…`, `MO-183-…`, `MO-259-…` (TSOP I); `TSOP-II-28` to `-86`, `MS-024-…`, `MS-025-…`, `MO-135-…`, `MO-182-…`, `MO-249-…`; `MO-119-…`, `MO-155-AA`, `MO-223-…`, `MO-370-B` | gull wing, two rows | JEDEC, as the id; MS-024 |
-| `SOT-23`, `-5`, `-6`, `-8`, `TSOT-23-3`, `-5`, `-6`, `-8`, `SC-70`, `-5`, `-6`, `-8`, `SOT-143`, `SOT-343`, `SOT-223`, `-5`, `-6`, `-8`, `SOT-416`, `SOT-523`, `SC-82AA`, `SOT-26-SC-74`, `SOT-346`, `SOT-23W` | gull wing, two rows | JEDEC TO-236, MO-178, MO-193, MO-203, TO-253, TO-261 |
-| `SOT-89`, `TO-252-3`, `-5`, `TO-263-3` to `-7`, `-9`, `TO-268-3`, `TO-277A`, `TOLL`, `LFPAK-33`, `-56`, `-88` | `tab` | JEDEC TO-243, TO-252, TO-263, TO-268, TO-277, TO-283, MO-235, MO-299 |
+| `MO-142-…`, `MO-183-…`, `MO-259-…` (TSOP I); `TSOP-II-28` to `-86`, `MS-024-…`, `MS-025-…`, `MO-135-…`, `MO-182-…`, `MO-249-…`; `MO-119-…`, `MO-155-AA`, `MO-223-…` | gull wing, two rows | JEDEC, as the id; MS-024 |
+| `SOT-23`, `-5`, `-6`, `-8`, `TSOT-23-3`, `-5`, `-6`, `-8`, `SC-70`, `-5`, `-6`, `-8`, `SOT-143`, `SOT-343`, `SOT-223`, `-5`, `-6`, `-8`, `SOT-416`, `SOT-523`, `SOT-26-SC-74`, `SOT-346`, `SOT-23W` | gull wing, two rows | JEDEC TO-236, MO-178, MO-193, MO-203, TO-253, TO-261, JEITA SC-59, SC-70, SC-74, SC-75 |
+| `TO-236-AA`, `HSOT-23-6`, `SC-59B`, `SC-61A`, `SC-75A`, `SC-82`, `-AA`, `-AB`, `SC-95`, `SC-96` | gull wing, two rows | JEDEC TO-236, MO-370, JEITA |
+| `SOT-89`, `TO-243-AB`, `TO-252-3`, `-5`, `TO-263-3` to `-7`, `-9`, `TO-268-3`, `TO-277A`, `TOLL`, `LFPAK-33`, `-56`, `-88` | `tab` | JEDEC TO-243, TO-252, TO-263, TO-268, TO-277, TO-283, MO-235, MO-299 |
 | `TO-252-AB`, `-AC`, `-AE`, `TO-263-AA`, `-AC`, `-CB`, `TO-278-AA` to `-BC`, `TS-003-AA`, `TS-005-AA`, `MO-169-AA` to `-BD`, `MO-235-AB`, `-AC`, `MO-306-AA`, `MO-319`, `MO-327-BA`, `-BB`, `SC-97`, `SC-98`, `SC-98AA`, `-98AB` | `tab` | JEDEC registrations of the same names, JEITA ED-7500A |
 | `LQFP-…`, `TQFP-…`; `PQFP-…`, `MS-022-…`, `MS-029-…`, `MO-071-…`, `MO-108-…`, `MO-112-…`, `MO-189-…` (metal below; `-1` with two rows), `MO-212-AA` | gull wing, four sides | JEDEC MS-026, a few sizes typical; MS-022, MS-029 and as the id |
 | `QFN-…`, `WQFN-…`, `UQFN-…`, `MO-241-AA` to `-AC`, `MO-251-…`, `MO-254-…`, `MO-255-…`, `MO-263-…`; `DFN-…`, `UDFN-8-3x2-0.5`, `MO-240-AA` to `-DA`, `MO-245-…`, `MO-232-AA` | no-lead | JEDEC MO-220, MO-248, MO-288, MO-241, MO-251, MO-254, MO-255, MO-263; MO-229, MO-240, MO-245, MO-232 |
@@ -47,6 +49,7 @@ that is how the package is known, and otherwise its common name.
 | `MO-247-…`, `MO-257-…` (QFN with two rows on every side) | no-lead with extra pads | JEDEC MO-247, MO-257 |
 | `MO-364-A`, `-B` (joined terminals); `TO-276-AA` to `-AC` (`SMD-0.5`, `SMD-1`, `SMD-2`) | `custom` with extra pads | JEDEC MO-364, TO-276 |
 | `MO-340-…` (`DFN1010-3`, `DFN1110-3`, `DFN1412-3`), `MO-343-…` (`SOD-882D`, `DFN1608-2`), `MO-236-AA` to `-AD`, `-EA` | `dfn` | JEDEC MO-340, MO-343, MO-236 |
+| `SC-102`, `SC-103` | `dfn` | JEITA |
 | `DFN1006-2`, `-3`, `DFN0603-2`, `XTAL-2016-4` to `-5032-4`, `OSC-3225-4` to `-7050-4` | `dfn` | typical |
 | `MS-023-…`, `MS-027-…`, `MO-077-AF`, `MO-088-…`, `MO-091-…`, `MO-105-AA`, `MO-121-…`, `MO-123-AA`, `MO-124-…`, `MO-165-…`, `MO-181-AA`, `MO-199-…` (SOJ) | `small_outline` | the JEDEC registration of the id |
 | `MS-018-AA` to `-AG`, `MS-016-AA` to `-AE`, `MO-047-AH`, `MO-087-…` (PLCC); `LCC-16` to `-84`, `MO-041-…`, `MS-014-…` (LCC) | `chip_carrier` | JEDEC MS-018, MS-016, MO-047, MO-087; MS-004, MO-041, MS-014 |
@@ -63,8 +66,9 @@ that is how the package is known, and otherwise its common name.
 | `DO-34`, `DO-35`, `DO-41`, `DO-15`, `DO-201AD`, `DO-201AE`, `A-405`, `P600`; `DO-7`, `DO-14`, `DO-16`, `DO-26`, `DO-29`, `DO-32`, `DO-39`, `DO-201AA`, `DO-204AK` to `DO-204AR`, `SC-47`, `SC-54`; `DIN0204` to `DIN0922` | `axial` | JEDEC DO-204, DO-201; JEITA; DIN 44061 |
 | `CAP-RADIAL-4x7` to `-22x40`, `CAP-FILM-7.2x2.5x6.5` to `-57.5x35x50-4` (the last figure is a count of 4 leads), `LED-1.8MM` to `LED-10MM`, `LED-SUPERFLUX-3MM`, `-5MM`, `LED-RECT-5X2`, `LED-SIDE-4.5X1.6`, `HC-49-U`, `HC-49-US` | `radial` | typical |
 | `HSOP-8` to `-54`, `HSSOP-10-UP`, `-36-UP`, `PowerSSO-24`, `-36`, `HTSSOP-32-UP`, `-44-UP`, `HDSOP-10-UP`, `-16-UP`, `-22`, `-22-UP`, `-22-AC-UP`; `-UP` has the metal in the top; `MO-166-AB`, `MO-184-…`, `MO-226-AA`, `MO-230-…`, `MO-359-…` | gull wing, two rows | JEDEC MO-166, MO-332, MO-351, MO-354 and typical; as the id |
-| `SOP-4`, `-4-1.27`, `-4-3.8`, `LSOP-4`, `TO-269AA`, `ABS`, `DFS`, `SMDIP-4` to `-16` (optocouplers and bridges) | gull wing, two rows | typical |
-| `SOT-553`, `-563`, `-665`, `-666`, `-723`, `-963`, `SOT-89-5` | `small_outline`, prefix `SOTFL` | JEITA, typical |
+| `SOP-4`, `-4-1.27`, `-4-3.8`, `LSOP-4`, `TO-269AA`, `ABS`, `DFS`, `SMDIP-4` to `-16` (optocouplers and bridges) | gull wing, two rows | JEDEC TO-269, typical |
+| `SOT-553`, `-563`, `-665`, `-666`, `-723`, `-963`, `SOT-89-5` | `small_outline`, prefix `SOTFL` | JEDEC MO-293, JEITA SC-105, typical |
+| `SOT-323F`, `SOT-490`, `SC-81`, `SC-105AB`, `-B`, `SC-106A` to `-D`, `SC-107A`, `-BA`, `MO-293-X1BBE`, `-X2CDF`, both also with `-1`, `MO-293-UDAD` | `small_outline`, prefix `SOTFL` | JEDEC MO-293, JEITA |
 | `LED-3528-2`, `-4`, `-6`, `LED-5050-4`, `-6`, `LED-3535-4`, `LED-2020-4`, `LED-2835`, `LED-3014`, `LED-3030`, `LED-5730` | `small_outline`, prefixes `LEDSOL`, `LEDSOFL` | typical |
 
 - **FP-OUT-2.1** Chip heights are those of thick-film resistors. A capacitor or inductor gives its own

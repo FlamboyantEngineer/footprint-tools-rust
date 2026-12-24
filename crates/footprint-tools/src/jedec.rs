@@ -8,6 +8,7 @@
 
 mod carriers;
 mod chips;
+mod diodes;
 mod inductors;
 mod inner;
 mod lamps;
@@ -17,6 +18,7 @@ mod nolead;
 mod passive;
 mod power;
 mod quads;
+mod signal;
 mod slugs;
 mod small;
 mod sops;
@@ -462,11 +464,16 @@ fn outlines() -> Vec<Outline> {
         // Single leads facing pairs: the outline has no pin 1 identifier.
         o.pin1_mark = !matches!(id, "SOT-23" | "SC-70" | "SOT-223");
         o.numbers = numbers;
+        o.lead_exit = match id {
+            "SOT-223" => None,
+            _ if id.starts_with("SC-70") => Some(0.62),
+            _ => Some(0.5),
+        };
         o.names = match id {
-            "SOT-23" => &["SOT-23-3", "TO-236", "TO-236AB", "TO-236-AB", "SC-59"],
+            "SOT-23" => &["SOT-23-3", "TO-236", "TO-236AB", "TO-236-AB"],
             "SOT-23-5" => &["SOT-25", "SC-74A", "MO-178-AA"],
-            "SOT-23-6" => &["SOT-26", "SC-74", "MO-178-AB"],
-            "SC-70" => &["SOT-323", "SC-70-3", "MO-203"],
+            "SOT-23-6" => &["SOT-26", "MO-178-AB"],
+            "SC-70" => &["SOT-323", "SC-70-3"],
             "SC-70-5" => &["SOT-353", "SC-88A", "MO-203-AA"],
             "SC-70-6" => &["SOT-363", "SC-88", "MO-203-AB"],
             _ => &[
@@ -490,11 +497,11 @@ fn outlines() -> Vec<Outline> {
             ("A1", r(0.01, 0.10)),
             ("b", r(0.30, 0.50)),
             ("c", r(0.08, 0.20)),
-            ("D", n(2.80, 2.92, 3.04)),
+            ("D", n(2.80, 2.90, 3.04)),
             ("E", n(2.10, 2.37, 2.64)),
             ("E1", n(1.20, 1.30, 1.40)),
             ("e", bsc(0.95)),
-            ("L", r(0.30, 0.60)),
+            ("L", tol(0.50, 0.10)),
         ],
     ));
     let sot23_5 = vec![
@@ -522,37 +529,40 @@ fn outlines() -> Vec<Outline> {
         Vec::new(),
         sot23_5,
     ));
-    let sc70 = vec![
-        ("A", r(0.80, 1.10)),
-        ("A1", r(0.00, 0.10)),
-        ("b", r(0.15, 0.30)),
-        ("c", r(0.08, 0.22)),
-        ("D", n(1.80, 2.00, 2.20)),
-        ("E", n(1.80, 2.10, 2.40)),
-        ("E1", n(1.15, 1.25, 1.35)),
-        ("e", bsc(0.65)),
-        ("L", r(0.26, 0.46)),
-    ];
+    let sc70 = |b: Dim, c: Dim, d: Dim| {
+        vec![
+            ("A", r(0.80, 1.10)),
+            ("A1", r(0.00, 0.10)),
+            ("b", b),
+            ("c", c),
+            ("D", d),
+            ("E", tol(2.10, 0.30)),
+            ("E1", tol(1.25, 0.10)),
+            ("e", bsc(0.65)),
+            ("L", r(0.26, 0.46)),
+        ]
+    };
+    let more = sc70(r(0.15, 0.30), r(0.08, 0.22), tol(2.00, 0.15));
     out.push(sot23(
         "SC-70",
-        "JEDEC MO-203 (SOT-323)",
+        "JEITA SC-70 (SOT-323)",
         "SC-70-3, 1.25 mm body, 0.65 mm pitch",
         vec!["1", "", "2", "", "3", ""],
-        sc70.clone(),
+        sc70(r(0.25, 0.40), r(0.10, 0.26), tol(2.00, 0.20)),
     ));
     out.push(sot23(
         "SC-70-5",
         "JEDEC MO-203-AA (SOT-353)",
         "SC-70-5, 1.25 mm body, 0.65 mm pitch",
         vec!["1", "2", "3", "4", "", "5"],
-        sc70.clone(),
+        more.clone(),
     ));
     out.push(sot23(
         "SC-70-6",
         "JEDEC MO-203-AB (SOT-363)",
         "SC-70-6, 1.25 mm body, 0.65 mm pitch",
         Vec::new(),
-        sc70,
+        more,
     ));
     let mut sot223 = sot23(
         "SOT-223",
@@ -562,8 +572,9 @@ fn outlines() -> Vec<Outline> {
         vec![
             ("A", max(1.80)),
             ("A1", r(0.02, 0.10)),
-            ("b", r(0.66, 0.84)),
-            ("c", r(0.23, 0.35)),
+            ("A2", tol(1.60, 0.10)),
+            ("b", n(0.66, 0.76, 0.84)),
+            ("c", n(0.23, 0.30, 0.35)),
             ("D", n(6.30, 6.50, 6.70)),
             ("E", n(6.70, 7.00, 7.30)),
             ("E1", n(3.30, 3.50, 3.70)),
@@ -788,6 +799,8 @@ fn outlines() -> Vec<Outline> {
         );
     }
     out.extend(leaded::all());
+    out.extend(diodes::all());
+    out.extend(signal::all());
     out.extend(leadless::all());
     out.extend(carriers::all());
     out.extend(nolead::all());
