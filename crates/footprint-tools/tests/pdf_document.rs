@@ -123,6 +123,42 @@ fn other_pages_cost_nothing() {
     );
 }
 
+/// FP-PDF-1.9: a few kilobytes of a page can unpack to any length.
+#[test]
+fn contents_and_text_without_end_are_refused() {
+    // Packed to a 64th: `81` repeats the byte behind it 128 times.
+    let blanks = |megabytes: usize| {
+        stream(
+            "/Filter [/ASCIIHexDecode /RunLengthDecode]",
+            &("8120".repeat(megabytes << 13) + "80"),
+        )
+    };
+    let page = |content: usize| {
+        format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 9 9] /Contents {content} 0 R \
+             /Resources << /Font << /F 3 0 R >> >> >>"
+        )
+    };
+    let bytes = file(&[
+        "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+        "<< /Type /Pages /Kids [4 0 R 5 0 R 6 0 R] /Count 3 >>".to_owned(),
+        FONT.to_owned(),
+        page(7),
+        page(8),
+        page(9),
+        stream("", &at(1.0, 1.0, "one")),
+        blanks(65),
+        stream("", &at(1.0, 1.0, &"A".repeat(1_000_001))),
+    ]);
+    let doc = Document::open(bytes).expect("opens");
+    let mut reader = doc.reader();
+    for page in [2, 3] {
+        assert_eq!(doc.words(page), Err(PdfError::TooMuch { page }));
+        assert_eq!(reader.text(page), Err(PdfError::TooMuch { page }));
+    }
+    assert_eq!(reader.text(1).expect("reads").rows, "one");
+}
+
 /// FP-PDF-1.6: a table reads row by row, though the file draws it column by column.
 #[test]
 fn text_has_rows_and_the_drawing_order() {
@@ -150,6 +186,11 @@ fn text_has_rows_and_the_drawing_order() {
     );
     assert!(text.contains("AX200  QFN-16\n16") && text.contains("AX100 AX200"));
     assert!(!text.contains("AX100 QFN-16") && !text.contains(" "));
+    // The mark of a footnote is small and raised by half a line.
+    let note =
+        "BT /F 6 Tf 50 705.2 Td (\\(1\\)) Tj ET\n".to_owned() + &at(60.0, 700.0, "Typical values");
+    let noted = Document::open(document(&[&note], "", &[])).expect("opens");
+    assert_eq!(noted.text(1).expect("reads").drawn, "(1) Typical values");
     assert!(!text.is_empty() && doc.text(2).expect("reads").is_empty());
 }
 

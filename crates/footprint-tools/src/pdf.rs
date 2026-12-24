@@ -219,6 +219,12 @@ impl Document {
         })
     }
 
+    /// Reads the text of pages in any order, against one budget for all of them: for a caller that
+    /// keeps what it has read and needs only the rest.
+    pub fn reader(&self) -> Reader<'_> {
+        Reader(Reading::new(self, LIMITS))
+    }
+
     /// The upright text in the top `part` of a page, from 0 to 1, where a datasheet names its
     /// parts. What stands far apart on a line, as a part number and a title, is on lines of its own.
     ///
@@ -228,6 +234,25 @@ impl Document {
         let height = f64::from(self.page(page)?.render_dimensions().1);
         let read = Reading::new(self, LIMITS).page(page)?;
         Ok(read.header(height * part))
+    }
+}
+
+/// Reads the text of a document's pages against one budget; see [`Document::reader`].
+pub struct Reader<'a>(Reading<'a>);
+
+impl fmt::Debug for Reader<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Reader({:?})", self.0.document)
+    }
+}
+
+impl Reader<'_> {
+    /// The text of a page.
+    ///
+    /// # Errors
+    /// As [`Document::words`].
+    pub fn text(&mut self, page: usize) -> Result<PageText, PdfError> {
+        self.0.text(page)
     }
 }
 
@@ -350,6 +375,10 @@ mod tests {
         assert_eq!(page.strokes.len(), 2);
         assert_eq!(page.words[0].text, "AABBCC");
         for limits in [
+            Limits {
+                page_bytes: 10,
+                ..LIMITS
+            },
             Limits { forms: 1, ..LIMITS },
             Limits {
                 form_bytes: 60,
@@ -364,11 +393,16 @@ mod tests {
             );
         }
         let exact = Limits {
+            page_bytes: 11,
             forms: 2,
             form_bytes: 120,
             items: 8,
             samples: 0,
         };
         assert!(read(exact).is_ok());
+        // The pages that one reader reads share it.
+        let mut reader = Reader(Reading::new(&document, exact));
+        assert!(reader.text(1).is_ok());
+        assert_eq!(reader.text(1), Err(PdfError::TooMuch { page: 1 }));
     }
 }
