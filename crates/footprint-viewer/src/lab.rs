@@ -537,7 +537,7 @@ pub(crate) const KINDS: &[(&str, &[Type])] = &[
                 "TO-5 TO-39 TO-99",
                 Outlines(&[
                     "TO-39-*", "TO-5-*", "TO-11-*", "TO-8-*", "TO-99-*", "TO-75-*", "TO-78-*",
-                    "TO-100-*",
+                    "TO-100-*", "TO-205-*",
                 ]),
             ),
             ("Flanged metal can", "TO-3", Outlines(&["TO-3", "TO-38-*"])),
