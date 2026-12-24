@@ -162,7 +162,9 @@ pub fn drawn(made: &Generated, faces: Faces) -> View {
         let contact = (s.name.strip_prefix("pin_")).filter(|n| numbers.contains(n));
         // The metal that a part shows beside its plastic, such as the flange of a TO-220, is neither
         // its body nor one of its pins.
-        let metal = contact.is_none() && s.material == Material::Metal && s.name != "body";
+        let metal = contact.is_none()
+            && s.material == Material::Metal
+            && !["body", "lid"].contains(&s.name.as_str());
         let known = !metal && !inside::NAMES.contains(&s.name.as_str());
         let role = known.then(|| role(made, s, contact, ep));
         let (lo, hi) = s.bounds();

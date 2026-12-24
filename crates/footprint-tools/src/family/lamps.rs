@@ -294,15 +294,24 @@ pub(super) fn square_frame([e, across]: [f64; 2], [low, high]: [f64; 2]) -> Vec<
         let shape = block([from, -y, low], [to, y, high]);
         part(name, Some(colors::TIN), Material::Metal, shape)
     };
-    let s = 0.2;
+    // The cup is in the plate of the first lead, which goes beyond the middle.
+    let wide = 0.2 * e;
+    let s = 0.2 * wide;
+    let floor = high + 0.03;
+    let cup = rounds::cup(
+        rounds::Axis::standing([0.0; 2], high - 0.15),
+        [0.18, 0.18 + 0.7 * wide],
+        wide,
+    );
     vec![
+        cup,
         metal("frame_1", -e / 2.0 - 0.4, 0.12 * e),
         metal("frame_2", 0.2 * e, e / 2.0 + 0.4),
         part(
             "chip",
             Some(colors::CHIP),
             Material::Body,
-            block([-s, -s, high], [s, s, high + s]),
+            block([-s, -s, floor], [s, s, floor + s]),
         ),
     ]
 }

@@ -9,7 +9,7 @@ use i_overlay::float::single::SingleFloatOverlay;
 use i_overlay::mesh::float::outline::offset::OutlineOffset;
 use i_overlay::mesh::float::style::OutlineStyle;
 
-use crate::inside::is_core;
+use crate::inside::{INSULATOR, is_core};
 use crate::model::Model;
 use crate::solid::{Material, Solid, add, cross, dot, plane_axes, scale, signed_area};
 
@@ -58,7 +58,11 @@ pub(crate) fn visible(model: &Model) -> Vec<Solid> {
 pub(crate) fn without_walls(model: &Model) -> Vec<Solid> {
     let boxes: Vec<(P3, P3)> = model.solids.iter().map(Solid::bounds).collect();
     let bodies = model.solids.iter().map(|s| {
-        if s.sheet || is_core(s) || !matches!(s.material, Material::Body | Material::Substrate) {
+        if s.sheet
+            || is_core(s)
+            || s.name == INSULATOR
+            || !matches!(s.material, Material::Body | Material::Substrate)
+        {
             return s.clone();
         }
         let others: Vec<(&Solid, (P3, P3))> = (model.solids.iter().zip(boxes.iter().copied()))

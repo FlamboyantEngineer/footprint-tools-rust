@@ -155,7 +155,7 @@ selected pins and `Style::faded(0.2)` for the body, without making the model aga
 `View::pick` says which pin is under the pointer. See
 [specs/COMPONENT.md](specs/COMPONENT.md#8-styles-of-pins).
 
-`[inside]` in a spec adds an estimated lead frame and a die to a molded package:
+`[inside]` in a spec adds an estimated lead frame and a die to a package:
 
 ```toml
 jedec = "QFN-32-5x5-0.5"

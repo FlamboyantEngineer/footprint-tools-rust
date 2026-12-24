@@ -417,6 +417,7 @@ const LEAST_METAL_GAP: f64 = 0.1;
 const HIGHEST_PAD: f64 = 0.095;
 
 pub(crate) use surface::has_lid;
+pub(crate) use through::OPENING;
 
 /// Closes the openings of a socket for the pins that its pin map leaves out.
 pub(crate) fn block_openings(raw: &mut Raw, map: &crate::spec::PinMap) {

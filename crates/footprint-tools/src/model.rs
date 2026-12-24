@@ -92,6 +92,8 @@ pub mod colors {
     pub const POWDER: Rgba = [0.40, 0.38, 0.37, 1.0];
     /// Bare copper alloy of a lead frame inside a package.
     pub const LEADFRAME: Rgba = [0.80, 0.52, 0.34, 1.0];
+    /// Quartz of a crystal, with its coat.
+    pub const QUARTZ: Rgba = [0.70, 0.82, 0.90, 1.0];
     /// A silicon die.
     pub const SILICON: Rgba = [0.40, 0.44, 0.54, 1.0];
     /// Pin 1 dimple.

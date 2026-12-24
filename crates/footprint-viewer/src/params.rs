@@ -250,6 +250,14 @@ impl Params {
                 "Element",
                 &[(None, "Nothing"), (Some(true), "Resistive element")],
             ),
+            "quartz" => (
+                "Quartz",
+                &[
+                    (None, "Nothing"),
+                    (Some(false), "Quartz"),
+                    (Some(true), "Mounts and quartz"),
+                ],
+            ),
             "pellet" => (
                 "Pellet",
                 &[

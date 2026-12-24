@@ -148,6 +148,15 @@ impl Space {
         shape_solid(name, color, material, &shape, None)
     }
 
+    /// A place in the plane at a depth over the metal.
+    pub(super) fn point(&self, [across, along]: [f64; 2], depth: f64) -> [f64; 3] {
+        let out = self.face + self.up * depth;
+        match self.facing {
+            PlateAxis::Front => [across, out, along],
+            PlateAxis::Up | PlateAxis::Side => [across, along, out],
+        }
+    }
+
     fn lead(&self, number: &str, area: Area, depth: [f64; 2]) -> Solid {
         let of = format!("pin_{number}");
         let of = (of.as_str(), colors::LEADFRAME, Material::Metal);
