@@ -50,9 +50,9 @@ that is how the package is known, and otherwise its common name.
 | `MS-001-…`, `MS-010-…`, `MO-001-…`, `MO-015-AN`, `MO-016-…`, `MO-024-…`, `MO-095-…`, `MO-122-…` (other DIPs); `MS-019-…`, `MS-020-…`, `MS-021-AA`, `MO-026-…` (shrink DIPs); `MS-030-…`, `MS-031-AA`, `MS-032-AC`, `MO-103-…` (ceramic); `MS-015-…`, `MO-037-AA`, `MO-038-…`, `MO-039-AA` (leads on the sides) | `dual_in_line`, the last with the prefix `DIPC` | JEDEC, by their ids |
 | `ZIP-16` to `-40`; `SC-71`, `SC-72` | `single_in_line` | JEDEC MO-054, MO-072; JEITA |
 | `SIP-4` to `-14`; `SC-51`, `TO-92`, `-WIDE`, `-TRIANGLE`, `-WIDE-TRIANGLE`, `-2`, `-MINI`, `TO-92L`, `TO-92S` | `single_in_line` | typical; JEDEC TO-226, JEITA SC-51 |
-| `TO-126-2`, `-3`, `TO-218-2`, `-3`, `TO-220-2` to `-15`, `TO-220F-2` to `-9`, `TO-247-2` to `-5`, `TO-247-AC`, `TO-251-2`, `-3`, `TO-262-3`, `-5`, `TO-264-2`, `-3`, `-5`, `TO-3P-3`, `TO-3PB-3`, each also with `-LYING` and, but for `TO-251` and `TO-262`, `-FACE-DOWN` | `flange` | JEDEC TO-218 to TO-264, JEITA SC-65 |
+| `TO-126-2`, `-3`, `TO-218-2` to `-7`, `TO-220-2` to `-15`, `TO-220F-2` to `-9`, `TO-247-2` to `-5`, `TO-247-AA`, `-AB`, `-AC`, `-AE`, `TO-251-2`, `-3`, `-AB`, `TO-262-3`, `-5`, `TO-264-2`, `-3`, `-5`, `TO-3P-3`, `TO-3PB-3`, `TO-254-3`, `TO-257-3`, `-AB`, `TO-258-3`, `TO-267-3`, `TO-273-3`, `TO-274-3`, `TO-281-2`, `-3`, `MO-048-…`, `MO-168-…`, each also with `-LYING` and, where it has a hole, `-FACE-DOWN` | `flange` | JEDEC TO-218 to TO-281, MO-048, MO-093, MO-096, MO-168, MO-218, TS-001; JEITA SC-65, SC-67 |
 | `GBU`, `GBL`, `KBP`, `KBL`, `KBU` (bridges in line) | `flange` | typical |
-| `TO-3`, and `TO-5`, `-8`, `-11`, `-17`, `-18`, `-38`, `-39`, `-46`, `-52`, `-72`, `-75`, `-78`, `-99`, `-100` with their pin counts, `TO-205-AF` | `round_can` | JEDEC TO-204 to TO-206, TO-233, MO-002, MO-006 |
+| `TO-3`, `TO-66`, and `TO-5`, `-8`, `-11`, `-17`, `-18`, `-38`, `-39`, `-46`, `-52`, `-72`, `-75`, `-78`, `-80`, `-99`, `-100`, `-101` with their pin counts, `TO-205-AF`, `TO-206-AD`, `MO-006-AG`, `-AH` | `round_can` | JEDEC TO-204 to TO-206, TO-213, TO-233, MO-002, MO-006 |
 | `WOB`, `WOB-9.8`, `KBPC1`, `KBPC6`, `BR-15.2`, `BR-15.7`, `BR-19` (bridges) | `round_can`, prefix `BR` | typical |
 | `DO-34`, `DO-35`, `DO-41`, `DO-15`, `DO-201AD`, `DO-201AE`, `A-405`, `P600`; `DO-7`, `DO-14`, `DO-16`, `DO-26`, `DO-29`, `DO-32`, `DO-39`, `DO-201AA`, `DO-204AK` to `DO-204AR`, `SC-47`, `SC-54`; `DIN0204` to `DIN0922` | `axial` | JEDEC DO-204, DO-201; JEITA; DIN 44061 |
 | `CAP-RADIAL-4x7` to `-22x40`, `CAP-FILM-7.2x2.5x6.5` to `-57.5x35x50-4` (the last figure is a count of 4 leads), `LED-1.8MM` to `LED-10MM`, `LED-SUPERFLUX-3MM`, `-5MM`, `LED-RECT-5X2`, `LED-SIDE-4.5X1.6`, `HC-49-U`, `HC-49-US` | `radial` | typical |
@@ -72,6 +72,8 @@ that is how the package is known, and otherwise its common name.
   a `SOT-223` and `SOT-89`, 3 on a `TO-252-3`.
 - **FP-OUT-2.5** The limits of a row are in order, and the leads of a dual-in-line outline fit the
   length of its body.
+- **FP-OUT-2.6** The leads of a flange-mounted outline fit the width of its body, and its hole is
+  within its flange.
 
 ## Known gaps
 

@@ -111,9 +111,9 @@ fn dual_in_line() -> Vec<Outline> {
     out
 }
 
-const DIP: &[&str] = &["DIP", "PDIP", "DIL"];
-const SDIP: &[&str] = &["SDIP", "SPDIP"];
-const SBDIP: &[&str] = &["SBDIP"];
+const DIP: &[&str] = &["DIP", "PDIP", "DIL", "SPDIP"];
+const SDIP: &[&str] = &["SDIP"];
+const SBDIP: &[&str] = &["SBDIP", "DIPC"];
 const CDIP: &[&str] = &["CDIP", "CERDIP"];
 
 fn plastic() -> Vec<Outline> {

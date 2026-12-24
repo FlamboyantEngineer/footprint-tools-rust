@@ -1,7 +1,7 @@
 //! Transistors through the board: with a flange, half round and in cans, and bridges of the same
 //! forms.
 
-use super::{Names, Outline, bsc, n, outline, r, tol};
+use super::{Names, Outline, bsc, max, n, outline, r, tol};
 use crate::dim::Dim;
 use crate::spec::{Family, Form};
 
@@ -11,7 +11,7 @@ pub(super) fn all() -> Vec<Outline> {
         out.extend(f.outlines());
     }
     out.extend(cans());
-    out.push(to3());
+    out.extend(rhombic());
     out
 }
 
@@ -199,6 +199,8 @@ fn half_round() -> Vec<Outline> {
 #[derive(Clone, Copy)]
 struct Flanged {
     id: &'static str,
+    /// What its kind is called, when the id is only that of a registration.
+    kind: Option<&'static str>,
     standard: &'static str,
     names: Names,
     pins: usize,
@@ -226,8 +228,9 @@ struct Flanged {
     back: Dim,
     /// Length of the leads from the body to the board.
     wide: f64,
-    /// How far the first, third, ... pin is set forward.
+    /// How far the first, third, ... pin is set forward, and the others.
     stagger: f64,
+    near: f64,
     form: Option<Form>,
 }
 
@@ -243,6 +246,11 @@ impl Flanged {
         (mounts.iter())
             .map(|&(lying, face_down)| self.outline(lying, face_down))
             .collect()
+    }
+
+    /// Whether it is a bridge rectifier.
+    fn is_bridge(self) -> bool {
+        self.id.starts_with("GB") || self.id.starts_with("KB")
     }
 
     fn outline(self, lying: bool, face_down: bool) -> Outline {
@@ -266,6 +274,10 @@ impl Flanged {
             ("L", tol(3.30, 0.30)),
             ("Q", self.back),
         ];
+        // The round leads of a metal case are as thick as wide.
+        if self.form == Some(Form::MetalCase) {
+            rows.retain(|row| !matches!(row.0, "b1" | "c"));
+        }
         rows.extend(self.middle.map(|v| ("b2", v)));
         rows.extend(self.metal.map(|v| ("A2", v)));
         rows.extend(self.cut.map(|v| ("S", bsc(v))));
@@ -282,18 +294,20 @@ impl Flanged {
         if self.stagger > 0.0 {
             rows.push(("e2", bsc(self.stagger)));
         }
+        if self.near > 0.0 {
+            rows.push(("e1", bsc(self.near)));
+        }
         let family = Family::Flange {
-            prefix: if self.id.starts_with("TO") {
-                "TO"
-            } else {
-                "BR"
-            }
-            .into(),
+            prefix: if self.is_bridge() { "BR" } else { "TO" }.into(),
             pins: self.pins,
             lying,
             face_down,
         };
-        let what = format!("{}, {how}, {} mm pitch", self.id, self.e);
+        let what = format!(
+            "{}, {how}, {} mm pitch",
+            self.kind.unwrap_or(self.id),
+            self.e
+        );
         let mut o = outline(
             format!("{}{suffix}", self.id),
             self.standard,
@@ -312,7 +326,7 @@ impl Flanged {
         o.pin1_mark = false;
         o.form = self.form;
         // The corner over the positive lead of a bridge is cut.
-        o.chamfer = (!self.id.starts_with("TO")).then_some(3.2);
+        o.chamfer = self.is_bridge().then_some(3.2);
         o
     }
 }
@@ -321,6 +335,7 @@ impl Flanged {
 fn flanged() -> Vec<Flanged> {
     let to220 = Flanged {
         id: "TO-220-3",
+        kind: None,
         standard: "JEDEC TO-220-AB",
         names: &["TO-220", "TO-220AB", "TO-220-AB", "SC-46"],
         pins: 3,
@@ -343,6 +358,7 @@ fn flanged() -> Vec<Flanged> {
         back: r(2.20, 2.92),
         wide: 3.80,
         stagger: 0.0,
+        near: 0.0,
         form: None,
     };
     let fine = Flanged {
@@ -352,6 +368,20 @@ fn flanged() -> Vec<Flanged> {
         wide: 7.0,
         standard: "Common use (typical)",
         ..to220
+    };
+    let mo218 = Flanged {
+        lead: [r(0.64, 0.89), r(0.36, 0.56)],
+        shoulder: r(0.64, 0.89),
+        body: [
+            n(10.03, 10.16, 10.41),
+            n(4.45, 4.57, 4.70),
+            n(14.68, 14.99, 15.29),
+        ],
+        bare: bsc(6.30),
+        hole: Some([3.84, 2.74]),
+        back: bsc(2.59),
+        wide: 5.50,
+        ..fine
     };
     let multiwatt = Flanged {
         body: [
@@ -494,7 +524,16 @@ fn flanged() -> Vec<Flanged> {
     let to251 = Flanged {
         id: "TO-251-3",
         standard: "JEDEC TO-251-AA",
-        names: &["TO-251", "TO-251AA", "TO-251-AA", "IPAK", "SIPAK"],
+        names: &[
+            "TO-251",
+            "TO-251AA",
+            "TO-251-AA",
+            "IPAK",
+            "SIPAK",
+            "TS-002",
+            "TS-002-AA",
+            "SC-64",
+        ],
         e: 2.286,
         lead: [r(0.64, 0.89), r(0.46, 0.61)],
         shoulder: r(0.76, 1.14),
@@ -510,7 +549,14 @@ fn flanged() -> Vec<Flanged> {
     let to262 = Flanged {
         id: "TO-262-3",
         standard: "JEDEC TO-262-AA",
-        names: &["TO-262", "TO-262AA", "TO-262-AA", "I2PAK"],
+        names: &[
+            "TO-262",
+            "TO-262AA",
+            "TO-262-AA",
+            "I2PAK",
+            "TS-004",
+            "TS-004-AA",
+        ],
         body: [n(9.65, 10.03, 10.29), r(4.06, 4.83), n(9.99, 10.49, 11.00)],
         bare: bsc(1.35),
         hole: None,
@@ -535,7 +581,7 @@ fn flanged() -> Vec<Flanged> {
         form: Some(Form::FullPack),
         ..to220
     };
-    vec![
+    let mut out = vec![
         to220,
         Flanged {
             id: "TO-220-2",
@@ -554,28 +600,35 @@ fn flanged() -> Vec<Flanged> {
         },
         Flanged {
             id: "TO-220-5",
-            standard: "Common use (typical)",
-            names: &["PENTAWATT", "TO-220-BA"],
+            standard: "JEDEC TS-001-AA",
+            names: &["PENTAWATT", "TO-220-BA", "TS-001", "TS-001-AA"],
             pins: 5,
             e: 1.70,
-            shoulder: n(0.61, 0.75, 0.88),
+            lead: [r(0.51, 1.01), r(0.31, 0.63)],
+            shoulder: r(0.51, 1.01),
+            body: [r(9.91, 10.54), r(4.19, 4.82), r(14.48, 15.87)],
+            bare: bsc(6.29),
+            metal: Some(r(0.89, 1.39)),
+            back: r(2.16, 2.92),
             ..to220
         },
         Flanged {
             id: "TO-220-7",
-            names: &["HEPTAWATT"],
+            standard: "JEDEC MO-218-AA",
+            names: &["HEPTAWATT", "MO-218-AA"],
             pins: 7,
             e: 1.27,
-            ..fine
+            ..mo218
         },
         Flanged {
             id: "TO-220-9",
-            names: &["TO-220-9L"],
+            standard: "JEDEC MO-218-AB",
+            names: &["TO-220-9L", "MO-218-AB"],
             pins: 9,
-            e: 0.965,
-            lead: [tol(0.508, 0.05), tol(0.381, 0.05)],
-            shoulder: tol(0.508, 0.05),
-            ..fine
+            e: 0.97,
+            lead: [r(0.46, 0.56), r(0.36, 0.56)],
+            shoulder: r(0.46, 0.56),
+            ..mo218
         },
         Flanged {
             id: "TO-220-11",
@@ -790,6 +843,308 @@ fn flanged() -> Vec<Flanged> {
             back: r(3.20, 3.60),
             ..gbu
         },
+    ];
+    out.extend(two_rows(&multiwatt, &full));
+    out.extend(large(&to218, &to247, &to251));
+    out.extend(metal_cases(&to220));
+    out
+}
+
+/// The registered ones of 11 and 15 leads in two rows, both in front of the body: MO-048 and,
+/// without metal, MO-168.
+fn two_rows(open: &Flanged, full: &Flanged) -> [Flanged; 4] {
+    let (eleven, fifteen) = (r(0.89, 1.04), n(0.60, 0.70, 0.79));
+    let mo048 = Flanged {
+        id: "MO-048-AA",
+        kind: Some("TO-220-11"),
+        standard: "JEDEC MO-048",
+        names: &["MO-048"],
+        pins: 11,
+        e: 1.70,
+        lead: [eleven, r(0.36, 0.61)],
+        shoulder: eleven,
+        body: [r(19.76, 20.27), r(4.37, 4.62), r(17.04, 17.63)],
+        bare: bsc(6.78),
+        metal: Some(r(1.45, 1.60)),
+        hole: Some([3.81, 2.79]),
+        back: bsc(2.00),
+        wide: 3.07,
+        stagger: 7.12,
+        near: 2.04,
+        ..*open
+    };
+    let mo168 = Flanged {
+        id: "MO-168-AA",
+        kind: Some("TO-220F-11"),
+        standard: "JEDEC MO-168",
+        names: &["MO-168"],
+        lead: [n(0.89, 0.97, 1.04), n(0.36, 0.48, 0.61)],
+        body: [
+            n(19.89, 20.01, 20.14),
+            n(4.37, 4.50, 4.62),
+            n(19.46, 19.59, 19.71),
+        ],
+        bare: bsc(8.92),
+        metal: Some(n(3.18, 3.31, 3.43)),
+        cut: Some(2.90),
+        hole: Some([3.84, 4.88]),
+        back: bsc(2.26),
+        stagger: 6.87,
+        near: 1.79,
+        form: full.form,
+        ..mo048
+    };
+    let fine = |of: Flanged, id, kind| Flanged {
+        id,
+        kind: Some(kind),
+        names: &[],
+        pins: 15,
+        e: 1.27,
+        lead: [fifteen, of.lead[1]],
+        shoulder: fifteen,
+        ..of
+    };
+    [
+        mo048,
+        Flanged {
+            body: [mo048.body[0], mo048.body[1], r(17.37, 17.63)],
+            ..fine(mo048, "MO-048-AB", "TO-220-15")
+        },
+        mo168,
+        fine(mo168, "MO-168-AB", "TO-220F-15"),
+    ]
+}
+
+/// More of the wide ones, and small ones without a hole.
+fn large(to218: &Flanged, to247: &Flanged, to251: &Flanged) -> [Flanged; 10] {
+    let to218_5 = Flanged {
+        id: "TO-218-5",
+        standard: "JEDEC MO-093-AA",
+        names: &["MO-093", "MO-093-AA"],
+        pins: 5,
+        e: 2.78,
+        lead: [n(1.22, 1.295, 1.37), r(0.46, 0.71)],
+        shoulder: n(1.22, 1.295, 1.37),
+        body: [
+            n(15.62, 15.70, 15.87),
+            n(4.58, 4.83, 5.08),
+            n(20.35, 20.60, 20.85),
+        ],
+        bare: bsc(8.28),
+        metal: Some(n(1.45, 1.52, 1.60)),
+        cut: Some(4.50),
+        hole: Some([4.09, 4.60]),
+        back: n(2.80, 3.05, 3.30),
+        wide: 2.80,
+        ..*to218
+    };
+    let to247_aa = Flanged {
+        id: "TO-247-AA",
+        standard: "JEDEC TO-247-AA",
+        names: &["TO-247AA"],
+        e: 5.46,
+        lead: [r(0.99, 1.40), r(0.38, 0.89)],
+        shoulder: r(1.65, 2.39),
+        middle: Some(r(2.59, 3.43)),
+        body: [r(15.29, 15.88), r(4.70, 5.31), r(19.71, 20.30)],
+        hole: Some([3.19, 5.51]),
+        wide: 4.00,
+        ..*to247
+    };
+    let to273 = Flanged {
+        id: "TO-273-3",
+        standard: "JEDEC TO-273-AA",
+        names: &["TO-273", "TO-273AA", "TO-273-AA"],
+        e: 2.55,
+        lead: [n(0.90, 1.00, 1.30), r(0.70, 1.00)],
+        shoulder: n(2.35, 2.45, 2.55),
+        middle: Some(r(1.25, 1.65)),
+        body: [
+            n(10.00, 10.50, 11.00),
+            n(4.00, 4.50, 5.00),
+            n(14.90, 15.50, 16.10),
+        ],
+        bare: bsc(1.00),
+        tab: Some(n(8.00, 8.50, 9.00)),
+        metal: Some(r(0.50, 1.00)),
+        back: r(2.50, 3.00),
+        wide: 3.25,
+        ..*to251
+    };
+    let to281 = Flanged {
+        id: "TO-281-3",
+        standard: "JEDEC TO-281-AA",
+        names: &["TO-281", "TO-281AA", "TO-281-AA"],
+        e: 2.55,
+        lead: [r(0.75, 1.00), r(0.45, 0.70)],
+        shoulder: n(0.90, 1.05, 1.20),
+        body: [
+            n(10.00, 10.20, 10.40),
+            n(4.40, 4.50, 4.60),
+            n(10.55, 10.70, 10.85),
+        ],
+        bare: bsc(3.30),
+        tab: None,
+        metal: Some(r(2.50, 2.70)),
+        back: r(2.30, 2.70),
+        wide: 2.95,
+        form: Some(Form::FullPack),
+        ..*to251
+    };
+    [
+        to218_5,
+        Flanged {
+            id: "TO-218-7",
+            standard: "JEDEC MO-096-AA",
+            names: &["MO-096", "MO-096-AA"],
+            pins: 7,
+            e: 1.70,
+            lead: [n(0.84, 0.914, 0.99), r(0.46, 0.71)],
+            shoulder: n(0.84, 0.914, 0.99),
+            ..to218_5
+        },
+        to247_aa,
+        Flanged {
+            id: "TO-247-AB",
+            standard: "JEDEC TO-247-AB",
+            names: &["TO-247AB"],
+            e: 5.56,
+            body: [r(15.49, 15.88), r(4.45, 4.70), r(20.32, 20.83)],
+            hole: Some([3.31, 5.46]),
+            back: r(2.29, 2.92),
+            wide: 3.60,
+            ..to247_aa
+        },
+        Flanged {
+            id: "TO-247-AE",
+            standard: "JEDEC TO-247-AE",
+            names: &["TO-247AE"],
+            body: [r(15.39, 16.00), r(4.70, 5.31), r(20.40, 20.90)],
+            hole: Some([3.59, 5.31]),
+            back: r(2.49, 2.92),
+            wide: 3.25,
+            ..to247_aa
+        },
+        Flanged {
+            id: "TO-251-AB",
+            standard: "JEDEC TO-251-AB",
+            names: &["TO-251AB"],
+            body: [to251.body[0], to251.body[1], n(6.86, 7.24, 7.62)],
+            bare: bsc(1.78),
+            back: r(1.02, 1.27),
+            wide: 3.40,
+            ..*to251
+        },
+        to273,
+        Flanged {
+            id: "TO-274-3",
+            standard: "JEDEC TO-274-AA",
+            names: &["TO-274", "TO-274AA", "TO-274-AA"],
+            e: 5.45,
+            lead: [r(1.45, 1.60), n(1.10, 1.20, 1.30)],
+            shoulder: n(2.00, 2.20, 2.40),
+            middle: Some(n(3.00, 3.20, 3.40)),
+            body: [
+                n(15.10, 15.60, 16.10),
+                n(4.50, 5.00, 5.50),
+                n(19.80, 20.30, 20.80),
+            ],
+            tab: Some(n(13.30, 13.60, 13.90)),
+            hole: None,
+            back: n(1.65, 2.00, 2.35),
+            wide: 4.05,
+            ..*to247
+        },
+        to281,
+        Flanged {
+            id: "TO-281-2",
+            standard: "JEDEC TO-281-AB",
+            names: &["TO-281AB", "TO-281-AB"],
+            pins: 2,
+            e: 5.10,
+            ..to281
+        },
+    ]
+}
+
+/// Metal cases on a metal flange, with round leads.
+fn metal_cases(to220: &Flanged) -> [Flanged; 5] {
+    let to254 = Flanged {
+        id: "TO-254-3",
+        standard: "JEDEC TO-254-AA",
+        names: &["TO-254", "TO-254AA", "TO-254-AA"],
+        e: 3.81,
+        lead: [r(0.89, 1.14); 2],
+        body: [r(13.59, 13.84), r(6.32, 6.60), r(20.07, 20.32)],
+        bare: bsc(6.48),
+        metal: Some(r(1.02, 1.27)),
+        hole: Some([3.66, 3.05]),
+        back: bsc(3.30),
+        wide: 3.00,
+        form: Some(Form::MetalCase),
+        ..*to220
+    };
+    let to257 = Flanged {
+        id: "TO-257-3",
+        standard: "JEDEC TO-257-AA",
+        names: &["TO-257", "TO-257AA", "TO-257-AA"],
+        e: 2.54,
+        lead: [r(0.64, 1.02); 2],
+        body: [
+            n(10.41, 10.54, 10.67),
+            n(4.83, 4.95, 5.08),
+            n(16.38, 16.64, 16.89),
+        ],
+        bare: bsc(5.97),
+        metal: Some(n(0.89, 1.02, 1.14)),
+        hole: Some([3.68, 3.13]),
+        back: bsc(2.63),
+        ..to254
+    };
+    [
+        to254,
+        to257,
+        Flanged {
+            id: "TO-257-AB",
+            standard: "JEDEC TO-257-AB",
+            names: &["TO-257AB"],
+            lead: [r(0.89, 1.27); 2],
+            body: [n(10.41, 10.67, 10.92), n(4.83, 5.08, 5.33), to257.body[2]],
+            metal: Some(n(0.64, 0.76, 0.89)),
+            hole: Some([3.68, 3.18]),
+            back: bsc(2.51),
+            ..to257
+        },
+        Flanged {
+            id: "TO-258-3",
+            standard: "JEDEC TO-258-AA",
+            names: &["TO-258", "TO-258AA", "TO-258-AA"],
+            e: 5.08,
+            lead: [r(1.39, 1.65); 2],
+            body: [r(17.39, 17.65), r(6.09, 6.85), r(20.70, 21.20)],
+            bare: bsc(7.24),
+            metal: Some(r(0.88, 1.14)),
+            hole: Some([4.06, 3.13]),
+            back: bsc(2.79),
+            ..to254
+        },
+        Flanged {
+            id: "TO-267-3",
+            standard: "JEDEC TO-267-AA",
+            names: &["TO-267", "TO-267AA", "TO-267-AA"],
+            e: 5.00,
+            lead: [n(1.40, 1.50, 1.65); 2],
+            body: [
+                n(20.20, 20.30, 20.45),
+                n(6.60, 7.00, 7.40),
+                n(23.60, 23.90, 24.15),
+            ],
+            bare: bsc(7.25),
+            metal: Some(n(1.25, 1.50, 1.80)),
+            hole: Some([4.05, 3.70]),
+            back: bsc(3.25),
+            ..to254
+        },
     ]
 }
 
@@ -845,6 +1200,11 @@ type Row<'a> = (
 /// Id, sizes of the body and names.
 type Square = (&'static str, [f64; 4], Option<f64>, Names);
 
+/// Whether an id is that of a transistor or a circuit, not that of a bridge.
+fn can_of_metal(id: &str) -> bool {
+    id.starts_with("TO") || id.starts_with("MO")
+}
+
 /// Round metal cans.
 fn cans() -> Vec<Outline> {
     let pin = n(0.41, 0.46, 0.53);
@@ -859,6 +1219,10 @@ fn cans() -> Vec<Outline> {
     };
     let to46 = Can {
         high: n(1.66, 1.90, 2.15),
+        ..to18
+    };
+    let flat = Can {
+        high: r(1.27, 1.52),
         ..to18
     };
     let to52 = Can {
@@ -892,6 +1256,16 @@ fn cans() -> Vec<Outline> {
     let to100 = Can {
         stands: bsc(0.0),
         rim: Some(r(0.51, 1.02)),
+        ..to99
+    };
+    let to80 = Can {
+        high: r(2.16, 2.66),
+        rim: None,
+        ..to100
+    };
+    let to101 = Can {
+        stands: r(0.25, 1.02),
+        rim: None,
         ..to99
     };
     let to8 = Can {
@@ -934,11 +1308,11 @@ fn cans() -> Vec<Outline> {
     let three: &[&str] = &["1", "2", "3", ""];
     let six: &[&str] = &["1", "2", "3", "", "4", "5", "6", ""];
     let common = "Common use (typical)";
-    let all: [Row; 35] = [
+    let all: [Row; 40] = [
         (
             "TO-18-3",
             "JEDEC TO-206-AA",
-            &["TO-18", "TO-206AA", "TO-206-AA", "SOT-18"],
+            &["TO-18", "TO-206AA", "TO-206-AA", "SOT-18", "TC-7"],
             4,
             three,
             &to18,
@@ -967,6 +1341,15 @@ fn cans() -> Vec<Outline> {
             2.54,
         ),
         ("TO-52-2", common, &[], 4, two, &to52, 2.54),
+        (
+            "TO-206-AD",
+            "JEDEC TO-206-AD",
+            &["TO-206AD"],
+            4,
+            three,
+            &flat,
+            2.54,
+        ),
         (
             "TO-72-4",
             "JEDEC TO-206-AF",
@@ -1052,16 +1435,36 @@ fn cans() -> Vec<Outline> {
             5.84,
         ),
         (
+            "TO-80-8",
+            "JEDEC MO-002-AJ",
+            &["TO-80", "MO-002-AJ"],
+            8,
+            &[],
+            &to80,
+            5.08,
+        ),
+        (
+            "TO-101-12",
+            "JEDEC MO-006-AE",
+            &["TO-101", "MO-006-AE"],
+            12,
+            &[],
+            &to101,
+            5.84,
+        ),
+        ("MO-006-AG", "JEDEC MO-006", &[], 12, &[], &to100, 5.84),
+        ("MO-006-AH", "JEDEC MO-006", &[], 8, &[], &to101, 5.84),
+        (
             "TO-8-3",
             "JEDEC TO-233-AA",
-            &["TO-8", "TO-233AA", "TO-233-AA"],
+            &["TO-8", "TO-233AA", "TO-233-AA", "TC-6"],
             4,
             three,
             &to8,
             7.10,
         ),
         ("TO-8-2", common, &[], 2, &[], &to8, 7.10),
-        ("TO-17-4", common, &["TO-17"], 4, &[], &to17, 2.54),
+        ("TO-17-4", common, &["TO-17", "TC-4"], 4, &[], &to17, 2.54),
         ("TO-38-2", common, &[], 2, &[], &to38, 9.00),
         ("TO-38-3", common, &["TO-38"], 4, three, &to38, 9.00),
         // A bridge rectifier in a round case, whose pins go around from the positive one.
@@ -1134,10 +1537,12 @@ fn cans() -> Vec<Outline> {
     all.into_iter()
         .map(|(id, standard, names, pins, numbers, can, circle)| {
             let family = Family::RoundCan {
-                prefix: if id.starts_with("TO") { "TO" } else { "BR" }.into(),
+                prefix: if can_of_metal(id) { "TO" } else { "BR" }.into(),
                 pins,
             };
-            let what = if id.starts_with("TO") {
+            let what = if id.starts_with("MO") {
+                format!("Metal can with {pins} leads, on a circle of {circle} mm")
+            } else if can_of_metal(id) {
                 format!("{id} metal can")
             } else {
                 format!("{id} round bridge rectifier, {} mm", can.flange.nominal())
@@ -1156,29 +1561,53 @@ fn cans() -> Vec<Outline> {
         .collect()
 }
 
-/// The TO-3: a rhombic flange with two screws, which are the third contact.
-fn to3() -> Outline {
-    outline(
-        "TO-3",
-        "JEDEC TO-204-AA",
-        "TO-3 power transistor with two pins and two screws",
-        Family::RoundCan {
+/// The TO-3 and the TO-66: a rhombic flange with two screws, which are the third contact.
+fn rhombic() -> [Outline; 2] {
+    let make = |id: &str, standard, rows| {
+        let what = format!("{id} power transistor with two pins and two screws");
+        let family = Family::RoundCan {
             prefix: "TO".into(),
             pins: 2,
-        },
-        vec![
-            ("A", n(6.35, 8.00, 11.43)),
-            ("A1", bsc(0.0)),
-            ("b", n(0.97, 1.02, 1.09)),
-            ("D", n(25.15, 25.80, 26.67)),
-            ("D1", n(19.00, 20.00, 22.23)),
-            ("E", n(37.80, 39.00, 39.69)),
-            ("e", bsc(10.92)),
-            ("F", bsc(1.68)),
-            ("L", tol(9.00, 1.00)),
-            ("P", n(3.84, 4.00, 4.20)),
-            ("Q", bsc(30.15)),
-        ],
-    )
-    .names(&["TO-3-2", "TO-204", "TO-204AA", "TO-204-AA"])
+        };
+        outline(id, standard, what, family, rows)
+    };
+    [
+        make(
+            "TO-3",
+            "JEDEC TO-204-AA",
+            vec![
+                ("A", n(6.35, 8.00, 11.43)),
+                ("A1", bsc(0.0)),
+                ("b", n(0.97, 1.02, 1.09)),
+                ("D", n(25.15, 25.80, 26.67)),
+                ("D1", n(19.00, 20.00, 22.23)),
+                ("E", n(37.80, 39.00, 39.69)),
+                ("e", bsc(10.92)),
+                ("F", bsc(1.68)),
+                ("L", tol(9.00, 1.00)),
+                ("P", n(3.84, 4.00, 4.20)),
+                ("Q", bsc(30.15)),
+            ],
+        )
+        .names(&["TO-3-2", "TO-204", "TO-204AA", "TO-204-AA", "TC-3"]),
+        make(
+            "TO-66",
+            "JEDEC TO-213-AA",
+            vec![
+                ("A", r(6.35, 8.63)),
+                ("A1", bsc(0.0)),
+                ("b", r(0.71, 0.86)),
+                ("D", max(17.78)),
+                ("D1", r(11.94, 12.70)),
+                ("E", max(31.75)),
+                ("e", bsc(5.08)),
+                ("F", bsc(2.54)),
+                ("L", r(9.15, 11.15)),
+                ("P", r(3.61, 4.08)),
+                ("Q", bsc(24.38)),
+            ],
+        )
+        .names(&["TO-66-2", "TO-213", "TO-213AA", "TO-213-AA", "TC-16A"])
+        .typical(&["L"]),
+    ]
 }

@@ -293,7 +293,9 @@ pub(super) fn read(text: &str) -> Result<Vec<Candidate>, Error> {
         n.given.extend([(across, x), (along, y)]);
         n.height = h;
     }
-    n.given.extend(p.pitch.map(|v| ("e", v)));
+    // The leads of a shrink DIP are closer than the usual ones.
+    let pitch = p.pitch.or((kind == "SDIP").then_some(1.778));
+    n.given.extend(pitch.map(|v| ("e", v)));
     if let (Family::DualInLine { .. }, Some(row)) = (&n.family, p.row) {
         n.given.push(("eA", row));
     }

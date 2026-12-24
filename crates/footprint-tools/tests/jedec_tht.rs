@@ -230,6 +230,7 @@ fn kinds_of_dual_in_line_packages_are_found() {
     for (name, id) in [
         ("SDIP-24", "MS-019-AF"),
         ("SDIP-64", "MS-021-AA"),
+        ("SPDIP-28_W7.62mm", "DIP-28"),
         ("SBDIP-16", "MS-015-AC"),
         ("DIP-16", "DIP-16"),
         ("CDIP-28", "CDIP-28"),
@@ -239,13 +240,22 @@ fn kinds_of_dual_in_line_packages_are_found() {
         let found = footprint_tools::lookup::find(name).expect("a known name");
         assert_eq!(found[0].name, id, "{name}");
     }
+    // One that is not built in has the pitch of its kind.
+    let other = footprint_tools::lookup::find("SDIP-28_W7.62mm").expect("a kind");
+    let e = other[0].spec.dims.get("e").expect("a pitch").nominal();
+    assert!(near(e, 1.778), "{e}");
 }
 
 /// FP-OUT-2.4: a zig-zag package of 19 leads has 20 positions, without the tenth.
 #[test]
 fn a_zip_can_lack_a_lead() {
     let g = built_in("ZIP-19", Pick::Nom);
-    let ids: Vec<&str> = g.footprint.lands.iter().map(|l| l.number.as_str()).collect();
+    let ids: Vec<&str> = g
+        .footprint
+        .lands
+        .iter()
+        .map(|l| l.number.as_str())
+        .collect();
     assert_eq!((ids.len(), ids[8], ids[9]), (19, "9", "11"));
     let at = |k: usize| g.footprint.lands[k].center;
     assert!(near(at(9)[0] - at(8)[0], 2.54) && near(at(9)[1], at(8)[1]));
@@ -261,6 +271,98 @@ fn names_of_two_standards_mean_one_outline() {
         ("SC-43A", "TO-92"),
         ("DO-201AC", "DO-39"),
         ("MO-072-AB", "ZIP-20"),
+    ] {
+        let found = footprint_tools::lookup::find(name).expect("a known name");
+        assert_eq!(found[0].name, id, "{name}");
+    }
+}
+
+/// FP-OUT-2.6: a flange-mounted outline has its rows in order, its hole in its flange, and leads
+/// that fit its width.
+#[test]
+fn leads_and_hole_of_every_flanged_outline_fit() {
+    let mut seen = 0;
+    for o in jedec::all() {
+        let Family::Flange { pins, .. } = o.family() else {
+            continue;
+        };
+        let t = o.table();
+        let nom = |s: &str| t.get(s).map_or(0.0, |v| v.nominal());
+        for s in ["A", "A2", "b", "b1", "b2", "c", "D", "D2", "H", "Q"] {
+            if let Some(v) = t.get(s) {
+                let ordered = v.minimum() <= v.nominal() && v.nominal() <= v.maximum();
+                assert!(ordered && v.minimum() > 0.0, "{} {s}: {v:?}", o.id);
+            }
+        }
+        let span = nom("e") * (pins as f64 - 1.0) + nom("b");
+        assert!(span < nom("D"), "{}: {span}", o.id);
+        assert!(nom("D2") < nom("D") && nom("A2") < nom("A"), "{}", o.id);
+        assert!(nom("Q") + nom("c") < nom("A"), "{}", o.id);
+        assert!(nom("P") / 2.0 <= nom("Q1"), "{}", o.id);
+        seen += 1;
+    }
+    assert!(seen > 100, "{seen}");
+}
+
+/// FP-BODY-6.1: a metal case stands on the whole flange, with round leads as far from its back as
+/// registered.
+#[test]
+fn a_metal_case_has_round_leads() {
+    for (id, middle, dia, case) in [
+        ("TO-254-3", 3.81, 1.015, 13.715),
+        ("TO-257-3", 3.05, 0.83, 10.67),
+        ("TO-258-3", 3.55, 1.52, 13.71),
+        ("TO-267-3", 4.00, 1.50, 16.65),
+    ] {
+        let g = built_in(id, Pick::Nom);
+        let (body, flange) = (around(&g, "body"), around(&g, "flange"));
+        let pin = around(&g, "pin_1");
+        assert!(
+            (body[1][2] - body[0][2] - case).abs() < 0.02,
+            "{id}: {body:?}"
+        );
+        assert!(near(body[1][1], flange[0][1]) && flange[1][2] > body[1][2] + 5.0);
+        let at = flange[1][1] - f64::midpoint(pin[0][1], pin[1][1]);
+        assert!((at - middle).abs() < 0.02, "{id}: {at}");
+        let size = [0, 1].map(|k| pin[1][k] - pin[0][k]);
+        assert!(
+            size.iter().all(|v| (v - dia).abs() < 0.03),
+            "{id}: {size:?}"
+        );
+        let drill = g.footprint.lands[0].drill.expect("a hole");
+        // That of a square lead goes by its diagonal, and would be larger.
+        let table = jedec::find(id).expect("an outline").table();
+        let widest = table.get("b").expect("a row");
+        let room = drill - widest.maximum();
+        assert!((0.0..0.45).contains(&room), "{id}: {drill}");
+    }
+}
+
+/// FP-FAM-8.5: `e1` and `e2` together put both rows of holes in front of the body.
+#[test]
+fn both_rows_can_be_in_front() {
+    for id in ["MO-048-AA", "MO-168-AB"] {
+        let g = built_in(id, Pick::Nom);
+        let at = |k: usize| g.footprint.lands[k].center[1];
+        assert!(near(at(1) - at(0), 5.08) && at(1) < -1.0, "{id}");
+        let back = around(&g, if id == "MO-048-AA" { "flange" } else { "back" })[1][1];
+        assert!((back - at(1) - 4.29).abs() < 0.06, "{id}: {}", back - at(1));
+    }
+}
+
+/// FP-NAME-2.2: transistors and cans of the registrations are found by them.
+#[test]
+fn registered_transistors_are_found() {
+    for (name, id) in [
+        ("TO-213AA", "TO-66"),
+        ("TO-101", "TO-101-12"),
+        ("MO-093-AA", "TO-218-5"),
+        ("TS-001-AA", "TO-220-5"),
+        ("TS-002-AA", "TO-251-3"),
+        ("SC-64", "TO-251-3"),
+        ("MO-218-AB", "TO-220-9"),
+        ("TO-257", "TO-257-3"),
+        ("TO-274-AA", "TO-274-3"),
     ] {
         let found = footprint_tools::lookup::find(name).expect("a known name");
         assert_eq!(found[0].name, id, "{name}");

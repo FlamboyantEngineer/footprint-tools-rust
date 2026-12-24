@@ -153,6 +153,7 @@ files have the true surfaces: cylinders, balls and tori.
   | `open_tab` | flange-mounted, such as a TO-220 | A metal flange that sticks out of the plastic |
   | `metal_back` | TO-247 and others with plastic around the screw hole | Metal in the back of a plastic body |
   | `full_pack` | TO-220F | Plastic all over, thinner around the screw hole |
+  | `metal_case` | TO-254 to TO-267 | A closed metal case on a metal flange as wide, with round leads |
   | `window`, `lens` | none | Glass flush in the top of a round can, or a dome of it |
 
 - **FP-BODY-6.2** A round resistor has the colour bands of IEC 60062 for the values `resistance`

@@ -196,7 +196,8 @@ is `L2` for `axial` and `radial`, whose `L` is the length of the body.
   A lying one has an unplated hole of the diameter `P` in the board. The flange is not a pad. With
   `face_down` it lies on its face, the metal up. `b1` is the width of the leads next to the body and
   `b2` that of the middle one of three; they narrow to `b` at the board. `e1` sets the even pins
-  forward and `e2` the odd ones. `body.form` is `open_tab`, `metal_back` or `full_pack`, see
+  forward and `e2` the odd ones. `body.form` is `open_tab`, `metal_back`, `full_pack` or
+  `metal_case`, whose leads are round unless `c` is given, see
   [MODELS.md](MODELS.md#6-round-parts-and-lamps). `H1` is then the thin part of a full pack and `A2`
   its thickness. `D2` is the width of metal that is narrower than the body, with plastic beside it. A
   metal back wider than 12 mm has a round notch in either side at the hole, with the radius `R` or 0.16

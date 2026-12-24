@@ -326,7 +326,12 @@ pub fn kicad(spec: &Spec, family: &Family, d: &Dims, pkg: &Package, pins: usize)
             num(pkg.pitch.unwrap_or_default())
         ),
         Family::DualInLine { prefix, pins } if prefix == "OSC" => format!("Oscillator_DIP-{pins}"),
-        Family::DualInLine { prefix, .. } => format!("{prefix}-{pins}_W{:.2}mm", nom("eA")),
+        Family::DualInLine { prefix, .. } => {
+            // Leads closer than the usual 2.54 mm make a shrink DIP.
+            let shrink = prefix == "DIP" && pkg.pitch.is_some_and(|e| e < 2.0);
+            let class = if shrink { "SDIP" } else { prefix };
+            format!("{class}-{pins}_W{:.2}mm", nom("eA"))
+        }
         Family::Tab { prefix, .. } | Family::RoundCan { prefix, .. } => match &outline {
             Some(id) => id.clone(),
             None => format!("{prefix}-{pins}_{}mm", num(nom("D"))),

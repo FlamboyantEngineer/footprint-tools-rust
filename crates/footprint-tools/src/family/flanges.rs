@@ -218,6 +218,7 @@ impl Case {
         match self.form {
             Form::OpenTab => self.open_tab(f),
             Form::FullPack => self.full_pack(f, o),
+            Form::MetalCase => self.metal_case(f),
             _ => self.metal_back(f),
         }
     }
@@ -315,6 +316,26 @@ impl Case {
         parts
     }
 
+    /// A metal case that is closed on all sides, on a metal plate that sticks out of it: TO-254,
+    /// TO-257, TO-258 and TO-267.
+    fn metal_case(&self, f: Frame) -> Vec<crate::package::Part> {
+        let whole = slab(self.width, [0.0, self.length], [self.cut; 2]);
+        let plate = f.across(whole, self.holes(), [0.0, self.metal]);
+        let high = self.length - self.bare;
+        let case = slab(self.width, [0.0, high], [0.0; 2]);
+        let reaches = |(s, p): &(f64, f64)| s - p / 2.0 < high;
+        let around = if self.hole.as_ref().is_some_and(reaches) {
+            self.holes()
+        } else {
+            Vec::new()
+        };
+        let case = f.across(case, around, [self.metal, self.thickness]);
+        vec![
+            part("body", Some(colors::CAN), Material::Metal, case),
+            part("flange", Some(colors::CAN), Material::Metal, plate),
+        ]
+    }
+
     /// Plastic all over, thinner where the hole is: TO-220F, and bridges, which are as thick all
     /// over.
     fn full_pack(&self, f: Frame, o: &Options) -> Vec<crate::package::Part> {
@@ -361,8 +382,14 @@ pub(super) fn flange(
     }
     let (e, b) = (d.need("e")?.nominal(), d.need("b")?);
     let (w, a, h) = (d.need("D")?, d.need("A")?, d.need("H")?);
-    let c = d.or("c", Dim::range(0.4, 0.6));
     let case = Case::of(d, pick, o)?;
+    // Leads go through the glass of a metal case as wires.
+    let wire = case.form == Form::MetalCase && d.get("c").is_none();
+    let c = if wire {
+        b
+    } else {
+        d.or("c", Dim::range(0.4, 0.6))
+    };
     // To the faces of the leads that are nearer to the back, and from those to their middle.
     let near = d.or("Q", Dim::basic(0.55 * a.nominal() - 0.5 * c.nominal()));
     let lying = mount != Mount::Standing;
@@ -383,7 +410,7 @@ pub(super) fn flange(
     };
     let middle = near.pick(pick) + c.pick(pick) / 2.0;
     let leads = Leads {
-        pin: Pin::Flat(b, c),
+        pin: if wire { Pin::Round(b) } else { Pin::Flat(b, c) },
         width: b.pick(pick),
         thick: c.pick(pick),
         down: -below(d, pick),
@@ -468,9 +495,16 @@ struct Leads {
 impl Leads {
     /// The lead into the hole at `at`, `wide` next to the body.
     fn shapes(&self, at: [f64; 2], wide: f64) -> Vec<Shape> {
-        let section = |width: f64| Section::Flat {
-            width,
-            thickness: self.thick,
+        let wire = matches!(self.pin, Pin::Round(_));
+        let section = |width: f64| {
+            if wire {
+                Section::Round(self.width)
+            } else {
+                Section::Flat {
+                    width,
+                    thickness: self.thick,
+                }
+            }
         };
         let (start, down) = (self.frame.start, self.down);
         if self.frame.mount != Mount::Standing {
@@ -501,6 +535,10 @@ impl Leads {
                 [-at[1], 0.85 * start],
                 [-at[1], start + 0.05],
             ];
+            return vec![rod(at, [0.0, 1.0], &line, section(self.width))];
+        }
+        if wire {
+            let line = [[0.0, down], [0.0, start + 0.05]];
             return vec![rod(at, [0.0, 1.0], &line, section(self.width))];
         }
         // Straight down: wide until the board, narrow below, with a tapered tip.

@@ -525,21 +525,32 @@ pub(crate) const KINDS: &[(&str, &[Type])] = &[
                 Outlines(&["TO-92*", "SC-51", "SC-71", "SC-72"]),
             ),
             ("TO-126", "", Outlines(&["TO-126-*"])),
-            ("TO-220", "", Outlines(&["TO-220-*"])),
-            ("TO-220F", "full plastic", Outlines(&["TO-220F-*"])),
+            ("TO-220", "", Outlines(&["TO-220-*", "MO-048-*"])),
+            (
+                "TO-220F",
+                "full plastic",
+                Outlines(&["TO-220F-*", "TO-281-*", "MO-168-*"]),
+            ),
             ("TO-218 and TO-3P", "", Outlines(&["TO-218-*", "TO-3P*"])),
-            ("TO-247", "", Outlines(&["TO-247-*"])),
+            ("TO-247", "", Outlines(&["TO-247-*", "TO-274-*"])),
             ("TO-264", "", Outlines(&["TO-264-*"])),
             (
                 "TO-251 and TO-262",
                 "IPAK I2PAK",
-                Outlines(&["TO-251-*", "TO-262-*"]),
+                Outlines(&["TO-251-*", "TO-262-*", "TO-273-*"]),
+            ),
+            (
+                "Metal case, flange-mounted",
+                "TO-254 TO-257",
+                Outlines(&["TO-254-*", "TO-257-*", "TO-258-*", "TO-267-*"]),
             ),
             (
                 "Small metal can",
                 "TO-18 TO-46 TO-72",
                 More(
-                    &["TO-18-*", "TO-46-*", "TO-52-*", "TO-72-*", "TO-17-*"],
+                    &[
+                        "TO-18-*", "TO-46-*", "TO-52-*", "TO-72-*", "TO-17-*", "TO-206-*",
+                    ],
                     &[
                         (
                             "TO-18-3, glass window",
@@ -557,10 +568,14 @@ pub(crate) const KINDS: &[(&str, &[Type])] = &[
                 "TO-5 TO-39 TO-99",
                 Outlines(&[
                     "TO-39-*", "TO-5-*", "TO-11-*", "TO-8-*", "TO-99-*", "TO-75-*", "TO-78-*",
-                    "TO-100-*", "TO-205-*",
+                    "TO-100-*", "TO-205-*", "TO-80-*", "TO-101-*", "MO-006-*",
                 ]),
             ),
-            ("Flanged metal can", "TO-3", Outlines(&["TO-3", "TO-38-*"])),
+            (
+                "Flanged metal can",
+                "TO-3",
+                Outlines(&["TO-3", "TO-66", "TO-38-*"]),
+            ),
         ],
     ),
     (
