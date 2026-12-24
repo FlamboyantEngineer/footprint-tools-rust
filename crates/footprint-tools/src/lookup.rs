@@ -279,6 +279,7 @@ fn alike(a: &Family, b: &Family) -> bool {
         (Family::Tab { prefix: a, .. }, Family::Tab { prefix: b, .. })
         | (Family::RoundCan { prefix: a, .. }, Family::RoundCan { prefix: b, .. })
         | (Family::DualInLine { prefix: a, .. }, Family::DualInLine { prefix: b, .. })
+        | (Family::SingleInLine { prefix: a, .. }, Family::SingleInLine { prefix: b, .. })
         | (Family::SmallOutline { prefix: a, .. }, Family::SmallOutline { prefix: b, .. }) => {
             a == b
         }

@@ -820,6 +820,9 @@ fn palette(spec: &Spec, family: &spec::Family, own: Option<&jedec::Outline>) -> 
         body: c(&spec.body.color).unwrap_or(body_default),
         lead: c(&spec.body.lead_color).unwrap_or(match family {
             spec::Family::Header { .. } => model::colors::GOLD,
+            spec::Family::DualInLine { prefix, .. } if prefix.starts_with("DIPC") => {
+                model::colors::GOLD
+            }
             spec::Family::Dfn { prefix, .. }
             | spec::Family::ChipCarrier { prefix, .. }
             | spec::Family::CornerConcave { prefix }

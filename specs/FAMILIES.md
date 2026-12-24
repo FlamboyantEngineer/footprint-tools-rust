@@ -209,27 +209,38 @@ is `L2` for `axial` and `radial`, whose `L` is the length of the body.
   bent in above the board to a body too narrow for them, and `-3` or `-4` at the end of its name.
   `b1` is the width of the stops on the leads of a lamp. With four `pins`, `e1` puts them in a
   square: 1 and 2 on the left, 3 and 4 on the right, `e1` apart.
-- **FP-FAM-8.3** `dual_in_line` has rows `eA` apart, bent down beside the body or straight under one as
-  wide as the row. `CDIP` and `DIPC` have upright sides, `DIPS` is a socket, an open
+- **FP-FAM-8.3** `dual_in_line` has rows `eA` apart. Its leads bend down beside the body, or go straight
+  down under one whose nominal width is that of the row, at every pick. Where a picked body leaves too
+  little room, they run down beside it and step in to the holes below it. `b1` is the width of the leads
+  above the board, and `b3` that of the four at the ends when they are half ones: their step is only on
+  the side of the next lead. The tips of the leads are chamfered. `CDIP` and `DIPC` have upright sides.
+  A `CDIP` is two halves with a seam where the leads leave. A `DIPC` has gold leads flat against its
+  sides and a gold lid, which its height includes. `DIPS` is a socket, an open
   frame with a contact for each pin, and `OSC` a metal can with rounded edges on a plate, whose corner
   at pin 1 is sharper than the others.
 - **FP-FAM-8.4** `single_in_line` has its pins along X, 1 on the left, behind the front of the body by
-  `Q`, half its depth by default. `e1` sets every second pin back, as in a `ZIP`. `e2` is the pitch
+  `Q`, half its depth by default. `e1` sets every second pin back. In a `ZIP` the odd pins go to the front and
+  the even ones to the back, half of `e1` each. `e2` is the pitch
   where the pins leave the body, when they are bent apart to `e` below it. `TO` is the half-round body
   of a TO-92, or, less than 0.45 as deep as wide, one that narrows to its front as a TO-92S.
   A prefix that starts with `RES` is a resistor array dipped in resin, with a round lobe over each pin
   and pins that are `b1` wide where they stand on the board. Its pin 1 dot is on the front.
 - **FP-FAM-8.5** `flange` is a transistor with a hole in its flange, standing, or with `lying` on its
   back with the leads bent down. `H` is the length of body and flange, `H1` that of the bare flange, `Q`
-  from the back of the flange to the leads, `L1` the lead between the body and the board, or the bend.
+  from the back of the flange to the near side of the leads, `L1` the lead between the body and the board, or the bend.
   A lying one has an unplated hole of the diameter `P` in the board. The flange is not a pad. With
   `face_down` it lies on its face, the metal up. `b1` is the width of the leads next to the body and
   `b2` that of the middle one of three; they narrow to `b` at the board. `e1` sets the even pins
-  forward and `e2` the odd ones. `body.form` is `open_tab`, `metal_back` or `full_pack`, see
+  forward and `e2` the odd ones. `body.form` is `open_tab`, `metal_back`, `full_pack` or
+  `metal_case`, whose leads are round unless `c` is given, see
   [MODELS.md](MODELS.md#6-round-parts-and-lamps). `H1` is then the thin part of a full pack and `A2`
-  its thickness.
+  its thickness. `D2` is the width of metal that is narrower than the body, with plastic beside it. A
+  metal back wider than 12 mm has a round notch in either side at the hole, with the radius `R` or 0.16
+  of the width, and none with 0. `R1` is the radius of a second pair, `Q2` nearer to the leads.
 - **FP-FAM-8.6** `round_can` has its pins on a circle of the diameter `e`, counter-clockwise from the
-  tab at the top. A three-pin can has 4 positions with one missing. With two pins and `E` it is a TO-3:
+  tab at the top. Cans of two and three pins have 4 positions with two or one missing, so that the tab is
+  45 degrees from pin 1. `A` is measured from the board, `A1` is what the can stands above it, `F1` the
+  thickness of its flange, and `j` and `k` the width and the length of the tab. With two pins and `E` it is a TO-3:
   `E` long, screws `Q` apart with holes of `P`, and the pins off the middle by `F`. The prefix `BR`
   is a bridge rectifier: a molded body, square with `E` and an optional screw hole `P`, or round with
   `D`, on four pins in a square of the side `e`.

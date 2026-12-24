@@ -199,7 +199,9 @@ pub(crate) const KINDS: &[(&str, &[Type])] = &[
                 "glass",
                 More(
                     &[
-                        "DO-34", "DO-35", "DO-41", "DO-15", "DO-201*", "A-405", "P600",
+                        "DO-34", "DO-35", "DO-41", "DO-15", "DO-201*", "A-405", "P600", "DO-7",
+                        "DO-14", "DO-16", "DO-26", "DO-29", "DO-32", "DO-39", "DO-204*", "SC-47",
+                        "SC-54",
                     ],
                     &[
                         (
@@ -587,7 +589,19 @@ pub(crate) const KINDS: &[(&str, &[Type])] = &[
     (
         "DIP, SIP and ZIP",
         &[
-            ("DIP", "", Outlines(&["DIP-*"])),
+            (
+                "DIP",
+                "",
+                Outlines(&[
+                    "DIP-*", "MS-001-*", "MS-010-*", "MO-001-*", "MO-015-*", "MO-016-*",
+                    "MO-024-*", "MO-095-*", "MO-122-*",
+                ]),
+            ),
+            (
+                "Shrink DIP",
+                "SDIP",
+                Outlines(&["MS-019-*", "MS-020-*", "MS-021-*", "MO-026-*"]),
+            ),
             (
                 "DIP, SMT leads",
                 "SMDIP gull wings",
@@ -596,36 +610,53 @@ pub(crate) const KINDS: &[(&str, &[Type])] = &[
             (
                 "Ceramic DIP",
                 "CDIP",
-                More(
-                    &["CDIP-*"],
-                    &[("DIP-8, side-brazed", "DIPC762W48P254L1100H500Q8B")],
-                ),
+                Outlines(&["CDIP-*", "MS-030-*", "MS-031-*", "MS-032-*", "MO-103-*"]),
+            ),
+            (
+                "Side-brazed DIP",
+                "SBDIP",
+                Outlines(&["MS-015-*", "MO-037-*", "MO-038-*", "MO-039-*"]),
             ),
             ("DIP socket", "", One("DIPS762W48P254L1100H500Q8B")),
             ("SIP", "", Outlines(&["SIP-*"])),
-            ("ZIP", "", One("ZIP300W48P127L2100H900Q16B")),
+            ("ZIP", "", Outlines(&["ZIP-*"])),
         ],
     ),
     (
         "TO packages, through-hole",
         &[
-            ("TO-92", "", Outlines(&["TO-92*"])),
+            (
+                "TO-92",
+                "",
+                Outlines(&["TO-92*", "SC-51", "SC-71", "SC-72"]),
+            ),
             ("TO-126", "", Outlines(&["TO-126-*"])),
-            ("TO-220", "", Outlines(&["TO-220-*"])),
-            ("TO-220F", "full plastic", Outlines(&["TO-220F-*"])),
+            ("TO-220", "", Outlines(&["TO-220-*", "MO-048-*"])),
+            (
+                "TO-220F",
+                "full plastic",
+                Outlines(&["TO-220F-*", "TO-281-*", "MO-168-*"]),
+            ),
             ("TO-218 and TO-3P", "", Outlines(&["TO-218-*", "TO-3P*"])),
-            ("TO-247", "", Outlines(&["TO-247-*"])),
+            ("TO-247", "", Outlines(&["TO-247-*", "TO-274-*"])),
             ("TO-264", "", Outlines(&["TO-264-*"])),
             (
                 "TO-251 and TO-262",
                 "IPAK I2PAK",
-                Outlines(&["TO-251-*", "TO-262-*"]),
+                Outlines(&["TO-251-*", "TO-262-*", "TO-273-*"]),
+            ),
+            (
+                "Metal case, flange-mounted",
+                "TO-254 TO-257",
+                Outlines(&["TO-254-*", "TO-257-*", "TO-258-*", "TO-267-*"]),
             ),
             (
                 "Small metal can",
                 "TO-18 TO-46 TO-72",
                 More(
-                    &["TO-18-*", "TO-46-*", "TO-52-*", "TO-72-*", "TO-17-*"],
+                    &[
+                        "TO-18-*", "TO-46-*", "TO-52-*", "TO-72-*", "TO-17-*", "TO-206-*",
+                    ],
                     &[
                         (
                             "TO-18-3, glass window",
@@ -643,10 +674,14 @@ pub(crate) const KINDS: &[(&str, &[Type])] = &[
                 "TO-5 TO-39 TO-99",
                 Outlines(&[
                     "TO-39-*", "TO-5-*", "TO-11-*", "TO-8-*", "TO-99-*", "TO-75-*", "TO-78-*",
-                    "TO-100-*",
+                    "TO-100-*", "TO-205-*", "TO-80-*", "TO-101-*", "MO-006-*",
                 ]),
             ),
-            ("Flanged metal can", "TO-3", Outlines(&["TO-3", "TO-38-*"])),
+            (
+                "Flanged metal can",
+                "TO-3",
+                Outlines(&["TO-3", "TO-66", "TO-38-*"]),
+            ),
         ],
     ),
     (

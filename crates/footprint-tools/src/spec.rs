@@ -943,6 +943,8 @@ pub enum Form {
     MetalBack,
     /// Flange-mounted: no metal shows, and the part with the hole is thinner, as on a TO-220F.
     FullPack,
+    /// Flange-mounted: a metal case on a metal flange, with round leads, as on a TO-254.
+    MetalCase,
     /// Round metal can: glass flush in its top, as on light sensors.
     Window,
     /// Round metal can: a glass lens on its top.
@@ -972,7 +974,12 @@ impl Form {
             Family::Can { prefix } if prefix.starts_with("IND") => {
                 &[Form::Shielded, Form::Tower, Form::Corner, Form::Base]
             }
-            Family::Flange { .. } => &[Form::OpenTab, Form::MetalBack, Form::FullPack],
+            Family::Flange { .. } => &[
+                Form::OpenTab,
+                Form::MetalBack,
+                Form::FullPack,
+                Form::MetalCase,
+            ],
             Family::RoundCan { prefix, .. } if prefix.starts_with("TO") => {
                 &[Form::Window, Form::Lens]
             }

@@ -10,12 +10,12 @@ Main tests: the tests of [`src/model.rs`](../crates/footprint-tools/src/model.rs
 - **FP-BODY-1.1** A model is a list of named, coloured solids. Every one is closed and faces outward,
   except the marking ink, which is a sheet: flat, or around a body for the bands of an axial or MELF part.
 - **FP-BODY-1.2** The names are `body`, `substrate` (BGA), `base`, `top`, `lid`, `flange`, `back`, `tab` and
-  `heatsink`, `seam`, `glaze`, `stub`, `rail_2`, `bar_1` onwards and `corner_1` onwards for other pieces of a body, those of section 6, `polarity_band`, `polarity_stripe` and `polarity_mark`, `pin_<number>` for every lead with its pad's
+  `heatsink`, `seam`, `side_1`, `side_2`, `glaze`, `stub`, `rail_2`, `bar_1` onwards and `corner_1` onwards for other pieces of a body, those of section 6, `polarity_band`, `polarity_stripe` and `polarity_mark`, `pin_<number>` for every lead with its pad's
   number, `pin1_mark`, and `marking_<name>`. Several leads of one pad share a name.
 - **FP-BODY-1.3** Each solid has a material: body, metal, substrate or marking.
 - **FP-BODY-1.4** Default colours: black mold compound; tan for chips with a `CAP` prefix; near black
   for other chips; the warm gray `#66615E` for chip and molded inductors and beads; white ceramic for resistor arrays and tan for `CAP` ones; dark ceramic for bodies with
-  a metal lid and for `CDIP`; metal for cans, lids and flanges; red for
+  a metal lid and for `CDIP`, whose seam is grey; metal for cans, lids and flanges; red for
   `LED` lenses; matte tin for leads, gold for those of headers and of ceramic bodies with a lid; solder for balls. `body.color`, `body.lead_color` and
   `body.marking_color` replace them, given as `#rrggbb`, `[r, g, b]`, `[r, g, b, a]` or a name: the
   colours of the resistor code, `amber`, and `clear`. A colour that
@@ -159,6 +159,7 @@ files have the true surfaces: cylinders, balls and tori.
   | `open_tab` | flange-mounted, such as a TO-220 | A metal flange that sticks out of the plastic |
   | `metal_back` | TO-247 and others with plastic around the screw hole | Metal in the back of a plastic body |
   | `full_pack` | TO-220F | Plastic all over, thinner around the screw hole |
+  | `metal_case` | TO-254 to TO-267 | A closed metal case on a metal flange as wide, with round leads |
   | `window`, `lens` | none | Glass flush in the top of a round can, or a dome of it |
 
 - **FP-BODY-6.2** A round resistor has the colour bands of IEC 60062 for the values `resistance`
