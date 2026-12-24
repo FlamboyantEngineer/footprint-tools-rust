@@ -22,6 +22,13 @@ pub(super) struct Char {
     turn: Turn,
 }
 
+impl Char {
+    /// Half way up the letter. The mark of a footnote is raised, but its middle is near the line's.
+    fn middle(&self) -> f64 {
+        self.y - 0.3 * self.size
+    }
+}
+
 /// The direction of reading.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Turn {
@@ -38,6 +45,8 @@ const LEAN: f64 = 0.1;
 const GAP: f64 = 0.15;
 /// The smallest gap that separates what stands side by side in a page's header.
 const COLUMN: f64 = 1.5;
+/// The most bytes of text on a page, some hundred times a full one.
+const MAX_PAGE_TEXT: usize = 1_000_000;
 
 impl Turn {
     /// The direction and its unit vector, for a vector along the text, y down.
@@ -67,6 +76,8 @@ pub(super) struct Collector {
     pub(super) strokes: Vec<Stroke>,
     /// Characters and points it may still keep; `None` when it had to leave some out.
     pub(super) room: Option<usize>,
+    /// Bytes of the characters.
+    text: usize,
 }
 
 impl Collector {
@@ -75,6 +86,7 @@ impl Collector {
             chars: Vec::new(),
             strokes: Vec::new(),
             room: Some(room),
+            text: 0,
         }
     }
 
@@ -82,6 +94,15 @@ impl Collector {
     fn take(&mut self, n: usize) -> bool {
         self.room = self.room.and_then(|room| room.checked_sub(n));
         self.room.is_some()
+    }
+
+    /// Takes room for a character, which a font can make a text of any length.
+    fn take_char(&mut self, c: &str) -> bool {
+        self.text += c.len();
+        if self.text > MAX_PAGE_TEXT {
+            self.room = None;
+        }
+        self.take(1)
     }
 
     /// The upright words and the coloured lines.
@@ -114,7 +135,10 @@ impl Collector {
         for ch in &self.chars {
             if let Some(p) = last {
                 let size = ch.size.max(p.size);
-                if ch.turn != p.turn || (ch.y - p.y).abs() >= size / 2.0 || ch.x < p.x - size {
+                if ch.turn != p.turn
+                    || (ch.middle() - p.middle()).abs() >= size / 2.0
+                    || ch.x < p.x - size
+                {
                     out.push('\n');
                 } else if ch.x - p.end > GAP * size && !out.ends_with(char::is_whitespace) {
                     out.push(' ');
@@ -226,7 +250,7 @@ impl Device<'_> for Collector {
             if !(size > 0.0 && along.hypot() > 0.0 && size.is_finite() && origin.is_finite()) {
                 continue;
             }
-            if !self.take(1) {
+            if !self.take_char(&c) {
                 return;
             }
             let width = match &**glyph {

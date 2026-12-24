@@ -25,8 +25,9 @@ are read from `table::Page` values. These come from a PDF with the feature `pdf`
   must exist.
 - **FP-PDF-1.6** `Document::text` gives a page's text twice. `rows` goes line by line across the page
   whatever the file's order is, so that a row of a table is one line; turned text follows, and slanted
-  text is left out. `drawn` is the text in the order of the file, which keeps columns of prose apart.
-  `PageText::contains` finds a quote in either, whatever its blanks and line ends.
+  text is left out. `drawn` is the text in the order of the file, which keeps columns of prose apart;
+  raised and lowered marks stay on their line. `PageText::contains` finds a quote in either, whatever
+  its blanks and line ends.
 - **FP-PDF-1.7** `Document::header_text` is the upright text in the top part of a page. What stands more
   than 1.5 type sizes apart on a line is on lines of its own.
 - **FP-PDF-1.8** With the feature `pdf-render`, `Document::render` draws a page upright on white, or a region
@@ -35,10 +36,12 @@ are read from `table::Page` values. These come from a PDF with the feature `pdf`
 - **FP-PDF-1.9** Every call has one budget for the pages it reads, counted before a page is interpreted. A
   page beyond it is `PdfError::TooMuch` with its number: a file of a few kilobytes can repeat itself
   without end. The pages of `Document::texts` share one budget, so that a search through a document
-  ends.
+  ends, and so do those that one `Document::reader` reads, in any order.
 
 | Limit | For | Counted |
 | --- | --- | --- |
+| 64 MB of contents a page, 512 MB in all | words, text, pictures | The pages' own contents, unpacked |
+| 1 MB of text a page | words, text | The characters in UTF-8. One glyph can stand for many |
 | 100,000 forms | words, text, pictures | Named pieces of drawing, each time they are drawn, inside others too, 50 levels deep as the interpreter goes. A picture also counts the tiles of patterns, soft masks (each of these two as 20 more) and the glyphs that are drawings |
 | 200 MB of contents | words, text, pictures | The contents of those forms, each time they are drawn |
 | 20 million items | words, text | Characters, and segments of coloured lines |
@@ -111,8 +114,8 @@ are read from `table::Page` values. These come from a PDF with the feature `pdf`
 
 - Scanned pages have no words and cannot be read. There is no text recognition.
 - Files that need a password are not opened.
-- The compressed data of a page or of a font is unpacked before it is counted, so a large file made to
-  unpack to gigabytes is not stopped. Neither is a JPEG 2000 image whose own size is not the stated one.
+- The compressed data of a page or of a font is unpacked before it is counted, so the memory that a
+  large file made to unpack to gigabytes takes is not limited. Neither is a JPEG 2000 image whose own size is not the stated one.
 - A damaged file can make the interpreter panic. The caller has to catch that.
 - Tables without `MIN`, `NOM` and `MAX` headers whose rows give a single value are read in order and
   need more care. Dimension tables laid out sideways are not read.
