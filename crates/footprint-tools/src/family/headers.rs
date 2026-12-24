@@ -9,7 +9,7 @@ use super::{Dims, Options, Raw, Slot, along_positions, hundredths};
 use crate::Error;
 use crate::dim::{Dim, Pick};
 use crate::ipc::{Ipc, LeadFamily};
-use crate::package::{Body, Part, PlateAxis, Shape, Side};
+use crate::package::{Body, Key, Part, PlateAxis, Shape, Side};
 use crate::solid::Material;
 
 /// The usual hole of a header, which its usual pin of 0.64 mm goes through, mm. Thinner pins get
@@ -677,6 +677,11 @@ impl House<'_> {
                 z1: top,
             }
         };
+        package.key = Some(Key {
+            side: if right { Side::Right } else { Side::Left },
+            width: notch,
+            depth: if right { x - floor } else { wall },
+        });
         package.parts = body(shape);
         package
             .parts
