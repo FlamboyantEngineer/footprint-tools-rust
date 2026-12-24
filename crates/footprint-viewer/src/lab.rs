@@ -170,14 +170,27 @@ pub(crate) const KINDS: &[(&str, &[Type])] = &[
             (
                 "SMA, SMB and SMC",
                 "DO-214",
-                Outlines(&["SMA", "SMB", "SMC"]),
+                Outlines(&["SMA", "SMB", "SMC", "DO-214*"]),
             ),
-            ("SMP", "", Outlines(&["SMP", "MICROSMP"])),
-            ("SOD, gull wings", "", Outlines(&["SOD-123", "SOD-323"])),
+            (
+                "SMP",
+                "flat, with a plate",
+                Outlines(&["SMP", "MICROSMP", "DO-221B*"]),
+            ),
+            (
+                "SOD, gull wings",
+                "",
+                Outlines(&["SOD-123", "SOD-323", "DO-215*", "SC-77*", "SC-78"]),
+            ),
             (
                 "SOD, flat leads",
                 "",
-                More(&["SOD-*", "SMF"], &[("2.5 x 1.2 mm", "SODFL2512X100N")]),
+                More(
+                    &[
+                        "SOD-*", "SMF", "DO-219*", "DO-221A*", "SC-80", "SC-90*", "SC-104*",
+                    ],
+                    &[("2.5 x 1.2 mm", "SODFL2512X100N")],
+                ),
             ),
             (
                 "DFN",
@@ -321,21 +334,38 @@ pub(crate) const KINDS: &[(&str, &[Type])] = &[
             (
                 "SOT-23",
                 "TSOT SOT-26",
-                Outlines(&["SOT-23*", "TSOT-23-*", "SOT-26-*", "SOT-346"]),
+                Outlines(&[
+                    "SOT-23*",
+                    "TSOT-23-*",
+                    "SOT-26-*",
+                    "SOT-346",
+                    "HSOT-23-*",
+                    "TO-236-*",
+                    "SC-59*",
+                    "SC-95",
+                    "SC-96",
+                ]),
             ),
             ("SC-70", "SOT-323 SOT-353 SOT-363", Outlines(&["SC-70*"])),
             (
                 "SOT-143 and SOT-343",
                 "",
-                Outlines(&["SOT-143", "SOT-343", "SC-82AA"]),
+                Outlines(&["SOT-143", "SOT-343", "SC-61*", "SC-82*"]),
             ),
-            ("SOT-416 and SOT-523", "", Outlines(&["SOT-416", "SOT-523"])),
+            (
+                "SOT-416 and SOT-523",
+                "",
+                Outlines(&["SOT-416", "SOT-523", "SC-75*"]),
+            ),
             (
                 "SOT, flat leads",
                 "",
-                Outlines(&["SOT-5*", "SOT-6*", "SOT-7*", "SOT-9*"]),
+                Outlines(&[
+                    "SOT-5*", "SOT-6*", "SOT-7*", "SOT-9*", "SOT-490", "SOT-323F", "MO-293-*",
+                    "SC-81", "SC-105*", "SC-106*", "SC-107*",
+                ]),
             ),
-            ("SOT-89", "", Outlines(&["SOT-89*"])),
+            ("SOT-89", "", Outlines(&["SOT-89*", "TO-243-*"])),
             ("SOT-223", "", Outlines(&["SOT-223*"])),
             (
                 "SOIC, SOP and HSOP",
@@ -413,7 +443,7 @@ pub(crate) const KINDS: &[(&str, &[Type])] = &[
                 "DFN",
                 "SON transistor",
                 More(
-                    &["DFN-*", "MO-240-*", "DFN1006-3"],
+                    &["DFN-*", "MO-240-*", "DFN1006-3", "SC-102", "SC-103"],
                     &[("Transistor, 1.2 x 0.8 mm", "TRXDFN120X80X50-3N")],
                 ),
             ),

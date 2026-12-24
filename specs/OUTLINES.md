@@ -32,16 +32,19 @@ that is how the package is known, and otherwise its common name.
 | `MMU0102`, `MMA0204`, `MMB0207`; `DO-213AA`, `DO-213AB`, `DO-213AC`, `MICROMELF` | `melf` | EN 140401-803; JEDEC DO-213 |
 | `EIA-1608-10` to `EIA-7361-38` (tantalum) | `molded_flat`, prefix `CAPMP` | EIA-535BAAC |
 | `CAPAE-3x5.4` to `CAPAE-18x21.5`, `HC-49-SMD` | `can` | typical |
+| `DO-214BA`, `DO-219AA`, `-AC`, `-AE`, `DO-221AA` to `-AC`, `DO-221BA` to `-BC`, `SC-80`, `SC-90A`, `SC-104B` | `molded_flat` | JEDEC DO-214, DO-219, DO-221, JEITA |
 | `SMA`, `SMB`, `SMC`, `SMF`, `SMP`, `MICROSMP`, `SOD-123F`, `-123W`, `-128`, `-323F`, `-523`, `-723`, `-923` | `molded_flat` | JEDEC DO-214, DO-219, DO-220, DO-221, JEITA SC-79, SC-90, SC-104 |
-| `SOD-123`, `SOD-323` | gull wing, two rows | JEDEC DO-215, JEITA SC-76 |
+| `SOD-123`, `SOD-323`, `DO-215AA` to `-AC`, `-AE`, `-BA`, `SC-77A`, `SC-78` | gull wing, two rows | JEDEC DO-215, JEITA SC-76 to SC-78 |
 | `MS-012-AA` to `-AC`, `MS-013-AA` to `-AF` (SOIC) | gull wing, two rows | JEDEC MS-012, MS-013 |
 | `TSSOP-8` to `-28`, `MO-153-…`, `MO-194-…` | gull wing, two rows | JEDEC MO-153, MO-194 |
 | `MSOP-8`, `MSOP-10`; `MO-150-…`, `MO-137-…`, `MO-118-…` (SSOP) | gull wing, two rows | JEDEC MO-187, MO-150, MO-137, MO-118 |
 | `MO-142-…` (TSOP I); `TSOP-II-28` to `-86`; `MO-119-AC`, `MO-155-AA` | gull wing, two rows | JEDEC MO-142, MS-024, MO-119, MO-155 |
-| `SOT-23`, `-5`, `-6`, `-8`, `TSOT-23-3`, `-5`, `-6`, `-8`, `SC-70`, `-5`, `-6`, `-8`, `SOT-143`, `SOT-343`, `SOT-223`, `-5`, `-6`, `-8`, `SOT-416`, `SOT-523`, `SC-82AA`, `SOT-26-SC-74`, `SOT-346`, `SOT-23W` | gull wing, two rows | JEDEC TO-236, MO-178, MO-193, MO-203, TO-253, TO-261, JEITA SC-59, SC-70, SC-74, SC-75, SC-82 |
-| `SOT-89`, `TO-252-3`, `-5`, `TO-263-3`, `-4`, `-5`, `-7`, `-9`, `TO-268-3`, `TO-277A`, `TOLL`, `LFPAK-33`, `-56`, `-88` | `tab` | JEDEC TO-243, TO-252, TO-263, TO-268, TO-277, MO-235 |
+| `SOT-23`, `-5`, `-6`, `-8`, `TSOT-23-3`, `-5`, `-6`, `-8`, `SC-70`, `-5`, `-6`, `-8`, `SOT-143`, `SOT-343`, `SOT-223`, `-5`, `-6`, `-8`, `SOT-416`, `SOT-523`, `SOT-26-SC-74`, `SOT-346`, `SOT-23W` | gull wing, two rows | JEDEC TO-236, MO-178, MO-193, MO-203, TO-253, TO-261, JEITA SC-59, SC-70, SC-74, SC-75 |
+| `TO-236-AA`, `HSOT-23-6`, `SC-59B`, `SC-61A`, `SC-75A`, `SC-82`, `-AA`, `-AB`, `SC-95`, `SC-96` | gull wing, two rows | JEDEC TO-236, MO-370, JEITA |
+| `SOT-89`, `TO-243-AB`, `TO-252-3`, `-5`, `TO-263-3`, `-4`, `-5`, `-7`, `-9`, `TO-268-3`, `TO-277A`, `TOLL`, `LFPAK-33`, `-56`, `-88` | `tab` | JEDEC TO-243, TO-252, TO-263, TO-268, TO-277, MO-235 |
 | `LQFP-…` and `TQFP-…`, 28 sizes each; `PQFP-…` | gull wing, four sides | JEDEC MS-026, MS-022, MS-029 |
 | `QFN-…`, `MO-241-AA` to `-AC`; `DFN-…`, `MO-240-AA` | no-lead | JEDEC MO-220, MO-241, MO-229, MO-240 |
+| `SC-102`, `SC-103` | `dfn` | JEITA |
 | `DFN1006-2`, `-3`, `DFN0603-2`, `XTAL-2016-4` to `-5032-4`, `OSC-3225-4` to `-7050-4` | `dfn` | typical |
 | `MS-023-…`, `MS-027-…` (SOJ) | `small_outline` | JEDEC MS-023, MS-027 |
 | `MS-018-AA` to `-AF`, `MS-016-AE` (PLCC); `LCC-20` to `-68` | `chip_carrier` | JEDEC MS-018, MS-016, MS-004 |
@@ -57,6 +60,7 @@ that is how the package is known, and otherwise its common name.
 | `HSOP-8` to `-54`, `HSSOP-36-UP`, `PowerSSO-24`, `-36`, `HTSSOP-32-UP`, `-44-UP`, `HDSOP-10-UP`, `-16-UP`, `-22-UP`; `-UP` has the metal in the top | gull wing, two rows | JEDEC MO-166 and makers' (typical) |
 | `SOP-4`, `-4-1.27`, `-4-3.8`, `LSOP-4`, `TO-269AA`, `ABS`, `DFS`, `SMDIP-4` to `-16` (optocouplers and bridges) | gull wing, two rows | JEDEC TO-269, typical |
 | `SOT-553`, `-563`, `-665`, `-666`, `-723`, `-963`, `SOT-89-5` | `small_outline`, prefix `SOTFL` | JEDEC MO-293, JEITA SC-105, typical |
+| `SOT-323F`, `SOT-490`, `SC-81`, `SC-105AB`, `-B`, `SC-106A` to `-D`, `SC-107A`, `-BA`, `MO-293-X1BBE`, `-X2CDF`, both also with `-1`, `MO-293-UDAD` | `small_outline`, prefix `SOTFL` | JEDEC MO-293, JEITA |
 | `LED-3528-2`, `-4`, `-6`, `LED-5050-4`, `-6`, `LED-3535-4`, `LED-2020-4`, `LED-2835`, `LED-3014`, `LED-3030`, `LED-5730` | `small_outline`, prefixes `LEDSOL`, `LEDSOFL` | typical |
 
 - **FP-OUT-2.1** Chip heights are those of thick-film resistors. A capacitor or inductor gives its own

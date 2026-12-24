@@ -230,7 +230,7 @@ fn the_silkscreen_stays_inside_the_courtyard() {
     use footprint_tools::footprint::{Draw, Layer};
     use footprint_tools::package::Land;
     let a_dfn = |text: &str| {
-        ["DFN", "MO-240", "XTAL-", "OSC-"]
+        ["DFN", "MO-240", "XTAL-", "OSC-", "SC-102", "SC-103"]
             .iter()
             .any(|p| text.contains(p))
     };

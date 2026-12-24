@@ -7,7 +7,7 @@ use crate::dim::Dim;
 use crate::spec::{Family, PadOverride};
 
 /// Pin numbers by position; an empty one is a place without a lead.
-type Numbers = Names;
+pub(super) type Numbers = Names;
 
 pub(super) fn all() -> Vec<Outline> {
     let mut out = flat_leads();
@@ -19,7 +19,7 @@ pub(super) fn all() -> Vec<Outline> {
 
 /// The rows of a body with leads on two sides: height and standoff, lead width and thickness,
 /// length, span and width, pitch, foot.
-fn two_sides(
+pub(super) fn two_sides(
     [a, a1]: [Dim; 2],
     [b, c]: [Dim; 2],
     [d, e, e1]: [Dim; 3],
@@ -40,9 +40,9 @@ fn two_sides(
 }
 
 /// Three single leads, of which one faces the other two, on the places of six; five, and six.
-const THREE: Numbers = &["1", "", "2", "", "3", ""];
-const FIVE: Numbers = &["1", "2", "3", "4", "", "5"];
-const SIX: Numbers = &[];
+pub(super) const THREE: Numbers = &["1", "", "2", "", "3", ""];
+pub(super) const FIVE: Numbers = &["1", "2", "3", "4", "", "5"];
+pub(super) const SIX: Numbers = &[];
 
 /// Transistors whose leads run straight out of the body on the board.
 fn flat_leads() -> Vec<Outline> {
@@ -120,7 +120,7 @@ fn flat_leads() -> Vec<Outline> {
 }
 
 /// A lead of another width, that far from its place in the row.
-fn wide(width: f64, by: f64) -> PadOverride {
+pub(super) fn wide(width: f64, by: f64) -> PadOverride {
     PadOverride {
         lead_width: Some(width),
         lead_offset: (by != 0.0).then_some(by),
@@ -156,7 +156,7 @@ fn gull_wings() -> Vec<Outline> {
     };
     let common = "Common use (typical)";
     let four: Numbers = &[];
-    let all: [Row; 18] = [
+    let all: [Row; 17] = [
         (
             "TSOT-23-3",
             "Common use",
@@ -200,21 +200,6 @@ fn gull_wings() -> Vec<Outline> {
                 [r(1.50, 1.70), r(1.45, 1.75), r(0.75, 0.85)],
                 0.50,
                 r(0.10, 0.30),
-            ),
-        ),
-        (
-            "SC-82AA",
-            "JEITA SC-82AA",
-            "four leads with a wide pin 1, 1.3 mm pitch",
-            &[],
-            4,
-            four,
-            two_sides(
-                [r(0.80, 1.10), on],
-                [n(0.15, 0.20, 0.30), r(0.10, 0.26)],
-                [tol(2.00, 0.20), tol(2.10, 0.30), tol(1.25, 0.10)],
-                1.30,
-                r(0.15, 0.45),
             ),
         ),
         (
@@ -442,11 +427,10 @@ fn gull_wings() -> Vec<Outline> {
             o.overrides = match id {
                 "SOT-223-5" => vec![("6", wide(3.0, 0.75))],
                 "SOT-223-6" => vec![("8", wide(3.0, 0.0))],
-                "SC-82AA" => vec![("1", wide(0.30, -0.05))],
                 _ => Vec::new(),
             };
             o.lead_exit = match id {
-                "SOT-416" | "SOT-523" | "SC-82AA" => Some(0.62),
+                "SOT-416" | "SOT-523" => Some(0.62),
                 "TSOT-23-3" | "TO-269AA" | "SOT-26-SC-74" | "SOT-346" | "SOT-23W" => Some(0.5),
                 _ => None,
             };

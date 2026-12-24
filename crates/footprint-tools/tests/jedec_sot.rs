@@ -169,3 +169,42 @@ fn names_lead_to_the_outline_of_their_standard() {
         close(built_in(id).package.body.z1, high);
     }
 }
+
+/// FP-OUT-2.4: the wide lead 1 of an SC-61A faces lead 2, that of an SOT-143 is beside it.
+#[test]
+fn a_wide_lead_1_is_beside_or_across_from_lead_2() {
+    for (id, across) in [
+        ("SC-61A", true),
+        ("SC-82AA", true),
+        ("SC-82AB", true),
+        ("SOT-143", false),
+    ] {
+        let g = built_in(id);
+        let [a, b] = ["1", "2"].map(|n| land(&g, n));
+        assert!(a.size[1] > b.size[1] + 0.05, "{id}");
+        assert_eq!(a.center[0] * b.center[0] < 0.0, across, "{id}");
+        // It is wider towards the middle of the row only.
+        assert!(a.center[1].abs() < b.center[1].abs(), "{id}");
+    }
+}
+
+/// FP-FAM-3.1: every plate and base fits its package at every pick.
+#[test]
+fn small_packages_hold_together_at_the_limits() {
+    for id in [
+        "DO-214BA",
+        "DO-221BA",
+        "DO-221BB",
+        "DO-221BC",
+        "SC-90A",
+        "HSOT-23-6",
+        "TO-243-AB",
+    ] {
+        for pick in [Pick::Min, Pick::Nom, Pick::Max] {
+            let g = picked(&format!("jedec = \"{id}\""), pick);
+            let [a, b] = ["pin_1", "pin_2"].map(|n| solids(&g, n)[0].bounds());
+            let apart = (0..2).any(|k| a.1[k] < b.0[k] || b.1[k] < a.0[k]);
+            assert!(apart, "{id} {pick:?}");
+        }
+    }
+}

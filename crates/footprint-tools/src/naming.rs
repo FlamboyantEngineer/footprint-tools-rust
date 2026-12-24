@@ -109,7 +109,8 @@ fn two_pin(outline: Option<&str>, family: &Family, d: &Dims, height: f64) -> Str
 
 /// Packages with gull wings that are known by the names of their outlines.
 const OWN: &[&str] = &[
-    "SOT", "TSOT", "SC", "TO-269", "ABS", "DFS", "SMDIP", "SOP-4", "LSOP",
+    "SOT", "TSOT", "HSOT", "SC", "TO-236", "TO-269", "DO-215", "ABS", "DFS", "SMDIP", "SOP-4",
+    "LSOP",
 ];
 
 /// Kinds of SOP that have a heat sink.

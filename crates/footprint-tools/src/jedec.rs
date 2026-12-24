@@ -13,6 +13,7 @@ mod lamps;
 mod leaded;
 mod leadless;
 mod passive;
+mod signal;
 mod slugs;
 mod small;
 mod through;
@@ -756,6 +757,7 @@ fn outlines() -> Vec<Outline> {
     }
     out.extend(leaded::all());
     out.extend(diodes::all());
+    out.extend(signal::all());
     out.extend(leadless::all());
     out.extend(passive::all());
     out.extend(through::all());
