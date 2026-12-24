@@ -215,20 +215,19 @@ pub(crate) fn touches(part: &[Triangle], land: &Land) -> bool {
 }
 
 #[cfg(feature = "step")]
-pub(crate) use file::color_file;
+pub(crate) use file::{color_text, placed, read_step};
 #[cfg(feature = "step")]
 pub use file::{of_supplied, of_supplied_on_board};
 
 #[cfg(feature = "step")]
 mod file {
-    use std::borrow::Cow;
     use std::collections::BTreeMap;
 
     use ecad_model::board::{Board, Model3d, ModelFormat, ModelSource};
     use ecad_model::geometry::to_mm;
     use pcb_scene3d::step::{StepPart, parts, recolor};
 
-    use super::{Color, Error, Footprint, Part, Site, describe_at, resolve};
+    use super::{Color, Error, Footprint, Part, Rgba, Site, describe_at, resolve};
 
     /// The parts of a STEP file as [`place`](crate::supplied::place) put it on the footprint,
     /// in the colours it has now. The same file always gives the same ids.
@@ -255,7 +254,18 @@ mod file {
         let ModelSource::Embedded { name, data } = &model.source else {
             return Err(Error::Invalid("the 3D model is not embedded".into()));
         };
-        let found = step_parts(name, model.format, &String::from_utf8_lossy(data))?;
+        let found = read_step(name, model.format, data)?;
+        Ok(placed(&found, &[], model, site))
+    }
+
+    /// The parts of a file where `model` puts them. `colors` go before the file's own, one for each
+    /// part or none at all.
+    pub(crate) fn placed(
+        found: &[StepPart],
+        colors: &[Option<Rgba>],
+        model: &Model3d,
+        site: &Site,
+    ) -> Vec<Part> {
         let offset = [model.offset.x, model.offset.y, model.offset.z].map(to_mm);
         let put = |p: [f32; 3]| {
             let mut p = p.map(f64::from);
@@ -266,40 +276,47 @@ mod file {
             }
             [0, 1, 2].map(|k| p[k] + offset[k])
         };
-        let shapes = found.into_iter().map(|p| {
+        let shapes = found.iter().enumerate().map(|(k, p)| {
             let at = |i: u32| put(p.mesh.positions[i as usize]);
             let (triangles, _) = p.mesh.indices.as_chunks::<3>();
             let triangles = triangles.iter().map(|t| t.map(at)).collect();
-            (p.id, p.name, p.color, triangles)
+            let color = colors.get(k).copied().flatten().or(p.color);
+            (p.id.clone(), p.name.clone(), color, triangles)
         });
-        Ok(describe_at(shapes.collect(), site))
+        describe_at(shapes.collect(), site)
     }
 
-    /// Writes the colours of a spec into a STEP file.
-    pub(crate) fn color_file(
+    /// Writes the colours of a spec into the STEP file that `found` was read from. Also returns the
+    /// colour of each part that gets one.
+    pub(crate) fn color_text(
+        name: &str,
+        bytes: &[u8],
+        found: &[StepPart],
+        colors: &BTreeMap<String, Color>,
+    ) -> Result<(Vec<u8>, Vec<Option<Rgba>>), Error> {
+        let ids: Vec<&str> = found.iter().map(|p| p.id.as_str()).collect();
+        let wanted = resolve(colors, &ids)?;
+        let chosen: Vec<_> = (found.iter().zip(&wanted))
+            .filter_map(|(p, c)| Some((p, (*c)?)))
+            .collect();
+        let text = recolor(&String::from_utf8_lossy(bytes), &chosen)
+            .ok_or_else(|| Error::Invalid(format!("{name} takes no colours")))?;
+        Ok((text.into_bytes(), wanted))
+    }
+
+    /// Reads the parts of a STEP file, which for a manufacturer's can take seconds.
+    pub(crate) fn read_step(
         name: &str,
         format: ModelFormat,
         bytes: &[u8],
-        colors: &BTreeMap<String, Color>,
-    ) -> Result<Vec<u8>, Error> {
-        let text: Cow<str> = String::from_utf8_lossy(bytes);
-        let found = step_parts(name, format, &text)?;
-        let ids: Vec<&str> = found.iter().map(|p| p.id.as_str()).collect();
-        let chosen: Vec<_> = (found.iter().zip(resolve(colors, &ids)?))
-            .filter_map(|(p, c)| Some((p, c?)))
-            .collect();
-        recolor(&text, &chosen)
-            .map(String::into_bytes)
-            .ok_or_else(|| Error::Invalid(format!("{name} takes no colours")))
-    }
-
-    fn step_parts(name: &str, format: ModelFormat, text: &str) -> Result<Vec<StepPart>, Error> {
+    ) -> Result<Vec<StepPart>, Error> {
         if format != ModelFormat::Step {
             return Err(Error::Invalid(format!(
                 "{name} is not a STEP file: only those have parts to colour"
             )));
         }
-        parts(text).ok_or_else(|| Error::Parse(format!("{name} does not read as a STEP model")))
+        parts(&String::from_utf8_lossy(bytes))
+            .ok_or_else(|| Error::Parse(format!("{name} does not read as a STEP model")))
     }
 }
 

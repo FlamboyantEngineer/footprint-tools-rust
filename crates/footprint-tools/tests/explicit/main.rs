@@ -563,7 +563,7 @@ fn features_must_keep_apart() {
             diameter: 1_000_000,
             ..Drill::default()
         },
-        span: None,
+        ..Hole::default()
     };
     let mut s = spec("header");
     s.holes = vec![hole(10_000_000)];

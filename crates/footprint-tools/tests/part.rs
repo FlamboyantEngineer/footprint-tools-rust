@@ -1,0 +1,132 @@
+//! A symbol, its footprint and a model drawn together, with what to check.
+#![cfg(all(feature = "symbols", feature = "step"))]
+
+use std::collections::BTreeMap;
+
+use footprint_tools::supplied::ModelFile;
+use footprint_tools::symbol::SymbolSpec;
+use footprint_tools::{Pick, Spec, ecad, edit, export, generate, part, parts};
+
+fn symbol(pins: usize) -> SymbolSpec {
+    let pins: Vec<String> = (1..=pins)
+        .map(|n| format!(r#"{{"numbers":["{n}"],"kind":"passive"}}"#))
+        .collect();
+    let json = format!(r#"{{"name":"AX100","pins":[{}]}}"#, pins.join(","));
+    serde_json::from_str(&json).expect("a symbol")
+}
+
+/// The generated model of a package as a manufacturer's file.
+fn step(spec: &str) -> Vec<u8> {
+    let spec = Spec::from_toml(spec).expect("a spec");
+    let made = generate(&spec, Pick::Nom, &BTreeMap::new()).expect("generates");
+    export::step::write(&made.model, &export::step::StepInfo::default()).into_bytes()
+}
+
+const SOIC: &str = "jedec = 'MS-012-AA'\n";
+
+/// FP-PART-1.1, FP-PART-1.2
+#[test]
+fn everything_to_check_is_in_one_list() {
+    let text = format!("{SOIC}dims = {{ Q = 1.0 }}\n[model]\nfile = 'models/a.step'\n");
+    let spec = Spec::from_toml(&text).expect("a spec");
+    let mut file = ModelFile::new("models/a.step", &step(SOIC));
+    let drawn = part::draw(Some(&symbol(9)), Some(&spec), Some(&mut file)).expect("draws");
+    for what in [
+        "no pad for pin 9",
+        "rows not used by this family: Q",
+        "more than one way around",
+    ] {
+        let found = drawn.warnings.iter().filter(|w| w.contains(what)).count();
+        assert_eq!(found, 1, "{what}: {:?}", drawn.warnings);
+    }
+
+    // The manufacturer's model is on both boards.
+    let library = drawn.library_board().expect("a footprint");
+    assert_eq!(
+        library.components[0].models[..],
+        [drawn.model.clone().expect("placed")]
+    );
+    let mounted = drawn.mounted_board(1.0).expect("a footprint");
+    assert_eq!(mounted.components[0].models, library.components[0].models);
+    assert_eq!((library.outlines.len(), mounted.outlines.len()), (0, 1));
+
+    let list = drawn.model_parts(Some(&mut file));
+    assert_eq!(list.iter().filter(|p| p.pads.len() == 1).count(), 8);
+    assert_eq!(list, drawn.model_parts(None));
+}
+
+/// FP-PART-1.1
+#[test]
+fn a_part_can_be_one_half_only() {
+    let drawn = part::draw(Some(&symbol(2)), None, None).expect("draws");
+    assert!(drawn.symbol.is_some() && drawn.library_board().is_none());
+    assert!(drawn.mounted_board(1.0).is_none() && drawn.model_parts(None).is_empty());
+    let spec = Spec::from_toml(SOIC).expect("a spec");
+    let drawn = part::draw(None, Some(&spec), None).expect("draws");
+    assert_eq!(drawn.warnings, [""; 0]);
+    let made = drawn.footprint.as_ref().expect("a footprint");
+    assert_eq!(drawn.library_board(), Some(ecad::library_board(made)));
+    assert_eq!(
+        drawn.model_parts(None),
+        parts::of_model(&made.model, &made.footprint)
+    );
+}
+
+/// FP-PART-1.1: a part without contacts has nothing to match, and its model keeps its own origin.
+#[test]
+fn a_mechanical_part_has_nothing_to_check() {
+    let text = "family = { type = 'custom' }\ndims = { E = 6.0, D = 6.0, A = 5.0 }\n\
+                [[footprint.holes]]\nat = [0.0, 0.0]\ndiameter = 3.2\n[model]\nfile = 'a.step'\n";
+    let spec = Spec::from_toml(text).expect("a spec");
+    let mut file = ModelFile::new("a.step", &step(SOIC));
+    let drawn = part::draw(Some(&symbol(0)), Some(&spec), Some(&mut file)).expect("draws");
+    assert_eq!(drawn.warnings, [""; 0]);
+    assert_eq!(drawn.symbol.as_ref().expect("a symbol").pins.len(), 0);
+    let model = drawn.model.as_ref().expect("placed");
+    assert_eq!(model.rotation, [0.0; 3]);
+    let board = drawn.library_board().expect("a footprint");
+    assert_eq!(edit::describe(&board).contacts(), 0);
+    assert!(!drawn.model_parts(Some(&mut file)).is_empty());
+}
+
+/// FP-PART-1.3
+#[test]
+fn an_error_says_which_half() {
+    let model = Spec::from_toml(&format!("{SOIC}[model]\nfile = 'a.step'\n")).expect("a spec");
+    let bad = Spec::from_toml(&format!("{SOIC}[dims]\nA = -1.0\n")).expect("a spec");
+    let mut other = ModelFile::new("a.step", &step("jedec = 'SOT-23'"));
+    let mut broken = ModelFile::new("a.step", b"nonsense");
+    let mut nameless = symbol(1);
+    nameless.name.clear();
+    for (symbol, footprint, file, what) in [
+        (Some(&nameless), None, None, "symbol: "),
+        (None, Some(&bad), None, "footprint: "),
+        (None, Some(&model), None, "3D model: a.step was not read"),
+        (None, Some(&model), Some(&mut other), "3D model: "),
+        (None, Some(&model), Some(&mut broken), "3D model: "),
+    ] {
+        let e = part::draw(symbol, footprint, file)
+            .expect_err(what)
+            .to_string();
+        assert!(e.contains(what), "{what}: {e}");
+    }
+}
+
+/// FP-FILE-3.8
+#[test]
+fn numbers_go_on_the_largest_pad() {
+    let spec = "jedec = 'QFN-32-5x5-0.5'\n[pins.exposed]\nvias = { drill = 0.3, diameter = 0.6, pitch = 1.1 }\n";
+    let spec = Spec::from_toml(spec).expect("a spec");
+    let made = generate(&spec, Pick::Nom, &BTreeMap::new()).expect("generates");
+    let mut board = ecad::to_board(&made.footprint, Vec::new());
+    ecad::number_pads(&mut board);
+    assert_eq!(board.texts.len(), 33);
+    let text = |n: &str| {
+        let found = board.texts.iter().find(|t| t.text.text == n);
+        found.expect("the number").text.clone()
+    };
+    let pad = board.pads.iter().find(|p| p.number == "7").expect("pad 7");
+    assert_eq!(text("7").position, pad.position);
+    // The exposed pad is large enough for the largest text; its vias are not.
+    assert_eq!(text("33").style.height, 800_000);
+}

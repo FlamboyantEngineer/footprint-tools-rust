@@ -101,7 +101,8 @@ impl Page {
         }
     }
 
-    fn lines(&self) -> Vec<Vec<&Word>> {
+    /// The words line by line, from left to right.
+    pub(crate) fn lines(&self) -> Vec<Vec<&Word>> {
         let mut words: Vec<&Word> = self.words.iter().filter(|w| !w.text.is_empty()).collect();
         words.sort_by(|a, b| a.y.total_cmp(&b.y).then(a.x0.total_cmp(&b.x0)));
         let mut lines: Vec<Vec<&Word>> = Vec::new();

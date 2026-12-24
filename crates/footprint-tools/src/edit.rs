@@ -3,6 +3,9 @@
 //! A [`FootprintEdit`] says what changes; [`apply`] makes the changed footprint from the board a
 //! library reader gives, and the library writers put the difference into the file.
 
+mod describe;
+mod schema;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use ecad_model::board::{Board, Drill, Model3d, Pad, PadKind, PadShape};
@@ -12,7 +15,11 @@ use serde::{Deserialize, Serialize};
 use crate::footprint::Footprint;
 use crate::package::{Land, LandShape};
 use crate::spec::{MountingHole, SuppliedModel};
+use crate::supplied::Fit;
 use crate::{Error, ecad, export};
+
+pub use describe::{FootprintDescription, ModelDescription, PadDescription, describe};
+pub use schema::schema;
 
 /// What changes in a footprint. What is absent stays as it is. Lengths are in millimetres, x to
 /// the right and y up.
@@ -214,8 +221,11 @@ fn change(p: &mut Pad, e: &PadEdit) -> Result<(), Error> {
         p.size.width = mm(w);
         p.size.height = mm(h);
     }
-    if let Some(r) = e.rotation {
-        p.rotation = normalize_degrees(r);
+    // A library may write the same turn as -90.
+    if let Some(r) = e.rotation.map(normalize_degrees)
+        && (r - normalize_degrees(p.rotation)).abs() > 1e-9
+    {
+        p.rotation = r;
     }
     let side = p.size.width.min(p.size.height);
     let rounded = |r: f64| PadShape::RoundRect {
@@ -472,18 +482,24 @@ fn change_pads(board: &mut Board, edit: &FootprintEdit) -> Result<(), Error> {
 }
 
 /// The changed footprint. `file` holds the bytes of the model file the edit names.
+/// [`apply_with_warnings`] also says what to check.
 ///
 /// # Errors
 /// When the edit names a pad or part that does not exist, or asks for what a pad cannot take.
-pub fn apply(
+pub fn apply(before: &Board, edit: &FootprintEdit, file: Option<&[u8]>) -> Result<Board, Error> {
+    apply_with_warnings(before, edit, file).map(|(board, _)| board)
+}
+
+/// Like [`apply`], with what the user should check in the changed footprint, a sentence each:
+/// a new 3D model that fits more than one way around.
+///
+/// # Errors
+/// As [`apply`].
+pub fn apply_with_warnings(
     before: &Board,
     edit: &FootprintEdit,
-    #[cfg_attr(
-        not(feature = "models"),
-        allow(unused_variables, reason = "only models read it")
-    )]
     file: Option<&[u8]>,
-) -> Result<Board, Error> {
+) -> Result<(Board, Vec<String>), Error> {
     crate::validate::edit(edit)?;
     let mut board = before.clone();
     let Some(component) = board.components.first_mut() else {
@@ -506,8 +522,9 @@ pub fn apply(
         }
     }
     change_pads(&mut board, edit)?;
+    let mut warnings = Vec::new();
     if let Some(model) = &edit.model {
-        let models = change_model(&board, model, file)?;
+        let models = change_model(&board, model, file, &mut warnings)?;
         board.components[0].models = models;
     }
     // An explicit removal may leave only the mechanical part. Check after
@@ -523,10 +540,15 @@ pub fn apply(
     if board == *before {
         return invalid("the edit changes nothing");
     }
-    Ok(board)
+    Ok((board, warnings))
 }
 
-fn change_model(board: &Board, e: &ModelEdit, file: Option<&[u8]>) -> Result<Vec<Model3d>, Error> {
+fn change_model(
+    board: &Board,
+    e: &ModelEdit,
+    file: Option<&[u8]>,
+    warnings: &mut Vec<String>,
+) -> Result<Vec<Model3d>, Error> {
     let old = &board.components[0].models;
     if e.remove {
         let alone = ModelEdit {
@@ -568,12 +590,18 @@ fn change_model(board: &Board, e: &ModelEdit, file: Option<&[u8]>) -> Result<Vec
         offset: e.offset,
         colors: e.colors.clone(),
     };
-    supplied(&spec, bytes, board).map(|m| vec![m])
+    let (model, fit) = supplied(&spec, bytes, board)?;
+    warnings.extend(fit.and_then(|f| f.warning()).map(str::to_owned));
+    Ok(vec![model])
 }
 
 #[cfg(feature = "models")]
-fn supplied(spec: &SuppliedModel, bytes: &[u8], board: &Board) -> Result<Model3d, Error> {
-    crate::supplied::place_on_board(spec, bytes, board).map(|(m, _)| m)
+fn supplied(
+    spec: &SuppliedModel,
+    bytes: &[u8],
+    board: &Board,
+) -> Result<(Model3d, Option<Fit>), Error> {
+    crate::supplied::place_on_board(spec, bytes, board)
 }
 
 #[cfg(feature = "models")]
@@ -591,7 +619,7 @@ fn color(model: &Model3d, e: &ModelEdit, board: &Board) -> Result<Model3d, Error
         offset: Some([to_mm(at.x), to_mm(at.y), to_mm(at.z)]),
         colors: e.colors.clone(),
     };
-    let colored = supplied(&spec, data, board)?;
+    let (colored, _) = supplied(&spec, data, board)?;
     Ok(Model3d {
         source: colored.source,
         ..model.clone()
@@ -599,7 +627,7 @@ fn color(model: &Model3d, e: &ModelEdit, board: &Board) -> Result<Model3d, Error
 }
 
 #[cfg(not(feature = "models"))]
-fn supplied(_: &SuppliedModel, _: &[u8], _: &Board) -> Result<Model3d, Error> {
+fn supplied(_: &SuppliedModel, _: &[u8], _: &Board) -> Result<(Model3d, Option<Fit>), Error> {
     invalid("3D model files need the feature `models`")
 }
 
@@ -697,15 +725,9 @@ pub fn changes(before: &Board, after: &Board) -> Vec<String> {
     if old.footprint != new.footprint {
         out.push(format!("Name: {} is now {}", old.footprint, new.footprint));
     }
-    let text = |c: &ecad_model::board::Component| {
-        let keys = ["description", "Description"].iter();
-        keys.clone()
-            .find_map(|k| c.properties.get(*k))
-            .cloned()
-            .unwrap_or_default()
-    };
-    if text(old) != text(new) {
-        out.push(format!("Description: {}", text(new)));
+    let text = new.description();
+    if old.description() != text {
+        out.push(format!("Description: {text}"));
     }
     let mut left: Vec<&Pad> = (before.pads.iter())
         .filter(|p| !after.pads.contains(p))
@@ -793,6 +815,8 @@ pub fn changes(before: &Board, after: &Board) -> Vec<String> {
 mod tests {
     use super::*;
     use crate::{Pick, Spec, ecad, generate};
+    #[cfg(feature = "step")]
+    use ecad_model::board::ModelSource;
 
     fn board(spec: &str) -> Board {
         ecad::library_board(
@@ -838,6 +862,159 @@ mod tests {
         assert!(lines[0].starts_with("Name:"), "{lines:?}");
     }
 
+    /// FP-EDIT-4.3: what is described goes back into an edit as it is.
+    #[test]
+    fn a_described_pad_makes_an_edit_that_changes_nothing() {
+        for spec in [
+            "jedec = 'MS-012-AA'",
+            "jedec = 'QFN-32-5x5-0.5'",
+            "jedec = 'DIP-8'",
+            "jedec = 'SOT-223'",
+            "jedec = 'LQFP-48-7x7-0.5'",
+        ] {
+            let mut before = board(spec);
+            // KiCad writes some turns below zero.
+            before.pads[0].rotation -= 360.0;
+            let described = describe(&before);
+            let pads = described.pads.iter().filter(|p| !p.number.is_empty());
+            let pads: Vec<PadEdit> = pads
+                .map(|p| PadEdit {
+                    numbers: vec![p.number.clone()],
+                    at: Some(p.center),
+                    new_number: Some(p.number.clone()),
+                    center: Some(p.center),
+                    size: (!p.own_shape).then_some(p.size),
+                    rotation: Some(p.rotation),
+                    shape: serde_json::from_value(p.shape.into()).ok(),
+                    corner: p.corner,
+                    drill: p.drill,
+                    ..PadEdit::default()
+                })
+                .collect();
+            assert!(pads.len() >= 4, "{spec}");
+            let edit = FootprintEdit {
+                name: Some(described.name.clone()),
+                description: Some(described.description.clone()),
+                pads,
+                ..FootprintEdit::default()
+            };
+            let e = apply(&before, &edit, None).expect_err(spec).to_string();
+            assert!(e.contains("changes nothing"), "{spec}: {e}");
+        }
+    }
+
+    /// FP-EDIT-4.3
+    #[test]
+    fn a_description_tells_slots_openings_and_shapes() {
+        let mut b = board("jedec = 'DIP-8'");
+        let drill = b.pads[0].drill.as_mut().expect("a hole");
+        drill.slot_length = Some(mm(1.5));
+        drill.slot_rotation = 90.0;
+        drill.offset = Point::from_mm(0.1, 0.0);
+        b.pads[1].shape = PadShape::Octagon;
+        b.pads[2].number.clear();
+        b.pads[2].copper = None;
+        b.pads[3].number = "1".to_owned();
+        let component = &mut b.components[0].properties;
+        component.insert("description".into(), String::new());
+        component.insert("ki_description".into(), "A socket".into());
+        let d = describe(&b);
+        assert_eq!((d.description.as_str(), d.contacts()), ("A socket", 6));
+        let json = serde_json::to_value(&d).unwrap();
+        let first = &json["pads"][0];
+        assert_eq!(first["slot_length"], 1.5);
+        assert_eq!(first["slot_rotation"], 90.0);
+        assert_eq!(first["hole_offset"], serde_json::json!([0.1, 0.0]));
+        assert_eq!(json["pads"][1]["shape"], "octagon");
+        assert_eq!(json["pads"][1]["own_shape"], true);
+        assert_eq!(json["pads"][2]["opening"], true);
+        assert_eq!(json["pads"][2].get("number"), None);
+        let model = &json["models"][0];
+        assert_eq!(model["embedded"], true);
+        assert_eq!(model["file"], format!("{}.step", d.name));
+        // The names an edit takes are the names a description gives.
+        for (outline, shape) in [
+            (Outline::Rect, PadShape::Rect),
+            (Outline::RoundRect, PadShape::RoundRect { corner_radius: 1 }),
+            (Outline::Circle, PadShape::Circle),
+            (Outline::Oval, PadShape::Oval),
+        ] {
+            assert_eq!(serde_json::to_value(outline).unwrap(), shape.as_str());
+        }
+    }
+
+    /// Every key of a value and of its schema, objects within arrays included.
+    fn same_keys(value: &serde_json::Value, schema: &serde_json::Value, at: &str) {
+        match value {
+            serde_json::Value::Object(map) if schema["properties"].is_object() => {
+                let props = schema["properties"].as_object().unwrap();
+                let keys = |m: &serde_json::Map<String, serde_json::Value>| -> BTreeSet<String> {
+                    m.keys().cloned().collect()
+                };
+                assert_eq!(keys(map), keys(props), "{at}");
+                assert_eq!(schema["additionalProperties"], false, "{at}");
+                for (key, v) in map {
+                    same_keys(v, &props[key], &format!("{at}.{key}"));
+                }
+            }
+            serde_json::Value::Array(a) => a.iter().for_each(|v| {
+                same_keys(v, &schema["items"], &format!("{at}[]"));
+            }),
+            _ => {}
+        }
+    }
+
+    /// FP-EDIT-1.4
+    #[test]
+    fn the_schema_has_the_fields_of_the_type() {
+        let full = FootprintEdit {
+            name: Some("n".into()),
+            description: Some("d".into()),
+            pads: vec![PadEdit {
+                numbers: vec!["1".into()],
+                at: Some([0.0; 2]),
+                new_number: Some("2".into()),
+                center: Some([0.0; 2]),
+                shift: Some([0.0; 2]),
+                outward: Some(0.0),
+                size: Some([1.0; 2]),
+                rotation: Some(0.0),
+                shape: Some(Outline::Rect),
+                corner: Some(0.1),
+                drill: Some(0.1),
+            }],
+            add_pads: vec![NewPad {
+                number: "3".into(),
+                center: [0.0; 2],
+                like: "1".into(),
+                size: Some([1.0; 2]),
+                rotation: Some(0.0),
+            }],
+            remove_pads: vec!["4".into()],
+            model: Some(ModelEdit {
+                file: "a.step".into(),
+                rotation: Some([0.0; 3]),
+                offset: Some([0.0; 3]),
+                colors: BTreeMap::from([(
+                    "1".to_owned(),
+                    crate::spec::Color::Hex("#ffffff".into()),
+                )]),
+                remove: true,
+            }),
+        };
+        let schema = schema();
+        same_keys(&serde_json::to_value(full).unwrap(), &schema, "edit");
+        let pads = &schema["properties"]["pads"]["items"];
+        for name in pads["properties"]["shape"]["enum"].as_array().unwrap() {
+            serde_json::from_value::<Outline>(name.clone()).unwrap();
+        }
+        // What is required is enough.
+        edit(
+            r#"{"pads":[{"numbers":["1"]}],"add_pads":[{"number":"1","center":[0,0],"like":"1"}],"model":{}}"#,
+        );
+        assert_eq!(pads["required"], serde_json::json!(["numbers"]));
+    }
+
     #[test]
     fn mistakes_are_refused() {
         let b = soic();
@@ -863,6 +1040,26 @@ mod tests {
             let e = apply(&b, &edit(json), None).unwrap_err().to_string();
             assert!(e.contains(why), "{json}: {e}");
         }
+    }
+
+    /// FP-EDIT-3.4: a symmetric part can be the wrong way around, and only the user can tell.
+    #[cfg(feature = "step")]
+    #[test]
+    fn a_new_model_that_fits_both_ways_is_a_warning() {
+        let before = soic();
+        let ModelSource::Embedded { data, .. } = &before.components[0].models[0].source else {
+            panic!("the model is embedded");
+        };
+        let swap = |rotation: &str| {
+            let json = format!(r#"{{"name":"other","model":{{"file":"a.step"{rotation}}}}}"#);
+            apply_with_warnings(&before, &edit(&json), Some(data)).unwrap()
+        };
+        let (after, warnings) = swap("");
+        assert_eq!(after.components[0].models.len(), 1);
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].contains("more than one way"), "{warnings:?}");
+        // The user has chosen.
+        assert_eq!(swap(r#","rotation":[0,0,180]"#).1, [""; 0]);
     }
 
     #[cfg(feature = "step")]

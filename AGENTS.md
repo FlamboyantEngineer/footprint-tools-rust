@@ -24,7 +24,7 @@ previewer and the oldest supported Rust besides):
 ```sh
 cargo fmt --all --check
 python3 scripts/check-slop.py
-python ../pcb-dev.py footprint clippy --locked -p footprint-tools --all-targets -- -D warnings   # also with --features pdf, models, step, symbols
+python ../pcb-dev.py footprint clippy --locked -p footprint-tools --all-targets -- -D warnings   # also with --features pdf, pdf-render, models, step, symbols, and symbols,models
 python ../pcb-dev.py footprint clippy --locked --workspace --all-features --all-targets -- -D warnings
 python ../pcb-dev.py footprint test --locked --workspace --all-features
 RUSTDOCFLAGS="-D warnings" python ../pcb-dev.py footprint doc --locked --workspace --all-features --no-deps

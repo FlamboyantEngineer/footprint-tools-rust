@@ -47,7 +47,8 @@ conventions.
 
 - **FP-CONV-4.1** No feature is on by default. Specs, footprints, generated models, `explicit` and all
   exports need none.
-- **FP-CONV-4.2** `pdf` adds the module `pdf`, which reads the pages of a PDF.
+- **FP-CONV-4.2** `pdf` adds the module `pdf`, which reads the words and the text of PDF pages, and
+  `pdf-render`, which turns `pdf` on, draws them.
 - **FP-CONV-4.3** `models` adds `supplied::place`, `supplied::triangles` and `supplied::ModelFile` for
   VRML and STL files.
 - **FP-CONV-4.4** `step` turns `models` on, and adds STEP files to it, `parts::of_supplied`, and

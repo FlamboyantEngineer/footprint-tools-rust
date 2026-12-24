@@ -72,9 +72,11 @@ jobs:
           python3 scripts/clean-build.py
           clippy --locked -p footprint-tools --all-targets -- -D warnings :::
           clippy --locked -p footprint-tools --all-targets --features pdf -- -D warnings :::
+          clippy --locked -p footprint-tools --all-targets --features pdf-render -- -D warnings :::
           clippy --locked -p footprint-tools --all-targets --features models -- -D warnings :::
           clippy --locked -p footprint-tools --all-targets --features step -- -D warnings :::
           clippy --locked -p footprint-tools --all-targets --features symbols -- -D warnings :::
+          clippy --locked -p footprint-tools --all-targets --features symbols,models -- -D warnings :::
           clippy --locked --workspace --all-features --all-targets -- -D warnings :::
           test --locked --workspace --all-features :::
           test --locked -p footprint-tools --features models --test supplied :::

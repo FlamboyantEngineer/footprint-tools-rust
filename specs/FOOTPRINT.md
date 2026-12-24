@@ -56,8 +56,10 @@ Main tests: [`tests/settings.rs`](../crates/footprint-tools/tests/settings.rs),
 
 ## 2. Names
 
-- **FP-ART-2.1** A spec's `name` is used as it stands. At level A or C, `_DensityA` or `_DensityC`
-  follows it.
+- **FP-ART-2.1** A spec's `name` is used, without the blanks around it. A character other than an ASCII
+  letter, a digit and `-_.+` becomes `_`, as in an [edit](EDIT.md#1-the-edit): KiCad keeps a footprint in a file of its
+  name. The marking value `part` keeps the name as it was given. At level A or C, `_DensityA` or
+  `_DensityC` follows it.
 - **FP-ART-2.2** Without a name, the IPC style builds one from nominal sizes in hundredths of a
   millimetre and the largest height, then `-` and the pad count, the exposed pad's size after `T`, and
   the suffix `M`, `N` or `L`, which is `A`, `B` or `C` for a through-hole part. Where the

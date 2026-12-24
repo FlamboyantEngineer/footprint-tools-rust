@@ -66,6 +66,8 @@ All writers return bytes or text and cannot fail. Heights are measured from the 
   compares nonblank strings exactly, preserving case and leading zeroes. Each index occurs once
   in board order, including split lands and thermal vias sharing a number. Unplated holes and
   pads without copper are excluded. `ecad::mounted` preserves these indices.
+- **FP-FILE-3.8** `ecad::number_pads` replaces the texts of a board by the number of each pad, in its
+  middle, for a picture. The largest of several pads with one number gets it.
 
 ## Tested with
 

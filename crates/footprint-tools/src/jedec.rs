@@ -200,6 +200,35 @@ pub fn all() -> Vec<Outline> {
     built_in().to_vec()
 }
 
+/// The outlines that every word of `query` is in: in the id, the standard, the description, another
+/// name, or what the package is called with its pins, such as `SOIC-8`. All of them for an empty
+/// query. For the full name of a package, such as that of a KiCad footprint, use
+/// [`lookup::find`](crate::lookup::find), which makes a spec of it.
+///
+/// ```
+/// use footprint_tools::jedec;
+///
+/// let found = jedec::search("soic-8");
+/// assert!(found.iter().any(|o| o.id == "MS-012-AA"));
+/// ```
+pub fn search(query: &str) -> Vec<&'static Outline> {
+    let query = query.to_lowercase();
+    let words: Vec<&str> = query.split_whitespace().collect();
+    let has_all = |o: &&Outline| {
+        let mut text = format!("{} {} {}", o.id, o.standard, o.description);
+        for name in o.aliases() {
+            text.extend([" ", name]);
+        }
+        let pins = o.pin_count();
+        for kind in o.kinds() {
+            text.extend([format!(" {kind}-{pins}"), format!(" {kind}{pins}")]);
+        }
+        let text = text.to_lowercase();
+        words.iter().all(|w| text.contains(w))
+    };
+    built_in().iter().filter(has_all).collect()
+}
+
 /// The outlines, made once: every generation looks one up.
 fn built_in() -> &'static [Outline] {
     static OUTLINES: OnceLock<Vec<Outline>> = OnceLock::new();
@@ -797,6 +826,26 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// FP-OUT-1.7
+    #[test]
+    fn a_search_finds_every_word_and_the_usual_names() {
+        let ids =
+            |query: &str| -> Vec<&str> { search(query).iter().map(|o| o.id.as_str()).collect() };
+        assert_eq!(ids("").len(), all().len());
+        let qfn = ids("qfn 32 0.5");
+        assert!(qfn.contains(&"QFN-32-5x5-0.5"), "{qfn:?}");
+        assert!(ids("ms-012").len() >= 3);
+        assert!(ids("SOIC-8").contains(&"MS-012-AA"));
+        assert!(
+            ids("lqfp48")
+                .iter()
+                .all(|id| find(id).is_some_and(|o| o.pin_count() == 48))
+        );
+        assert!(!ids("lqfp48").is_empty());
+        assert!(ids("sot-323").contains(&"SC-70"));
+        assert_eq!(ids("qfn no-such-word"), [""; 0]);
     }
 
     #[test]

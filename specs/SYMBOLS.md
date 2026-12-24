@@ -18,7 +18,8 @@ See the [capacitor example](../README.md#schematic-symbols) and
 - **FP-SYM-1.4** With `drawing`, the given graphics and pin locations replace the automatic
   layout. A drawing has one unit. Omit `units` and the pin layout keys `group`, `side` and
   `unit`. The result includes the schematic symbol and any warnings.
-- **FP-SYM-1.5** `symbol::drawing_schema()` returns the JSON schema for the `drawing` field.
+- **FP-SYM-1.5** `symbol::schema()` returns the JSON schema of a whole `SymbolSpec`, with every field
+  of `schematic-tools`, and `symbol::drawing_schema()` that of the `drawing` field alone.
   Call `build()` to check geometry and match placements to electrical pins.
 - **FP-SYM-1.6** Unknown keys fail to parse. Invalid layouts and geometry return
   `footprint_tools::Error::Invalid` from `build()`. Drawing numbers must be finite.
