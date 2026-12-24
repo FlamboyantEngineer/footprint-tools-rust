@@ -428,6 +428,10 @@ const DUAL_IN_LINE: &[Row] = &[
     A1,
     A2,
     may("b1", "Lead width above the board"),
+    may(
+        "b3",
+        "The same of the four leads at the ends, if they are half ones",
+    ),
     C,
     PINS,
 ];
@@ -459,7 +463,14 @@ const FLANGE: &[Row] = &[
     may("S", "Cut of the corners at the end of the flange"),
     may("P", "Diameter of the hole in the flange"),
     may("Q1", "From the end of the flange to the hole"),
-    may("Q", "From the back of the flange to the leads"),
+    may(
+        "Q",
+        "From the back of the flange to the near side of the leads",
+    ),
+    may("D2", "Width of the metal, if it is narrower than the body"),
+    may("R", "Radius of the notches beside the hole"),
+    may("R1", "Radius of a second pair of notches"),
+    may("Q2", "From the hole to the second pair of notches"),
     may("L1", "Lead length from the body to the board or the bend"),
     may("b1", "Lead width next to the body"),
     may(
@@ -477,6 +488,9 @@ const ROUND_CAN: &[Row] = &[
     need("b", "Pin diameter"),
     need("e", "Diameter of the pin circle"),
     may("D1", "Can diameter"),
+    may("F1", "Thickness of the flange"),
+    may("j", "Width of the tab"),
+    may("k", "Length of the tab"),
     may("E", "Side of a square body, as bridge rectifiers have"),
     may("P", "Diameter of the screw hole of a square body"),
     A1,

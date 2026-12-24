@@ -72,6 +72,9 @@ impl Frame {
     }
 }
 
+/// Smaller notches are not drawn.
+const MIN_NOTCH: f64 = 0.01;
+
 /// The sizes of the body at one pick.
 struct Case {
     form: Form,
@@ -86,6 +89,10 @@ struct Case {
     cut: f64,
     /// Place of the hole along the part, and its diameter.
     hole: Option<(f64, f64)>,
+    /// Width of the metal, when it is not the usual one.
+    tab: Option<f64>,
+    /// Places along the part and radii of the round notches in its sides.
+    notches: Vec<(f64, f64)>,
 }
 
 /// A rectangle from the leads' end to `end`, `w` wide, with its far corners cut by `[x, s]`.
@@ -140,7 +147,30 @@ impl Case {
             .get("P")
             .map(|p| (length - from_end, p.pick(pick)))
             .filter(|(s, p)| p + 0.02 < width && s + p / 2.0 < length && *s > p / 2.0);
+        // A clip goes into the notches beside the hole. The large packages have them.
+        let large = |_: &(f64, f64)| width > 12.0;
+        let mut notches = Vec::new();
+        if form == Form::MetalBack
+            && let Some((s, _)) = hole.filter(|h| d.get("R").is_some() || large(h))
+        {
+            let r = d.get("R").map_or(0.16 * width, |v| v.pick(pick));
+            let r = r.min(0.9 * (length - s)).min(0.9 * s).min(0.4 * width);
+            if r > MIN_NOTCH {
+                notches.push((s, r));
+            }
+            if let (Some(r1), Some(q2)) = (d.get("R1"), d.get("Q2")) {
+                let at = s - q2.nominal();
+                let r1 = r1.pick(pick).min(0.9 * at).min(0.4 * width);
+                if r1 > MIN_NOTCH && at + r1 < s - r {
+                    notches.push((at, r1));
+                }
+            }
+        }
+        // From the leads up.
+        notches.reverse();
         Ok(Case {
+            tab: d.get("D2").map(|v| v.pick(pick).min(width)),
+            notches,
             form,
             width,
             thickness,
@@ -197,8 +227,9 @@ impl Case {
         let half = self.width / 2.0;
         let high = self.length - self.bare;
         let cut = self.cut;
+        let wide = self.tab.unwrap_or(self.width);
         let tab = f.across(
-            slab(self.width, [0.0, self.length], [cut, cut]),
+            slab(wide, [0.0, self.length], [cut, cut]),
             self.holes(),
             [0.0, self.metal],
         );
@@ -222,10 +253,26 @@ impl Case {
             ];
             f.along_x(&section, [-half, half])
         };
-        vec![
+        let mut parts = vec![
             part("body", None, Material::Body, plastic),
             part("flange", Some(colors::CAN), Material::Metal, tab),
-        ]
+        ];
+        // Plastic closes the back beside a narrower tab.
+        if wide < self.width - 0.02 {
+            for (name, k) in [("side_1", -1.0), ("side_2", 1.0)] {
+                let across = [k * wide / 2.0, k * half];
+                let from = across[0].min(across[1]);
+                let ring = vec![
+                    [from, 0.0],
+                    [from + (self.width - wide) / 2.0, 0.0],
+                    [from + (self.width - wide) / 2.0, high],
+                    [from, high],
+                ];
+                let shape = f.across(ring, Vec::new(), [0.0, self.metal]);
+                parts.push(part(name, None, Material::Body, shape));
+            }
+        }
+        parts
     }
 
     /// Plastic all over but for the back: TO-247, TO-264 and TO-126. The large ones have a
@@ -233,37 +280,33 @@ impl Case {
     fn metal_back(&self, f: Frame) -> Vec<crate::package::Part> {
         let (x, end) = (self.width / 2.0, self.length);
         let middle = 0.45 * self.thickness;
-        let recess = self.hole.filter(|_| self.width > 12.0);
         let mut parts = Vec::new();
         let whole = slab(self.width, [0.0, end], [self.cut; 2]);
-        if let Some((s, _)) = recess {
-            let r = (0.16 * self.width).min(0.9 * (end - s)).min(0.9 * s);
-            let arc = |k: i32| (f64::from(k) / 12.0 * std::f64::consts::PI).sin_cos();
+        if self.notches.is_empty() {
+            let shape = f.across(whole, self.holes(), [0.0, self.thickness]);
+            parts.push(part("body", None, Material::Body, shape));
+        } else {
             // Up the right side and down the left one.
+            let arc = |(s, r): (f64, f64)| {
+                (0..=12).map(move |k| {
+                    let (sin, cos) = (f64::from(k) / 12.0 * std::f64::consts::PI).sin_cos();
+                    [x - r * sin, s - r * cos]
+                })
+            };
+            let right: Vec<[f64; 2]> = self.notches.iter().copied().flat_map(arc).collect();
             let mut ring = vec![[-x, 0.0], [x, 0.0]];
-            ring.extend(
-                (0..=12)
-                    .map(arc)
-                    .map(|(sin, cos)| [x - r * sin, s - r * cos]),
-            );
+            ring.extend(&right);
             ring.extend([[x, end], [-x, end]]);
-            ring.extend(
-                (0..=12)
-                    .map(arc)
-                    .map(|(sin, cos)| [r * sin - x, s + r * cos]),
-            );
+            ring.extend(right.iter().rev().map(|p| [-p[0], p[1]]));
             let face = f.across(ring, self.holes(), [middle, self.thickness]);
             let back = f.across(whole, self.holes(), [0.0, middle]);
             parts.push(part("body", None, Material::Body, face));
             parts.push(part("back", None, Material::Body, back));
-        } else {
-            let shape = f.across(whole, self.holes(), [0.0, self.thickness]);
-            parts.push(part("body", None, Material::Body, shape));
         }
         // The metal ends short of the plastic on all sides.
         let (inset, below) = (0.08 * self.width, 0.18 * end);
         let plate = slab(
-            self.width - 2.0 * inset,
+            (self.tab).map_or(self.width - 2.0 * inset, |w| w.min(self.width - 0.1)),
             [below, end - 0.06 * end],
             [0.12 * self.width; 2],
         );
@@ -320,7 +363,8 @@ pub(super) fn flange(
     let (w, a, h) = (d.need("D")?, d.need("A")?, d.need("H")?);
     let c = d.or("c", Dim::range(0.4, 0.6));
     let case = Case::of(d, pick, o)?;
-    let back = d.or("Q", Dim::basic(0.55 * a.nominal()));
+    // To the faces of the leads that are nearer to the back, and from those to their middle.
+    let near = d.or("Q", Dim::basic(0.55 * a.nominal() - 0.5 * c.nominal()));
     let lying = mount != Mount::Standing;
     let lead = d.or("L1", Dim::basic(if lying { 3.8 } else { 2.5 }));
     let stagger = ["e2", "e1"].map(|s| -d.get(s).map_or(0.0, |v| v.nominal()));
@@ -334,9 +378,10 @@ pub(super) fn flange(
         back: if lying {
             case.thickness
         } else {
-            back.nominal()
+            near.nominal() + c.nominal() / 2.0
         },
     };
+    let middle = near.pick(pick) + c.pick(pick) / 2.0;
     let leads = Leads {
         pin: Pin::Flat(b, c),
         width: b.pick(pick),
@@ -347,8 +392,8 @@ pub(super) fn flange(
         middle: d.get("b2").map(|v| v.pick(pick)),
         frame,
         height: match mount {
-            Mount::Lying { face_down: true } => case.thickness - back.pick(pick),
-            _ => back.pick(pick),
+            Mount::Lying { face_down: true } => case.thickness - middle,
+            _ => middle,
         },
     };
     let mut notes = Vec::new();

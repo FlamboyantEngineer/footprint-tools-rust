@@ -1,6 +1,6 @@
 //! Through-hole families.
 
-use super::forms::{PARTS, bar, bent, block, body, part, rod};
+use super::forms::{PARTS, bar, bent, block, body, part, rod, tipped};
 use super::lamps;
 use super::rounds::{self, Axis, Foot};
 use super::{Dims, Options, Raw, Slot, along_positions, corners, hundredths, land_shape};
@@ -843,6 +843,75 @@ fn metal_case(b: &mut Body, o: &Options) {
     b.panels = Some(vec![Panel::flat(Face::Top, [0.0, 0.0, b.z1], flat)]);
 }
 
+/// Makes a molded body a ceramic one: a base and a cap with the glass between them that the leads
+/// go through, `band` thick about the height `exit`.
+fn sealed(b: &mut Body, exit: f64, band: f64) {
+    let (x, y) = (b.x / 2.0, b.y / 2.0);
+    let (low, high) = (exit - band / 2.0, exit + band / 2.0);
+    if low <= b.z0 || high >= b.z1 {
+        return;
+    }
+    let inset = (0.02 * b.x.min(b.y)).min(0.1);
+    let slab = |inset: f64, z0: f64, z1: f64| {
+        block([inset - x, inset - y, z0], [x - inset, y - inset, z1])
+    };
+    ceramic(
+        b,
+        vec![
+            part("body", None, Material::Body, slab(0.0, high, b.z1)),
+            part("base", None, Material::Body, slab(0.0, b.z0, low)),
+            part(
+                "seam",
+                Some(colors::SEAL),
+                Material::Body,
+                slab(inset, low, high),
+            ),
+        ],
+        [b.x, b.y],
+    );
+}
+
+/// Makes a molded body a ceramic one with a metal lid, which is within its height.
+fn lidded(b: &mut Body) {
+    let (x, y, high) = (b.x, b.y, b.z1 - b.z0);
+    let under = b.z1 - (0.1 * high).min(0.25);
+    let size = [0.8 * x, (0.8 * y).min(1.6 * x)];
+    let whole = [[-x / 2.0, -y / 2.0, b.z0], [x / 2.0, y / 2.0, under]];
+    let lid = block(
+        [-size[0] / 2.0, -size[1] / 2.0, under],
+        [size[0] / 2.0, size[1] / 2.0, b.z1],
+    );
+    ceramic(
+        b,
+        vec![
+            part("body", None, Material::Body, block(whole[0], whole[1])),
+            part("lid", Some(colors::GOLD), Material::Metal, lid),
+        ],
+        size,
+    );
+}
+
+/// Gives a body its parts, with its marks on the top, `flat` in size.
+fn ceramic(b: &mut Body, parts: Vec<Part>, flat: [f64; 2]) {
+    b.kind = PARTS;
+    b.parts = parts;
+    b.panels = Some(vec![Panel::flat(Face::Top, [0.0, 0.0, b.z1], flat)]);
+    b.mark = Some(in_corner([0.0; 2], flat, 1.0));
+}
+
+/// How the leads of a dual-in-line package leave its body.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Exit {
+    /// Out of its sides, and bent down beside them.
+    Bent,
+    /// Flat against its sides.
+    Brazed,
+    /// Under it, with shoulders that it stands on.
+    Shouldered,
+    /// Under it.
+    Plain,
+}
+
 pub(super) fn dual_in_line(
     d: &Dims,
     pick: Pick,
@@ -867,11 +936,22 @@ pub(super) fn dual_in_line(
         .get("c")
         .or_else(|| (!can).then(|| Dim::range(0.20, 0.36)));
     let pin = Pin::of(b, c);
+    let thick = c.map_or(b.pick(pick), |c| c.pick(pick));
     let z0 = d
         .or("A1", Dim::basic(if can { 0.0 } else { 0.51 }))
         .pick(pick);
     let down = -below(d, pick);
     let (x, y) = (bx.pick(pick), by.pick(pick));
+    // The nominal width decides, so that every pick has the same leads.
+    let exit = if can || socket {
+        Exit::Plain
+    } else if prefix.starts_with("DIPC") {
+        Exit::Brazed
+    } else if bx.nominal() / 2.0 >= row / 2.0 - 0.1 {
+        Exit::Shouldered
+    } else {
+        Exit::Bent
+    };
     let mut package = if can || socket {
         let mut b = boxed(x, y, z0, a.pick(pick));
         if can {
@@ -883,49 +963,80 @@ pub(super) fn dual_in_line(
         }
         b
     } else {
-        let mut b = super::molded_body(d, pick, o, x, y, z0);
-        if prefix.starts_with("CDIP") || prefix.starts_with("DIPC") {
-            b.kind = crate::package::BodyKind::Molded {
-                parting: b.z0,
-                draft: 0.0,
-            };
-        }
-        b
+        super::molded_body(d, pick, o, x, y, z0)
     };
-    let exit = z0 + 0.45 * (package.z1 - z0);
+    let high = package.z1 - z0;
+    let leaves = z0 + 0.45 * high;
+    if exit == Exit::Brazed && high > 0.0 {
+        lidded(&mut package);
+    } else if prefix.starts_with("CDIP") && high > 0.0 {
+        sealed(&mut package, leaves, (1.6 * thick).min(0.3 * high));
+    }
     let mut notes = Vec::new();
     let hole = plated(o, pin, [row, e], &mut notes);
-    let thick = c.map_or(b.pick(pick), |c| c.pick(pick));
     let wide = (d.get("b1").map_or(2.6 * b.pick(pick), |v| v.pick(pick)))
         .min(0.75 * e)
         .max(b.pick(pick));
-    let under = can || socket || x / 2.0 >= row / 2.0 - 0.1;
+    let end = d
+        .get("b3")
+        .map_or(wide, |v| v.pick(pick).clamp(b.pick(pick), wide));
+    // Beside the body the leads keep clear of it, and under it they go in or out to their holes.
+    let line = match exit {
+        Exit::Bent => {
+            let clear = x / 2.0 + thick / 2.0 + 0.02 - row / 2.0;
+            row / 2.0 + clear.min(0.8 * z0).max(0.0)
+        }
+        Exit::Brazed => x / 2.0 + thick / 2.0,
+        Exit::Shouldered | Exit::Plain => row / 2.0,
+    };
+    let aside = (line - row / 2.0).abs();
+    let mut path = match exit {
+        Exit::Bent => bent(
+            &[[x / 2.0 - 0.2, leaves], [line, leaves], [line, 0.95 * z0]],
+            1.2 * thick,
+        ),
+        Exit::Brazed => {
+            let knee = (0.95 * z0).max(aside).min(z0 + 0.5 * high);
+            vec![[line, z0 + 0.72 * high], [line, knee]]
+        }
+        Exit::Shouldered | Exit::Plain => vec![[line, z0 + 0.05]],
+    };
+    // A bend that goes straight on says nothing.
+    if aside < 1e-9 && path.len() > 1 {
+        path.pop();
+    }
+    path.push([row / 2.0, 0.0]);
     let mut slots = Vec::new();
     for k in [-1.0, 1.0] {
-        for along in along_positions(pins / 2, e) {
+        for (i, along) in along_positions(pins / 2, e).enumerate() {
             let id = (slots.len() + 1).to_string();
             let at = [k * row / 2.0, k * along];
             let section = pin.section(pick);
-            let shoulder = Section::Flat {
-                width: wide,
-                thickness: thick,
+            let straight = |top: f64| {
+                let line = [[0.0, down], [0.0, top]];
+                tipped(rod(at, [k, 0.0], &line, section), [true, false])
             };
-            let shapes = if under && !can && !socket {
-                // Straight down from the body, which stands on the shoulders of its leads.
-                vec![
-                    rod(at, [k, 0.0], &[[0.0, 0.0], [0.0, z0 + 0.05]], shoulder),
-                    rod(at, [k, 0.0], &[[0.0, down], [0.0, 0.0]], section),
-                ]
-            } else if under {
-                vec![rod(at, [k, 0.0], &[[0.0, down], [0.0, z0 + 0.05]], section)]
+            let shapes = if exit == Exit::Plain {
+                vec![straight(z0 + 0.05)]
             } else {
-                let line = bent(
-                    &[[x / 2.0 - 0.2, exit], [row / 2.0, exit], [row / 2.0, 0.0]],
-                    1.2 * thick,
-                );
+                // The leads at the ends have only the half of their shoulder that is inwards.
+                let (width, off) = if i == 0 || i + 1 == pins / 2 {
+                    (end, -(end - b.pick(pick)) / 2.0)
+                } else {
+                    (wide, 0.0)
+                };
+                let off = if width < wide {
+                    off * at[1].signum()
+                } else {
+                    0.0
+                };
+                let shoulder = Section::Flat {
+                    width,
+                    thickness: thick,
+                };
                 vec![
-                    rod([0.0, at[1]], [k, 0.0], &line, shoulder),
-                    rod(at, [k, 0.0], &[[0.0, down], [0.0, 0.0]], section),
+                    rod([0.0, at[1] + off], [k, 0.0], &path, shoulder),
+                    straight(0.0),
                 ]
             };
             slots.push(Slot {
@@ -935,8 +1046,9 @@ pub(super) fn dual_in_line(
             });
         }
     }
-    let ends = row / 2.0 + thick / 2.0;
-    package.reach = (!under).then_some([[-ends, -wide / 2.0], [ends, wide / 2.0]]);
+    let ends = line.max(row / 2.0) + thick / 2.0;
+    package.reach = matches!(exit, Exit::Bent | Exit::Brazed)
+        .then_some([[-ends, -wide / 2.0], [ends, wide / 2.0]]);
     let stem = format!(
         "{prefix}{}W{}P{}L{}H{}Q{{n}}{{f}}",
         hundredths(row),
@@ -1014,10 +1126,10 @@ pub(super) fn single_in_line(
     // A flat one narrows to its front, where it is marked, and has its pins near its back.
     let thin = half_round && depth < 0.45 * bx.nominal();
     let front = d.get("Q").map_or(
-        if half_round {
-            if thin { depth - 0.55 } else { 0.36 * depth }
-        } else {
-            depth / 2.0
+        match (half_round, thin) {
+            (true, true) => depth - 0.55,
+            (true, false) => 0.36 * y,
+            _ => depth / 2.0,
         },
         |q| q.nominal(),
     );
@@ -1067,7 +1179,13 @@ pub(super) fn single_in_line(
     let down = -below(d, pick);
     let section = pin.section(pick);
     let mut notes = Vec::new();
-    let row = (pins, e, [0.0, stagger]);
+    // The pins of a ZIP go out to both sides of the body, those of others all to the back.
+    let sides = if prefix.starts_with("ZIP") {
+        [-stagger / 2.0, stagger / 2.0]
+    } else {
+        [0.0, stagger]
+    };
+    let row = (pins, e, sides);
     // Where the pins leave the body, which can be closer together than the holes.
     let own = d.get("e2").map_or(1.0, |v| v.nominal() / e);
     let shoulder = (d.get("b1")).map_or((2.2 * b.pick(pick)).min(0.45 * e), |v| v.pick(pick));
@@ -1335,9 +1453,11 @@ fn rhombic(d: &Dims, pick: Pick, o: &Options, prefix: &str, e: Dim) -> Result<Ra
     })
 }
 
-/// The heights of the rim of a metal can and of the top of its side, `cap` in radius.
-fn can_side(form: Option<Form>, [z0, top]: [f64; 2], cap: f64) -> [f64; 2] {
-    let rim = z0 + (0.08 * (top - z0)).min(0.6);
+/// The heights of the rim of a metal can, `flange` thick if it is given, and of the top of its side,
+/// `cap` in radius.
+fn can_side(form: Option<Form>, flange: Option<f64>, [z0, top]: [f64; 2], cap: f64) -> [f64; 2] {
+    let usual = (0.08 * (top - z0)).min(0.6);
+    let rim = z0 + flange.unwrap_or(usual).min(0.8 * (top - z0));
     // A lens is a part of a ball that rises out of the opening.
     let rise = match form {
         Some(Form::Lens) => (0.6 * 0.78 * cap).min(0.4 * (top - rim)),
@@ -1347,13 +1467,14 @@ fn can_side(form: Option<Form>, [z0, top]: [f64; 2], cap: f64) -> [f64; 2] {
 }
 
 /// A metal can of the outer radii `r` of its flange and `cap` of its cap, with the tab that points
-/// at the first pin, and how far that reaches. The form gives it a glass window or lens on top.
+/// at the first pin, `tab` wide and long, and how far that reaches. The form gives it a glass window
+/// or lens on top.
 fn metal_can(
     form: Option<Form>,
-    [z0, top]: [f64; 2],
+    [z0, rim, shoulder, top]: [f64; 4],
     [r, cap]: [f64; 2],
+    [wide, long]: [f64; 2],
 ) -> (Vec<Part>, [[f64; 2]; 2]) {
-    let [rim, shoulder] = can_side(form, [z0, top], cap);
     let metal = |name, shape| part(name, Some(colors::CAN), Material::Metal, shape);
     let glass = |shape| part("window", Some(colors::GLASS), Material::Body, shape);
     let upright = |from: f64, to: f64, r: f64| bar([0.0, 0.0, from], [0.0, 0.0, to], 2.0 * r);
@@ -1367,8 +1488,7 @@ fn metal_can(
         Some(Form::Lens) => parts.push(glass(rounds::cap_of_ball(shoulder, rise, open))),
         _ => {}
     }
-    let long = (0.18 * r).max(0.7);
-    let half = 0.4;
+    let half = wide / 2.0;
     let tab = block([-half, 0.97 * r, z0], [half, r + long, rim]);
     parts.push(metal("tab", tab));
     (parts, [[-half, 0.0], [half, r + long]])
@@ -1425,11 +1545,17 @@ pub(super) fn round_can(
     package.outline = Outline::Circle;
     let mut panels = Vec::new();
     if prefix.starts_with("TO") {
-        let (parts, reach) = metal_can(o.form, [z0, top], [r, upper.pick(pick) / 2.0]);
+        let cap = upper.pick(pick) / 2.0;
+        let flange = d.get("F1").map(|v| v.pick(pick));
+        let [rim, shoulder] = can_side(o.form, flange, [z0, top], cap);
+        let tab = [
+            d.or("j", Dim::basic(0.8)).pick(pick).min(r),
+            d.or("k", Dim::basic((0.18 * r).max(0.7))).pick(pick),
+        ];
+        let (parts, reach) = metal_can(o.form, [z0, rim, shoulder, top], [r, cap], tab);
         package.parts = parts;
         package.reach = Some(reach);
-        let cap = upper.pick(pick) / 2.0;
-        let sides = Panel::around([0.0; 2], cap, can_side(o.form, [z0, top], cap));
+        let sides = Panel::around([0.0; 2], cap, [rim, shoulder]);
         // Glass in the top leaves the side.
         if o.form.is_none() {
             let size = [1.5 * cap, cap];

@@ -70,6 +70,8 @@ pub mod colors {
     pub const POLYFUSE: Rgba = [0.90, 0.66, 0.12, 1.0];
     /// Dark ceramic of crystals, oscillators and carriers with a metal lid.
     pub const DARK_CERAMIC: Rgba = [0.25, 0.23, 0.22, 1.0];
+    /// Glass that seals a ceramic package.
+    pub const SEAL: Rgba = [0.46, 0.44, 0.40, 1.0];
     /// Housing of a surface-mount LED.
     pub const LED_HOUSING: Rgba = [0.95, 0.95, 0.93, 1.0];
     /// Resin with the phosphor of a white LED.
