@@ -3,7 +3,8 @@
 use std::collections::BTreeMap;
 
 use footprint_tools::package::Lead;
-use footprint_tools::{Generated, Pick, Spec, generate, jedec};
+use footprint_tools::spec::Family;
+use footprint_tools::{Generated, Pick, Spec, generate, jedec, lookup};
 
 fn made(spec: &str) -> Generated {
     let spec = Spec::from_toml(spec).expect("a spec");
@@ -38,7 +39,14 @@ fn balls_go_with_their_pitch() {
         let t = o.table();
         let of = |s: &str| t.get(s).map(footprint_tools::dim::Dim::nominal);
         let least = of("e").or(of("eD").zip(of("eE")).map(|(a, b)| a.min(b)));
-        let share = of("b").expect("b") / least.expect("a pitch");
+        // Staggered balls stand along the diagonals.
+        let apart = match o.family() {
+            Family::GridArray {
+                staggered: true, ..
+            } => 2f64.sqrt(),
+            _ => 1.0,
+        };
+        let share = of("b").expect("b") / (apart * least.expect("a pitch"));
         assert!((0.4..=0.76).contains(&share), "{}: {share}", o.id);
     }
 }
@@ -88,4 +96,102 @@ fn a_ceramic_grid_array_has_a_lid() {
         assert!((top - 3.3).abs() < 0.02, "{top}");
     }
     assert_eq!(names(&array("type = 'bga'", "")), ["substrate", "body"]);
+}
+
+fn lands(more: &str) -> Vec<String> {
+    let g = made(more);
+    g.footprint.lands.into_iter().map(|l| l.number).collect()
+}
+
+/// FP-OUT-2.11: an id says how many contacts its outline has, and they stand within the body.
+#[test]
+fn the_count_of_an_id_is_that_of_the_contacts() {
+    let mut seen = 0;
+    for o in jedec::all() {
+        let kind = o.id.split('-').next().unwrap_or_default();
+        if !["BGA", "CBGA", "CGA"].contains(&kind) {
+            continue;
+        }
+        seen += 1;
+        let count = o.id.split('-').nth(1).expect("a count");
+        assert_eq!(count, o.pin_count().to_string(), "{}", o.id);
+        let (cols, rows) = match o.family() {
+            Family::Bga { rows, cols } | Family::GridArray { rows, cols, .. } => (cols, rows),
+            other => panic!("{other:?}"),
+        };
+        let t = o.table();
+        let of = |s: &str| t.get(s).or(t.get("e")).expect("a row");
+        for (n, pitch, body) in [(cols, "eE", "E"), (rows, "eD", "D")] {
+            let across = (n - 1) as f64 * of(pitch).nominal() + of("b").maximum();
+            assert!(across < of(body).minimum(), "{}: {across}", o.id);
+        }
+    }
+    assert!(seen > 300, "{seen}");
+}
+
+/// FP-OUT-2.11: no grid is there twice.
+#[test]
+fn every_grid_is_another_package() {
+    let mut all = jedec::all();
+    all.retain(|o| matches!(o.family(), Family::Bga { .. } | Family::GridArray { .. }));
+    for (i, o) in all.iter().enumerate() {
+        let copy = all[..i].iter().find(|other| o.is_same_package(other));
+        assert!(copy.is_none(), "{} is {:?}", o.id, copy.map(|c| &c.id));
+    }
+}
+
+/// FP-OUT-1.4: an outline has the empty positions of its pattern, and a spec's own list wins.
+#[test]
+fn an_outline_leaves_out_the_positions_of_its_pattern() {
+    let key = lands("jedec = 'BGA-153-11.5x13-0.5'");
+    assert_eq!(key.len(), 153);
+    let has = |at: &str| key.iter().any(|n| n == at);
+    // The ball that tells the corner of A1 from the others.
+    assert!(has("A1") && has("D4") && !has("D11") && !has("L4") && !has("L11"));
+
+    let rows = lands("jedec = 'BGA-78-9x11-0.8'");
+    assert!(rows.iter().any(|n| n == "N9") && !rows.iter().any(|n| n == "A4"));
+    let own = lands("jedec = 'BGA-78-9x11-0.8'\n[pins]\nmissing = ['A1']");
+    assert_eq!(own.len(), 9 * 13 - 1);
+    let numbers = (1..=117).map(|n| format!("'{n}'")).collect::<Vec<_>>();
+    let all = format!(
+        "jedec = 'BGA-78-9x11-0.8'\n[pins]\nnumbers = [{}]",
+        numbers.join(",")
+    );
+    assert_eq!(lands(&all).len(), 117);
+}
+
+/// FP-OUT-2.11: the pins of a pin grid array stand in rings.
+#[test]
+fn a_pin_grid_array_has_a_ring_of_pins() {
+    for (id, count) in [("MS-017-AA", 84), ("MS-017-AD", 144), ("MS-017-AM", 320)] {
+        let g = made(&format!("jedec = '{id}'"));
+        assert_eq!(g.footprint.lands.len(), count, "{id}");
+        assert!(g.footprint.lands.iter().all(|l| l.drill.is_some()), "{id}");
+    }
+}
+
+/// FP-LAND-3.2: a ball as high as it is wide has not collapsed, so its land is larger.
+#[test]
+fn a_ball_that_keeps_its_shape_has_a_larger_land() {
+    let width = |id: &str| {
+        let g = made(&format!("jedec = '{id}'"));
+        g.footprint.lands[0].size[0]
+    };
+    assert!((width("CBGA-361-25x25-1.27") - 0.98).abs() < 1e-9);
+    assert!((width("BGA-361-25x25-1.27") - 0.60).abs() < 1e-9);
+}
+
+/// FP-NAME-2.3, 2.6: a count alone finds the outlines whose pattern has as many balls.
+#[test]
+fn a_count_finds_grids_with_empty_positions() {
+    let found = lookup::find("BGA-84").expect("84 balls");
+    assert!(found.len() > 3);
+    assert!(found.iter().all(|c| c.name.starts_with("BGA-84-")));
+    let found = lookup::find("BGA90C80P9X15_800X1300X120N").expect("90 balls");
+    assert_eq!(found[0].name, "BGA-90-8x13-0.8");
+    assert!(found[0].notes.iter().any(|n| n.contains("empty positions")));
+    let found = lookup::find("BGA-200_10x14.5mm_P0.8x0.65mm").expect("two pitches");
+    assert_eq!(found[0].name, "BGA-200-10x14.5-0.8x0.65");
+    assert!(lookup::find("BGA-83").is_err());
 }
