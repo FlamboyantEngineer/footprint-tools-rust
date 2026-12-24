@@ -13,6 +13,7 @@ use crate::solid::{Material, P3, Solid};
 use crate::spec::{Family, Inside};
 
 mod can;
+mod carrier;
 mod clips;
 mod crystal;
 mod drawn;
@@ -103,6 +104,7 @@ impl Family {
             }
             Family::SingleInLine { .. } => return !self.passive(),
             Family::RoundCan { .. } => return can::is_can(body),
+            Family::ChipCarrier { .. } if carrier::is_lidded(body) => return true,
             Family::Bga { .. } | Family::GridArray { .. }
                 if matches!(body.kind, BodyKind::Ceramic { .. }) =>
             {
@@ -555,6 +557,8 @@ pub(crate) fn add(
         Some(hollow::case(asked, pkg, all)?)
     } else if matches!(family, Family::RoundCan { .. }) && can::is_can(&pkg.body) {
         Some(can::build(asked, pkg, all)?)
+    } else if matches!(family, Family::ChipCarrier { .. }) && carrier::is_lidded(&pkg.body) {
+        Some(carrier::build(asked, pkg, all)?)
     } else if grid && matches!(pkg.body.kind, BodyKind::Ceramic { .. }) {
         Some(hollow::board(asked, &pkg.body, all)?)
     } else if family.takes_inside(&pkg.body) && dual::is_dip(family, pkg) {
@@ -730,7 +734,8 @@ fn one_body(all: &mut Vec<Solid>) {
         s.material == Material::Body && !s.sheet && pieces.contains(&s.name.as_str())
     };
     // The halves of a ceramic body are apart, with the seal between them.
-    if all.iter().any(|s| s.name == "seam") {
+    let halves = |s: &Solid| s.name == "seam" || s.name == "lid";
+    if all.iter().any(halves) {
         return;
     }
     // The board of a chip lamp is not of the resin over it.
