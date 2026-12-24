@@ -3,7 +3,9 @@
 
 use std::collections::BTreeMap;
 
+use footprint_tools::footprint::{Draw, Layer};
 use footprint_tools::solid::Solid;
+use footprint_tools::spec::Silkscreen;
 use footprint_tools::{Error, Generated, Pick, Settings, Spec, generate, lookup};
 
 fn try_make(text: &str) -> Result<Generated, Error> {
@@ -478,6 +480,71 @@ fn box_headers_have_a_wall() {
             .filter(|l| l.drill.is_some())
             .count();
         assert_eq!(holes, if prefix.starts_with("SM") { 0 } else { 10 });
+    }
+}
+
+/// FP-ART-1.16: the silkscreen of a box header shows the opening for the key, and no angled corner.
+#[test]
+fn box_headers_show_their_key_on_the_silkscreen() {
+    let lines = |g: &Generated| -> Vec<([f64; 2], [f64; 2])> {
+        (g.footprint.draws.iter())
+            .filter_map(|d| match d {
+                Draw::Line {
+                    layer: Layer::Silk,
+                    a,
+                    b,
+                    ..
+                } => Some((*a, *b)),
+                _ => None,
+            })
+            .collect()
+    };
+    for (prefix, e, high, out) in [
+        ("HDRBV", 2.54, 8.8, -1.0),
+        ("HDRBV", 1.27, 5.4, -1.0),
+        ("SMHDRBV", 1.27, 5.8, -1.0),
+        ("HDRBRA", 2.54, 8.8, 1.0),
+    ] {
+        for silk in [Silkscreen::Edge, Silkscreen::Under, Silkscreen::Outer] {
+            let what = format!("{prefix} {e} {silk:?}");
+            let spec = Spec::from_toml(&format!(
+                "family = {{ type = 'header', prefix = '{prefix}', rows = 2, pins = 5 }}\n\
+                 dims = {{ e = {e}, A = {high} }}"
+            ))
+            .expect("a spec");
+            let settings = Settings {
+                silkscreen: silk,
+                ..Settings::default()
+            };
+            let g = footprint_tools::generate_with(&spec, Pick::Nom, &BTreeMap::new(), &settings)
+                .expect("a header");
+            let drawn = lines(&g);
+            let straight = |(a, b): &([f64; 2], [f64; 2])| {
+                (a[0] - b[0]).abs() < 1e-9 || (a[1] - b[1]).abs() < 1e-9
+            };
+            assert!(drawn.iter().all(straight), "{what}: {drawn:?}");
+            // The end of the opening: a line as long as it is wide, within the body, on the side of
+            // the key.
+            let body = &g.package.body;
+            let key = body.key.expect("a key");
+            assert_eq!(key.side.out()[0], out, "{what}");
+            let end = drawn.iter().find(|(a, b)| {
+                let inside = out * (a[0] - body.at[0]);
+                (a[0] - b[0]).abs() < 1e-9
+                    && ((a[1] - b[1]).abs() - key.width).abs() < 0.2
+                    && (a[1] + b[1]).abs() < 1e-6
+                    && inside < body.x / 2.0 - 0.3
+            });
+            let (end, _) = end.unwrap_or_else(|| panic!("{what}: {drawn:?}"));
+            // Nothing closes the opening.
+            let closed = drawn.iter().any(|(a, b)| {
+                (a[0] - b[0]).abs() < 1e-9
+                    && out * (a[0] - end[0]) > 0.3
+                    && a[1].min(b[1]) < -0.1
+                    && a[1].max(b[1]) > 0.1
+            });
+            assert!(!closed, "{what}: {drawn:?}");
+        }
     }
 }
 

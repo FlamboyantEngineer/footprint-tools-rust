@@ -20,7 +20,7 @@ Main tests: [`tests/settings.rs`](../crates/footprint-tools/tests/settings.rs),
   land belongs to no side or another land or a hole is within the silkscreen clearance there. Pin 1
   is pad `1`, else `A1`, else the first pad, whatever the order of the pads. A BGA has its mark at
   the top left, whether ball A1 is there or not. A header or socket has no dot: its angled corner
-  shows pin 1, also where the first pin is removed. A DFN or `dfn` has two lines around the outer
+  shows pin 1, also where the first pin is removed, or on a box header the key of 1.16. A DFN or `dfn` has two lines around the outer
   corner of pin 1's land in place of the dot and of the angled corner. In the box of 1.12 it keeps
   the angled one. The angled corners of 1.1 and 1.3 are at the corner of the body where pin 1 is.
 - **FP-ART-1.14** A diode that lies on the board with a band at its cathode has a filled area as wide as
@@ -29,6 +29,9 @@ Main tests: [`tests/settings.rs`](../crates/footprint-tools/tests/settings.rs),
   upper left of the can, or left of the box of 1.12. With the setting `silk_polarity` at `half`, the
   half of the can on the side of the negative lead is filled instead. The lands cut both this and the
   area of 1.14.
+- **FP-ART-1.16** The outline of a box header has no angled corner on the silkscreen. It goes in around
+  the opening for the key of the plug, which is on the side of pin 1, or at the mating end of one at a
+  right angle. Where lands lie in the opening, its end is 0.5 mm further in than their clearance.
 - **FP-ART-1.5** A part without polarity has no dot and no angled corner on any layer.
 - **FP-ART-1.6** Every generated footprint has a courtyard, on the courtyard layer of the KiCad and
   Altium libraries too. It is a rectangle around the lands, holes and the part at its largest, with

@@ -1,6 +1,6 @@
 //! The footprint: lands, silkscreen, fabrication drawing and courtyard.
 
-use crate::package::{Body, BodyKind, Land, LandShape, Outline, Package};
+use crate::package::{Body, BodyKind, Key, Land, LandShape, Outline, Package};
 use crate::spec::MountingHole;
 
 /// A layer of footprint artwork.
@@ -242,7 +242,10 @@ pub fn build(
     // the clearance of a land.
     let w = opt.silk_width;
     let keep = opt.silk_clearance + w / 2.0;
-    let drawn = silk_outline(body_max, &lands, [lo, hi], ex, &opt);
+    let mut drawn = silk_outline(body_max, &lands, [lo, hi], ex, &opt);
+    if let Some(key) = &body_max.key {
+        drawn.shape = Some(keyed(key, &drawn, &lands, &opt));
+    }
     let (mid, [sx, sy]) = (drawn.middle, drawn.half);
     let place = |p: [f64; 2]| [mid[0] + p[0] * mirror[0], mid[1] + p[1] * mirror[1]];
     let boxed = matches!(opt.silk, SilkOutline::Outer);
@@ -542,6 +545,48 @@ fn silk_outline(
         half,
         shape,
     }
+}
+
+/// The outline of a box header with the opening for the key of its plug, about the middle of `drawn`.
+/// Where lands lie in the opening it reaches in past them, so that its end is seen.
+fn keyed(key: &Key, drawn: &Outlined, lands: &[Land], opt: &DrawOptions<'_>) -> Vec<[f64; 2]> {
+    /// How much of its sides is seen past the lands.
+    const PAST: f64 = 0.5;
+    let out = key.side.out()[0];
+    let [x, y] = drawn.half;
+    // The pen is beside the edge of the wall here as it is around the body.
+    let pen = match opt.silk {
+        SilkOutline::Outer | SilkOutline::Edge => opt.silk_width / 2.0,
+        SilkOutline::Under(_) => -opt.silk_width / 2.0,
+    };
+    let half = (key.width / 2.0 - pen).clamp(0.0, y);
+    let depth = key.depth.min(2.0 * x);
+    let keep = opt.silk_clearance + opt.silk_width / 2.0;
+    // Distances from the middle towards the side it is open to.
+    let past = (lands.iter().map(Land::bounds))
+        .filter(|b| {
+            b[0][1] - keep < drawn.middle[1] + half && b[1][1] + keep > drawn.middle[1] - half
+        })
+        .map(|b| [0, 1].map(|k| out * (b[k][0] - drawn.middle[0])))
+        .map(|[a, b]| [a.min(b) - keep, a.max(b) + keep])
+        .filter(|[near, far]| *near < x && *far > x - depth)
+        .map(|[near, _]| near - PAST)
+        .fold(x - depth, f64::min);
+    // Not over the middle, where the pins of the other rows are.
+    let end = if past > 0.0 { past } else { x - depth };
+    // Counter-clockwise when the opening is on the right, and turned half around for the left.
+    [
+        [x, half],
+        [x, y],
+        [-x, y],
+        [-x, -y],
+        [x, -y],
+        [x, -half],
+        [end, -half],
+        [end, half],
+    ]
+    .map(|p| p.map(|v| out * v))
+    .to_vec()
 }
 
 /// The silkscreen of a body that is not a rectangle: the edges of `ring`, about `mid`, that stay
