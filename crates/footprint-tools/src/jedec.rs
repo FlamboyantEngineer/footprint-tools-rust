@@ -15,6 +15,7 @@ mod passive;
 mod quads;
 mod slugs;
 mod small;
+mod sops;
 mod through;
 mod transistors;
 
@@ -761,6 +762,7 @@ fn outlines() -> Vec<Outline> {
     out.extend(chips::all());
     out.extend(inductors::all());
     out.extend(quads::all());
+    out.extend(sops::all());
     out
 }
 

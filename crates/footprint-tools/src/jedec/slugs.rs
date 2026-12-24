@@ -90,6 +90,14 @@ pub(super) fn all() -> Vec<Outline> {
                 &["POWERSO-20-UP", "HSOP-20-1EP_11.0X15.9MM_P1.27MM_SLUGUP"],
             ],
         ),
+        Sop {
+            sides: &[Slug::Down],
+            ..power_so(24, 1.00, r(0.40, 0.53), [&["POWERSO-24"], &[]])
+        },
+        Sop {
+            sides: &[Slug::Down],
+            ..power_so(44, 0.65, r(0.25, 0.38), [&["POWERSO-44"], &[]])
+        },
         power_so(
             30,
             0.80,

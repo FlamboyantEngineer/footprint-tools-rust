@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 
+use footprint_tools::spec::Family;
 use footprint_tools::{Generated, Pick, Spec, generate, jedec};
 
 fn at(text: &str, pick: Pick) -> Generated {
@@ -128,4 +129,87 @@ fn unregistered_sizes_are_typical() {
         assert_eq!(o.is_typical("D"), typical, "{id}");
         assert_eq!(o.standard.contains("typical"), typical, "{id}");
     }
+}
+
+/// FP-OUT-1.3: the rows of a two-row or four-sided package fit together, whatever they are read as.
+#[test]
+fn rows_of_leaded_outlines_fit_together() {
+    let mut bad = Vec::new();
+    for o in jedec::all() {
+        let sides = match o.family() {
+            Family::GullWingDual { pins } if pins > 2 => vec![(pins / 2, "D")],
+            Family::GullWingQuad { pins_x, pins_y } => vec![(pins_x, "D1"), (pins_y, "E1")],
+            _ => continue,
+        };
+        let table = o.table();
+        let row = |s: &str| table.get(s).copied();
+        for (n, body) in sides {
+            let (Some(e), Some(b), Some(long)) = (row("e"), row("b"), row(body)) else {
+                bad.push(format!("{}: a row is missing", o.id));
+                continue;
+            };
+            if (n as f64 - 1.0) * e.nominal() + b.maximum() > long.maximum() + 0.001 {
+                bad.push(format!("{}: the leads are wider than {body}", o.id));
+            }
+            if b.maximum() >= e.nominal() {
+                bad.push(format!("{}: the leads touch", o.id));
+            }
+        }
+        for (small, large) in [
+            ("E1", "E"),
+            ("D1", "D"),
+            ("E2", "E1"),
+            ("E3", "E1"),
+            ("E4", "E2"),
+        ] {
+            let (Some(s), Some(l)) = (row(small), row(large)) else {
+                continue;
+            };
+            if small != "E4" && s.maximum() >= l.minimum() || s.nominal() >= l.maximum() {
+                bad.push(format!("{}: {small} is not less than {large}", o.id));
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+/// FP-OUT-1.6: no two outlines with gull wings are the same package.
+#[test]
+fn no_leaded_outline_is_there_twice() {
+    let gull = |o: &jedec::Outline| {
+        matches!(
+            o.family(),
+            Family::GullWingDual { .. } | Family::GullWingQuad { .. }
+        )
+    };
+    let all: Vec<_> = jedec::all().into_iter().filter(gull).collect();
+    let mut twice = Vec::new();
+    for (k, o) in all.iter().enumerate() {
+        for other in all.iter().skip(k + 1).filter(|x| o.is_same_package(x)) {
+            twice.push(format!("{} and {}", o.id, other.id));
+        }
+    }
+    assert!(twice.is_empty(), "{}", twice.join("\n"));
+}
+
+/// FP-FAM-2.10: a slug longer than the body stands out of its ends, as thick as registered.
+#[test]
+fn a_long_heat_slug_stands_out_of_the_body() {
+    for (id, name, long, thick) in [
+        ("MO-184-AA", "pin_11", 9.5, 1.3),
+        ("MO-226-AA", "pin_13", 7.8, 0.8),
+        ("MO-230-AA", "pin_21", 15.9, 1.3),
+    ] {
+        let g = outline(id, Pick::Nom);
+        let (body, slug) = (bounds(&g, "body"), bounds(&g, name));
+        assert!(near(slug[1][1] - slug[0][1], long), "{id}: {slug:?}");
+        assert!(slug[1][1] > body[1][1] + 0.5, "{id}: {slug:?} in {body:?}");
+        assert!(
+            (slug[1][2] - slug[0][2] - thick).abs() < 0.03,
+            "{id}: {slug:?}"
+        );
+    }
+    let short = "jedec = \"MO-226-AA\"\n\n[dims]\nD5 = 6.0\n";
+    let spec = Spec::from_toml(short).expect("spec");
+    assert!(generate(&spec, Pick::Nom, &BTreeMap::new()).is_err());
 }
