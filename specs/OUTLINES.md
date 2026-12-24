@@ -40,7 +40,7 @@ that is how the package is known, and otherwise its common name.
 | `MO-142-…` (TSOP I); `TSOP-II-28` to `-86`; `MO-119-AC`, `MO-155-AA` | gull wing, two rows | JEDEC MO-142, MS-024, MO-119, MO-155 |
 | `SOT-23`, `-5`, `-6`, `-8`, `TSOT-23-3`, `-5`, `-6`, `-8`, `SC-70`, `-5`, `-6`, `-8`, `SOT-143`, `SOT-343`, `SOT-223`, `-5`, `-6`, `-8`, `SOT-416`, `SOT-523`, `SC-82AA`, `SOT-26-SC-74`, `SOT-346`, `SOT-23W` | gull wing, two rows | JEDEC TO-236, MO-178, MO-193, MO-203, TO-253, TO-261 |
 | `SOT-89`, `TO-252-3`, `-5`, `TO-263-3`, `-4`, `-5`, `-7`, `-9`, `TO-268-3`, `TO-277A`, `TOLL`, `LFPAK-33`, `-56`, `-88` | `tab` | JEDEC TO-243, TO-252, TO-263, TO-268, TO-277, MO-235 |
-| `LQFP-…`, `TQFP-…`; `PQFP-…` | gull wing, four sides | JEDEC MS-026, a few sizes typical; MS-022, MS-029 |
+| `LQFP-…`, `TQFP-…`; `PQFP-…`, `MS-022-…`, `MS-029-…`, `MO-071-…`, `MO-108-…`, `MO-112-…`, `MO-189-…` (metal below; `-1` with two rows), `MO-212-AA` | gull wing, four sides | JEDEC MS-026, a few sizes typical; MS-022, MS-029 and as the id |
 | `QFN-…`, `MO-241-AA` to `-AC`; `DFN-…`, `MO-240-AA` | no-lead | JEDEC MO-220, MO-241, MO-229, MO-240 |
 | `DFN1006-2`, `-3`, `DFN0603-2`, `XTAL-2016-4` to `-5032-4`, `OSC-3225-4` to `-7050-4` | `dfn` | typical |
 | `MS-023-…`, `MS-027-…` (SOJ) | `small_outline` | JEDEC MS-023, MS-027 |

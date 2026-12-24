@@ -399,8 +399,23 @@ pub(crate) const KINDS: &[(&str, &[Type])] = &[
         "QFP, QFN and DFN",
         &[
             ("LQFP", "", Outlines(&["LQFP-*"])),
-            ("TQFP", "", Outlines(&["TQFP-*"])),
-            ("PQFP", "", Outlines(&["PQFP-*"])),
+            ("TQFP", "", Outlines(&["TQFP-*", "MO-212-*"])),
+            (
+                "PQFP",
+                "",
+                Outlines(&[
+                    "PQFP-*",
+                    "MS-022-*",
+                    "MS-029-*",
+                    "MO-071-*",
+                    "MO-108-*",
+                    "MO-112-*",
+                    "MO-189-AA",
+                    "MO-189-BA",
+                    "MO-189-BB",
+                    "MO-189-BC",
+                ]),
+            ),
             (
                 "Ceramic QFP",
                 "CQFP",
