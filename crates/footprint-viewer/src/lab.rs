@@ -481,7 +481,19 @@ pub(crate) const KINDS: &[(&str, &[Type])] = &[
     (
         "DIP, SIP and ZIP",
         &[
-            ("DIP", "", Outlines(&["DIP-*"])),
+            (
+                "DIP",
+                "",
+                Outlines(&[
+                    "DIP-*", "MS-001-*", "MS-010-*", "MO-001-*", "MO-015-*", "MO-016-*",
+                    "MO-024-*", "MO-095-*", "MO-122-*",
+                ]),
+            ),
+            (
+                "Shrink DIP",
+                "SDIP",
+                Outlines(&["MS-019-*", "MS-020-*", "MS-021-*", "MO-026-*"]),
+            ),
             (
                 "DIP, SMT leads",
                 "SMDIP gull wings",
@@ -490,10 +502,12 @@ pub(crate) const KINDS: &[(&str, &[Type])] = &[
             (
                 "Ceramic DIP",
                 "CDIP",
-                More(
-                    &["CDIP-*"],
-                    &[("DIP-8, side-brazed", "DIPC762W48P254L1100H500Q8B")],
-                ),
+                Outlines(&["CDIP-*", "MS-030-*", "MS-031-*", "MS-032-*", "MO-103-*"]),
+            ),
+            (
+                "Side-brazed DIP",
+                "SBDIP",
+                Outlines(&["MS-015-*", "MO-037-*", "MO-038-*", "MO-039-*"]),
             ),
             ("DIP socket", "", One("DIPS762W48P254L1100H500Q8B")),
             ("SIP", "", Outlines(&["SIP-*"])),

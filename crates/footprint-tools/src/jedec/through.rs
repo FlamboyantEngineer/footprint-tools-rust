@@ -1,6 +1,6 @@
 //! Outlines of through-hole packages.
 
-use super::{Names, Outline, bsc, max, n, outline, r, tol};
+use super::{Names, Outline, Rows, bsc, max, n, outline, r, tol};
 use crate::dim::Dim;
 use crate::spec::Family;
 
@@ -25,6 +25,19 @@ fn mils(min: f64, max: f64) -> Dim {
         ..mil(min, min, max)
     }
 }
+
+/// The same as rows of a table.
+fn mil_rows(all: &[(&'static str, f64, f64)]) -> Rows {
+    all.iter().map(|&(s, a, b)| (s, mils(a, b))).collect()
+}
+
+/// Rows in millimetres that have two limits.
+fn mm_rows(all: &[(&'static str, f64, f64)]) -> Rows {
+    all.iter().map(|&(s, a, b)| (s, r(a, b))).collect()
+}
+
+/// A variation of a registration: its letters, its pins, its length and the leads at its ends.
+type Variation = (&'static str, usize, Dim, Ends);
 
 /// What the sizes of one registration of dual-in-line packages share.
 struct Dual {
@@ -74,17 +87,31 @@ impl Dual {
         let what = format!("{}-{pins}, {pitch}rows {} mm apart", self.title, self.row);
         outline(id, standard, what, family, rows).classes(self.kinds)
     }
+
+    /// Variations that go by the letters of their registration.
+    fn variations(&self, standard: &'static str, all: &[Variation]) -> Vec<Outline> {
+        let of = standard.trim_start_matches("JEDEC ");
+        (all.iter())
+            .map(|&(v, pins, long, ends)| {
+                self.size(&format!("{of}-{v}"), pins, standard, long, ends)
+            })
+            .collect()
+    }
 }
 
 /// MS-001, MS-010, MS-011 and others of plastic, and MS-030 to MS-032 of ceramic.
 fn dual_in_line() -> Vec<Outline> {
     let mut out = plastic();
+    out.extend(shrink());
     out.extend(ceramic());
+    out.extend(brazed());
     out.extend(oscillators());
     out
 }
 
 const DIP: &[&str] = &["DIP", "PDIP", "DIL"];
+const SDIP: &[&str] = &["SDIP", "SPDIP"];
+const SBDIP: &[&str] = &["SBDIP"];
 const CDIP: &[&str] = &["CDIP", "CERDIP"];
 
 fn plastic() -> Vec<Outline> {
@@ -195,106 +222,547 @@ fn plastic() -> Vec<Outline> {
         ms001.half,
     );
     let common = "Common use (typical)";
-    vec![
+    let mut out = vec![
         ms001
             .size("DIP-4", 4, common, r(4.70, 5.16), Full)
             .typical(&["*"]),
-        mo001.size("DIP-6", 6, "JEDEC MO-001-AM", r(8.13, 9.39), Full),
-        ms001.size(
-            "DIP-8",
-            8,
-            "JEDEC MS-001-BA",
-            mil(355.0, 365.0, 400.0),
-            Half,
+        mo001
+            .size("DIP-6", 6, "JEDEC MO-001-AM", r(8.13, 9.39), Full)
+            .names(&["MO-001-AM"]),
+        ms001
+            .size(
+                "DIP-8",
+                8,
+                "JEDEC MS-001-BA",
+                mil(355.0, 365.0, 400.0),
+                Half,
+            )
+            .names(&["MS-001-BA"]),
+        ms001
+            .size(
+                "DIP-14",
+                14,
+                "JEDEC MS-001-AA",
+                mil(735.0, 750.0, 775.0),
+                Full,
+            )
+            .names(&["MS-001-AA"]),
+        ms001
+            .size(
+                "DIP-16",
+                16,
+                "JEDEC MS-001-BB",
+                mil(735.0, 755.0, 775.0),
+                Half,
+            )
+            .names(&["MS-001-BB"]),
+        ms001
+            .size(
+                "DIP-18",
+                18,
+                "JEDEC MS-001-AC",
+                mil(880.0, 900.0, 920.0),
+                Full,
+            )
+            .names(&["MS-001-AC"]),
+        ms001
+            .size(
+                "DIP-20",
+                20,
+                "JEDEC MS-001-AD",
+                mil(980.0, 1030.0, 1060.0),
+                Full,
+            )
+            .names(&["MS-001-AD"]),
+        ms001
+            .size(
+                "DIP-22",
+                22,
+                "JEDEC MS-001-AE",
+                mil(1145.0, 1155.0, 1165.0),
+                Full,
+            )
+            .names(&["MS-001-AE"]),
+        ms001
+            .size(
+                "DIP-24",
+                24,
+                "JEDEC MS-001-AF",
+                mil(1230.0, 1250.0, 1280.0),
+                Full,
+            )
+            .names(&["MS-001-AF"]),
+        mo095
+            .size(
+                "DIP-28",
+                28,
+                "JEDEC MO-095-AH",
+                n(34.16, 34.67, 35.18),
+                Half,
+            )
+            .names(&["MO-095-AH"]),
+        ms010
+            .size(
+                "DIP-22-10.16",
+                22,
+                "JEDEC MS-010-AA",
+                mil(1065.0, 1085.0, 1120.0),
+                Full,
+            )
+            .names(&["MS-010-AA"]),
+        ms010
+            .size(
+                "DIP-24-10.16",
+                24,
+                "JEDEC MS-010-AB",
+                mil(1165.0, 1185.0, 1220.0),
+                Full,
+            )
+            .names(&["MS-010-AB"]),
+        ms011
+            .size(
+                "DIP-24-15.24",
+                24,
+                "JEDEC MS-011-AA",
+                mils(1150.0, 1290.0),
+                Full,
+            )
+            .names(&["MS-011-AA"]),
+        ms011
+            .size(
+                "DIP-28-15.24",
+                28,
+                "JEDEC MS-011-AB",
+                mils(1380.0, 1565.0),
+                Full,
+            )
+            .names(&["MS-011-AB"]),
+        mo015
+            .size("DIP-32", 32, "JEDEC MO-015-AP", mils(1600.0, 1670.0), Full)
+            .names(&["MO-015-AP"]),
+        ms011
+            .size("DIP-40", 40, "JEDEC MS-011-AC", mils(1980.0, 2095.0), Full)
+            .names(&["MS-011-AC"]),
+        ms011
+            .size("DIP-48", 48, "JEDEC MS-011-AD", mils(2385.0, 2480.0), Full)
+            .names(&["MS-011-AD"]),
+        mo016
+            .size(
+                "DIP-64",
+                64,
+                "JEDEC MO-016-AD",
+                n(81.28, 81.53, 81.79),
+                Full,
+            )
+            .names(&["MO-016-AD"]),
+    ];
+    // The other variations of the same, by their letters.
+    out.extend(ms001.variations(
+        "JEDEC MS-001",
+        &[
+            ("AB", 16, mil(780.0, 790.0, 800.0), Full),
+            ("AG", 28, mil(1385.0, 1405.0, 1425.0), Full),
+            ("BC", 18, mil(845.0, 870.0, 880.0), Half),
+            ("BD", 22, mil(1020.0, 1030.0, 1060.0), Half),
+            ("BE", 24, mil(1160.0, 1185.0, 1195.0), Half),
+            ("BF", 28, mil(1345.0, 1365.0, 1400.0), Half),
+        ],
+    ));
+    out.extend(ms010.variations(
+        "JEDEC MS-010",
+        &[
+            ("AC", 28, mil(1365.0, 1385.0, 1420.0), Full),
+            ("AD", 32, mil(1565.0, 1585.0, 1620.0), Full),
+        ],
+    ));
+    out.extend(mo095.variations(
+        "JEDEC MO-095",
+        &[
+            ("AA", 8, mil(355.0, 365.0, 375.0), Half),
+            ("AB", 14, mil(645.0, 665.0, 685.0), Half),
+            ("AC", 16, mil(745.0, 765.0, 785.0), Half),
+            ("AD", 18, mil(845.0, 865.0, 885.0), Half),
+            ("AE", 20, mil(945.0, 965.0, 985.0), Half),
+            ("AF", 22, mil(1045.0, 1065.0, 1085.0), Half),
+            ("AG", 24, mil(1145.0, 1165.0, 1185.0), Half),
+            ("AJ", 32, mil(1545.0, 1565.0, 1585.0), Half),
+        ],
+    ));
+    out.extend(mo016.variations(
+        "JEDEC MO-016",
+        &[
+            ("AA", 36, n(45.21, 45.47, 45.72), Full),
+            ("AB", 50, n(64.39, 64.64, 64.90), Full),
+            ("AC", 52, n(66.93, 67.18, 67.44), Full),
+        ],
+    ));
+    // Registrations with one or two sizes, and rows of their own.
+    let half = ms001.half;
+    for (standard, row, rows, sizes) in single_sizes() {
+        out.extend(dual(row, rows, half).variations(standard, &sizes));
+    }
+    out
+}
+
+/// Registrations of plastic ones with sizes that share no rows with others: the registration, the
+/// distance between the rows, the common rows and the sizes.
+fn single_sizes() -> [(&'static str, f64, Rows, Vec<Variation>); 6] {
+    use Ends::{Full, Half};
+    let flat = |b1: [f64; 2], c: [f64; 2], l: f64, e1: [f64; 2]| {
+        mil_rows(&[
+            ("A", 90.0, 140.0),
+            ("b", 15.0, 23.0),
+            ("b1", b1[0], b1[1]),
+            ("c", c[0], c[1]),
+            ("E1", e1[0], e1[1]),
+            ("L", 100.0, l),
+        ])
+    };
+    let mut low = flat([35.0, 55.0], [8.0, 12.0], 150.0, [240.0, 285.0]);
+    low.push(("A1", mils(20.0, 70.0)));
+    let mut wide = flat([44.0, 55.0], [8.0, 12.0], 150.0, [440.0, 480.0]);
+    wide.push(("A1", mils(20.0, 65.0)));
+    [
+        (
+            "JEDEC MO-001",
+            7.62,
+            low,
+            vec![
+                ("AJ", 14, mils(685.0, 760.0), Full),
+                ("AK", 16, mils(800.0, 840.0), Full),
+            ],
         ),
-        ms001.size(
-            "DIP-14",
-            14,
-            "JEDEC MS-001-AA",
-            mil(735.0, 750.0, 775.0),
-            Full,
+        (
+            "JEDEC MO-001",
+            7.62,
+            mil_rows(&[
+                ("A", 160.0, 200.0),
+                ("A1", 20.0, 45.0),
+                ("b", 15.0, 20.0),
+                ("b1", 44.0, 70.0),
+                ("c", 8.0, 12.0),
+                ("E1", 240.0, 260.0),
+                ("L", 120.0, 150.0),
+            ]),
+            vec![("AL", 16, mils(815.0, 890.0), Full)],
         ),
-        ms001.size(
-            "DIP-16",
-            16,
-            "JEDEC MS-001-BB",
-            mil(735.0, 755.0, 775.0),
-            Half,
+        (
+            "JEDEC MO-122",
+            7.62,
+            vec![
+                ("A", max(4.32)),
+                ("A1", r(0.38, 0.76)),
+                ("A2", mil(85.0, 88.0, 115.0)),
+                ("b", mil(14.0, 18.0, 22.0)),
+                ("b1", mil(45.0, 60.0, 70.0)),
+                ("c", mils(8.0, 15.0)),
+                ("E1", mil(240.0, 250.0, 280.0)),
+                ("L", mil(115.0, 125.0, 160.0)),
+            ],
+            vec![
+                ("AA", 14, mil(725.0, 750.0, 795.0), Full),
+                ("AB", 16, mil(745.0, 750.0, 840.0), Half),
+                ("AC", 20, mil(925.0, 950.0, 1050.0), Half),
+            ],
         ),
-        ms001.size(
-            "DIP-18",
-            18,
-            "JEDEC MS-001-AC",
-            mil(880.0, 900.0, 920.0),
-            Full,
+        (
+            "JEDEC MO-024",
+            12.70,
+            mil_rows(&[
+                ("A", 145.0, 175.0),
+                ("A1", 30.0, 50.0),
+                ("b", 15.0, 20.0),
+                ("b1", 40.0, 50.0),
+                ("c", 8.0, 15.0),
+                ("E1", 390.0, 410.0),
+                ("L", 100.0, 140.0),
+            ]),
+            vec![("AA", 24, mils(1240.0, 1260.0), Full)],
         ),
-        ms001.size(
-            "DIP-20",
-            20,
-            "JEDEC MS-001-AD",
-            mil(980.0, 1030.0, 1060.0),
-            Full,
+        (
+            "JEDEC MO-024",
+            12.70,
+            wide,
+            vec![("AB", 24, mils(1230.0, 1270.0), Full)],
         ),
-        ms001.size(
-            "DIP-22",
-            22,
-            "JEDEC MS-001-AE",
-            mil(1145.0, 1155.0, 1165.0),
-            Full,
-        ),
-        ms001.size(
-            "DIP-24",
-            24,
-            "JEDEC MS-001-AF",
-            mil(1230.0, 1250.0, 1280.0),
-            Full,
-        ),
-        mo095.size(
-            "DIP-28",
-            28,
-            "JEDEC MO-095-AH",
-            n(34.16, 34.67, 35.18),
-            Half,
-        ),
-        ms010.size(
-            "DIP-22-10.16",
-            22,
-            "JEDEC MS-010-AA",
-            mil(1065.0, 1085.0, 1120.0),
-            Full,
-        ),
-        ms010.size(
-            "DIP-24-10.16",
-            24,
-            "JEDEC MS-010-AB",
-            mil(1165.0, 1185.0, 1220.0),
-            Full,
-        ),
-        ms011.size(
-            "DIP-24-15.24",
-            24,
-            "JEDEC MS-011-AA",
-            mils(1150.0, 1290.0),
-            Full,
-        ),
-        ms011.size(
-            "DIP-28-15.24",
-            28,
-            "JEDEC MS-011-AB",
-            mils(1380.0, 1565.0),
-            Full,
-        ),
-        mo015.size("DIP-32", 32, "JEDEC MO-015-AP", mils(1600.0, 1670.0), Full),
-        ms011.size("DIP-40", 40, "JEDEC MS-011-AC", mils(1980.0, 2095.0), Full),
-        ms011.size("DIP-48", 48, "JEDEC MS-011-AD", mils(2385.0, 2480.0), Full),
-        mo016.size(
-            "DIP-64",
-            64,
-            "JEDEC MO-016-AD",
-            n(81.28, 81.53, 81.79),
-            Full,
+        (
+            "JEDEC MO-015",
+            15.24,
+            mil_rows(&[
+                ("A", 90.0, 150.0),
+                ("A1", 20.0, 65.0),
+                ("b", 15.0, 20.0),
+                ("b1", 45.0, 55.0),
+                ("c", 8.0, 12.0),
+                ("E1", 480.0, 520.0),
+                ("L", 100.0, 180.0),
+            ]),
+            vec![("AN", 24, mils(1150.0, 1220.0), Full)],
         ),
     ]
+}
+
+/// Plastic ones with their leads 1.778 mm apart: MS-019 to MS-021 and MO-026.
+fn shrink() -> Vec<Outline> {
+    use Ends::{Full, Half};
+    let dual = |row, rows, half| Dual {
+        prefix: "DIP",
+        title: "Shrink DIP",
+        kinds: SDIP,
+        row,
+        pitch: 1.778,
+        rows,
+        half,
+    };
+    // Height, width and length of the leads, which are as wide in the first sizes.
+    let rows = |a2: [f64; 3], e1: [f64; 3], l: [f64; 3], fine: bool| {
+        let [a2, e1, l] = [a2, e1, l].map(|[a, b, c]| mil(a, b, c));
+        vec![
+            ("A", max(5.08)),
+            ("A1", r(0.51, 0.89)),
+            ("A2", a2),
+            (
+                "b",
+                if fine {
+                    mil(14.0, 18.0, 22.0)
+                } else {
+                    mil(15.0, 18.0, 22.0)
+                },
+            ),
+            (
+                "b1",
+                if fine {
+                    mil(30.0, 40.0, 45.0)
+                } else {
+                    mil(35.0, 40.0, 45.0)
+                },
+            ),
+            ("c", mil(9.0, 10.0, 15.0)),
+            ("E1", e1),
+            ("L", l),
+        ]
+    };
+    let (half, narrow) = (mil(25.0, 29.0, 33.0), mil(22.0, 29.0, 33.0));
+    let ms019 = [
+        [120.0, 130.0, 180.0],
+        [240.0, 252.0, 270.0],
+        [100.0, 130.0, 150.0],
+    ];
+    let ms020 = [
+        [120.0, 150.0, 180.0],
+        [500.0, 540.0, 570.0],
+        [100.0, 130.0, 140.0],
+    ];
+    let rows19 = |fine| rows(ms019[0], ms019[1], ms019[2], fine);
+    let rows20 = |fine| rows(ms020[0], ms020[1], ms020[2], fine);
+    let mut out = dual(7.62, rows19(false), half).variations(
+        "JEDEC MS-019",
+        &[
+            ("AA", 14, mil(600.0, 610.0, 620.0), Full),
+            ("AB", 16, mil(600.0, 610.0, 620.0), Half),
+            ("AC", 18, mil(740.0, 750.0, 760.0), Full),
+            ("AD", 20, mil(740.0, 750.0, 760.0), Half),
+            ("AE", 22, mil(880.0, 890.0, 900.0), Full),
+            ("AF", 24, mil(880.0, 890.0, 900.0), Half),
+        ],
+    );
+    out.extend(dual(7.62, rows19(true), narrow).variations(
+        "JEDEC MS-019",
+        &[("BA", 24, mil(890.0, 900.0, 910.0), Half)],
+    ));
+    let mo026 = vec![
+        ("A", mil(140.0, 148.0, 200.0)),
+        ("A1", r(0.51, 0.89)),
+        ("A2", mil(120.0, 140.0, 180.0)),
+        ("b", mil(14.0, 18.0, 23.0)),
+        ("b1", mil(30.0, 40.0, 55.0)),
+        ("c", mil(8.0, 10.0, 14.0)),
+        ("E1", mil(300.0, 350.0, 370.0)),
+        ("L", mil(100.0, 120.0, 150.0)),
+    ];
+    out.extend(dual(10.16, mo026, half).variations(
+        "JEDEC MO-026",
+        &[
+            ("BE", 24, mil(840.0, 860.0, 910.0), Full),
+            ("BA", 28, mil(970.0, 1000.0, 1120.0), Full),
+            ("BB", 30, mil(1050.0, 1070.0, 1120.0), Full),
+            ("BC", 32, mil(1120.0, 1140.0, 1190.0), Full),
+            ("BD", 36, mil(1260.0, 1280.0, 1330.0), Full),
+            ("CA", 32, mil(1080.0, 1100.0, 1120.0), Half),
+        ],
+    ));
+    out.extend(dual(15.24, rows20(false), half).variations(
+        "JEDEC MS-020",
+        &[
+            ("AA", 40, mil(1440.0, 1450.0, 1460.0), Full),
+            ("AB", 42, mil(1440.0, 1450.0, 1460.0), Half),
+            ("AC", 48, mil(1800.0, 1810.0, 1820.0), Full),
+            ("AD", 52, mil(1800.0, 1810.0, 1820.0), Half),
+        ],
+    ));
+    out.extend(dual(15.24, rows20(true), narrow).variations(
+        "JEDEC MS-020",
+        &[("BA", 42, mil(1490.0, 1500.0, 1510.0), Half)],
+    ));
+    let mut ms021 = rows(
+        ms020[0],
+        [650.0, 670.0, 690.0],
+        [100.0, 130.0, 150.0],
+        false,
+    );
+    ms021.retain(|row| row.0 != "b");
+    ms021.push(("b", mil(14.0, 18.0, 22.0)));
+    out.extend(dual(19.05, ms021, half).variations(
+        "JEDEC MS-021",
+        &[("AA", 64, mil(2260.0, 2270.0, 2280.0), Full)],
+    ));
+    out
+}
+
+/// Ceramic ones with their leads brazed to their sides, or held at them: MS-015 and MO-037 to
+/// MO-039.
+fn brazed() -> Vec<Outline> {
+    let dual = |title, row, rows| Dual {
+        prefix: "DIPC",
+        title,
+        kinds: SBDIP,
+        row,
+        pitch: 2.54,
+        rows,
+        half: mils(45.0, 65.0),
+    };
+    let full = |all: &[(&'static str, usize, f64, f64)]| -> Vec<Variation> {
+        (all.iter())
+            .map(|&(v, pins, a, b)| (v, pins, mils(a, b), Ends::Full))
+            .collect()
+    };
+    let mut out = Vec::new();
+    for (row, width, sizes) in [
+        (
+            7.62,
+            [280.0, 310.0],
+            full(&[
+                ("AA", 8, 500.0, 540.0),
+                ("AB", 14, 730.0, 770.0),
+                ("AC", 16, 780.0, 820.0),
+                ("AD", 18, 880.0, 920.0),
+                ("AE", 20, 980.0, 1020.0),
+                ("AF", 22, 1080.0, 1120.0),
+                ("AG", 24, 1180.0, 1220.0),
+                ("AH", 28, 1380.0, 1420.0),
+            ]),
+        ),
+        (
+            10.16,
+            [380.0, 410.0],
+            full(&[
+                ("BA", 20, 980.0, 1020.0),
+                ("BB", 22, 1060.0, 1100.0),
+                ("BC", 24, 1180.0, 1220.0),
+                ("BD", 28, 1380.0, 1420.0),
+            ]),
+        ),
+        (
+            15.24,
+            [580.0, 610.0],
+            full(&[
+                ("CA", 24, 1180.0, 1220.0),
+                ("CB", 28, 1380.0, 1420.0),
+                ("CC", 32, 1580.0, 1620.0),
+                ("CD", 36, 1780.0, 1820.0),
+                ("CE", 40, 1980.0, 2020.0),
+                ("CF", 48, 2375.0, 2430.0),
+                ("CG", 52, 2575.0, 2630.0),
+            ]),
+        ),
+        (
+            22.86,
+            [880.0, 910.0],
+            full(&[("DA", 50, 2475.0, 2530.0), ("DB", 64, 3175.0, 3230.0)]),
+        ),
+    ] {
+        let rows = mil_rows(&[
+            ("A", 85.0, 200.0),
+            ("A1", 25.0, 70.0),
+            ("b", 15.0, 22.0),
+            ("b1", 45.0, 65.0),
+            ("c", 9.0, 15.0),
+            ("E1", width[0], width[1]),
+            ("L", 125.0, 200.0),
+        ]);
+        out.extend(dual("Side-brazed DIP", row, rows).variations("JEDEC MS-015", &sizes));
+    }
+    // Height and standoff, lead, width and length.
+    for (standard, v, pins, row, a, a1, b, e1, d) in [
+        (
+            "JEDEC MO-037",
+            "AA",
+            22,
+            10.16,
+            [2.29, 4.44],
+            [0.64, 1.39],
+            0.584,
+            [9.66, 10.41],
+            [26.42, 28.44],
+        ),
+        (
+            "JEDEC MO-038",
+            "AA",
+            24,
+            15.24,
+            [2.20, 4.80],
+            [0.51, 1.77],
+            0.584,
+            [14.61, 15.49],
+            [29.88, 30.98],
+        ),
+        (
+            "JEDEC MO-038",
+            "AB",
+            28,
+            15.24,
+            [2.20, 4.80],
+            [0.51, 1.77],
+            0.584,
+            [14.74, 15.49],
+            [35.06, 36.22],
+        ),
+        (
+            "JEDEC MO-038",
+            "AC",
+            40,
+            15.24,
+            [2.20, 4.80],
+            [0.51, 1.77],
+            0.584,
+            [14.74, 15.49],
+            [50.30, 51.56],
+        ),
+        (
+            "JEDEC MO-039",
+            "AA",
+            50,
+            22.86,
+            [2.80, 4.82],
+            [0.77, 1.77],
+            0.533,
+            [22.46, 23.21],
+            [62.87, 64.38],
+        ),
+    ] {
+        let rows = mm_rows(&[
+            ("A", a[0], a[1]),
+            ("A1", a1[0], a1[1]),
+            ("b", 0.381, b),
+            ("b1", 0.97, 1.52),
+            ("c", 0.204, 0.304),
+            ("E1", e1[0], e1[1]),
+            ("L", 3.18, 4.44),
+        ]);
+        let size = [(v, pins, r(d[0], d[1]), Ends::Full)];
+        out.extend(dual("Side-leaded DIP", row, rows).variations(standard, &size));
+    }
+    out
 }
 
 /// The rows that the ceramic ones have besides the height, the width and the length.
@@ -324,64 +792,127 @@ fn ceramic() -> Vec<Outline> {
     };
     let ms030 = dual(7.62, sealed(5.08, mil(280.0, 288.0, 296.0)));
     let ms032 = dual(15.24, sealed(5.72, mil(512.0, 520.0, 528.0)));
-    vec![
-        ms030.size(
-            "CDIP-8",
-            8,
-            "JEDEC MO-036-AA",
-            mil(372.0, 380.0, 388.0),
-            Half,
+    let mut out = vec![
+        ms030
+            .size(
+                "CDIP-8",
+                8,
+                "JEDEC MO-036-AA",
+                mil(372.0, 380.0, 388.0),
+                Half,
+            )
+            .names(&["MO-036-AA"]),
+        ms030
+            .size(
+                "CDIP-14",
+                14,
+                "JEDEC MS-030-AB",
+                mil(752.0, 760.0, 780.0),
+                Full,
+            )
+            .names(&["MS-030-AB"]),
+        ms030
+            .size(
+                "CDIP-16",
+                16,
+                "JEDEC MS-030-AC",
+                mil(752.0, 760.0, 780.0),
+                Half,
+            )
+            .names(&["MS-030-AC"]),
+        ms030
+            .size(
+                "CDIP-18",
+                18,
+                "JEDEC MS-030-AD",
+                mil(882.0, 890.0, 910.0),
+                Full,
+            )
+            .names(&["MS-030-AD"]),
+        ms030
+            .size(
+                "CDIP-20",
+                20,
+                "JEDEC MS-030-AE",
+                mil(942.0, 950.0, 970.0),
+                Half,
+            )
+            .names(&["MS-030-AE"]),
+        ms032
+            .size(
+                "CDIP-24",
+                24,
+                "JEDEC MS-032-AA",
+                mil(1242.0, 1250.0, 1270.0),
+                Full,
+            )
+            .names(&["MS-032-AA"]),
+        ms032
+            .size(
+                "CDIP-28",
+                28,
+                "JEDEC MS-032-AB",
+                mil(1442.0, 1450.0, 1470.0),
+                Full,
+            )
+            .names(&["MS-032-AB"]),
+        ms032
+            .size(
+                "CDIP-40",
+                40,
+                "JEDEC MS-032-AD",
+                mil(2042.0, 2050.0, 2070.0),
+                Full,
+            )
+            .names(&["MS-032-AD"]),
+    ];
+    let mut wide = sealed(5.72, mil(569.0, 577.0, 595.0));
+    wide.retain(|row| row.0 != "A2");
+    wide.push(("A2", mils(140.0, 180.0)));
+    let more: [(&'static str, f64, Rows, &[Variation]); 5] = [
+        (
+            "JEDEC MS-030",
+            7.62,
+            sealed(5.08, mil(240.0, 248.0, 256.0)),
+            &[("AA", 8, mil(372.0, 380.0, 388.0), Half)],
         ),
-        ms030.size(
-            "CDIP-14",
-            14,
-            "JEDEC MS-030-AB",
-            mil(752.0, 760.0, 780.0),
-            Full,
+        (
+            "JEDEC MS-030",
+            7.62,
+            ms030.rows,
+            &[
+                ("AF", 24, mil(1242.0, 1250.0, 1270.0), Full),
+                ("AG", 28, mil(1442.0, 1450.0, 1470.0), Full),
+            ],
         ),
-        ms030.size(
-            "CDIP-16",
-            16,
-            "JEDEC MS-030-AC",
-            mil(752.0, 760.0, 780.0),
-            Half,
+        (
+            "JEDEC MS-031",
+            10.16,
+            sealed(5.72, mil(372.0, 380.0, 388.0)),
+            &[("AA", 22, mil(1062.0, 1070.0, 1090.0), Half)],
         ),
-        ms030.size(
-            "CDIP-18",
-            18,
-            "JEDEC MS-030-AD",
-            mil(882.0, 890.0, 910.0),
-            Full,
+        (
+            "JEDEC MS-032",
+            15.24,
+            sealed(5.72, mil(569.0, 577.0, 585.0)),
+            &[("AC", 32, mil(1642.0, 1650.0, 1670.0), Full)],
         ),
-        ms030.size(
-            "CDIP-20",
-            20,
-            "JEDEC MS-030-AE",
-            mil(942.0, 950.0, 970.0),
-            Half,
+        (
+            "JEDEC MO-103",
+            15.24,
+            wide,
+            &[
+                ("AA", 24, mil(1242.0, 1250.0, 1280.0), Full),
+                ("AB", 28, mil(1442.0, 1450.0, 1480.0), Full),
+                ("AC", 40, mil(2042.0, 2050.0, 2080.0), Full),
+                ("AD", 32, mil(1642.0, 1650.0, 1680.0), Full),
+            ],
         ),
-        ms032.size(
-            "CDIP-24",
-            24,
-            "JEDEC MS-032-AA",
-            mil(1242.0, 1250.0, 1270.0),
-            Full,
-        ),
-        ms032.size(
-            "CDIP-28",
-            28,
-            "JEDEC MS-032-AB",
-            mil(1442.0, 1450.0, 1470.0),
-            Full,
-        ),
-        ms032.size(
-            "CDIP-40",
-            40,
-            "JEDEC MS-032-AD",
-            mil(2042.0, 2050.0, 2070.0),
-            Full,
-        ),
-    ]
+    ];
+    for (standard, row, rows, sizes) in more {
+        out.extend(dual(row, rows).variations(standard, sizes));
+    }
+    out
 }
 
 /// Oscillators in a metal can on the pins of a DIP.

@@ -47,6 +47,7 @@ that is how the package is known, and otherwise its common name.
 | `MS-018-AA` to `-AF`, `MS-016-AE` (PLCC); `LCC-20` to `-68` | `chip_carrier` | JEDEC MS-018, MS-016, MS-004 |
 | `BGA-…` | `bga` | JEDEC MS-034, MS-028, MO-192, -195, -205, -207, -211, -225, -275 |
 | `DIP-4` to `DIP-64`; `CDIP-8` to `-40`; `OSC-DIP-8`, `-14` | `dual_in_line` | JEDEC MS-001, MS-010, MS-011, MO-001, MO-015, MO-016, MO-095; ceramic: MS-030, MS-032, MO-036 |
+| `MS-001-…`, `MS-010-…`, `MO-001-…`, `MO-015-AN`, `MO-016-…`, `MO-024-…`, `MO-095-…`, `MO-122-…` (other DIPs); `MS-019-…`, `MS-020-…`, `MS-021-AA`, `MO-026-…` (shrink DIPs); `MS-030-…`, `MS-031-AA`, `MS-032-AC`, `MO-103-…` (ceramic); `MS-015-…`, `MO-037-AA`, `MO-038-…`, `MO-039-AA` (leads on the sides) | `dual_in_line`, the last with the prefix `DIPC` | JEDEC, by their ids |
 | `SIP-4` to `-14`; `TO-92`, `-WIDE`, `-TRIANGLE`, `-WIDE-TRIANGLE`, `-2`, `-MINI`, `TO-92L`, `TO-92S` | `single_in_line` | typical; JEDEC TO-226 |
 | `TO-126-2`, `-3`, `TO-218-2`, `-3`, `TO-220-2` to `-15`, `TO-220F-2` to `-9`, `TO-247-2` to `-5`, `TO-247-AC`, `TO-251-2`, `-3`, `TO-262-3`, `-5`, `TO-264-2`, `-3`, `-5`, `TO-3P-3`, `TO-3PB-3`, each also with `-LYING` and, but for `TO-251` and `TO-262`, `-FACE-DOWN` | `flange` | JEDEC TO-218 to TO-264, JEITA SC-65 |
 | `GBU`, `GBL`, `KBP`, `KBL`, `KBU` (bridges in line) | `flange` | typical |
@@ -68,6 +69,8 @@ that is how the package is known, and otherwise its common name.
 - **FP-OUT-2.4** Outlines with leads cut off or left out are laid out with all positions and numbered
   as the part is: a `SOT-23` has six positions with three missing. A tab has a number of its own: 4 on
   a `SOT-223` and `SOT-89`, 3 on a `TO-252-3`.
+- **FP-OUT-2.5** The limits of a row are in order, and the leads of a dual-in-line outline fit the
+  length of its body.
 
 ## Known gaps
 

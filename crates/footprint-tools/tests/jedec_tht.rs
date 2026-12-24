@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use footprint_tools::{Generated, Pick, Spec, generate, jedec};
+use footprint_tools::{Generated, Pick, Spec, generate, jedec, spec::Family};
 
 const PICKS: [Pick; 3] = [Pick::Min, Pick::Nom, Pick::Max];
 
@@ -191,5 +191,52 @@ fn names_lead_to_the_registered_variation() {
         let found = footprint_tools::lookup::find(name).expect("a known name");
         assert_eq!(found[0].name, id, "{name}");
         assert!(jedec::find(id).is_some());
+    }
+}
+
+/// FP-OUT-2.5: the rows of an outline are in order, and its leads fit its body.
+#[test]
+fn leads_of_every_dual_in_line_outline_fit_its_body() {
+    let mut seen = 0;
+    for o in jedec::all() {
+        let Family::DualInLine { pins, .. } = o.family() else {
+            continue;
+        };
+        let t = o.table();
+        let nom = |s: &str| t.get(s).map_or(0.0, |v| v.nominal());
+        for s in ["A", "A1", "A2", "b", "b1", "c", "D", "E1", "L"] {
+            if let Some(v) = t.get(s) {
+                let ordered = v.minimum() <= v.nominal() && v.nominal() <= v.maximum();
+                assert!(ordered && v.minimum() > 0.0, "{} {s}: {v:?}", o.id);
+            }
+        }
+        // Half leads at the ends have nothing of their wide part outside.
+        let end = if t.get("b3").is_some() { "b" } else { "b1" };
+        let span = nom("e") * (pins as f64 / 2.0 - 1.0) + nom(end);
+        assert!(span < nom("D"), "{}: {span} of {}", o.id, nom("D"));
+        assert!(
+            nom("E1") < nom("eA") + 5.1 && nom("b") < nom("e"),
+            "{}",
+            o.id
+        );
+        seen += 1;
+    }
+    assert!(seen > 90, "{seen}");
+}
+
+/// FP-NAME-2.2: a pin count finds the shrink and side-brazed ones, and a variation its outline.
+#[test]
+fn kinds_of_dual_in_line_packages_are_found() {
+    for (name, id) in [
+        ("SDIP-24", "MS-019-AF"),
+        ("SDIP-64", "MS-021-AA"),
+        ("SBDIP-16", "MS-015-AC"),
+        ("DIP-16", "DIP-16"),
+        ("CDIP-28", "CDIP-28"),
+        ("MS-001-BA", "DIP-8"),
+        ("MO-036-AA", "CDIP-8"),
+    ] {
+        let found = footprint_tools::lookup::find(name).expect("a known name");
+        assert_eq!(found[0].name, id, "{name}");
     }
 }
