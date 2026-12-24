@@ -13,6 +13,8 @@ use hayro_interpret::hayro_syntax::page::{Page, Resources};
 /// What one call may ask for, over all the pages it reads.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Limits {
+    /// Bytes of the pages' own contents.
+    pub page_bytes: usize,
     /// Forms (pieces of drawing with a name) drawn, those inside others included. For a picture
     /// also the tiles, masks and glyphs that are drawings.
     pub forms: usize,
@@ -27,12 +29,15 @@ pub(super) struct Limits {
 /// Far above real documents: a manual of a thousand pages draws some thousand forms, and has a few
 /// million characters.
 pub(super) const LIMITS: Limits = Limits {
+    page_bytes: 1 << 29,
     forms: 100_000,
     form_bytes: 200_000_000,
     items: 20_000_000,
     samples: 1 << 30,
 };
 
+/// The most bytes that one page's own contents may unpack to. A page of a map has some million.
+const MAX_PAGE_BYTES: usize = 1 << 26;
 /// The most pixels one image may say it has, 16,384 by 16,384: the renderer makes room for the
 /// stated size before it reads any data.
 const MAX_IMAGE_PIXELS: u64 = 1 << 28;
@@ -99,6 +104,11 @@ impl<'a> Budget<'a> {
     /// Counts a page, with its annotations; `None` when it asks for more than is left.
     pub(super) fn page(&mut self, page: &Page<'a>) -> Option<()> {
         self.forms.clear();
+        let bytes = page.page_stream().map_or(0, <[u8]>::len);
+        if bytes > MAX_PAGE_BYTES {
+            return None;
+        }
+        self.left.page_bytes = self.left.page_bytes.checked_sub(bytes)?;
         let resources = page.resources();
         if self.picture || !resources.x_objects.is_empty() {
             self.content(page.typed_operations(), resources, State::default(), 0)?;
