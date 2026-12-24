@@ -10,12 +10,12 @@ Main tests: the tests of [`src/model.rs`](../crates/footprint-tools/src/model.rs
 - **FP-BODY-1.1** A model is a list of named, coloured solids. Every one is closed and faces outward,
   except the marking ink, which is a sheet: flat, or around a body for the bands of an axial or MELF part.
 - **FP-BODY-1.2** The names are `body`, `substrate` (BGA), `base`, `top`, `lid`, `flange`, `back`, `tab` and
-  `heatsink`, `seam`, `glaze`, `stub`, `rail_2`, `bar_1` onwards and `corner_1` onwards for other pieces of a body, those of section 6, `polarity_band`, `polarity_stripe` and `polarity_mark`, `pin_<number>` for every lead with its pad's
+  `heatsink`, `seam`, `side_1`, `side_2`, `glaze`, `stub`, `rail_2`, `bar_1` onwards and `corner_1` onwards for other pieces of a body, those of section 6, `polarity_band`, `polarity_stripe` and `polarity_mark`, `pin_<number>` for every lead with its pad's
   number, `pin1_mark`, and `marking_<name>`. Several leads of one pad share a name.
 - **FP-BODY-1.3** Each solid has a material: body, metal, substrate or marking.
 - **FP-BODY-1.4** Default colours: black mold compound; tan for chips with a `CAP` prefix; near black
   for other chips; white ceramic for resistor arrays and tan for `CAP` ones; dark ceramic for bodies with
-  a metal lid and for `CDIP`; metal for cans, lids and flanges; red for
+  a metal lid and for `CDIP`, whose seam is grey; metal for cans, lids and flanges; red for
   `LED` lenses; matte tin for leads, gold for those of headers and of ceramic bodies with a lid; solder for balls. `body.color`, `body.lead_color` and
   `body.marking_color` replace them, given as `#rrggbb`, `[r, g, b]`, `[r, g, b, a]` or a name: the
   colours of the resistor code, `amber`, and `clear`. A colour that
@@ -69,7 +69,7 @@ Main tests: the tests of [`src/model.rs`](../crates/footprint-tools/src/model.rs
 - **FP-BODY-3.1** `pin1 = { kind = "dot" }` is a disc 0.01 mm high on the body top, with an optional
   `diameter` (12 % of the shorter side, 0.25 to 1 mm, but at most 60 % of the flat top) and
   centre `at` (near the corner of the body where [pin 1](FOOTPRINT.md#1-drawing) is, as on the
-  silkscreen). `{ kind = "none" }` leaves it out.
+  silkscreen). `{ kind = "none" }` leaves it out. The height of a package does not include it.
 - **FP-BODY-3.2** Without `pin1` there is a dot, except on parts without polarity, on the
   [outlines](OUTLINES.md) that have none, and on cans, cylinders, headers and flange-mounted parts,
   which show it by a band, a stripe, a tab, their shape or the square pad. The dot of a dipped array is

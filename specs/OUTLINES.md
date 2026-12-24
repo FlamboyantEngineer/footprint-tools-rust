@@ -46,11 +46,11 @@ that is how the package is known, and otherwise its common name.
 | `MS-023-…`, `MS-027-…` (SOJ) | `small_outline` | JEDEC MS-023, MS-027 |
 | `MS-018-AA` to `-AF`, `MS-016-AE` (PLCC); `LCC-20` to `-68` | `chip_carrier` | JEDEC MS-018, MS-016, MS-004 |
 | `BGA-…` | `bga` | JEDEC MS-034, MS-028, MO-192, -195, -205, -207, -211, -225, -275 |
-| `DIP-4` to `DIP-64`; `CDIP-8` to `-40`; `OSC-DIP-8`, `-14` | `dual_in_line` | JEDEC MS-001, MS-010, MS-011, MO-095; MIL-STD-1835 |
+| `DIP-4` to `DIP-64`; `CDIP-8` to `-40`; `OSC-DIP-8`, `-14` | `dual_in_line` | JEDEC MS-001, MS-010, MS-011, MO-001, MO-015, MO-016, MO-095; ceramic: MS-030, MS-032, MO-036 |
 | `SIP-4` to `-14`; `TO-92`, `-WIDE`, `-TRIANGLE`, `-WIDE-TRIANGLE`, `-2`, `-MINI`, `TO-92L`, `TO-92S` | `single_in_line` | typical; JEDEC TO-226 |
-| `TO-126-2`, `-3`, `TO-218-2`, `-3`, `TO-220-2` to `-15`, `TO-220F-2` to `-9`, `TO-247-2` to `-5`, `TO-251-2`, `-3`, `TO-262-3`, `-5`, `TO-264-2`, `-3`, `-5`, `TO-3P-3`, `TO-3PB-3`, each also with `-LYING` and, but for `TO-251` and `TO-262`, `-FACE-DOWN` | `flange` | JEDEC TO-218 to TO-264, JEITA SC-65 |
+| `TO-126-2`, `-3`, `TO-218-2`, `-3`, `TO-220-2` to `-15`, `TO-220F-2` to `-9`, `TO-247-2` to `-5`, `TO-247-AC`, `TO-251-2`, `-3`, `TO-262-3`, `-5`, `TO-264-2`, `-3`, `-5`, `TO-3P-3`, `TO-3PB-3`, each also with `-LYING` and, but for `TO-251` and `TO-262`, `-FACE-DOWN` | `flange` | JEDEC TO-218 to TO-264, JEITA SC-65 |
 | `GBU`, `GBL`, `KBP`, `KBL`, `KBU` (bridges in line) | `flange` | typical |
-| `TO-3`, and `TO-5`, `-8`, `-11`, `-17`, `-18`, `-38`, `-39`, `-46`, `-52`, `-72`, `-75`, `-78`, `-99`, `-100` with their pin counts | `round_can` | JEDEC TO-204 to TO-206, TO-233, MO-002, MO-006 |
+| `TO-3`, and `TO-5`, `-8`, `-11`, `-17`, `-18`, `-38`, `-39`, `-46`, `-52`, `-72`, `-75`, `-78`, `-99`, `-100` with their pin counts, `TO-205-AF` | `round_can` | JEDEC TO-204 to TO-206, TO-233, MO-002, MO-006 |
 | `WOB`, `WOB-9.8`, `KBPC1`, `KBPC6`, `BR-15.2`, `BR-15.7`, `BR-19` (bridges) | `round_can`, prefix `BR` | typical |
 | `DO-34`, `DO-35`, `DO-41`, `DO-15`, `DO-201AD`, `DO-201AE`, `A-405`, `P600`; `DIN0204` to `DIN0922` | `axial` | JEDEC DO-204, DO-201; DIN 44061 |
 | `CAP-RADIAL-4x7` to `-22x40`, `CAP-FILM-7.2x2.5x6.5` to `-57.5x35x50-4` (the last figure is a count of 4 leads), `LED-1.8MM` to `LED-10MM`, `LED-SUPERFLUX-3MM`, `-5MM`, `LED-RECT-5X2`, `LED-SIDE-4.5X1.6`, `HC-49-U`, `HC-49-US` | `radial` | typical |
