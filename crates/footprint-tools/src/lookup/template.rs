@@ -320,6 +320,7 @@ fn family(kind: Kind, prefix: &str, read: &Read) -> Result<Named, Error> {
         Ok(pins)
     };
     let mut notes = Vec::new();
+    let mut left_out = None;
     let family = match kind {
         Kind::Melf => Family::Melf {
             prefix: if own == "MELF" { "RESMELF".into() } else { own },
@@ -405,7 +406,7 @@ fn family(kind: Kind, prefix: &str, read: &Read) -> Result<Named, Error> {
                 return unknown(format!("{pins} contacts do not fit on {cols} x {rows}"));
             }
             if pins < all {
-                notes.push(format!(
+                left_out = Some(format!(
                     "{} of {all} contacts are left out: list them in pins.missing",
                     all - pins
                 ));
@@ -502,9 +503,9 @@ fn family(kind: Kind, prefix: &str, read: &Read) -> Result<Named, Error> {
         .collect();
     n.height = read.height;
     n.notes = notes;
-    // What a name leaves out of a grid is listed by hand.
+    n.left_out = left_out;
     n.pins = match kind {
-        Kind::Rows => pins,
+        Kind::Rows | Kind::Grid => pins,
         _ => n.family.positions() - missing.len(),
     };
     n.missing = missing;

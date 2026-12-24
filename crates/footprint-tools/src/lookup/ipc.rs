@@ -375,7 +375,8 @@ fn balls(c: &mut Cursor) -> Result<Named, Error> {
     }
     n.height = Some(height);
     if count < rows * cols {
-        n.notes.push(format!(
+        n.pins = count;
+        n.left_out = Some(format!(
             "{} of {} balls are left out: list them in pins.missing",
             rows * cols - count,
             rows * cols

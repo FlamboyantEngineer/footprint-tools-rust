@@ -32,10 +32,12 @@ pub struct Outline {
     pub standard: &'static str,
     /// Short description.
     pub description: String,
-    family: Family,
+    pub(crate) family: Family,
     rows: Vec<(&'static str, Dim)>,
     numbers: Vec<&'static str>,
     overrides: Vec<(&'static str, PadOverride)>,
+    /// Positions of a grid without a contact: names and ranges such as `C3:F6`.
+    missing: Vec<String>,
     /// Other whole names of this outline, such as `SC-74A`.
     names: &'static [&'static str],
     /// What its kind is called before a pin count, such as `SOIC` and `SO`.
@@ -70,6 +72,7 @@ impl Outline {
             && self.table() == other.table()
             && self.numbers == other.numbers
             && self.overrides == other.overrides
+            && self.missing == other.missing
             && (self.form, self.color, self.chamfer) == (other.form, other.color, other.chamfer)
             && (self.cut_corner, self.pin1_mark, self.lead_exit)
                 == (other.cut_corner, other.pin1_mark, other.lead_exit)
@@ -82,6 +85,11 @@ impl Outline {
 
     fn names(mut self, names: &'static [&'static str]) -> Self {
         self.names = names;
+        self
+    }
+
+    fn missing(mut self, positions: Vec<String>) -> Self {
+        self.missing = positions;
         self
     }
 
@@ -130,7 +138,9 @@ impl Outline {
     pub fn pin_count(&self) -> usize {
         let positions = self.family.positions();
         let empty = |n: &&&str| matches!(n.trim(), "" | "-");
-        positions - self.numbers.iter().filter(empty).count()
+        let empty = self.numbers.iter().filter(empty).count();
+        let missing = crate::pinmap::missing_of_grid(&self.family, &self.missing);
+        positions.saturating_sub(empty + missing)
     }
 
     /// The outline's pin map defaults (SOT-23 numbering, the SOT-223 tab).
@@ -142,6 +152,7 @@ impl Outline {
                 .iter()
                 .map(|(k, v)| ((*k).to_owned(), v.clone()))
                 .collect(),
+            missing: self.missing.clone(),
             ..PinMap::default()
         }
     }
@@ -193,6 +204,7 @@ fn outline(
         rows,
         numbers: Vec::new(),
         overrides: Vec::new(),
+        missing: Vec::new(),
         names: &[],
         classes: &[],
         typical: &[],
@@ -212,7 +224,7 @@ pub fn all() -> Vec<Outline> {
 }
 
 /// The outlines, made once: every generation looks one up.
-fn built_in() -> &'static [Outline] {
+pub(crate) fn built_in() -> &'static [Outline] {
     static OUTLINES: OnceLock<Vec<Outline>> = OnceLock::new();
     OUTLINES.get_or_init(outlines)
 }

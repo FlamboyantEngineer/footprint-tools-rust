@@ -227,6 +227,10 @@ impl Spec {
             table.fill_from(&defaults);
             if family.is_none() || family == Some(o.family()) {
                 let base = o.pins();
+                // A list of every position's number says which are empty too.
+                if pins.missing.is_empty() && pins.numbers.is_empty() {
+                    pins.missing = base.missing;
+                }
                 if pins.numbers.is_empty() {
                     pins.numbers = base.numbers;
                 }

@@ -942,6 +942,11 @@ pub(crate) fn is_ceramic_grid(family: &Family, form: Option<Form>) -> bool {
     }
 }
 
+/// Whether a ball has kept its shape: it holds the body as high as it is wide.
+fn keeps_shape(ball: &Dim, stand: &Dim) -> bool {
+    stand.nominal() >= 0.95 * ball.nominal()
+}
+
 /// BGA row letters: A … Y without I, O, Q, S, X, Z, then AA, AB, …
 pub fn bga_row_name(mut r: usize) -> String {
     const L: &[u8] = b"ABCDEFGHJKLMNPRTUVWY";
@@ -991,7 +996,11 @@ fn bga(d: &Dims, pick: Pick, o: &Options, rows: usize, cols: usize) -> Result<Ra
     let bx = d.need("E")?;
     let by = d.need("D")?;
     let ipc = Ipc::new(LeadFamily::NoLead { wall: 0.0 }, o.ipc);
-    let land_d = ipc.ball_land(&ball, o.ipc);
+    let own = IpcOverrides {
+        non_collapsible_balls: o.ipc.non_collapsible_balls || keeps_shape(&ball, &a1),
+        ..*o.ipc
+    };
+    let land_d = ipc.ball_land(&ball, &own);
     let courtyard = o.ipc.courtyard.unwrap_or(match ipc.density {
         crate::ipc::Density::A => 2.0,
         crate::ipc::Density::B => 1.0,

@@ -67,7 +67,9 @@ pub(super) fn grid_array(d: &Dims, pick: Pick, o: &Options, g: Grid) -> Result<R
         (ipc.around(b.maximum()), ipc.goals.courtyard)
     } else {
         let own = crate::ipc::IpcOverrides {
-            non_collapsible_balls: !balls || o.ipc.non_collapsible_balls,
+            non_collapsible_balls: !balls
+                || o.ipc.non_collapsible_balls
+                || super::keeps_shape(&b, &a1),
             ..*o.ipc
         };
         let courtyard = o.ipc.courtyard.unwrap_or(match (ball.density, pins) {

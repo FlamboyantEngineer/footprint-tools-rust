@@ -144,6 +144,10 @@ struct Named {
     density: Option<Density>,
     /// Positions without a lead.
     missing: Vec<String>,
+    /// What to say of contacts that are left out, when no outline says which.
+    left_out: Option<String>,
+    /// Whether the name says how many rows and columns its grid has.
+    grid: bool,
     notes: Vec<String>,
 }
 
@@ -157,6 +161,8 @@ impl Named {
             exposed: false,
             density: None,
             missing: Vec::new(),
+            left_out: None,
+            grid: true,
             notes: Vec::new(),
         }
     }
@@ -180,9 +186,12 @@ fn slack(family: &Family) -> f64 {
 /// sizes, or one of usual dimensions.
 fn complete(n: &Named, fits: impl Fn(&Outline) -> bool) -> Vec<Candidate> {
     let slack = slack(&n.family);
-    let mut found: Vec<(f64, Outline)> = jedec::all()
-        .into_iter()
-        .filter(|o| o.pin_count() == n.pins && alike(&o.family(), &n.family) && fits(o))
+    let mut found: Vec<(f64, &Outline)> = jedec::built_in()
+        .iter()
+        .filter(|o| {
+            let any_grid = !n.grid && same_contacts(&o.family, &n.family);
+            (any_grid || alike(&o.family, &n.family)) && fits(o) && o.pin_count() == n.pins
+        })
         .filter_map(|o| {
             let t = o.table();
             let mut off = 0.0;
@@ -205,8 +214,8 @@ fn complete(n: &Named, fits: impl Fn(&Outline) -> bool) -> Vec<Candidate> {
         .collect();
     // Sizes for this kind of chip go before those for any.
     let own = |o: &Outline| o.family() == n.family;
-    if matches!(n.family, Family::Chip { .. }) && found.iter().any(|f| own(&f.1)) {
-        found.retain(|f| own(&f.1));
+    if matches!(n.family, Family::Chip { .. }) && found.iter().any(|f| own(f.1)) {
+        found.retain(|f| own(f.1));
     }
     found.sort_by(|a, b| a.0.total_cmp(&b.0));
     // One that fits to the hundredth leaves no doubt about the others.
@@ -218,6 +227,15 @@ fn complete(n: &Named, fits: impl Fn(&Outline) -> bool) -> Vec<Candidate> {
         return vec![assumed(n)];
     }
     found.iter().map(|(_, o)| standard(o, n)).collect()
+}
+
+/// Whether both are grids of the same contacts, whatever their rows and columns.
+fn same_contacts(a: &Family, b: &Family) -> bool {
+    match (a, b) {
+        (Family::Bga { .. }, Family::Bga { .. }) => true,
+        (Family::GridArray { prefix: a, .. }, Family::GridArray { prefix: b, .. }) => a == b,
+        _ => false,
+    }
 }
 
 /// Whether two families are the same but for the prefix of their names.
@@ -288,6 +306,11 @@ fn standard(o: &Outline, n: &Named) -> Candidate {
         })
         .collect();
     let mut notes = n.notes.clone();
+    if n.left_out.is_some() {
+        notes.push(
+            "the empty positions are those of the outline: compare them with the part".into(),
+        );
+    }
     let pad = n.family.takes_exposed_pad();
     if pad && !n.exposed && n.given.iter().any(|g| g.0 == "e") && table.0.remove("D2").is_some() {
         table.0.remove("E2");
@@ -398,6 +421,7 @@ fn assumed(n: &Named) -> Candidate {
         .map(|(k, _)| k.as_str())
         .collect();
     let mut notes = n.notes.clone();
+    notes.extend(n.left_out.clone());
     notes
         .push("no built-in outline has these dimensions, and the tolerances are usual ones".into());
     if !rows.is_empty() {
