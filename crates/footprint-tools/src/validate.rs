@@ -26,9 +26,9 @@ const MAX_VALUE: f64 = 1000.0;
 const MIN_LENGTH: f64 = 0.001;
 
 /// Family symbols of lengths that no package has at zero.
-const POSITIVE: [&str; 32] = [
-    "A", "A2", "A3", "A4", "D", "D1", "D2", "D3", "D4", "E", "E1", "E2", "E3", "E4", "H", "L",
-    "Lp", "N", "P", "S", "T", "W", "b", "b1", "b2", "c", "e", "eA", "eD", "eE", "t", "A1",
+const POSITIVE: [&str; 33] = [
+    "A", "A2", "A3", "A4", "D", "D1", "D2", "D3", "D4", "D5", "E", "E1", "E2", "E3", "E4", "H",
+    "L", "Lp", "N", "P", "S", "T", "W", "b", "b1", "b2", "c", "e", "eA", "eD", "eE", "t", "A1",
 ];
 /// Family symbols of distances and lengths that may be zero.
 const NOT_NEGATIVE: [&str; 8] = ["F", "H1", "L1", "L3", "Q", "Q1", "e1", "e2"];

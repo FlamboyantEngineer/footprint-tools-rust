@@ -3,12 +3,43 @@
 use super::{Dims, SHOWN};
 use crate::Error;
 use crate::dim::Pick;
-use crate::package::{Body, PlateAxis, Shape};
+use crate::package::{Body, Lead, PlateAxis, Shape};
 
 /// How far a slug goes through the body when no row gives its thickness, as a share of the height.
 const THICK: f64 = 0.3;
 
-/// The narrower ends of a heat slug, flush with the ends of the body.
+/// How thick the slug of a table is.
+fn thick(d: &Dims, pick: Pick, body: &Body) -> f64 {
+    let high = body.z1 - body.z0;
+    (d.get("A4").map_or(THICK * high, |v| v.pick(pick))).min(0.9 * high)
+}
+
+/// Where metal below the body ends in plan, when it stands out of the body.
+pub(super) fn reach(metal: &Lead, body: &Body) -> Option<[[f64; 2]; 2]> {
+    let corners = match metal {
+        Lead::Box { min, max } => vec![[min[0], min[1]], [max[0], max[1]]],
+        Lead::Prism { ring, .. } => ring.clone(),
+        _ => return None,
+    };
+    let half = [body.x / 2.0, body.y / 2.0];
+    let out = |p: &[f64; 2]| (0..2).any(|k| (p[k] - body.at[k]).abs() > half[k] + 1e-6);
+    corners.iter().any(out).then(|| {
+        let edge = |k: usize, pick: fn(f64, f64) -> f64, from: f64| {
+            corners.iter().map(|p| p[k]).fold(from, pick)
+        };
+        [
+            [0, 1].map(|k| edge(k, f64::min, f64::INFINITY)),
+            [0, 1].map(|k| edge(k, f64::max, f64::NEG_INFINITY)),
+        ]
+    })
+}
+
+/// How high a slug under the body goes that stands out of its ends.
+pub(super) fn top(d: &Dims, pick: Pick, body: &Body) -> f64 {
+    body.z0 + thick(d, pick, body)
+}
+
+/// The narrower ends of a heat slug, flush with the ends of the body or, with `D5`, beyond them.
 #[derive(Clone, Copy)]
 pub(super) struct Tongues {
     /// Half their width.
@@ -49,11 +80,17 @@ impl Tongues {
                 body.y
             )));
         }
-        let high = body.z1 - body.z0;
+        let long = d.get("D5").map_or(body.y, |v| v.pick(pick));
+        if long < body.y {
+            return Err(Error::Invalid(format!(
+                "a heat slug {long} mm long with its ends (D5) stays inside a body of {} mm",
+                body.y
+            )));
+        }
         Ok(Some(Self {
             half: wide / 2.0,
-            end: body.y / 2.0,
-            thick: (d.get("A4").map_or(THICK * high, |v| v.pick(pick))).min(0.9 * high),
+            end: long / 2.0,
+            thick: thick(d, pick, body),
         }))
     }
 

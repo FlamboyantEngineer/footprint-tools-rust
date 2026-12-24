@@ -1252,7 +1252,7 @@ mod tests {
         }
         // Where it is not, no side turns around.
         let r = inset(2.0, 3.0, 0.05, 0.2);
-        assert_eq!(r[3], r[4]);
+        assert!((r[3][0] - r[4][0]).abs() < 1e-12 && (r[3][1] - r[4][1]).abs() < 1e-12);
         assert!((r[3][0] + 0.8).abs() < 1e-12 && (r[3][1] - 1.3).abs() < 1e-12);
     }
 }

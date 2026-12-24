@@ -625,6 +625,9 @@ fn gull_wing(d: &Dims, pick: Pick, o: &Options, sides: &[(Side, usize)]) -> Resu
         )
     };
     let exposed = exposed_pad(d, pick, o, &body, n, false)?;
+    if let Some((_, metal)) = &exposed {
+        body.reach = slug::reach(metal, &body);
+    }
     Ok(Raw {
         slots,
         body,
@@ -934,6 +937,12 @@ fn exposed_pad(
         None
     } else {
         slug::Tongues::of(d, pick, body)?
+    };
+    // One that stands out of the ends of a leaded body shows its thickness there.
+    let z1 = if !no_lead && tongues.is_none() && py + center[1].abs() > body.y / 2.0 {
+        slug::top(d, pick, body).max(z1)
+    } else {
+        z1
     };
     let lead = if let Some(t) = tongues {
         Lead::Prism {

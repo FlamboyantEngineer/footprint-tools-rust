@@ -14,7 +14,7 @@ rows with a label for a form.
 | --- | --- | --- |
 | `chip` | `prefix` (`RESC`) | `L` `W` `T` `t` [`b`] |
 | `molded_flat` | `prefix` (`SODFL`) | `L` `Lp` `b` `D` `E` [`L1` `A` `A1` `A2` `c`] |
-| `gull_wing_dual` | `pins` | `e` `b` `L` `E` `E1` `D` [`A` `A1` `A2` `c` `D2` `E2` `D3` `E3` `E4` `D4` `A4`] |
+| `gull_wing_dual` | `pins` | `e` `b` `L` `E` `E1` `D` [`A` `A1` `A2` `c` `D2` `E2` `D3` `E3` `E4` `D4` `D5` `A4`] |
 | `gull_wing_quad` | `pins_x`, `pins_y` | the same, and `D1` |
 | `no_lead_dual` | `pins` | `e` `b` `L` `E` `D` [`A` `A1` `A2` `A3` `D2` `E2`] |
 | `no_lead_quad` | `pins_x`, `pins_y` | the same |
@@ -81,7 +81,9 @@ rows with a label for a form.
   that reaches both ends of the body, `E4` wide there. It is `A4` thick, by default 30 % of the body.
   `D4` is the depth of a notch as wide in each end of the body, over its whole height, in which the
   slug shows. `E4` has to be less than the width of the slug, and the notches must not reach its wide
-  part: `Error::Invalid`. The land stays `E2` by `D2`.
+  part: `Error::Invalid`. The land stays `E2` by `D2`. `D5` is the length over ends that stand out of
+  the body, not less than the body's. Without `E4`, metal below that is longer than the body stands
+  out of it as wide as it is and `A4` thick.
 
 ## 3. Lead types
 
