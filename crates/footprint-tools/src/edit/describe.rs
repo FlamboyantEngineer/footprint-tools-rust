@@ -89,9 +89,9 @@ pub struct ModelDescription {
     pub offset: [f64; 3],
 }
 
-#[expect(
+#[allow(
     clippy::trivially_copy_pass_by_ref,
-    reason = "serde passes a reference"
+    reason = "serde passes a reference; the lint fires on 64-bit targets only"
 )]
 fn is_zero(v: &f64) -> bool {
     *v == 0.0
