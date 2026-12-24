@@ -16,6 +16,9 @@ every outline at every pick, and [`tests/density.rs`](../crates/footprint-tools/
   spec's own `pins.missing`, and to `pins.numbers`, which says of every position whether it is there.
 - **FP-OUT-1.5** The id is added to the footprint's keywords, as the outline spells it.
 - **FP-OUT-1.6** `jedec::all()` and `fptool list` give every outline with its standard and description.
+- **FP-OUT-1.7** `jedec::search(query)` gives the outlines that every word of the query is in, regardless
+  of case: in the id, the standard, the description, another name, or a kind of package with its pin
+  count, such as `SOIC-8`. A full package name goes to `lookup::find`, see [NAMES.md](NAMES.md).
 
 ## 2. The outlines
 

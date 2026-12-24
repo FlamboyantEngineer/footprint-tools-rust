@@ -6,7 +6,7 @@
 
 mod schema;
 
-pub use schema::drawing_schema;
+pub use schema::{drawing_schema, schema};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::{Deref, DerefMut};

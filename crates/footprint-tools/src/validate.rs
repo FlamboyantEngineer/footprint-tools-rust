@@ -20,7 +20,7 @@ pub(crate) const MAX_ROWS: usize = 128;
 pub(crate) const MAX_PER_PAD: usize = 1024;
 /// Largest length, and largest angle in degrees, of a spec: 1 m is far beyond any package and
 /// keeps every coordinate exact.
-const MAX_VALUE: f64 = 1000.0;
+pub(crate) const MAX_VALUE: f64 = 1000.0;
 /// Smallest length that has to be there, 1 um: thinner than any metal in a package, and still a
 /// thousand steps of the nanometre grid.
 const MIN_LENGTH: f64 = 0.001;

@@ -54,6 +54,22 @@ pub fn draft(pages: &[Page], document: &str) -> Result<(Spec, Vec<String>), Stri
     })
 }
 
+/// Like [`draft`], from the page of a PDF that has the package outline, by its number from 1.
+/// Makers put the example board layout and the stencil on the two pages behind it: they are read
+/// too, and no others.
+///
+/// # Errors
+/// As [`draft`], and when there is no such page or it does not read.
+#[cfg(feature = "pdf")]
+pub fn draft_at(
+    pdf: &crate::pdf::Document,
+    page: usize,
+    document: &str,
+) -> Result<(Spec, Vec<String>), String> {
+    let pages = pdf.pages(page..=page.saturating_add(2));
+    draft(&pages.map_err(|e| e.to_string())?, document)
+}
+
 /// Reads the first drawing with a board layout and a package outline on `pages`. Returns a
 /// draft spec and notes on what to check, or `None` when there is no such drawing.
 ///

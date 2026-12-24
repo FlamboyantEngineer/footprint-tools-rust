@@ -1,0 +1,25 @@
+# Identity of a datasheet
+
+Main tests: the tests of [`src/datasheet.rs`](../crates/footprint-tools/src/datasheet.rs).
+
+The module `datasheet` works on plain text and needs no feature. The text comes from
+[`pdf::Document`](EXTRACTION.md) or from any other reader.
+
+## 1. What it reads
+
+- **FP-SHEET-1.1** `document_number` is what stands behind a label such as `Document Number:`, or the code
+  in front of a line of dates with `REVISED`.
+- **FP-SHEET-1.2** `revision` is the first `Rev` or `Revision` with a mark behind it, as it is printed: a
+  number, a number with dots, or up to three capitals, also joined. `Revision History` is none. Without
+  one, it is the letters that end a literature number of Texas Instruments, as `C` in `SLVSD98C`, or the
+  whole line with `REVISED`. `same_revision` compares two without their labels, regardless of case.
+- **FP-SHEET-1.3** `title_parts` gives the parts of a header: lines of part numbers with commas between
+  them. A line with a single part number does not count.
+- **FP-SHEET-1.4** `ordering_codes` gives the first word of each row below a heading of an ordering table,
+  and the other words of a list, when they start with one of the given part numbers.
+- **FP-SHEET-1.5** `contains_code` finds an ordering code only as a whole: `LM123` is not in `LM123A`,
+  `LM123-5`, `LM123/1` or `LM123.5`.
+
+## Known gaps
+
+- Labels and headings are read in English.

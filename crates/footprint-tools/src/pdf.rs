@@ -1,329 +1,281 @@
-//! Positioned words and coloured lines from PDF pages (feature `pdf`), for
-//! [`crate::table::extract`] and [`crate::drawing::read`].
+//! Words, lines, text and pictures of the pages of a PDF (feature `pdf`; pictures need
+//! `pdf-render`).
 //!
-//! Pages are interpreted with `hayro-interpret`; every glyph with a Unicode value becomes a
-//! character at its origin, and characters on one baseline are joined into words where the
-//! gap is no wider than the previous character's estimated advance. Rotated text is left out
-//! (dimension tables are upright).
+//! A [`Document`] reads only the pages it is asked for. [`Document::words`] gives the input of
+//! [`crate::table::extract`] and [`crate::drawing::read`], [`Document::text`] what a person or a
+//! model reads and quotes, and `Document::render` a picture.
+//!
+//! Pages are interpreted with `hayro-interpret`. Every glyph with a Unicode value becomes a
+//! character from its origin to its advance, and characters on one baseline are joined into words
+//! where the gap between them is small.
+//!
+//! What a page asks for is counted before it is interpreted, against one budget for each call, and
+//! a page beyond it is [`PdfError::TooMuch`]: a file of a few kilobytes can ask for any amount of
+//! work. Damaged files can make the interpreter panic: a caller that opens files of strangers
+//! catches that.
 
-use std::collections::HashMap;
-use std::rc::Rc;
+#[cfg_attr(
+    not(feature = "pdf-render"),
+    allow(dead_code, reason = "tiles, masks and images cost only pictures")
+)]
+mod budget;
+mod read;
+#[cfg(feature = "pdf-render")]
+mod render;
 
-use hayro_interpret::font::GlyphRun;
-use hayro_interpret::hayro_cmap::BfString;
-use hayro_interpret::hayro_syntax::Pdf;
-use hayro_interpret::hayro_syntax::content::TypedIter;
-use hayro_interpret::hayro_syntax::content::ops::TypedInstruction;
-use hayro_interpret::hayro_syntax::object::{Array, Dict, Name, Object, ObjectIdentifier, Stream};
-use hayro_interpret::hayro_syntax::page::{Page as PdfPage, Resources};
-use hayro_interpret::kurbo::{Affine, BezPath, ParamCurve, PathSeg, Point, Rect, Vec2};
-use hayro_interpret::{
-    BlendMode, ClipPath, Context, Device, DrawMode, DrawProps, Image, ImageDrawProps,
-    InterpreterCache, InterpreterSettings, Paint, SoftMask, interpret_page,
-};
+use std::fmt;
+use std::ops::RangeInclusive;
 
-use crate::table::{Page, Stroke, Word};
+use hayro_interpret::hayro_syntax::page::Page as PdfPage;
+use hayro_interpret::hayro_syntax::{LoadPdfError, Pdf};
+use hayro_interpret::kurbo::{Affine, Rect};
+use hayro_interpret::{Context, InterpreterCache, InterpreterSettings, interpret_page};
 
-/// A character at its origin, y from the top.
-#[derive(Debug, Clone)]
-struct Char {
-    c: String,
-    x: f64,
-    y: f64,
-    size: f64,
+use crate::table::Page;
+use budget::{Budget, LIMITS, Limits};
+use read::Collector;
+
+pub use hayro_interpret::hayro_syntax::PdfData;
+#[cfg(feature = "pdf-render")]
+pub use render::{MAX_SIDE, Picture};
+
+/// The most pages of a document. The longest manuals have some thousand.
+pub const MAX_PAGES: usize = 20_000;
+
+/// Why a PDF, or a page of it, does not read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PdfError {
+    /// The bytes are not a PDF, or one too damaged to open.
+    NotPdf,
+    /// It needs a password.
+    Encrypted,
+    /// It has no pages.
+    NoPages,
+    /// It has more than [`MAX_PAGES`].
+    TooManyPages {
+        /// How many it has.
+        count: usize,
+    },
+    /// There is no page of this number.
+    NoPage {
+        /// The number asked for.
+        page: usize,
+        /// How many pages the document has.
+        count: usize,
+    },
+    /// The page draws far more than that of any document.
+    TooMuch {
+        /// Its number.
+        page: usize,
+    },
+    /// The view that was asked for cannot be drawn, and why.
+    View(String),
 }
 
-/// What one document may cost to read. A form (a piece of drawing with a name) can be drawn many
-/// times, and can draw others, so a file of a few kilobytes can ask for any amount of work.
-#[derive(Debug, Clone, Copy)]
-struct Limits {
-    /// Forms drawn, those inside others included.
-    forms: usize,
-    /// Bytes of the drawn forms' contents, each counted as often as it is drawn.
-    form_bytes: usize,
-    /// Characters and points of coloured lines kept.
-    items: usize,
-}
-
-/// Far above real documents: a manual of a thousand pages draws some thousand forms, and has a few
-/// million characters.
-const LIMITS: Limits = Limits {
-    forms: 100_000,
-    form_bytes: 200_000_000,
-    items: 20_000_000,
-};
-
-/// The interpreter does not go deeper into forms than this.
-const MAX_DEPTH: usize = 50;
-
-/// The content of a form.
-struct Form<'a> {
-    bytes: usize,
-    /// The names it draws, in order.
-    draws: Vec<Vec<u8>>,
-    resources: Option<Resources<'a>>,
-}
-
-/// Counts what the pages of a document draw, before the interpreter draws it: that one cannot be
-/// stopped on its way.
-struct Budget<'a> {
-    forms: HashMap<ObjectIdentifier, Option<Rc<Form<'a>>>>,
-    left: Limits,
-}
-
-impl<'a> Budget<'a> {
-    /// Counts a page, with its annotations; `None` when it asks for more than is left.
-    fn page(&mut self, page: &PdfPage<'a>) -> Option<()> {
-        let resources = page.resources();
-        if resources.x_objects.keys().next().is_some() {
-            let mut ops = page.typed_operations();
-            while let Some(op) = ops.next() {
-                if let TypedInstruction::XObject(x) = op {
-                    self.named(x.0.as_ref(), resources, 0)?;
-                }
+impl fmt::Display for PdfError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NotPdf => f.write_str("the file is not a readable PDF"),
+            Self::Encrypted => f.write_str("the PDF is protected by a password"),
+            Self::NoPages => f.write_str("the PDF has no pages"),
+            Self::TooManyPages { count } => {
+                write!(f, "the PDF has {count} pages, more than {MAX_PAGES}")
             }
-        }
-        if let Some(annotations) = page.raw().get::<Array<'a>>("Annots") {
-            for a in annotations.filter_iter::<Dict<'a>>() {
-                let normal = a
-                    .get::<Dict<'a>>("AP")
-                    .and_then(|ap| ap.get::<Object<'a>>("N"));
-                match normal {
-                    Some(Object::Stream(s)) => self.form(&s, resources, 0)?,
-                    // One of its states is drawn: count them all.
-                    Some(Object::Dict(states)) => {
-                        for key in states.keys() {
-                            if let Some(s) = states.get::<Stream<'a>>(&key) {
-                                self.form(&s, resources, 0)?;
-                            }
-                        }
-                    }
-                    _ => {}
-                }
+            Self::NoPage { page, count } => {
+                write!(f, "the PDF has no page {page}: its pages are 1 to {count}")
             }
+            Self::TooMuch { page } => write!(f, "page {page} draws too much to be read"),
+            Self::View(why) => f.write_str(why),
         }
-        Some(())
-    }
-
-    fn named(&mut self, name: &[u8], resources: &Resources<'a>, depth: usize) -> Option<()> {
-        match resources.x_objects.get::<Stream<'a>>(name) {
-            Some(stream) => self.form(&stream, resources, depth),
-            None => Some(()),
-        }
-    }
-
-    /// Counts a form and what it draws. One without resources of its own uses `resources`.
-    fn form(&mut self, stream: &Stream<'a>, resources: &Resources<'a>, depth: usize) -> Option<()> {
-        if depth > MAX_DEPTH {
-            return Some(());
-        }
-        let read = || {
-            let dict = stream.dict();
-            // Pictures are not drawn here. An appearance may leave its kind out.
-            let kind = dict.get::<Name<'_>>("Subtype");
-            if kind.is_some_and(|k| k.as_ref() == b"Image") {
-                return None;
-            }
-            let content = stream.decoded_data().ok()?;
-            let mut draws = Vec::new();
-            let mut ops = TypedIter::new(content.as_ref());
-            while let Some(op) = ops.next() {
-                if let TypedInstruction::XObject(x) = op {
-                    draws.push(x.0.as_ref().to_vec());
-                }
-            }
-            Some(Rc::new(Form {
-                bytes: content.len(),
-                draws,
-                resources: dict.get::<Dict<'a>>("Resources").map(Resources::new),
-            }))
-        };
-        let form = self.forms.entry(stream.obj_id()).or_insert_with(read);
-        let Some(form) = form.clone() else {
-            return Some(());
-        };
-        self.left.forms = self.left.forms.checked_sub(1)?;
-        self.left.form_bytes = self.left.form_bytes.checked_sub(form.bytes)?;
-        let resources = form.resources.as_ref().unwrap_or(resources);
-        for name in &form.draws {
-            self.named(name, resources, depth + 1)?;
-        }
-        Some(())
     }
 }
 
-struct Collector {
-    chars: Vec<Char>,
-    strokes: Vec<Stroke>,
-    /// Characters and points it may still keep; `None` when it had to leave some out.
-    room: Option<usize>,
-}
+impl std::error::Error for PdfError {}
 
-impl Collector {
-    /// Takes room for `n` more characters or points.
-    fn take(&mut self, n: usize) -> bool {
-        self.room = self.room.and_then(|room| room.checked_sub(n));
-        self.room.is_some()
+impl From<PdfError> for crate::Error {
+    fn from(e: PdfError) -> Self {
+        Self::Parse(format!("PDF: {e}"))
     }
 }
 
-/// Straight pieces of a flattened curve.
-const PIECES: usize = 8;
+/// The text of a page, in two orders.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PageText {
+    /// The page's number, from 1.
+    pub page: usize,
+    /// Line by line across the page, whatever the order the file draws it in, so that a row of a
+    /// table is a line. The lines of columns of prose stand side by side. Turned text is last.
+    pub rows: String,
+    /// In the order the file draws it: usually column after column in prose, and in a table
+    /// whatever the program that wrote it did.
+    pub drawn: String,
+}
 
-impl Device<'_> for Collector {
-    fn draw_path(&mut self, path: &BezPath, props: DrawProps<'_>, mode: &DrawMode) {
-        let (DrawMode::Stroke(pen) | DrawMode::FillAndStroke(_, pen)) = mode else {
-            return;
-        };
-        let Paint::Color(color) = &props.paint else {
-            return;
-        };
-        let [r, g, b, _] = color.to_rgba().to_rgba8();
-        // Black lines are dimensions and frames, by far the most of a drawing.
-        if r.max(g).max(b) - r.min(g).min(b) < 60 {
-            return;
+impl PageText {
+    /// Whether the page has no text, as when it is scanned.
+    pub fn is_empty(&self) -> bool {
+        self.rows.trim().is_empty() && self.drawn.trim().is_empty()
+    }
+
+    /// Whether the page says `quote`, in either order, whatever the blanks and line ends are.
+    pub fn contains(&self, quote: &str) -> bool {
+        let plain = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+        let quote = plain(quote);
+        !quote.is_empty()
+            && [&self.rows, &self.drawn]
+                .iter()
+                .any(|t| plain(t).contains(&quote))
+    }
+}
+
+/// An open PDF. Pages are numbered from 1.
+pub struct Document {
+    pdf: Pdf,
+}
+
+impl fmt::Debug for Document {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Document({} pages)", self.page_count())
+    }
+}
+
+impl Document {
+    /// Opens a PDF without reading its pages. A `Vec<u8>` or a shared `Arc<Vec<u8>>` will do.
+    ///
+    /// # Errors
+    /// When the bytes are not a PDF that can be opened, or it has no pages or too many.
+    pub fn open(bytes: impl Into<PdfData>) -> Result<Self, PdfError> {
+        let pdf = Pdf::new(bytes).map_err(|e| match e {
+            LoadPdfError::Decryption(_) => PdfError::Encrypted,
+            LoadPdfError::Invalid => PdfError::NotPdf,
+        })?;
+        match pdf.pages().len() {
+            0 => Err(PdfError::NoPages),
+            count if count > MAX_PAGES => Err(PdfError::TooManyPages { count }),
+            _ => Ok(Self { pdf }),
         }
-        if !self.take(path.segments().count()) {
-            return;
-        }
-        let place = |p: Point| {
-            let p = props.transform * p;
-            [p.x, p.y]
-        };
-        let mut points: Vec<[f64; 2]> = Vec::new();
-        let mut lines = Vec::new();
-        for segment in path.segments() {
-            let start = place(segment.eval(0.0));
-            if points.last() != Some(&start) {
-                lines.push(std::mem::replace(&mut points, vec![start]));
+    }
+
+    /// How many pages it has.
+    pub fn page_count(&self) -> usize {
+        self.pdf.pages().len()
+    }
+
+    fn page(&self, page: usize) -> Result<&PdfPage<'_>, PdfError> {
+        let count = self.page_count();
+        (page.checked_sub(1))
+            .and_then(|i| self.pdf.pages().get(i))
+            .ok_or(PdfError::NoPage { page, count })
+    }
+
+    /// The upright words and the coloured lines of a page.
+    ///
+    /// # Errors
+    /// [`PdfError::NoPage`] and [`PdfError::TooMuch`].
+    pub fn words(&self, page: usize) -> Result<Page, PdfError> {
+        let read = Reading::new(self, LIMITS).page(page)?;
+        Ok(read.page(page as u32))
+    }
+
+    /// The words of several pages, which share one budget. Pages behind the last one are left out;
+    /// the first has to exist. The other pages of the document cost nothing.
+    ///
+    /// # Errors
+    /// As [`Document::words`].
+    pub fn pages(&self, pages: RangeInclusive<usize>) -> Result<Vec<Page>, PdfError> {
+        self.pages_within(pages, LIMITS)
+    }
+
+    fn pages_within(
+        &self,
+        pages: RangeInclusive<usize>,
+        limits: Limits,
+    ) -> Result<Vec<Page>, PdfError> {
+        self.page(*pages.start())?;
+        let mut reading = Reading::new(self, limits);
+        (*pages.start()..=(*pages.end()).min(self.page_count()))
+            .map(|n| Ok(reading.page(n)?.page(n as u32)))
+            .collect()
+    }
+
+    /// The text of a page.
+    ///
+    /// # Errors
+    /// As [`Document::words`].
+    pub fn text(&self, page: usize) -> Result<PageText, PdfError> {
+        Reading::new(self, LIMITS).text(page)
+    }
+
+    /// The text of every page from the first, read as it is asked for. The pages share one budget,
+    /// so that a search through a document ends; nothing follows an error.
+    pub fn texts(&self) -> impl Iterator<Item = Result<PageText, PdfError>> + '_ {
+        let mut reading = Some(Reading::new(self, LIMITS));
+        (1..=self.page_count()).map_while(move |page| {
+            let text = reading.as_mut()?.text(page);
+            if text.is_err() {
+                reading = None;
             }
-            let pieces = if matches!(segment, PathSeg::Line(_)) {
-                1
-            } else {
-                PIECES
-            };
-            points.extend((1..=pieces).map(|k| place(segment.eval(k as f64 / pieces as f64))));
+            Some(text)
+        })
+    }
+
+    /// The upright text in the top `part` of a page, from 0 to 1, where a datasheet names its
+    /// parts. What stands far apart on a line, as a part number and a title, is on lines of its own.
+    ///
+    /// # Errors
+    /// As [`Document::words`].
+    pub fn header_text(&self, page: usize, part: f64) -> Result<String, PdfError> {
+        let height = f64::from(self.page(page)?.render_dimensions().1);
+        let read = Reading::new(self, LIMITS).page(page)?;
+        Ok(read.header(height * part))
+    }
+}
+
+/// Reads pages of a document against one budget.
+struct Reading<'a> {
+    document: &'a Document,
+    budget: Budget<'a>,
+    /// Characters and points it may still keep.
+    room: usize,
+    cache: InterpreterCache<'a>,
+}
+
+impl<'a> Reading<'a> {
+    fn new(document: &'a Document, limits: Limits) -> Self {
+        Self {
+            document,
+            budget: Budget::new(limits),
+            room: limits.items,
+            cache: InterpreterCache::new(),
         }
-        lines.push(points);
-        let scale = props.transform.determinant().abs().sqrt();
-        self.strokes.extend(
-            lines
-                .into_iter()
-                .filter(|l| l.len() > 1)
-                .map(|points| Stroke {
-                    points,
-                    color: [r, g, b],
-                    width: f64::from(pen.line_width) * scale,
-                    dashed: !pen.dash_array.is_empty(),
-                }),
+    }
+
+    fn page(&mut self, page: usize) -> Result<Collector, PdfError> {
+        let sheet = self.document.page(page)?;
+        let too_much = PdfError::TooMuch { page };
+        self.budget.page(sheet).ok_or(too_much.clone())?;
+        // The initial transform puts the page's top left at the origin, y down.
+        let mut context = Context::new(
+            Affine::new(sheet.initial_transform(true).as_coeffs()),
+            Rect::new(0.0, 0.0, 1.0, 1.0),
+            &self.cache,
+            sheet.xref(),
+            InterpreterSettings::default(),
         );
+        let mut collector = Collector::new(self.room);
+        interpret_page(sheet, &mut context, &mut collector);
+        self.room = collector.room.ok_or(too_much)?;
+        Ok(collector)
     }
-    fn push_clip_path(&mut self, _: &ClipPath) {}
-    fn push_transparency_group(
-        &mut self,
-        _: f32,
-        _: Option<SoftMask<'_>>,
-        _: BlendMode,
-        _: bool,
-        _: bool,
-    ) {
-    }
-    fn draw_glyph_run(&mut self, run: &GlyphRun<'_, '_>, props: DrawProps<'_>, _: &DrawMode) {
-        for glyph in run.glyphs() {
-            let Some(u) = glyph.as_unicode() else {
-                continue;
-            };
-            let t: Affine = props.transform * glyph.transform();
-            let [a, b, c, d, _, _] = t.as_coeffs();
-            // Glyph space has 1000 units per em.
-            let size = Vec2::new(c, d).hypot() * 1000.0;
-            let across = Vec2::new(a, b);
-            if size <= 0.0 || b.abs() > 0.1 * across.hypot() || a <= 0.0 {
-                continue;
-            }
-            if !self.take(1) {
-                return;
-            }
-            let origin = t * Point::ZERO;
-            self.chars.push(Char {
-                c: match u {
-                    BfString::Char(c) => c.to_string(),
-                    BfString::String(s) => s,
-                },
-                x: origin.x,
-                y: origin.y,
-                size,
-            });
-        }
-    }
-    fn draw_image(&mut self, _: Image<'_, '_>, _: ImageDrawProps<'_>) {}
-    fn pop_clip(&mut self) {}
-    fn pop_transparency_group(&mut self) {}
-}
 
-/// An estimate of a character's advance, in ems (Helvetica-like widths).
-fn advance(c: &str) -> f64 {
-    match c.chars().next().unwrap_or(' ') {
-        'i' | 'l' | 'j' | '.' | ',' | ':' | ';' | '\'' | '|' | '!' | 'I' | 'f' | 't' | '('
-        | ')' => 0.3,
-        'm' | 'w' | 'M' | 'W' => 0.9,
-        c if c.is_ascii_uppercase() => 0.72,
-        _ => 0.58,
+    fn text(&mut self, page: usize) -> Result<PageText, PdfError> {
+        let read = self.page(page)?;
+        Ok(PageText {
+            page,
+            rows: read.rows(),
+            drawn: read.drawn(),
+        })
     }
-}
-
-fn words(mut chars: Vec<Char>) -> Vec<Word> {
-    chars.sort_by(|a, b| a.y.total_cmp(&b.y).then(a.x.total_cmp(&b.x)));
-    let mut lines: Vec<Vec<Char>> = Vec::new();
-    for ch in chars {
-        match lines.last_mut() {
-            Some(line) if (line[0].y - ch.y).abs() <= 0.3 * line[0].size.min(ch.size) => {
-                line.push(ch);
-            }
-            _ => lines.push(vec![ch]),
-        }
-    }
-    let mut out = Vec::new();
-    for mut line in lines {
-        line.sort_by(|a, b| a.x.total_cmp(&b.x));
-        let mut current: Option<Word> = None;
-        let mut last: Option<Char> = None;
-        for ch in line {
-            let space = ch.c.trim().is_empty();
-            let joins = last.as_ref().is_some_and(|p| {
-                let gap = ch.x - p.x;
-                gap <= (advance(&p.c) + 0.15) * p.size && gap >= -0.2 * p.size
-            });
-            if (space || !joins)
-                && let Some(w) = current.take()
-            {
-                out.push(w);
-            }
-            if !space {
-                let end = ch.x + advance(&ch.c) * ch.size;
-                match &mut current {
-                    Some(w) => {
-                        w.text.push_str(&ch.c);
-                        w.x1 = end;
-                    }
-                    None => {
-                        current = Some(Word {
-                            text: ch.c.clone(),
-                            x0: ch.x,
-                            x1: end,
-                            y: ch.y,
-                            size: ch.size,
-                        });
-                    }
-                }
-            }
-            last = (!space).then_some(ch);
-        }
-        if let Some(w) = current {
-            out.push(w);
-        }
-    }
-    out
 }
 
 /// The words of every page of a PDF.
@@ -332,46 +284,19 @@ fn words(mut chars: Vec<Char>) -> Vec<Word> {
 ///
 /// Fails when the bytes are not a PDF this reader can open (encrypted files included), or when its
 /// pages draw far more than those of any datasheet: a small file can repeat a drawing without end.
-pub fn pages(bytes: Vec<u8>) -> Result<Vec<Page>, crate::Error> {
-    pages_within(bytes, LIMITS)
+pub fn pages(bytes: impl Into<PdfData>) -> Result<Vec<Page>, crate::Error> {
+    pages_in(bytes, 1..=usize::MAX)
 }
 
-fn pages_within(bytes: Vec<u8>, limits: Limits) -> Result<Vec<Page>, crate::Error> {
-    let pdf = Pdf::new(bytes).map_err(|e| crate::Error::Parse(format!("PDF: {e:?}")))?;
-    let too_much = |page: usize| {
-        crate::Error::Parse(format!("PDF: page {} draws too much to be read", page + 1))
-    };
-    let mut budget = Budget {
-        forms: HashMap::new(),
-        left: limits,
-    };
-    let mut room = limits.items;
-    let cache = InterpreterCache::new();
-    let mut out = Vec::new();
-    for (i, page) in pdf.pages().iter().enumerate() {
-        budget.page(page).ok_or_else(|| too_much(i))?;
-        // The initial transform puts the page's top left at the origin, y down.
-        let mut context = Context::new(
-            Affine::new(page.initial_transform(true).as_coeffs()),
-            Rect::new(0.0, 0.0, 1.0, 1.0),
-            &cache,
-            pdf.xref(),
-            InterpreterSettings::default(),
-        );
-        let mut collector = Collector {
-            chars: Vec::new(),
-            strokes: Vec::new(),
-            room: Some(room),
-        };
-        interpret_page(page, &mut context, &mut collector);
-        room = collector.room.ok_or_else(|| too_much(i))?;
-        out.push(Page {
-            number: i as u32 + 1,
-            words: words(collector.chars),
-            strokes: collector.strokes,
-        });
-    }
-    Ok(out)
+/// The words of some pages of a PDF, numbered from 1, as [`Document::pages`] gives them.
+///
+/// # Errors
+/// As [`pages`], for these pages alone, and when the first of them does not exist.
+pub fn pages_in(
+    bytes: impl Into<PdfData>,
+    pages: RangeInclusive<usize>,
+) -> Result<Vec<Page>, crate::Error> {
+    Ok(Document::open(bytes)?.pages(pages)?)
 }
 
 #[cfg(test)]
@@ -419,7 +344,8 @@ mod tests {
 
     #[test]
     fn every_limit_is_an_error() {
-        let read = |limits| pages_within(small(), limits);
+        let document = Document::open(small()).unwrap();
+        let read = |limits| document.pages_within(1..=1, limits);
         let page = &read(LIMITS).unwrap()[0];
         assert_eq!(page.strokes.len(), 2);
         assert_eq!(page.words[0].text, "AABBCC");
@@ -433,7 +359,7 @@ mod tests {
             Limits { items: 7, ..LIMITS },
         ] {
             assert!(
-                matches!(read(limits), Err(crate::Error::Parse(_))),
+                matches!(read(limits), Err(PdfError::TooMuch { page: 1 })),
                 "{limits:?}"
             );
         }
@@ -441,6 +367,7 @@ mod tests {
             forms: 2,
             form_bytes: 120,
             items: 8,
+            samples: 0,
         };
         assert!(read(exact).is_ok());
     }

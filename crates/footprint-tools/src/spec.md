@@ -28,7 +28,7 @@ Orientation: top view, X right, Y up, package centre at the origin, pin 1 at the
 - `dims`: the datasheet's table. A row is `[min, nom, max]`, `[min, max]`, a number (basic) or text such as `"0.50 BSC"`, `"0.20 REF"`, `"1.75 MAX"`.
 - `aliases`: `{"L":"Lp"}` when the datasheet uses another symbol for a row.
 - `source`: `{"document","page","revision","outline"}` of the package drawing.
-- `name`: footprint name. Leave it out for the IPC name. `description`: one line.
+- `name`: footprint name, of letters, digits and `-_.+`; others become `_`. Leave it out for the IPC name. `description`: one line.
 - `pins`: `numbers` (all positions in order), `missing` (`["8","E5:H8"]`: no pad and no lead, and a closed opening in a socket; the empty positions of a `jedec` ball pattern hold unless you give `missing` or `numbers`), `rename` (`{"9":"EP"}`), `merge` (`[{"pins":["5","6"],"number":"5","leads":"fused"}]`), `overrides` (`{"4":{"size":[x,y],"offset":[x,y]}}`), `extra` (more pads), `exposed`.
 - `pins.exposed` (the family needs D2 and E2 for it): `number`, `at`, `size`, `chamfer`, `paste_grid` (`[columns, rows]`), `paste_size`, `paste_pitch`, `paste_coverage` (without any of these the whole pad gets paste), `vias` (`{"drill","diameter","pitch"}` or `{"drill","diameter","positions":[[x,y]]}`; one of the two is needed), `omit`.
 - `pins.extra[]`: `number`, `at`, `size`, `rotation`, `shape` (rect, roundrect, oval, circle), `radius`, `drill` (plated hole), `no_paste`. A free-form pad gives `boxes` (`[[x0,y0,x1,y1]]`, joined) instead of `at` and `size`. `mask_defined` is the copper under the mask around a mask-defined opening, or `metal` its boxes. `terminals` (`[{"edge":"left","at":y,"width":[min,nom,max],"length":[min,nom,max]}]`) draws the metal of the 3D model.

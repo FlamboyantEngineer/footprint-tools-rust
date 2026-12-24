@@ -5,7 +5,7 @@
 use ecad_model::geometry::{Fill, Point, Shape, mm};
 use ecad_model::schematic::{FieldRole, PinElectrical};
 use footprint_tools::Error;
-use footprint_tools::symbol::{SymbolSpec, drawing_schema};
+use footprint_tools::symbol::{SymbolSpec, drawing_schema, schema};
 use serde_json::{Value, json};
 
 fn capacitor() -> Value {
@@ -242,6 +242,18 @@ fn unknown_fields_are_rejected_even_on_flattened_objects() {
         let mut bad = capacitor();
         bad.pointer_mut(path).unwrap()["typo"] = json!(true);
         assert!(serde_json::from_value::<SymbolSpec>(bad).is_err(), "{path}");
+    }
+}
+
+/// FP-SYM-1.5
+#[test]
+fn the_schema_of_a_symbol_has_its_drawing() {
+    let schema = schema();
+    assert_eq!(schema["properties"]["drawing"], drawing_schema());
+    assert_eq!(schema["required"], json!(["name", "pins"]));
+    let known = schema["properties"].as_object().unwrap();
+    for key in capacitor().as_object().unwrap().keys() {
+        assert!(known.contains_key(key), "{key}");
     }
 }
 

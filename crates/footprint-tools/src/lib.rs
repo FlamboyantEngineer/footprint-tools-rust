@@ -50,10 +50,12 @@
 //! | Write or read a spec | [`spec`], [`dim`], [`jedec`] |
 //! | Get one from a package name | [`lookup`] |
 //! | Draft one from a datasheet | [`table`], [`drawing`], `pdf` |
+//! | Tell which datasheet it is | [`datasheet`] |
 //! | Lay out the package | [`family`], [`ipc`], [`pinmap`], giving a [`Package`] |
 //! | Draw the footprint | [`footprint`] |
 //! | Build the 3D model | [`model`] from [`solid`], or [`supplied`] for a manufacturer's |
 //! | Name and colour its parts | [`parts`] |
+//! | Draw a symbol, its footprint and model together | `part` |
 //! | Model a part whose contacts are given | [`component`] |
 //! | Show it on its reel | [`carrier`] |
 //! | Change a footprint of a library | [`edit`] |
@@ -73,8 +75,10 @@
 //!
 //! - `symbols`: draw schematic symbols with named electrical pins and custom artwork.
 //! - `pdf`: the module `pdf`, which reads the pages of a datasheet.
+//! - `pdf-render`: `pdf`, and pictures of the pages.
 //! - `models`: `supplied::place`, for supplied VRML and STL models.
 //! - `step`: `models`, and STEP files with the colours of their parts.
+//! - `symbols` with `models`: the module `part`, which draws a whole part with its checks.
 
 #![cfg_attr(
     not(test),
@@ -88,6 +92,7 @@
 
 pub mod carrier;
 pub mod component;
+pub mod datasheet;
 pub mod dim;
 pub mod drawing;
 pub mod ecad;
@@ -103,6 +108,8 @@ pub mod model;
 mod naming;
 pub mod package;
 pub mod panel;
+#[cfg(all(feature = "symbols", feature = "models"))]
+pub mod part;
 pub mod parts;
 #[cfg(feature = "pdf")]
 pub mod pdf;
@@ -527,8 +534,10 @@ pub fn generate_with(
     } else {
         format!("_Density{density:?}")
     };
-    let name = if !spec.name.is_empty() {
-        spec.name.clone() + &level
+    let given = spec.name.trim();
+    let name = if !given.is_empty() {
+        // Libraries keep a footprint in a file of its name.
+        export::safe_name(given) + &level
     } else if settings.naming == spec::Naming::Kicad {
         let extra = pinmap.extra.iter().filter(|p| p.number != "EP").count();
         naming::kicad(spec, &family, &dims, &package, present + extra) + &level
@@ -621,9 +630,13 @@ pub fn generate_with(
         }
     }
     let mut all_values = spec.values.clone();
-    all_values
-        .entry("part".into())
-        .or_insert_with(|| name.clone());
+    all_values.entry("part".into()).or_insert_with(|| {
+        if given.is_empty() {
+            name.clone()
+        } else {
+            format!("{given}{level}")
+        }
+    });
     for (k, v) in values {
         all_values.insert(k.clone(), v.clone());
     }

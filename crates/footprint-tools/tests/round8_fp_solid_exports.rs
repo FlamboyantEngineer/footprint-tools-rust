@@ -44,7 +44,8 @@ fn an_empty_model_has_no_empty_presentation() {
 
 #[test]
 fn characters_xml_forbids_are_replaced_in_the_drawing() {
-    let mut g = make("jedec = '0603'\nname = \"a\\u0001b\\tc<\\uFFFF\"");
+    let mut g = make("jedec = '0603'");
+    g.footprint.name = "a\u{1}b\tc<\u{ffff}".into();
     g.footprint.lands[0].number = "1\u{1f}".into();
     let s = svg::write(&g.footprint);
     assert!(s.contains("a\u{fffd}b\tc&lt;\u{fffd}"), "{s}");

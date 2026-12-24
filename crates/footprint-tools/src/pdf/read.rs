@@ -1,0 +1,319 @@
+//! Characters, words and coloured lines of a page.
+
+use hayro_interpret::font::{Glyph, GlyphRun};
+use hayro_interpret::hayro_cmap::BfString;
+use hayro_interpret::kurbo::{BezPath, ParamCurve, PathSeg, Point, Vec2};
+use hayro_interpret::{
+    BlendMode, ClipPath, Device, DrawMode, DrawProps, Image, ImageDrawProps, Paint, SoftMask,
+};
+
+use crate::table::{Page, Stroke, Word};
+
+/// A character on its line: `x` along the direction of reading and `y` across it, from the top of
+/// the page for upright text.
+#[derive(Debug, Clone)]
+pub(super) struct Char {
+    c: String,
+    x: f64,
+    /// Where its advance ends.
+    end: f64,
+    y: f64,
+    size: f64,
+    turn: Turn,
+}
+
+/// The direction of reading.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Turn {
+    Upright,
+    Up,
+    Down,
+    UpsideDown,
+    Slanted,
+}
+
+/// How far off its direction text may lean, as a slope.
+const LEAN: f64 = 0.1;
+/// The smallest gap that separates words, as a part of the type size.
+const GAP: f64 = 0.15;
+/// The smallest gap that separates what stands side by side in a page's header.
+const COLUMN: f64 = 1.5;
+
+impl Turn {
+    /// The direction and its unit vector, for a vector along the text, y down.
+    fn of(along: Vec2) -> (Self, Vec2) {
+        let u = along / along.hypot();
+        if u.y.abs() <= LEAN {
+            if u.x > 0.0 {
+                (Self::Upright, Vec2::new(1.0, 0.0))
+            } else {
+                (Self::UpsideDown, Vec2::new(-1.0, 0.0))
+            }
+        } else if u.x.abs() <= LEAN {
+            if u.y < 0.0 {
+                (Self::Up, Vec2::new(0.0, -1.0))
+            } else {
+                (Self::Down, Vec2::new(0.0, 1.0))
+            }
+        } else {
+            (Self::Slanted, u)
+        }
+    }
+}
+
+pub(super) struct Collector {
+    /// In drawing order.
+    pub(super) chars: Vec<Char>,
+    pub(super) strokes: Vec<Stroke>,
+    /// Characters and points it may still keep; `None` when it had to leave some out.
+    pub(super) room: Option<usize>,
+}
+
+impl Collector {
+    pub(super) fn new(room: usize) -> Self {
+        Self {
+            chars: Vec::new(),
+            strokes: Vec::new(),
+            room: Some(room),
+        }
+    }
+
+    /// Takes room for `n` more characters or points.
+    fn take(&mut self, n: usize) -> bool {
+        self.room = self.room.and_then(|room| room.checked_sub(n));
+        self.room.is_some()
+    }
+
+    /// The upright words and the coloured lines.
+    pub(super) fn page(self, number: u32) -> Page {
+        Page {
+            number,
+            words: words(self.chars, Turn::Upright),
+            strokes: self.strokes,
+        }
+    }
+
+    /// The text line by line: the upright text, then what is turned.
+    pub(super) fn rows(&self) -> String {
+        let turns = [Turn::Upright, Turn::Up, Turn::Down, Turn::UpsideDown];
+        let text = turns.map(|turn| {
+            let page = Page {
+                words: words(self.chars.clone(), turn),
+                ..Page::default()
+            };
+            page.text()
+        });
+        let text: Vec<String> = text.into_iter().filter(|t| !t.is_empty()).collect();
+        text.join("\n")
+    }
+
+    /// The text in the order the file draws it.
+    pub(super) fn drawn(&self) -> String {
+        let mut out = String::new();
+        let mut last: Option<&Char> = None;
+        for ch in &self.chars {
+            if let Some(p) = last {
+                let size = ch.size.max(p.size);
+                if ch.turn != p.turn || (ch.y - p.y).abs() >= size / 2.0 || ch.x < p.x - size {
+                    out.push('\n');
+                } else if ch.x - p.end > GAP * size && !out.ends_with(char::is_whitespace) {
+                    out.push(' ');
+                }
+            }
+            out.extend(ch.c.chars().filter(|c| !c.is_control()));
+            last = Some(ch);
+        }
+        out
+    }
+
+    /// The upright text above `bottom`; what stands far apart on a line is on lines of its own.
+    pub(super) fn header(self, bottom: f64) -> String {
+        let mut page = self.page(1);
+        page.words.retain(|w| w.y - 0.3 * w.size <= bottom);
+        let mut out = String::new();
+        for line in page.lines() {
+            let mut last: Option<&Word> = None;
+            for word in line {
+                if let Some(p) = last {
+                    let apart = word.x0 - p.x1 > COLUMN * word.size.max(p.size);
+                    out.push(if apart { '\n' } else { ' ' });
+                }
+                out.push_str(&word.text);
+                last = Some(word);
+            }
+            out.push('\n');
+        }
+        out
+    }
+}
+
+/// Straight pieces of a flattened curve.
+const PIECES: usize = 8;
+
+impl Device<'_> for Collector {
+    fn draw_path(&mut self, path: &BezPath, props: DrawProps<'_>, mode: &DrawMode) {
+        let (DrawMode::Stroke(pen) | DrawMode::FillAndStroke(_, pen)) = mode else {
+            return;
+        };
+        let Paint::Color(color) = &props.paint else {
+            return;
+        };
+        let [r, g, b, _] = color.to_rgba().to_rgba8();
+        // Black lines are dimensions and frames, by far the most of a drawing.
+        if r.max(g).max(b) - r.min(g).min(b) < 60 {
+            return;
+        }
+        if !self.take(path.segments().count()) {
+            return;
+        }
+        let place = |p: Point| {
+            let p = props.transform * p;
+            [p.x, p.y]
+        };
+        let mut points: Vec<[f64; 2]> = Vec::new();
+        let mut lines = Vec::new();
+        for segment in path.segments() {
+            let start = place(segment.eval(0.0));
+            if points.last() != Some(&start) {
+                lines.push(std::mem::replace(&mut points, vec![start]));
+            }
+            let pieces = if matches!(segment, PathSeg::Line(_)) {
+                1
+            } else {
+                PIECES
+            };
+            points.extend((1..=pieces).map(|k| place(segment.eval(k as f64 / pieces as f64))));
+        }
+        lines.push(points);
+        let scale = props.transform.determinant().abs().sqrt();
+        self.strokes.extend(
+            lines
+                .into_iter()
+                .filter(|l| l.len() > 1)
+                .map(|points| Stroke {
+                    points,
+                    color: [r, g, b],
+                    width: f64::from(pen.line_width) * scale,
+                    dashed: !pen.dash_array.is_empty(),
+                }),
+        );
+    }
+    fn push_clip_path(&mut self, _: &ClipPath) {}
+    fn push_transparency_group(
+        &mut self,
+        _: f32,
+        _: Option<SoftMask<'_>>,
+        _: BlendMode,
+        _: bool,
+        _: bool,
+    ) {
+    }
+    fn draw_glyph_run(&mut self, run: &GlyphRun<'_, '_>, props: DrawProps<'_>, _: &DrawMode) {
+        for glyph in run.glyphs() {
+            let Some(u) = glyph.as_unicode() else {
+                continue;
+            };
+            let c = match u {
+                BfString::Char(c) => c.to_string(),
+                BfString::String(s) => s,
+            };
+            let t = props.transform * glyph.transform();
+            let [a, b, across_x, across_y, _, _] = t.as_coeffs();
+            // Glyph space has 1000 units per em.
+            let size = Vec2::new(across_x, across_y).hypot() * 1000.0;
+            let along = Vec2::new(a, b);
+            let origin = t * Point::ZERO;
+            if !(size > 0.0 && along.hypot() > 0.0 && size.is_finite() && origin.is_finite()) {
+                continue;
+            }
+            if !self.take(1) {
+                return;
+            }
+            let width = match &**glyph {
+                Glyph::Outline(g) => g.advance_width(),
+                Glyph::Type3(g) => g.advance_width(),
+            };
+            // Some fonts leave their widths out.
+            let width = width
+                .filter(|w| *w > 0.0 && w.is_finite())
+                .map_or_else(|| advance(&c) * size, |w| f64::from(w) * along.hypot());
+            let (turn, u) = Turn::of(along);
+            let x = origin.x * u.x + origin.y * u.y;
+            self.chars.push(Char {
+                c,
+                x,
+                end: x + width,
+                y: origin.y * u.x - origin.x * u.y,
+                size,
+                turn,
+            });
+        }
+    }
+    fn draw_image(&mut self, _: Image<'_, '_>, _: ImageDrawProps<'_>) {}
+    fn pop_clip(&mut self) {}
+    fn pop_transparency_group(&mut self) {}
+}
+
+/// An estimate of a character's advance, in ems (Helvetica-like widths).
+fn advance(c: &str) -> f64 {
+    match c.chars().next().unwrap_or(' ') {
+        'i' | 'l' | 'j' | '.' | ',' | ':' | ';' | '\'' | '|' | '!' | 'I' | 'f' | 't' | '('
+        | ')' => 0.3,
+        'm' | 'w' | 'M' | 'W' => 0.9,
+        c if c.is_ascii_uppercase() => 0.72,
+        _ => 0.58,
+    }
+}
+
+/// The words of the text that runs in one direction.
+fn words(mut chars: Vec<Char>, turn: Turn) -> Vec<Word> {
+    chars.retain(|c| c.turn == turn);
+    chars.sort_by(|a, b| a.y.total_cmp(&b.y).then(a.x.total_cmp(&b.x)));
+    let mut lines: Vec<Vec<Char>> = Vec::new();
+    for ch in chars {
+        match lines.last_mut() {
+            Some(line) if (line[0].y - ch.y).abs() <= 0.3 * line[0].size.min(ch.size) => {
+                line.push(ch);
+            }
+            _ => lines.push(vec![ch]),
+        }
+    }
+    let mut out = Vec::new();
+    for mut line in lines {
+        line.sort_by(|a, b| a.x.total_cmp(&b.x));
+        let mut current: Option<Word> = None;
+        let mut last: Option<Char> = None;
+        for ch in line {
+            let space = ch.c.trim().is_empty();
+            let joins = (last.as_ref())
+                .is_some_and(|p| ch.x - p.end <= GAP * p.size && ch.x - p.x >= -0.2 * p.size);
+            if (space || !joins)
+                && let Some(w) = current.take()
+            {
+                out.push(w);
+            }
+            if !space {
+                match &mut current {
+                    Some(w) => {
+                        w.text.push_str(&ch.c);
+                        w.x1 = ch.end;
+                    }
+                    None => {
+                        current = Some(Word {
+                            text: ch.c.clone(),
+                            x0: ch.x,
+                            x1: ch.end,
+                            y: ch.y,
+                            size: ch.size,
+                        });
+                    }
+                }
+            }
+            last = (!space).then_some(ch);
+        }
+        if let Some(w) = current {
+            out.push(w);
+        }
+    }
+    out
+}

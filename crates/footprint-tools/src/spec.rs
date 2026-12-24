@@ -42,7 +42,8 @@ pub const GUIDE: &str = include_str!("spec.md");
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Spec {
-    /// Footprint and model name. Empty: the IPC name.
+    /// Footprint and model name. Empty: the IPC name. Characters that are not safe in a file name
+    /// become `_`.
     pub name: String,
     /// One-line description.
     pub description: String,

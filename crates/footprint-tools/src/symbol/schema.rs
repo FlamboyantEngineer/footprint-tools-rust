@@ -4,6 +4,13 @@ fn object(props: &Value, required: &[&str]) -> Value {
     json!({ "type": "object", "properties": props, "required": required, "additionalProperties": false })
 }
 
+/// JSON Schema of [`super::SymbolSpec`]: that of `schematic-tools` with the field `drawing`.
+pub fn schema() -> Value {
+    let mut of = schematic_tools::symbol::schema();
+    of["properties"]["drawing"] = drawing_schema();
+    of
+}
+
 /// JSON Schema for the optional `drawing` field of [`super::SymbolSpec`].
 pub fn drawing_schema() -> Value {
     use super::{MAX_COORD, MAX_PINS, MAX_POINTS, MAX_SHAPES, MAX_VERTICES, MAX_WIDTH, MIN_SIZE};
