@@ -591,6 +591,20 @@ fn what_shows_through_the_body_is_put_together() {
     assert!(sized.notes.iter().any(|n| n.contains("of its drawing")));
 }
 
+/// FP-BODY-7.15: the metal in a lamp goes on from the lead on its own side, short of the others.
+#[test]
+fn the_metal_in_a_lamp_is_on_its_own_lead() {
+    for pick in [Pick::Min, Pick::Nom, Pick::Max] {
+        let text = "jedec = \"LED-3528-2\"\n[inside]\n";
+        let with = made(text, pick).expect("generates");
+        let first = one(&with.model.solids, "pin_1").bounds();
+        let second = one(&with.model.solids, "pin_2").bounds();
+        let die = one(&with.model.solids, "die").bounds();
+        assert!(first.0[0] < die.0[0] && first.1[0] > die.1[0], "{pick:?}");
+        assert!(second.0[0] > first.1[0], "{pick:?} {first:?} {second:?}");
+    }
+}
+
 /// FP-BODY-7.16: a part in a single line stands on its leads with the die in front of the middle one,
 /// and a full pack has its metal inside.
 #[test]

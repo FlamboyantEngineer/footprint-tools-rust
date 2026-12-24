@@ -111,27 +111,30 @@ pub(super) fn sort(
     })
 }
 
-/// What joins a piece of metal to the nearest lead that ends beside it, as high as both are.
+/// What joins a piece of metal to the nearest lead, where that ends beside it, as high as both are.
 fn step<'a>(leads: impl Iterator<Item = &'a Solid>, s: &Solid) -> Option<Solid> {
     let (lo, hi) = s.bounds();
-    let beside = leads.filter_map(|lead| {
+    // A lead over or under the piece is the nearest, and nothing joins it to one farther away.
+    let away = |lead: &&Solid| {
         let (from, to) = lead.bounds();
-        let z = [from[2].max(lo[2]), to[2].min(hi[2])];
-        let y = [from[1].max(lo[1]), to[1].min(hi[1])];
-        let x = if to[0] < lo[0] {
-            [to[0], lo[0]]
-        } else {
-            [hi[0], from[0]]
-        };
-        let area = Area {
-            lo: [x[0], y[0]],
-            hi: [x[1], y[1]],
-        };
-        let real = x[0] < x[1] && y[0] < y[1] && z[0] < z[1];
-        real.then_some((&lead.name, area, z))
-    });
-    let (name, area, z) = beside.min_by(|p, q| p.1.size()[0].total_cmp(&q.1.size()[0]))?;
-    Some(area.solid(name, colors::LEADFRAME, Material::Metal, z))
+        let level = |k: usize| from[k].max(lo[k]) < to[k].min(hi[k]);
+        (level(1) && level(2)).then(|| (lo[0] - to[0]).max(from[0] - hi[0]))
+    };
+    let near = leads.filter_map(|lead| Some((lead, away(&lead)?)));
+    let (lead, _) = near.min_by(|p, q| p.1.total_cmp(&q.1))?;
+    let (from, to) = lead.bounds();
+    let z = [from[2].max(lo[2]), to[2].min(hi[2])];
+    let y = [from[1].max(lo[1]), to[1].min(hi[1])];
+    let x = if to[0] < lo[0] {
+        [to[0], lo[0]]
+    } else {
+        [hi[0], from[0]]
+    };
+    let area = Area {
+        lo: [x[0], y[0]],
+        hi: [x[1], y[1]],
+    };
+    (x[0] < x[1]).then(|| area.solid(&lead.name, colors::LEADFRAME, Material::Metal, z))
 }
 
 /// Takes from each body the space of those before it.
@@ -256,7 +259,14 @@ fn under_dies(pkg: &Package, all: &[Solid], dies: &[Solid]) -> Vec<Solid> {
         if (from - to) * out > LEAST_FINGER / 2.0 {
             made.push(metal(&own, area(from, to), z));
         }
-        if level.is_none() {
+        if let Some(level) = level {
+            // A lead that comes in over the metal: up to its underside.
+            let end_of = corners().filter(|p| p[2] > z[0] && p[0] * out < level + LEAST_FINGER);
+            let under = end_of.map(|p| p[2]).fold(f64::MAX, f64::min);
+            if under > z[1] {
+                made.push(metal(&own, area(from, end), [z[0], under]));
+            }
+        } else {
             let top = corners().map(|p| p[2]).fold(0.0, f64::max);
             made.push(metal(&own, area(from, end), [0.5 * top, z[1]]));
         }
