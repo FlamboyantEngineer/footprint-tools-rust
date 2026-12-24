@@ -843,7 +843,7 @@ mod tests {
                 .iter()
                 .all(|id| find(id).is_some_and(|o| o.pin_count() == 48))
         );
-        assert!(!ids("lqfp48").is_empty());
+        assert_ne!(ids("lqfp48"), [""; 0]);
         assert!(ids("sot-323").contains(&"SC-70"));
         assert_eq!(ids("qfn no-such-word"), [""; 0]);
     }

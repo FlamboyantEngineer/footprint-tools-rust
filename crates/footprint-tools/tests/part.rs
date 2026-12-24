@@ -86,7 +86,7 @@ fn a_mechanical_part_has_nothing_to_check() {
     assert_eq!(model.rotation, [0.0; 3]);
     let board = drawn.library_board().expect("a footprint");
     assert_eq!(edit::describe(&board).contacts(), 0);
-    assert!(!drawn.model_parts(Some(&mut file)).is_empty());
+    assert_ne!(drawn.model_parts(Some(&mut file)).len(), 0);
 }
 
 /// FP-PART-1.3
