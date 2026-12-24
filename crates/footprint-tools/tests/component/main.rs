@@ -6,4 +6,5 @@ mod exchange;
 mod fixture;
 mod marking;
 mod measure;
+mod style;
 mod view;

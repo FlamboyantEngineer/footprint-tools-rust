@@ -10,6 +10,8 @@
 //!   fit.
 //! - [`meshes`] draws either of them, as a [`Component`]. [`mark`] puts characters and a pin 1
 //!   dot on the body.
+//! - [`PinStyles`] colours, fades or hides single pins of what is drawn, for highlights and
+//!   selections, and [`View::pick`] tells which pin is under a pointer.
 //! - [`glb`] writes what is drawn, and [`step`] the exact solids.
 //!
 //! Nothing is read from disk or network, and one source never stands in for the other: what
@@ -59,6 +61,9 @@ mod generated;
 mod marking;
 mod measure;
 mod mesh;
+#[cfg(feature = "models")]
+mod scene;
+mod style;
 mod template;
 
 use std::collections::BTreeMap;
@@ -75,10 +80,11 @@ pub use ecad::{
     Supplied, from_ecad,
 };
 pub use exchange::{MAX_STEP_SOLIDS, MIN_STEP_LENGTH, glb, step};
-pub use generated::from_generated;
+pub use generated::{Faces, drawn, from_generated};
 pub use marking::{Glyph, Marking, mark, mark_text};
 pub use measure::{Face, FaceReport, SolidReport, measure};
 pub use mesh::{Appearance, Finish, NamedMesh, View, Visibility, meshes};
+pub use style::{PinStyles, Style};
 pub use template::Template;
 
 /// A point in nanometres: X, Y and Z.

@@ -18,7 +18,8 @@ All writers return bytes or text and cannot fail. Heights are measured from the 
 
 ## 1. 3D models
 
-- **FP-FILE-1.1** STEP: every closed shell is a `MANIFOLD_SOLID_BREP` with the name of its solid. Flat,
+- **FP-FILE-1.1** STEP: every closed shell is a `MANIFOLD_SOLID_BREP`, or a
+  `BREP_WITH_VOIDS` with the shells of the hollows in it, with the name of its solid. Flat,
   cylindrical and spherical faces are exact, not faceted. The core of a tower inductor, which goes from round to
   square, is written as flat facets.
 - **FP-FILE-1.2** STEP: marking ink is a surface, not a solid. Colours are on the items, with

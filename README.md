@@ -147,6 +147,28 @@ To highlight a pin in a footprint preview, pass its physical pad numbers to
 `ecad::pads_for_pins(&board, pin.pad_numbers())`. The returned indices into `board.pads`
 include split lands and thermal vias and stay the same after `ecad::mounted`.
 
+In 3D, `component::drawn` gives the generated model with one mesh for each piece of each pin.
+`View::finishes` colours them by a `PinStyles`, for example `Style::tint(colour, 0.85)` for the
+selected pins and `Style::faded(0.2)` for the body, without making the model again, and
+`View::pick` says which pin is under the pointer. See
+[specs/COMPONENT.md](specs/COMPONENT.md#8-styles-of-pins).
+
+`[inside]` in a spec adds an estimated lead frame and a die to a molded package:
+
+```toml
+jedec = "QFN-32-5x5-0.5"
+
+[inside]
+die = [2.4, 2.4]        # optional, mm; centered unless die_at says otherwise
+```
+
+The die is carved out of the body. So is the lead frame, whose leads are one solid each with what
+continues them inside; `leadframe = false` leaves the frame out.
+
+For simulation, `elements::of` takes the generated package apart: the encapsulant, the die, the frame
+and every lead are closed solids that say what they are and which pin they belong to, each with a
+watertight surface or as a solid of its own in a STEP file. See [specs/ELEMENTS.md](specs/ELEMENTS.md).
+
 Draft a spec from a table copied out of a datasheet. With the feature `pdf`, `pdf::pages` gives the
 pages of a file instead:
 

@@ -1,0 +1,163 @@
+//! The elements of a generated package one by one, for simulation: the encapsulant, the die, the
+//! lead frame, every lead and every ball, each a closed solid that says what it is, to be given a
+//! material and a mesh.
+//!
+//! ```
+//! use std::collections::BTreeMap;
+//! use footprint_tools::elements::{self, Kind};
+//! use footprint_tools::{Pick, Spec, export, generate};
+//!
+//! let spec = Spec::from_toml("jedec = 'QFN-32-5x5-0.5'\n[inside]\ndie = [2.4, 2.4]")?;
+//! let made = generate(&spec, Pick::Nom, &BTreeMap::new())?;
+//! let elements = elements::of(&made);
+//! for e in &elements {
+//!     let conductivity = match e.kind {
+//!         Kind::Die => 148.0, // W/(m K)
+//!         Kind::Frame | Kind::Pad | Kind::Lead | Kind::Ball | Kind::Metal => 260.0,
+//!         Kind::Substrate | Kind::Encapsulant | Kind::Housing => 0.9,
+//!     };
+//!     let (vertices, triangles) = e.surface(); // watertight, in millimetres
+//!     assert!(conductivity > 0.0 && !vertices.is_empty() && !triangles.is_empty());
+//! }
+//! // Or one STEP file, whose solids have the ids of the elements.
+//! let step = export::step::write(&elements::model(&elements), &Default::default());
+//! assert!(step.contains("'encapsulant'") && step.contains("'lead_7'"));
+//! # Ok::<(), footprint_tools::Error>(())
+//! ```
+
+use std::collections::BTreeSet;
+
+use crate::Generated;
+use crate::inside;
+use crate::model::Model;
+use crate::package::BodyKind;
+use crate::solid::{Material, P3, Solid};
+
+/// What an element is. The order is that of [`of`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Kind {
+    /// The semiconductor die.
+    Die,
+    /// The lead frame but for the leads: the paddle and its tie bars, or the metal flange that the
+    /// die lies on.
+    Frame,
+    /// The exposed pad.
+    Pad,
+    /// A lead or termination, with what continues it inside the package.
+    Lead,
+    /// A solder ball.
+    Ball,
+    /// Other metal of the body, such as a can or a lid.
+    Metal,
+    /// The laminate under the die of a grid array.
+    Substrate,
+    /// Mold compound around a die.
+    Encapsulant,
+    /// Any other body: ceramic, the plastic of a connector, glass.
+    Housing,
+}
+
+/// One closed solid of a package.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Element {
+    /// A name of its own in the package, the same each time it is generated: `die`, `encapsulant`,
+    /// `lead_3`, and `lead_3_2` for a second one with that number.
+    pub id: String,
+    /// What it is.
+    pub kind: Kind,
+    /// The number of the pin that it belongs to. Those with the same number are one conductor.
+    pub pin: Option<String>,
+    /// Its geometry, in millimetres and the place it has on the footprint. Its name is the
+    /// [`id`](Self::id).
+    pub solid: Solid,
+}
+
+impl Element {
+    /// Its surface as vertices and triangles that share them, counter-clockwise seen from outside.
+    /// It is watertight: every edge has a triangle on both sides.
+    pub fn surface(&self) -> (Vec<P3>, Vec<[u32; 3]>) {
+        let faces = 0..self.solid.faces.len();
+        let triangles = faces.flat_map(|i| self.solid.face_triangles(i));
+        (self.solid.vertices.clone(), triangles.collect())
+    }
+}
+
+/// The elements of a package. Markings, which have no thickness of their own, are left out.
+///
+/// With the lead frame of [`Spec::inside`](crate::Spec::inside) no two of them share space: the
+/// encapsulant is hollow where the die and the metal are, and touches them all around.
+///
+/// With the die alone, or nothing inside, the leads reach into the body. There the element that is first
+/// in the list has the volume: cut each by those before it, or give a cell to the first that holds it.
+pub fn of(made: &Generated) -> Vec<Element> {
+    let pad = made.package.pins.iter().find(|p| p.id == "EP");
+    let pad = pad.and_then(|p| p.lands.first()).map(|l| l.number.as_str());
+    let body = &made.package.body;
+    let molded = match body.kind {
+        BodyKind::Molded { .. } | BodyKind::Capped { .. } | BodyKind::Bga { .. } => true,
+        BodyKind::Chip { .. } | BodyKind::Ceramic { .. } => false,
+        BodyKind::Parts => inside::on_flange(body),
+    };
+    let kept = |s: &&Solid| !s.sheet && s.material != Material::Marking;
+    let mut elements: Vec<Element> = (made.model.solids.iter().filter(kept))
+        .map(|s| {
+            let pin = s.name.strip_prefix("pin_");
+            let kind = match (pin, s.material) {
+                (Some(_), _) if made.is_ball(&s.name) => Kind::Ball,
+                (Some(n), Material::Metal) if pad == Some(n) => Kind::Pad,
+                (Some(_), _) => Kind::Lead,
+                (None, _) if s.name == inside::DIE => Kind::Die,
+                (None, Material::Metal) if inside::NAMES.contains(&s.name.as_str()) => Kind::Frame,
+                (None, Material::Metal) if molded && s.name == "flange" => Kind::Frame,
+                (None, Material::Metal) => Kind::Metal,
+                (None, Material::Substrate) => Kind::Substrate,
+                (None, Material::Body | Material::Marking) if molded => Kind::Encapsulant,
+                (None, Material::Body | Material::Marking) => Kind::Housing,
+            };
+            Element {
+                id: String::new(),
+                kind,
+                pin: pin.map(str::to_owned),
+                solid: s.clone(),
+            }
+        })
+        .collect();
+    elements.sort_by_key(|e| match e.kind {
+        // Metal does not overlap other metal, and stays in the order of the model.
+        Kind::Pad | Kind::Lead | Kind::Ball | Kind::Metal => Kind::Frame,
+        other => other,
+    });
+    let mut used = BTreeSet::new();
+    for e in &mut elements {
+        let name = match e.kind {
+            Kind::Die => "die",
+            Kind::Frame => "frame",
+            Kind::Pad => "pad",
+            Kind::Lead => "lead",
+            Kind::Ball => "ball",
+            Kind::Metal => "metal",
+            Kind::Substrate => "substrate",
+            Kind::Encapsulant => "encapsulant",
+            Kind::Housing => "housing",
+        };
+        let first = (e.pin.as_ref()).map_or_else(|| name.to_owned(), |n| format!("{name}_{n}"));
+        let mut id = first.clone();
+        let mut n = 1;
+        while !used.insert(id.clone()) {
+            n += 1;
+            id = format!("{first}_{n}");
+        }
+        e.solid.name.clone_from(&id);
+        e.id = id;
+    }
+    elements
+}
+
+/// A model of some elements, for [`crate::export`]. The STEP file has a solid for each, named by
+/// its id, in this order; some meshers read only the order.
+pub fn model(elements: &[Element]) -> Model {
+    Model {
+        solids: elements.iter().map(|e| e.solid.clone()).collect(),
+        markings: Vec::new(),
+    }
+}

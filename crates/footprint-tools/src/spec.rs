@@ -66,6 +66,8 @@ pub struct Spec {
     pub pins: PinMap,
     /// Body look.
     pub body: BodyOptions,
+    /// The lead frame and the die inside a molded package. Not drawn when absent.
+    pub inside: Option<Inside>,
     /// Pin 1 mark on the body top. When absent, a dot, except on parts without polarity and
     /// on the three-lead and tabbed outlines whose leads already tell pin 1 (SOT-23, SC-70,
     /// SOT-223), which carry none.
@@ -88,6 +90,37 @@ pub struct Spec {
     /// A 3D model file supplied with the part, to use instead of the generated model, and
     /// colours for the parts of either.
     pub model: Option<SuppliedModel>,
+}
+
+/// What is drawn inside a molded package. All of it is an estimate from the outside, but for what is
+/// given here.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Inside {
+    /// Whether the lead frame is drawn, and not only the die. Each lead is then one solid with what
+    /// continues it inside, and the body is hollow where the metal is, as it is for the die.
+    pub leadframe: bool,
+    /// Size of the die, X and Y. When absent, 0.7 of the exposed pad each way, 0.6 of the metal of a
+    /// flange, or 0.45 of the body. On a flange that stands, the second number is along Z, here and
+    /// in [`Self::die_at`].
+    pub die: Option<[f64; 2]>,
+    /// Middle of the die, from the footprint's origin: that of the body when absent, or of the metal
+    /// between the leads and the hole of a flange.
+    pub die_at: Option<[f64; 2]>,
+    /// Thickness of the die. When absent, 0.25 mm, or half of the room over what it lies on where
+    /// that is less.
+    pub die_thickness: Option<f64>,
+}
+
+impl Default for Inside {
+    fn default() -> Self {
+        Self {
+            leadframe: true,
+            die: None,
+            die_at: None,
+            die_thickness: None,
+        }
+    }
 }
 
 /// A 3D model supplied with a part, such as a manufacturer's STEP file, and the colours of its

@@ -130,6 +130,28 @@ A manufacturer's model for a generated footprint is [another thing](SUPPLIED-MOD
   to the body.
 - **FP-COMP-7.2** Its bounds are those of the picked dimensions. Its STEP file comes from
   `export::step`, as it has no exact blocks.
+- **FP-COMP-7.3** `drawn` gives the generated model as a view, in the place it has on its footprint, for
+  every package, also one whose pads share a number. Each mesh has the number of its pin. The slots
+  are 0 for the body, 1 for metal, 2 for markings and 3 for a substrate. `Faces::All` has every face but
+  the walls of the body that metal or the die lies against, whose own surface is there. `Faces::Seen`
+  leaves out all that another solid covers, for a body that stays opaque. What is inside a package, and metal
+  beside its body such as the flange of a TO-220, has no contact and no role.
+
+## 8. Styles of pins
+
+For highlighting and selecting. A change of style needs neither a new model nor new meshes.
+
+- **FP-COMP-8.1** A `Style` mixes a colour into that of a mesh by its `strength`, and multiplies the alpha
+  by its `opacity`. The default one changes nothing.
+- **FP-COMP-8.2** `PinStyles` has a style by contact id for single pins, and one each for the other pins,
+  for the body with its markings, and for the rest. A pin's style holds for every mesh with its id. An id
+  that the component does not have changes nothing.
+- **FP-COMP-8.3** `View::finishes` gives the finish of every mesh in the order of the view's meshes. A
+  value outside 0 to 1 is an error.
+- **FP-COMP-8.4** `View::pick` gives the nearest mesh that a ray meets, passing through what its style
+  or its own colour makes invisible.
+- **FP-COMP-8.5** With the feature `models`, `View::scene_model` gives a model for the 3D scene with one
+  mesh and one material for each mesh of the view, in the same order.
 
 ## Known gaps
 
@@ -138,4 +160,4 @@ A manufacturer's model for a generated footprint is [another thing](SUPPLIED-MOD
   marking, as its top may not be flat, and is not written as STEP again.
 - J-leads, staggered pins and headers of other than two columns have no template. The
   [families](FAMILIES.md) make them, for 7.1.
-- `fptool` and the previewer do not use this module.
+- `fptool` does not use this module. The previewer uses sections 7.3 and 8.

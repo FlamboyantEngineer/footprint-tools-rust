@@ -5,13 +5,15 @@ use std::collections::BTreeSet;
 use ecad_model::board::Model3d;
 
 use super::{
-    Binding, Component, Conflict, EcadModel, Error, ModelData, Pinout, Placement, Role, SourceMesh,
-    from_ecad,
+    Binding, Component, Conflict, EcadModel, Error, Finish, ModelData, NamedMesh, Pinout,
+    Placement, Role, SourceMesh, View, from_ecad,
 };
 use crate::Generated;
+use crate::inside;
 use crate::seat;
-use crate::solid::Material;
+use crate::solid::{Material, Solid};
 use crate::spec::MountingHole;
+use crate::visible::{visible, without_walls};
 
 /// The 3D model that [`crate::generate`] made of any family, as a component in the package
 /// frame: every solid bound to its contact, with the bounds of the picked dimensions.
@@ -43,7 +45,7 @@ pub fn from_generated(made: &Generated) -> Result<Component, Error> {
         .map(|s| s.contact)
         .collect();
     let origin = seat::origin(made);
-    let ep = made.package.pins.iter().find(|p| p.id == "EP");
+    let ep = exposed(made);
     let mut meshes = Vec::new();
     let mut bindings = Vec::new();
     let mut used = BTreeSet::new();
@@ -57,15 +59,7 @@ pub fn from_generated(made: &Generated) -> Result<Component, Error> {
         let contact = (s.name.strip_prefix("pin_"))
             .filter(|c| contacts.iter().any(|k| k.id == *c))
             .map(str::to_owned);
-        let exposed = ep
-            .and_then(|p| p.lands.first())
-            .is_some_and(|l| Some(&l.number) == contact.as_ref());
-        let role = match (&contact, s.material) {
-            (Some(_), Material::Metal) if exposed => Role::ExposedPad,
-            (Some(_), _) if made.is_ball(&s.name) => Role::Ball,
-            (Some(_), _) => Role::Terminal,
-            (None, _) => Role::Body,
-        };
+        let role = role(made, s, contact.as_deref(), ep);
         bindings.push(Binding {
             model: 0,
             part: id.clone(),
@@ -109,5 +103,90 @@ pub fn from_generated(made: &Generated) -> Result<Component, Error> {
     // A body can stand off the board without anything of it that shows where the board is, as
     // that of a SIP does. It is made in its place.
     (part.diagnostics.conflicts).retain(|c| !matches!(c, Conflict::Seating { .. }));
+    // Neither the body nor of a pin, which a binding cannot say.
+    for p in &mut part.parts {
+        if inside::NAMES.contains(&p.name.as_str()) {
+            (p.role, p.contact, p.bound) = (None, None, None);
+        }
+    }
     Ok(Component::Supplied(part))
+}
+
+/// The number of the exposed pad.
+fn exposed(made: &Generated) -> Option<&str> {
+    let pad = made.package.pins.iter().find(|p| p.id == "EP")?;
+    Some(pad.lands.first()?.number.as_str())
+}
+
+/// What a solid of the model is, for one that belongs to `contact`.
+fn role(made: &Generated, solid: &Solid, contact: Option<&str>, exposed: Option<&str>) -> Role {
+    match contact {
+        None => Role::Body,
+        Some(_) if solid.material == Material::Metal && contact == exposed => Role::ExposedPad,
+        Some(_) if made.is_ball(&solid.name) => Role::Ball,
+        Some(_) => Role::Terminal,
+    }
+}
+
+/// Which faces [`drawn`] gives.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Faces {
+    /// Every face, so that a body can be seen through, but for the walls of the body around what is
+    /// inside it: that shows its own surface there.
+    #[default]
+    All,
+    /// Those that no other solid covers: fewer triangles, for a body that stays opaque.
+    Seen,
+}
+
+/// The 3D model that [`crate::generate`] made, ready to draw with [`super::PinStyles`]: one mesh for
+/// each solid, with the number of its pin.
+///
+/// Unlike [`from_generated`] it takes every package, also one whose pads share a number or that has
+/// none, and has the place that the model has on its footprint. The slot of a finish is 0 for the
+/// body, 1 for metal, 2 for markings and 3 for a substrate.
+pub fn drawn(made: &Generated, faces: Faces) -> View {
+    let ep = exposed(made);
+    let numbers: BTreeSet<&str> = made.package.lands().map(|l| l.number.as_str()).collect();
+    let mut bounds = [[f64::INFINITY; 3], [f64::NEG_INFINITY; 3]];
+    let mut meshes = Vec::with_capacity(made.model.solids.len());
+    let solids = match faces {
+        Faces::All => without_walls(&made.model),
+        Faces::Seen => visible(&made.model),
+    };
+    for s in &solids {
+        let mesh = s.mesh();
+        if mesh.indices.is_empty() {
+            continue;
+        }
+        let contact = (s.name.strip_prefix("pin_")).filter(|n| numbers.contains(n));
+        // The metal that a part shows beside its plastic, such as the flange of a TO-220, is neither
+        // its body nor one of its pins.
+        let metal = contact.is_none() && s.material == Material::Metal && s.name != "body";
+        let known = !metal && !inside::NAMES.contains(&s.name.as_str());
+        let role = known.then(|| role(made, s, contact, ep));
+        let (lo, hi) = s.bounds();
+        for k in 0..3 {
+            bounds[0][k] = bounds[0][k].min(lo[k]);
+            bounds[1][k] = bounds[1][k].max(hi[k]);
+        }
+        let slot = match s.material {
+            Material::Body => 0,
+            Material::Metal => 1,
+            Material::Marking => 2,
+            Material::Substrate => 3,
+        };
+        meshes.push(NamedMesh {
+            name: s.name.clone(),
+            role,
+            contact: contact.map(str::to_owned),
+            finish: Finish {
+                slot,
+                color: s.color,
+            },
+            mesh,
+            bounds: [lo, hi],
+        });
+    }
+    View { meshes, bounds }
 }

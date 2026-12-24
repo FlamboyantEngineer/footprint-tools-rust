@@ -1,7 +1,8 @@
 //! STEP AP214 export: every solid as a manifold B-rep of exact flat, cylindrical and spherical
 //! faces, named and coloured.
 //!
-//! Each connected shell of a [`Solid`] becomes a `MANIFOLD_SOLID_BREP` named after the solid
+//! Each connected shell of a [`Solid`] becomes a `MANIFOLD_SOLID_BREP`, or a `BREP_WITH_VOIDS` where
+//! there are hollows in it, named after the solid
 //! (`body`, `pin_1`, `marking_date_code`), so CAD tools list the parts and markings by name.
 //! Colours are `STYLED_ITEM`s on the solids, which KiCad, `FreeCAD` and the MCAD tools read.
 
@@ -113,6 +114,41 @@ fn shells(s: &Solid) -> Vec<Vec<usize>> {
         .collect()
 }
 
+/// The shells of a solid, each with those around the hollows in it, which face inward.
+fn hollows(s: &Solid, shells: Vec<Vec<usize>>) -> Vec<(Vec<usize>, Vec<Vec<usize>>)> {
+    let part = |faces: &[usize]| Solid {
+        faces: (faces.iter())
+            .filter_map(|f| s.faces.get(*f).cloned())
+            .collect(),
+        holes: faces.iter().map(|f| s.face_holes(*f).to_vec()).collect(),
+        ..s.clone()
+    };
+    if shells.len() < 2 {
+        return shells.into_iter().map(|f| (f, Vec::new())).collect();
+    }
+    let bounds = |faces: &[usize]| {
+        let mut part = part(faces);
+        part.drop_unused();
+        part.bounds()
+    };
+    let (outer, inner): (Vec<_>, Vec<_>) =
+        (shells.into_iter()).partition(|faces| part(faces).volume() > 0.0);
+    let mut all: Vec<_> = (outer.into_iter())
+        .map(|f| (bounds(&f), f, Vec::new()))
+        .collect();
+    for hollow in inner {
+        let (lo, hi) = bounds(&hollow);
+        let around = |((a, b), _, _): &&mut ((_, _), _, _)| {
+            let (a, b): (&[f64; 3], &[f64; 3]) = (a, b);
+            (0..3).all(|k| a[k] <= lo[k] && hi[k] <= b[k])
+        };
+        if let Some((_, _, voids)) = all.iter_mut().find(around) {
+            voids.push(hollow);
+        }
+    }
+    all.into_iter().map(|(_, f, voids)| (f, voids)).collect()
+}
+
 /// Writes the model as a STEP file.
 pub fn write(model: &Model, info: &StepInfo) -> String {
     let mut w = Writer {
@@ -207,8 +243,20 @@ pub fn write(model: &Model, info: &StepInfo) -> String {
             styled.push((brep, s.color));
             continue;
         }
-        for shell in shells(s) {
-            let brep = write_shell(&mut w, s, &shell);
+        for (outer, voids) in hollows(s, shells(s)) {
+            let shell = write_shell(&mut w, s, &outer);
+            let name = text(&s.name);
+            let brep = if voids.is_empty() {
+                w.add(&format!("MANIFOLD_SOLID_BREP({name},#{shell})"))
+            } else {
+                let mut within = Vec::with_capacity(voids.len());
+                for faces in voids {
+                    let shell = write_shell(&mut w, s, &faces);
+                    within.push(w.add(&format!("ORIENTED_CLOSED_SHELL('',*,#{shell},.T.)")));
+                }
+                let within = list(&within);
+                w.add(&format!("BREP_WITH_VOIDS({name},#{shell},({within}))"))
+            };
             items.push(brep);
             styled.push((brep, s.color));
         }
@@ -721,8 +769,7 @@ fn list(ids: &[usize]) -> String {
         .join(",")
 }
 
-/// Writes a connected set of faces: a `MANIFOLD_SOLID_BREP` for a solid, an `OPEN_SHELL`
-/// for a sheet.
+/// Writes a connected set of faces: a `CLOSED_SHELL` for a solid, an `OPEN_SHELL` for a sheet.
 fn write_shell(w: &mut Writer, s: &Solid, faces: &[usize]) -> usize {
     let (all, left) = patches(s, faces);
     let at = |v: u32| s.vertices[v as usize];
@@ -777,8 +824,7 @@ fn write_shell(w: &mut Writer, s: &Solid, faces: &[usize]) -> usize {
     if s.sheet {
         return w.add(&format!("OPEN_SHELL('',({faces}))"));
     }
-    let shell = w.add(&format!("CLOSED_SHELL('',({faces}))"));
-    w.add(&format!("MANIFOLD_SOLID_BREP({},#{shell})", text(&s.name)))
+    w.add(&format!("CLOSED_SHELL('',({faces}))"))
 }
 
 #[cfg(test)]
