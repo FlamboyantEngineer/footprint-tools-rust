@@ -19,7 +19,7 @@ every outline at every pick, and [`tests/density.rs`](../crates/footprint-tools/
 
 ## 2. The outlines
 
-There are 780. `fptool list` prints them all with their sizes. An id is the standard's variation where
+There are 2,102. `fptool list` prints them all with their sizes. An id is the standard's variation where
 that is how the package is known, and otherwise its common name.
 
 | Ids | Family | Standard |
