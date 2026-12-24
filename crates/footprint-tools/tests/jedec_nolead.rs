@@ -248,7 +248,7 @@ fn cerquads_are_sealed_between_upright_slabs() {
     near(bounds(&g, "base")[1][0], 11.175);
     near(bounds(&g, "lid")[1][2], 4.42);
     let seal = bounds(&g, "glaze");
-    assert!(g.package.body.inset() == 0.0 && seal[0][2] < 2.3 && seal[1][2] > 2.2);
+    assert!(g.package.body.inset() == 0.0 && seal[0][2] < 2.59 && seal[1][2] > 2.59);
 }
 
 #[test]

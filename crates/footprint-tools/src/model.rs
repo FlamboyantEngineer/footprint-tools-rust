@@ -691,16 +691,17 @@ fn body_solids(b: &Body, palette: Palette, mirror: [f64; 2]) -> Vec<Solid> {
     let mut solids = match b.kind {
         BodyKind::Molded { parting, draft } => {
             let mut small = inset(b.x, b.y, chamfer, draft);
+            let mut low = inset(b.x, b.y, chamfer, b.inset_below());
             let mut ring = rect_ring(b.x, b.y, chamfer);
             // A notch that the draft takes away is none.
             if let Some([width, depth]) = b.notches.filter(|n| n[1] > draft + 0.01) {
                 let floor = b.y / 2.0 - depth;
                 small = notched(&small, width / 2.0, floor);
+                low = notched(&low, width / 2.0, floor);
                 ring = notched(&ring, width / 2.0, floor);
             }
-            let (small, ring) = (placed(small), placed(ring));
+            let (small, low, ring) = (placed(small), placed(low), placed(ring));
             let mut sections: Vec<(&[[f64; 2]], f64)> = Vec::new();
-            let low = placed(inset(b.x, b.y, chamfer, b.inset_below()));
             if parting > b.z0 + 1e-6 {
                 sections.push((&low, b.z0));
                 sections.push((&ring, parting));
