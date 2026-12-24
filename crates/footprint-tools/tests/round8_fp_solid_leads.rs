@@ -171,14 +171,19 @@ fn feet(id: &str, pick: Pick) -> Option<[f64; 4]> {
     else {
         return None;
     };
+    let out = tip - edge;
     let name = format!("pin_{number}");
     let s = g.model.solids.iter().find(|s| s.name == name)?;
     // The first cap is the profile.
     let o = side.out();
-    let ring: Vec<[f64; 2]> = s.vertices[..s.vertices.len() / 2]
-        .iter()
+    let ring: Vec<[f64; 2]> = (s.faces[0].iter().map(|i| s.vertices[*i as usize]))
         .map(|v| [v[0] * o[0] + v[1] * o[1], v[2]])
         .collect();
+    // It begins where a wider part next to the body ends.
+    let edge = ring
+        .iter()
+        .fold(f64::INFINITY, |m, p| m.min(p[0] + 1e-8))
+        .max(*edge);
     // The slope's underside, drawn on to the board: the steepest edge that is nearest to the
     // body for its height.
     let n = ring.len();
@@ -197,7 +202,7 @@ fn feet(id: &str, pick: Pick) -> Option<[f64; 4]> {
                 a
             }
         });
-    Some([tip - heel.1, *foot, tip - edge, *thickness])
+    Some([tip - heel.1, *foot, out, *thickness])
 }
 
 #[test]

@@ -1,7 +1,7 @@
 //! More small outlines on the board: transistors with flat leads and with wide tabs, bridges and
 //! optocouplers.
 
-use super::leaded::d2pak;
+use super::leaded::{d2pak, tabbed};
 use super::{Names, Outline, Rows, bsc, n, outline, r, tol};
 use crate::dim::Dim;
 use crate::spec::{Family, PadOverride};
@@ -451,12 +451,12 @@ fn wide_tabs() -> Vec<Outline> {
     let all: [Tab; 5] = [
         (
             "TO-263-4",
-            common,
+            "JEDEC TO-263-BB",
             "D2PAK with four leads on five places, 1.7 mm pitch",
-            &["D2PAK-4"],
+            &["D2PAK-4", "TO-263-BB"],
             5,
             &["1", "2", "", "3", "4", "5"],
-            d2pak(1.702, r(0.66, 0.91)),
+            d2pak(1.702, r(0.51, 0.99)),
         ),
         (
             "TO-263-9",
@@ -476,15 +476,17 @@ fn wide_tabs() -> Vec<Outline> {
             &["1", "2", "3", "4", "5", "6", "7", "8", "9"],
             vec![
                 ("A", r(2.20, 2.40)),
+                ("A1", bsc(0.0)),
                 ("b", r(0.70, 0.90)),
+                ("b3", r(9.70, 9.90)),
                 ("c", r(0.40, 0.60)),
-                ("D", r(9.70, 10.10)),
-                ("D2", r(8.10, 9.70)),
-                ("E", r(11.48, 11.88)),
-                ("E1", r(10.28, 10.58)),
-                ("E2", r(6.90, 7.90)),
+                ("D", r(9.80, 10.00)),
+                ("D2", r(7.32, 7.52)),
+                ("E", r(11.58, 11.78)),
+                ("E1", r(10.28, 10.48)),
+                ("E2", bsc(6.66)),
                 ("e", bsc(1.20)),
-                ("L", r(1.40, 2.10)),
+                ("L", n(1.60, 1.90, 2.10)),
                 ("L3", r(0.60, 0.80)),
             ],
         ),
@@ -512,43 +514,40 @@ fn wide_tabs() -> Vec<Outline> {
         ),
         (
             "LFPAK-88",
-            common,
+            "JEDEC TO-283",
             "four leads, 2 mm pitch",
-            &["LFPAK88", "SOT-1235"],
+            &["LFPAK88", "SOT-1235", "TO-283"],
             4,
             &["1", "2", "3", "4", "5"],
             vec![
-                ("A", r(1.55, 1.70)),
-                ("A1", r(0.00, 0.10)),
+                ("A", r(1.50, 1.70)),
+                ("A1", r(0.00, 0.15)),
                 ("b", r(0.90, 1.10)),
-                ("c", r(0.45, 0.55)),
+                ("b3", r(7.10, 7.30)),
+                ("c", r(0.18, 0.24)),
+                ("c2", r(0.45, 0.55)),
                 ("D", r(7.90, 8.10)),
-                ("D2", r(6.60, 7.00)),
-                ("E", r(7.90, 8.10)),
-                ("E1", r(6.50, 6.70)),
-                ("E2", r(4.60, 5.00)),
+                ("D2", r(6.70, 6.90)),
+                ("E", r(7.80, 8.10)),
+                ("E1", r(6.10, 6.30)),
+                ("E2", r(4.90, 5.10)),
                 ("e", bsc(2.00)),
-                ("L", r(0.60, 1.00)),
-                ("L3", r(0.30, 0.60)),
+                ("L", r(0.60, 0.80)),
+                ("L3", r(0.55, 0.80)),
             ],
         ),
     ];
     (all.into_iter())
         .map(|(id, standard, what, names, pins, numbers, rows)| {
-            let family = Family::Tab {
-                prefix: "TO".into(),
-                pins,
+            let typical: &[&str] = match id {
+                _ if standard == common => &["*"],
+                "TOLL" => &[],
+                "LFPAK-88" => &["L3"],
+                _ => &["D2", "E2", "b3"],
             };
-            let mut o = outline(id, standard, format!("{id}, {what}"), family, rows)
+            tabbed(id, standard, what, pins, numbers, rows)
                 .names(names)
-                .typical(if standard == common {
-                    &["*"]
-                } else {
-                    &["D2", "E2"]
-                });
-            o.numbers = numbers.to_vec();
-            o.pin1_mark = false;
-            o
+                .typical(typical)
         })
         .collect()
 }

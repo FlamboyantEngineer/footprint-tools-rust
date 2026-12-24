@@ -1118,21 +1118,25 @@ fn j_leads() -> Vec<Outline> {
     out
 }
 
-/// The rows of a D2PAK, by the pitch and the width of its leads.
+/// The rows of a D2PAK, by the pitch and the width of its leads. The stub of a cut lead is as long as
+/// the standard allows.
 pub(super) fn d2pak(e: f64, b: Dim) -> Rows {
     vec![
         ("A", r(4.06, 4.83)),
         ("A1", r(0.00, 0.25)),
         ("b", b),
+        ("b3", r(9.65, 10.30)),
         ("c", r(0.38, 0.74)),
+        ("c2", r(1.14, 1.65)),
         ("D", r(9.65, 10.67)),
-        ("D2", r(9.65, 10.30)),
+        ("D2", r(6.23, 8.00)),
         ("E", r(14.61, 15.88)),
         ("E1", r(8.38, 9.65)),
         ("E2", r(8.10, 8.70)),
         ("e", bsc(e)),
         ("L", r(1.78, 2.79)),
         ("L3", r(1.02, 1.68)),
+        ("L4", max(1.78)),
     ]
 }
 
@@ -1153,6 +1157,7 @@ fn tabs() -> Vec<Outline> {
             ("A1", r(0.00, 0.13)),
             ("b", b),
             ("c", r(0.46, 0.61)),
+            ("c2", r(0.46, 0.89)),
             ("D", r(6.35, 6.73)),
             ("D2", r(4.95, 5.46)),
             ("E", r(9.40, 10.41)),
@@ -1161,9 +1166,12 @@ fn tabs() -> Vec<Outline> {
             ("e", bsc(e)),
             ("L", r(1.40, 1.78)),
             ("L3", r(0.89, 1.27)),
+            ("L4", max(1.02)),
         ]
     };
-    let all: [Tab; 9] = [
+    let mut d2pak_3 = d2pak(2.54, r(0.51, 0.99));
+    d2pak_3.extend([("b2", r(1.14, 1.78)), ("L2", max(1.78))]);
+    let all: [Tab; 10] = [
         (
             "TO-252-3",
             "JEDEC TO-252-AA",
@@ -1206,7 +1214,7 @@ fn tabs() -> Vec<Outline> {
             ],
             3,
             &["1", "", "3", "2"],
-            d2pak(2.54, r(0.51, 0.99)),
+            d2pak_3,
         ),
         (
             "TO-263-5",
@@ -1215,16 +1223,25 @@ fn tabs() -> Vec<Outline> {
             &["D2PAK-5", "TO-263-BA", "SOT-426", "DDPAK-5"],
             5,
             &["1", "2", "3", "4", "5", "6"],
-            d2pak(1.702, r(0.66, 0.91)),
+            d2pak(1.702, r(0.51, 0.99)),
         ),
         (
             "TO-263-7",
             "JEDEC TO-263-CA",
+            "D2PAK with seven leads, 1.27 mm pitch",
+            &["D2PAK-7", "TO-263-CA"],
+            7,
+            &["1", "2", "3", "4", "5", "6", "7", "8"],
+            d2pak(1.27, r(0.51, 0.91)),
+        ),
+        (
+            "TO-263-6",
+            "Common use (typical)",
             "D2PAK with seven leads, 1.27 mm pitch, middle lead cut off",
-            &["D2PAK-7", "TO-263-CA", "SOT-427", "TO-263-6"],
+            &["D2PAK-6", "SOT-427"],
             7,
             &["1", "2", "3", "", "5", "6", "7", "4"],
-            d2pak(1.27, r(0.50, 0.70)),
+            d2pak(1.27, r(0.51, 0.91)),
         ),
         (
             "TO-268-3",
@@ -1235,17 +1252,21 @@ fn tabs() -> Vec<Outline> {
             &["1", "", "3", "2"],
             vec![
                 ("A", r(4.90, 5.10)),
-                ("A1", r(0.02, 0.25)),
+                ("A1", n(0.02, 0.10, 0.25)),
                 ("b", r(1.15, 1.45)),
+                ("b3", r(15.70, 16.00)),
+                ("b5", r(1.90, 2.10)),
                 ("c", r(0.40, 0.65)),
+                ("c2", n(1.45, 1.50, 1.60)),
                 ("D", r(15.85, 16.05)),
-                ("D2", r(15.70, 16.00)),
+                ("D2", r(13.30, 13.60)),
                 ("E", r(18.70, 19.10)),
                 ("E1", r(13.80, 14.00)),
-                ("E2", r(13.20, 13.80)),
+                ("E2", r(12.40, 12.70)),
                 ("e", bsc(5.45)),
                 ("L", r(2.40, 2.70)),
-                ("L3", r(1.00, 1.15)),
+                ("L3", n(1.00, 1.10, 1.15)),
+                ("L4", r(1.20, 1.40)),
             ],
         ),
         (
@@ -1280,53 +1301,87 @@ fn tabs() -> Vec<Outline> {
             vec![
                 ("A", r(1.00, 1.20)),
                 ("A1", bsc(0.0)),
-                ("b", r(1.05, 1.35)),
-                ("c", r(0.15, 0.40)),
+                ("b", r(1.00, 1.40)),
+                ("b3", r(1.85, 2.25)),
+                ("b4", n(0.25, 0.65, 1.00)),
+                ("c", n(0.15, 0.25, 0.40)),
                 ("D", r(4.25, 4.35)),
-                ("D2", r(3.40, 3.70)),
+                ("D2", r(3.75, 4.15)),
+                ("D4", r(4.45, 4.75)),
                 ("E", r(6.35, 6.65)),
                 ("E1", r(6.05, 6.15)),
                 ("E2", r(4.40, 4.80)),
-                ("e", bsc(2.13)),
-                ("L", r(0.94, 1.24)),
-                ("L3", r(0.10, 0.25)),
+                ("e", bsc(2.10)),
+                ("L", n(0.90, 1.10, 1.25)),
+                ("L3", n(0.15, 0.20, 0.35)),
             ],
         ),
         (
             "LFPAK-56",
-            "JEDEC MO-235",
+            "JEDEC MO-235-AA",
             "LFPAK56 power transistor, 1.27 mm pitch",
-            &["LFPAK56", "SOT-669", "POWER-SO8", "MO-235"],
+            &["LFPAK56", "SOT-669", "POWER-SO8", "MO-235", "MO-235-AA"],
             4,
             &["1", "2", "3", "4", "5"],
             vec![
-                ("A", r(1.01, 1.20)),
+                ("A", n(1.01, 1.05, 1.20)),
                 ("A1", r(0.00, 0.15)),
-                ("b", r(0.35, 0.50)),
+                ("b", n(0.35, 0.42, 0.50)),
+                ("b3", r(3.62, 4.41)),
                 ("c", r(0.19, 0.25)),
+                ("c2", r(0.24, 0.30)),
                 ("D", r(4.80, 5.00)),
-                ("D2", r(3.62, 4.41)),
+                ("D2", bsc(3.30)),
                 ("E", r(5.80, 6.20)),
                 ("E1", r(3.80, 4.10)),
                 ("E2", r(3.90, 4.20)),
                 ("e", bsc(1.27)),
-                ("L", r(0.40, 0.85)),
-                ("L3", r(0.80, 1.10)),
+                ("L", r(0.40, 1.00)),
+                ("L3", r(0.80, 1.30)),
             ],
         ),
     ];
-    all.into_iter()
+    (all.into_iter())
         .map(|(id, standard, what, names, pins, numbers, rows)| {
-            let family = Family::Tab {
-                prefix: "TO".into(),
-                pins,
+            let typical: &[&str] = match id {
+                "TO-263-6" => &["*"],
+                "TO-268-3" => &["b3"],
+                "TO-277A" => &[],
+                _ if id.starts_with("TO-263") => &["D2", "E2", "b3"],
+                _ => &["D2", "E2"],
             };
-            let mut o = outline(id, standard, format!("{id}, {what}"), family, rows)
+            tabbed(id, standard, what, pins, numbers, rows)
                 .names(names)
-                .typical(&["D2", "E2"]);
-            o.numbers = numbers.to_vec();
-            o.pin1_mark = false;
-            o
+                .typical(typical)
         })
         .collect()
+}
+
+/// A package with a wide tab, with its leads where they leave the body of that kind.
+pub(super) fn tabbed(
+    id: &str,
+    standard: &'static str,
+    what: &str,
+    pins: usize,
+    numbers: &[&'static str],
+    rows: Rows,
+) -> Outline {
+    let family = Family::Tab {
+        prefix: "TO".into(),
+        pins,
+    };
+    let mut o = outline(id, standard, format!("{id}, {what}"), family, rows);
+    o.numbers = numbers.to_vec();
+    o.pin1_mark = false;
+    // From the lead heights of the standards over the face of the tab.
+    let exit = match id {
+        "LFPAK-56" => Some(0.66),
+        "LFPAK-88" => Some(0.58),
+        "LFPAK-33" => Some(0.60),
+        _ if id.starts_with("TO-252") => Some(0.54),
+        _ if id.starts_with("TO-263") || id.starts_with("TO-268") => Some(0.60),
+        _ => None,
+    };
+    o.lead_exit = exit;
+    o
 }
