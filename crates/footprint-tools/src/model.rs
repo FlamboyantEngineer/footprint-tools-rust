@@ -658,8 +658,9 @@ fn body_solids(b: &Body, palette: Palette, mirror: [f64; 2]) -> Vec<Solid> {
         BodyKind::Molded { parting, draft } => {
             let small = placed(inset(b.x, b.y, chamfer, draft));
             let mut sections: Vec<(&[[f64; 2]], f64)> = Vec::new();
+            let low = placed(inset(b.x, b.y, chamfer, b.inset_below()));
             if parting > b.z0 + 1e-6 {
-                sections.push((&small, b.z0));
+                sections.push((&low, b.z0));
                 sections.push((&ring, parting));
             } else {
                 sections.push((&ring, b.z0));
@@ -973,11 +974,9 @@ fn lead_solid(name: &str, color: Rgba, lead: &Lead, body: &Body) -> Option<Solid
             edge,
             body_bottom,
         } => {
-            // It goes in under the flat of the bottom, which the draft of the body makes smaller.
-            let into = (0.2 * edge.min(*foot)).min(0.1).max(body.inset() + 0.02);
-            let s0 = (tip - foot).min(edge - into);
+            let s0 = body.flat_end(*edge, *tip, *foot);
             // The bottom of the body, which its draft makes smaller, ends here.
-            let rise = tip.min(edge - body.inset());
+            let rise = tip.min(edge - body.inset_below());
             if body_bottom > thickness && rise > 0.0 {
                 // The body stands higher: the lead goes up to it, just inside its side.
                 let top = body_bottom + overlap(body);

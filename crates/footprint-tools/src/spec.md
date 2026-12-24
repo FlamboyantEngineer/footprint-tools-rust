@@ -7,7 +7,7 @@ Orientation: top view, X right, Y up, package centre at the origin, pin 1 at the
 - `jedec`: id of a built-in outline. It gives the family and every dimension; rows in `dims` win over it.
 - `family`: needed without `jedec`. One of
   - `{"type":"chip","prefix":"RESC"}` (CAPC, CAPPC tantalum, INDC, FUSC): L W T t, b terminals narrower than the chip on top and under it
-  - `{"type":"molded_flat","prefix":"SODFL"}` (DIOM, CAPMP, INDM a molded power inductor): D E A L Lp b c
+  - `{"type":"molded_flat","prefix":"SODFL"}` (DIOM, CAPMP, INDM a molded power inductor): D E A L Lp b c; for a flat lead 1 that differs L1 b1, E2 its width from L2 behind its tip on, L3 how far it stands out; D2 base between folded leads
   - `{"type":"gull_wing_dual","pins":8}` (SOIC, TSSOP, SOT-23): A A1 b c D E E1 e L, D3 E3 for metal in the top
   - `{"type":"gull_wing_quad","pins_x":16,"pins_y":16}` (QFP): A A1 b c D D1 E E1 e L
   - `{"type":"no_lead_dual","pins":8}` (DFN, SON) and `{"type":"no_lead_quad","pins_x":8,"pins_y":8}` (QFN): A A1 A3 b D E e L, with D2 E2 for the exposed pad
@@ -16,7 +16,7 @@ Orientation: top view, X right, Y up, package centre at the origin, pin 1 at the
   - `{"type":"can","prefix":"CAPAE"}` (aluminium electrolytic; XTAL; INDS a shielded power inductor, with `body.form` shielded, tower, corner or base): base E D, A, L span, Lp, b
   - `{"type":"dfn","prefix":"DIODFN","pins":2}` (2 to 4 terminals under a small body; TRXDFN, XTALDFN, OSCDFN): E D A L b e, e1 with 3 or 4, b1 L1 for the single one of 3
   - `{"type":"chip_array","prefix":"RESCAXE","pins":8}` (RESCAV concave; DIOCAV, DIOCAF, LEDCAV, LEDCAF for diodes, bridges and LEDs on a small board): e E D A L b, b1 for wider corners, R radius of the half holes, with 2 pins of a diode or bridge E1 length of a raised middle and A3 height of the ends; `{"type":"corner_concave","prefix":"OSCCC"}`: E D A L b
-  - `{"type":"small_outline","prefix":"SOJ","pins":28}` (J-leads; SOTFL flat, SOL inward, DIPB butt, CFP flat pack): e b E E1 D A c, E2 between J-lead contacts, L for the others; LEDSOL and LEDSOFL are an LED in a white housing with a round opening D1 or a rectangular one E3 D3
+  - `{"type":"small_outline","prefix":"SOJ","pins":28}` (J-leads; SOTFL flat, SOL inward, DIPB butt, CFP flat pack): e b E E1 D A c, E2 between J-lead contacts, L for the others; E2 D2 for a middle SOTFL lead that is a plate under the body; LEDSOL and LEDSOFL are an LED in a white housing with a round opening D1 or a rectangular one E3 D3
   - `{"type":"chip_carrier","prefix":"PLCC","pins_x":7,"pins_y":7}` (LCC, CQFP): e b E E1 E2 D D1 D2 A; LCC: e b L E D A
   - `{"type":"tab","prefix":"TO","pins":3}` (DPAK, D2PAK, SOT-89; leads left, tab right): e b c L E E1 D A, E2 D2 metal of the tab, L3 beyond the body
   - `{"type":"grid_array","prefix":"LGA","rows":8,"cols":8}` (CGA, BGAS, PGA; `staggered`, `square`): A A1 b D E e

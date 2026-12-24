@@ -13,7 +13,7 @@ rows with a label for a form.
 | `type` | Fields | Rows |
 | --- | --- | --- |
 | `chip` | `prefix` (`RESC`) | `L` `W` `T` `t` [`b`] |
-| `molded_flat` | `prefix` (`SODFL`) | `L` `Lp` `b` `D` `E` [`L1` `A` `A1` `A2` `c`] |
+| `molded_flat` | `prefix` (`SODFL`) | `L` `Lp` `b` `D` `E` [`L1` `b1` `E2` `L2` `L3` `D2` `A` `A1` `A2` `c`] |
 | `gull_wing_dual` | `pins` | `e` `b` `L` `E` `E1` `D` [`A` `A1` `A2` `c` `D2` `E2` `D3` `E3`] |
 | `gull_wing_quad` | `pins_x`, `pins_y` | the same, and `D1` |
 | `no_lead_dual` | `pins` | `e` `b` `L` `E` `D` [`A` `A1` `A2` `A3` `D2` `E2`] |
@@ -24,7 +24,7 @@ rows with a label for a form.
 | `dfn` | `prefix` (`DIODFN`), `pins` 2 to 4 | `E` `D` `L` `b` `e`, with 3 or 4 terminals `e1`, with 3 `b1` [`L1` `A` `A1` `A2`] |
 | `chip_array` | `prefix`, `pins` | `e` `E` `D` `A` `L` `b` [`b1` `R` `E1` `A3` `A1`] |
 | `corner_concave` | `prefix` (`OSCCC`) | `E` `D` `A` `L` `b` [`A1`] |
-| `small_outline` | `prefix`, `pins` | `e` `b` `E` `E1` `D`, and `L` unless J-leads or butt leads [`E2` `A` `A1` `A2` `c`, and for `LED…` `L1` `D1` or `D3` `E3`] |
+| `small_outline` | `prefix`, `pins` | `e` `b` `E` `E1` `D`, and `L` unless J-leads or butt leads [`E2` `D2` `L1` `A` `A1` `A2` `c`, and for `LED…` `L1` `D1` or `D3` `E3`] |
 | `chip_carrier` | `prefix` (`PLCC`), `pins_x`, `pins_y` | J-leads: `e` `b` `E` `E1` `D` `D1` [`E2` `D2` `A` `A1` `A2` `c`]; `LCC`: `e` `b` `L` `E` `D` [`L1` `A` `A1` `A2`]; `CQFP`: as `gull_wing_quad` |
 | `tab` | `prefix` (`TO`), `pins` | `e` `b` `L` `E` `E1` `D` `E2` `D2` [`L3` `A` `A1` `A2` `c`] |
 | `grid_array` | `prefix`, `rows`, `cols`, `staggered`, `square` | `A` `b` `D` `E` and `e`, or `eD` and `eE` [`A1`, and `L` for `PGA`] |
@@ -60,8 +60,11 @@ rows with a label for a form.
 - **FP-FAM-2.2** A molded body is `E1` by `D` (two rows), `E1` by `D1` (four sides), or `D` by `E` for
   `molded_flat`, whose length runs along X. No-lead and custom bodies are `E` by `D`.
 - **FP-FAM-2.3** A molded body has a parting line at 40 % of its height, or `body.lead_exit`, another share of it, or `body.parting`, and draws
-  in above and below it by `body.draft`. By default the sides lean 9 degrees over the higher of the
-  two halves, but not by more than 8 % of the shorter side.
+  in above and below it by `body.draft`. Where flat leads lie on the board it is at their top instead,
+  so that the sides have one slope from there up: `molded_flat`, `SOTFL`, and a `tab` in one plane with
+  its leads. By default the sides lean 9 degrees over the higher of the
+  two halves, but not by more than 8 % of the shorter side. Below a parting line lower than 39 % the
+  sides lean at most 9 degrees.
 - **FP-FAM-2.4** No-lead bodies have upright sides. `body.parting` and `body.draft` do not apply. They
   stand at least 0.005 mm above the board.
 - **FP-FAM-2.5** `body.pin1_chamfer` cuts the body's pin 1 corner in plan, the one that the silkscreen
@@ -82,7 +85,11 @@ rows with a label for a form.
 - **FP-FAM-3.1** `molded_flat` takes flat leads, as of a SOD-123F, when its prefix starts with `SO`,
   and L-shaped leads folded under the body for every other prefix, such as `CAPMP` and `DIOM`. This
   chooses the [fillet goals](LANDS.md#2-fillet-goals). `L1` is the length of a flat lead 1 that
-  reaches further under the body than the other, and its land grows by the difference.
+  reaches further under the body than the other, and `b1` its width; its land grows by the
+  differences, but stays 0.2 mm from the other. With `E2` that lead is a plate as wide as that from
+  `L2` behind its tip on, and its land is as wide. `L3` is how far lead 1 sticks out of the body, which
+  is then off centre. `D2` is the length of the base that fills the room between folded leads; without
+  it the base ends 0.2 mm before them.
 - **FP-FAM-3.2** `D2` and `E2` together give an exposed pad to a gull-wing, no-lead or custom package,
   unless `pins.exposed.omit` is set. See [PIN-MAP.md](PIN-MAP.md#4-the-exposed-pad).
 - **FP-FAM-3.3** Every part has a polarity except a two-terminal one whose prefix starts with `RES`,
@@ -120,7 +127,9 @@ rows with a label for a form.
 - **FP-FAM-7.5** `corner_concave` has a terminal in every corner, `L` along X and `b` along Y.
 - **FP-FAM-7.6** `small_outline` has J-leads (`SOJ`, `OSCJ`), flat leads (`SOTFL`), leads bent under the
   body (`SOL`, `OSCL`), leads that stand on their ends (`DIPB`), or gull wings (`CFP`). `LEDSOL` and
-  `LEDSOFL` are `SOL` and `SOTFL` for LEDs, see 7.12.
+  `LEDSOFL` are `SOL` and `SOTFL` for LEDs, see 7.12. With `E2` and `D2` the middle lead on the right of
+  an `SOTFL` is a plate `D2` wide that reaches `E2` in from its tip and goes on, as wide as the other
+  leads, up to the one that it faces, as of an SOT-89-5. Its land stays 0.2 mm from that lead's.
 - **FP-FAM-7.7** `chip_carrier` has J-leads (`PLCC`, and `PLCCS` for a socket, which is open at
   the top), castellations (`LCC`,
   `LCCS`) or gull wings (`CQFP`). Pin 1 is in the middle of the top side for `PLCC`, `PLCCS` and `LCC`,

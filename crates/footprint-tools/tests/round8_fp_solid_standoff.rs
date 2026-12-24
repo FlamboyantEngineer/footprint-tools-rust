@@ -85,7 +85,11 @@ fn folded_leads_go_up_to_a_high_body() {
                     assert!((hi[0] - 2.5).abs() < 1e-9 && lo[0] > 0.0, "{what}");
                     // What goes into the body is under its bottom face, not beside it.
                     let bottom = g.package.body.z0;
-                    let side = g.package.body.x / 2.0 - draft;
+                    let side = (g.model.solids.iter())
+                        .filter(|s| s.name == "body")
+                        .flat_map(|s| &s.vertices)
+                        .filter(|v| (v[2] - bottom).abs() < 1e-9)
+                        .fold(0.0, |most: f64, v| most.max(v[0]));
                     // The leads of a `DIOM` go up beside the body instead.
                     if prefix == "SODFL" && pin.vertices.len() > 8 {
                         for v in pin.vertices.iter().filter(|v| v[2] > bottom) {
