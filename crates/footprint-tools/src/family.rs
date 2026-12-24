@@ -677,6 +677,16 @@ fn no_lead(d: &Dims, pick: Pick, o: &Options, sides: &[(Side, usize)]) -> Result
             ));
         }
     }
+    let small = [(&mut pair_x, true), (&mut pair_y, quad)];
+    for (pair, _) in small.into_iter().filter(|(_, used)| *used) {
+        if o.drawn.is_none() && pair.g < LandPair::LEAST_GAP - 1e-9 {
+            pair.g = LandPair::LEAST_GAP;
+            notes.push(format!(
+                "the lands across the package are shortened under it, to keep {} mm between them",
+                LandPair::LEAST_GAP
+            ));
+        }
+    }
     let mut body = molded_body(
         d,
         pick,

@@ -8,7 +8,6 @@ use crate::spec::{CustomPad, Family, Terminal};
 
 pub(super) fn all() -> Vec<Outline> {
     let mut out = two_rows();
-    out.push(five());
     out.extend(joined());
     out.extend(ceramic());
     out
@@ -207,39 +206,6 @@ fn double(
     o
 }
 
-/// Four corners and one in the middle by MO-340.
-fn five() -> Outline {
-    let mut o = outline(
-        "MO-340-DA",
-        "JEDEC MO-340",
-        "Transistor, 1.1 x 0.85 mm, five terminals with metal on the ends",
-        Family::Dfn {
-            prefix: "TRXDFN".into(),
-            pins: 4,
-        },
-        vec![
-            ("A", tol(0.47, 0.03)),
-            ("A1", n(0.005, 0.02, 0.04)),
-            ("b", n(0.20, 0.23, 0.28)),
-            ("b3", bsc(0.20)),
-            ("D", bsc(1.10)),
-            ("E", bsc(0.85)),
-            ("e", bsc(0.60)),
-            ("e1", bsc(0.75)),
-            ("L", n(0.22, 0.25, 0.30)),
-            ("T", r(0.10, 0.16)),
-        ],
-    );
-    o.extra = vec![CustomPad {
-        number: "5".into(),
-        size: [0.30, 0.30],
-        rotation: 45.0,
-        lead_height: Some(0.07),
-        ..CustomPad::default()
-    }];
-    o
-}
-
 fn terminal(edge: Side, at: f64, width: Dim, length: Dim, setback: f64) -> Terminal {
     Terminal {
         edge,
@@ -313,6 +279,8 @@ fn joined() -> Vec<Outline> {
                     number,
                     boxes,
                     terminals,
+                    // With this many corners, round ones are more than a component can hold.
+                    radius: Some(0.0),
                     ..CustomPad::default()
                 };
             let last = at(side - 1);

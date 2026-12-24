@@ -49,12 +49,22 @@ fn every_outline_has_three_levels() {
         // low chips and of terminals under the body are the same at the nominal and least levels.
         for (more, less) in [(&a, &b), (&b, &c)] {
             let (x, y) = (&more.footprint, &less.footprint);
+            if matches!(o.family(), Family::Custom { .. }) {
+                // The pads of a custom outline are its own, and the levels do not change them.
+                assert_eq!((&x.lands, x.courtyard), (&y.lands, y.courtyard), "{}", o.id);
+                continue;
+            }
             let (large, small) = (area(&x.lands[0]), area(&y.lands[0]));
             let same = matches!(
                 o.family(),
                 Family::Chip { .. } | Family::Dfn { .. } | Family::ChipArray { .. }
             );
-            let same = same && std::ptr::eq(less, &raw const c);
+            // No-lead terminals that are pulled back from the edge are under the body too.
+            let pulled_back = matches!(
+                o.family(),
+                Family::NoLeadDual { .. } | Family::NoLeadQuad { .. }
+            ) && o.table().0.contains_key("L1");
+            let same = (same || pulled_back) && std::ptr::eq(less, &raw const c);
             // IPC-7352 has one table of holes and pads for all levels.
             let same = same || x.lands[0].drill.is_some();
             assert!(
@@ -70,6 +80,8 @@ fn every_outline_has_three_levels() {
         let through = a.footprint.lands.iter().all(|l| l.drill.is_some());
         let ends = if through {
             ['A', 'B', 'C']
+        } else if matches!(o.family(), Family::Custom { .. }) {
+            ['N'; 3]
         } else {
             ['M', 'N', 'L']
         };
