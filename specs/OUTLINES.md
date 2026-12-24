@@ -29,16 +29,16 @@ that is how the package is known, and otherwise its common name.
 | `DIODE-…`, `BRIDGE-…`, `LED-0201` to `LED-1206`, `LED-0404-4` to `LED-1210-4` | `chip_array`, and `chip` for those LEDs with two caps | datasheets |
 | `FUSE-…` | `chip` | datasheets |
 | `INDUCTOR-MOLDED-…`, `-SHIELDED-…`, `-TOWER-…`, `-CORNER-…`, `-BASE-…` | `molded_flat`, `can` | datasheets; terminals of the corner form typical |
-| `MMU0102`, `MMA0204`, `MMB0207`; `DO-213AA`, `DO-213AB`, `MICROMELF` | `melf` | EN 140401-803; JEDEC DO-213 |
+| `MMU0102`, `MMA0204`, `MMB0207`; `DO-213AA`, `DO-213AB`, `DO-213AC`, `MICROMELF` | `melf` | EN 140401-803; JEDEC DO-213 |
 | `EIA-1608-10` to `EIA-7361-38` (tantalum) | `molded_flat`, prefix `CAPMP` | EIA-535BAAC |
 | `CAPAE-3x5.4` to `CAPAE-18x21.5`, `HC-49-SMD` | `can` | typical |
-| `SMA`, `SMB`, `SMC`, `SMF`, `SMP`, `MICROSMP`, `SOD-123F`, `-123W`, `-128`, `-323F`, `-523`, `-723`, `-923` | `molded_flat` | JEDEC DO-214, DO-219, DO-220, JEITA |
-| `SOD-123`, `SOD-323` | gull wing, two rows | JEITA |
+| `SMA`, `SMB`, `SMC`, `SMF`, `SMP`, `MICROSMP`, `SOD-123F`, `-123W`, `-128`, `-323F`, `-523`, `-723`, `-923` | `molded_flat` | JEDEC DO-214, DO-219, DO-220, DO-221, JEITA SC-79, SC-90, SC-104 |
+| `SOD-123`, `SOD-323` | gull wing, two rows | JEDEC DO-215, JEITA SC-76 |
 | `MS-012-AA` to `-AC`, `MS-013-AA` to `-AF` (SOIC) | gull wing, two rows | JEDEC MS-012, MS-013 |
 | `TSSOP-8` to `-28`, `MO-153-…`, `MO-194-…` | gull wing, two rows | JEDEC MO-153, MO-194 |
 | `MSOP-8`, `MSOP-10`; `MO-150-…`, `MO-137-…`, `MO-118-…` (SSOP) | gull wing, two rows | JEDEC MO-187, MO-150, MO-137, MO-118 |
 | `MO-142-…` (TSOP I); `TSOP-II-28` to `-86`; `MO-119-AC`, `MO-155-AA` | gull wing, two rows | JEDEC MO-142, MS-024, MO-119, MO-155 |
-| `SOT-23`, `-5`, `-6`, `-8`, `TSOT-23-3`, `-5`, `-6`, `-8`, `SC-70`, `-5`, `-6`, `-8`, `SOT-143`, `SOT-343`, `SOT-223`, `-5`, `-6`, `-8`, `SOT-416`, `SOT-523`, `SC-82AA`, `SOT-26-SC-74`, `SOT-346`, `SOT-23W` | gull wing, two rows | JEDEC TO-236, MO-178, MO-193, MO-203, TO-253, TO-261 |
+| `SOT-23`, `-5`, `-6`, `-8`, `TSOT-23-3`, `-5`, `-6`, `-8`, `SC-70`, `-5`, `-6`, `-8`, `SOT-143`, `SOT-343`, `SOT-223`, `-5`, `-6`, `-8`, `SOT-416`, `SOT-523`, `SC-82AA`, `SOT-26-SC-74`, `SOT-346`, `SOT-23W` | gull wing, two rows | JEDEC TO-236, MO-178, MO-193, MO-203, TO-253, TO-261, JEITA SC-59, SC-70, SC-74, SC-75, SC-82 |
 | `SOT-89`, `TO-252-3`, `-5`, `TO-263-3`, `-4`, `-5`, `-7`, `-9`, `TO-268-3`, `TO-277A`, `TOLL`, `LFPAK-33`, `-56`, `-88` | `tab` | JEDEC TO-243, TO-252, TO-263, TO-268, TO-277, MO-235 |
 | `LQFP-…` and `TQFP-…`, 28 sizes each; `PQFP-…` | gull wing, four sides | JEDEC MS-026, MS-022, MS-029 |
 | `QFN-…`, `MO-241-AA` to `-AC`; `DFN-…`, `MO-240-AA` | no-lead | JEDEC MO-220, MO-241, MO-229, MO-240 |
@@ -55,8 +55,8 @@ that is how the package is known, and otherwise its common name.
 | `DO-34`, `DO-35`, `DO-41`, `DO-15`, `DO-201AD`, `DO-201AE`, `A-405`, `P600`; `DIN0204` to `DIN0922` | `axial` | JEDEC DO-204, DO-201; DIN 44061 |
 | `CAP-RADIAL-4x7` to `-22x40`, `CAP-FILM-7.2x2.5x6.5` to `-57.5x35x50-4` (the last figure is a count of 4 leads), `LED-1.8MM` to `LED-10MM`, `LED-SUPERFLUX-3MM`, `-5MM`, `LED-RECT-5X2`, `LED-SIDE-4.5X1.6`, `HC-49-U`, `HC-49-US` | `radial` | typical |
 | `HSOP-8` to `-54`, `HSSOP-36-UP`, `PowerSSO-24`, `-36`, `HTSSOP-32-UP`, `-44-UP`, `HDSOP-10-UP`, `-16-UP`, `-22-UP`; `-UP` has the metal in the top | gull wing, two rows | JEDEC MO-166 and makers' (typical) |
-| `SOP-4`, `-4-1.27`, `-4-3.8`, `LSOP-4`, `TO-269AA`, `ABS`, `DFS`, `SMDIP-4` to `-16` (optocouplers and bridges) | gull wing, two rows | typical |
-| `SOT-553`, `-563`, `-665`, `-666`, `-723`, `-963`, `SOT-89-5` | `small_outline`, prefix `SOTFL` | JEITA, typical |
+| `SOP-4`, `-4-1.27`, `-4-3.8`, `LSOP-4`, `TO-269AA`, `ABS`, `DFS`, `SMDIP-4` to `-16` (optocouplers and bridges) | gull wing, two rows | JEDEC TO-269, typical |
+| `SOT-553`, `-563`, `-665`, `-666`, `-723`, `-963`, `SOT-89-5` | `small_outline`, prefix `SOTFL` | JEDEC MO-293, JEITA SC-105, typical |
 | `LED-3528-2`, `-4`, `-6`, `LED-5050-4`, `-6`, `LED-3535-4`, `LED-2020-4`, `LED-2835`, `LED-3014`, `LED-3030`, `LED-5730` | `small_outline`, prefixes `LEDSOL`, `LEDSOFL` | typical |
 
 - **FP-OUT-2.1** Chip heights are those of thick-film resistors. A capacitor or inductor gives its own
