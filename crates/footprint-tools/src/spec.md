@@ -8,7 +8,7 @@ Orientation: top view, X right, Y up, package centre at the origin, pin 1 at the
 - `family`: needed without `jedec`. One of
   - `{"type":"chip","prefix":"RESC"}` (CAPC, CAPPC tantalum, INDC, FUSC): L W T t, b terminals narrower than the chip on top and under it
   - `{"type":"molded_flat","prefix":"SODFL"}` (DIOM, CAPMP, INDM a molded power inductor): D E A L Lp b c
-  - `{"type":"gull_wing_dual","pins":8}` (SOIC, TSSOP, SOT-23): A A1 b c D E E1 e L, D3 E3 for metal in the top
+  - `{"type":"gull_wing_dual","pins":8}` (SOIC, TSSOP, SOT-23): A A1 b c D E E1 e L, D3 E3 for metal in the top, E4 where a heat slug reaches the ends of the body with notches D4 deep (or stands out of them, D5 long over all) and A4 its thickness
   - `{"type":"gull_wing_quad","pins_x":16,"pins_y":16}` (QFP): A A1 b c D D1 E E1 e L
   - `{"type":"no_lead_dual","pins":8}` (DFN, SON) and `{"type":"no_lead_quad","pins_x":8,"pins_y":8}` (QFN): A A1 A3 b D E e L, with D2 E2 for the exposed pad
   - `{"type":"bga","rows":12,"cols":12}`: A A1 b D E e

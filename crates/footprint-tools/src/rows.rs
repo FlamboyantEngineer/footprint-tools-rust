@@ -28,6 +28,16 @@ const D2: Row = may("D2", "Exposed pad size along Y");
 const E2: Row = may("E2", "Exposed pad size along X");
 const D3: Row = may("D3", "Metal in the top along Y, for a heat sink");
 const E3: Row = may("E3", "Metal in the top along X, for a heat sink");
+const E4: Row = may(
+    "E4",
+    "Width of a heat slug where it reaches the ends of the body",
+);
+const D4: Row = may("D4", "Depth of the notches at the ends that show the slug");
+const D5: Row = may(
+    "D5",
+    "Length of a heat slug with narrow ends that stand out",
+);
+const A4: Row = may("A4", "Thickness of a heat slug that reaches the ends");
 const PITCH: Row = need("e", "Pitch");
 const LEAD: Row = need("b", "Lead width");
 const FOOT: Row = need("L", "Foot length");
@@ -72,6 +82,10 @@ const GULL_WING_DUAL: &[Row] = &[
     E2,
     D3,
     E3,
+    E4,
+    D4,
+    D5,
+    A4,
 ];
 const GULL_WING_QUAD: &[Row] = &[
     PITCH,

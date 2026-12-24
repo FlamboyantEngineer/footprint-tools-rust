@@ -652,6 +652,9 @@ pub struct Body {
     pub kind: BodyKind,
     /// Pin 1 corner chamfer in plan.
     pub pin1_chamfer: f64,
+    /// Width and depth of a notch in the middle of each end along Y, over the whole height, where a
+    /// heat slug shows.
+    pub notches: Option<[f64; 2]>,
     /// Centre in plan.
     pub at: [f64; 2],
     /// Outline in plan.
@@ -720,6 +723,7 @@ impl Body {
             z1,
             kind,
             pin1_chamfer: 0.0,
+            notches: None,
             at: [0.0; 2],
             outline: Outline::Rect,
             parts: Vec::new(),

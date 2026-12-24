@@ -12,8 +12,10 @@ mod lamps;
 mod leaded;
 mod leadless;
 mod passive;
+mod quads;
 mod slugs;
 mod small;
+mod sops;
 mod through;
 mod transistors;
 
@@ -145,6 +147,9 @@ impl Outline {
         }
     }
 }
+
+/// Where the leads leave a thin body, such as that of a TSSOP, as a share of its height.
+const THIN_EXIT: f64 = 0.5;
 
 /// Other names of an outline.
 type Names = &'static [&'static str];
@@ -314,7 +319,7 @@ fn outlines() -> Vec<Outline> {
                     ("A1", r(0.10, 0.25)),
                     ("A2", r(1.25, 1.65)),
                     ("b", r(0.31, 0.51)),
-                    ("c", r(0.17, 0.25)),
+                    ("c", r(0.10, 0.25)),
                     ("D", d),
                     ("E", n(5.80, 6.00, 6.20)),
                     ("E1", n(3.80, 3.90, 4.00)),
@@ -344,7 +349,7 @@ fn outlines() -> Vec<Outline> {
                     ("A1", r(0.10, 0.30)),
                     ("A2", r(2.05, 2.55)),
                     ("b", r(0.31, 0.51)),
-                    ("c", r(0.20, 0.33)),
+                    ("c", r(0.10, 0.33)),
                     ("D", d),
                     ("E", n(10.00, 10.30, 10.65)),
                     ("E1", n(7.40, 7.50, 7.60)),
@@ -374,7 +379,7 @@ fn outlines() -> Vec<Outline> {
                     ("A", max(1.20)),
                     ("A1", r(0.05, 0.15)),
                     ("A2", n(0.80, 1.00, 1.05)),
-                    ("b", r(0.19, 0.30)),
+                    ("b", r(0.17, 0.30)),
                     ("c", r(0.09, 0.20)),
                     ("D", tol(d, 0.10)),
                     ("E", n(6.20, 6.40, 6.60)),
@@ -383,13 +388,14 @@ fn outlines() -> Vec<Outline> {
                     ("L", n(0.45, 0.60, 0.75)),
                 ],
             )
-            .classes(&["TSSOP", "HTSSOP"]),
+            .classes(&["TSSOP", "HTSSOP"])
+            .lead_exit(THIN_EXIT),
         );
     }
     // MO-187 MSOP.
     for (id, pins, e, b) in [
         ("MSOP-8", 8, 0.65, r(0.22, 0.38)),
-        ("MSOP-10", 10, 0.50, r(0.17, 0.27)),
+        ("MSOP-10", 10, 0.50, r(0.17, 0.33)),
     ] {
         out.push(
             outline(
@@ -399,7 +405,7 @@ fn outlines() -> Vec<Outline> {
                 Family::GullWingDual { pins },
                 vec![
                     ("A", max(1.10)),
-                    ("A1", r(0.05, 0.15)),
+                    ("A1", r(0.00, 0.15)),
                     ("A2", n(0.75, 0.85, 0.95)),
                     ("b", b),
                     ("c", r(0.08, 0.23)),
@@ -410,7 +416,8 @@ fn outlines() -> Vec<Outline> {
                     ("L", n(0.40, 0.60, 0.80)),
                 ],
             )
-            .classes(&["MSOP", "VSSOP", "TSSOP", "HMSOP", "HVSSOP"]),
+            .classes(&["MSOP", "VSSOP", "TSSOP", "HMSOP", "HVSSOP"])
+            .lead_exit(THIN_EXIT),
         );
     }
     // SOT-23 family, laid out as 6 positions (3 per side).
@@ -754,6 +761,8 @@ fn outlines() -> Vec<Outline> {
     out.extend(lamps::all());
     out.extend(chips::all());
     out.extend(inductors::all());
+    out.extend(quads::all());
+    out.extend(sops::all());
     out
 }
 

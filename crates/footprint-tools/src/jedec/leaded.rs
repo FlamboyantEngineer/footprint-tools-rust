@@ -1,6 +1,6 @@
 //! Outlines of surface-mount packages with leads: gull wings, J-leads, flat leads and tabs.
 
-use super::{Names, Outline, Rows, bsc, max, n, outline, r, tol};
+use super::{Names, Outline, Rows, THIN_EXIT, bsc, max, n, outline, r, tol};
 use crate::dim::Dim;
 use crate::spec::{Family, PadOverride};
 
@@ -19,114 +19,129 @@ pub(super) fn all() -> Vec<Outline> {
 }
 
 /// A length in inches, as many of these drawings have them.
-fn inch(v: f64) -> f64 {
+pub(super) fn inch(v: f64) -> f64 {
     (v * 25.4 * 1000.0).round() / 1000.0
 }
 
+/// Variation, pins and body length, by body width and pitch.
+pub(super) type Bodies = (f64, f64, &'static [(&'static str, usize, f64)]);
+
+/// The bodies of MO-153, most of which MO-152 has as well.
+pub(super) const TSSOP: [Bodies; 9] = [
+    (
+        4.4,
+        0.65,
+        &[
+            ("AA", 8, 3.0),
+            ("AB-1", 14, 5.0),
+            ("AB", 16, 5.0),
+            ("AC", 20, 6.5),
+            ("AD", 24, 7.8),
+            ("AE", 28, 9.7),
+        ],
+    ),
+    (
+        4.4,
+        0.5,
+        &[
+            ("BA", 20, 5.0),
+            ("BB", 24, 6.5),
+            ("BC", 28, 7.8),
+            ("BC-1", 30, 7.8),
+            ("BD", 36, 9.7),
+            ("BD-1", 38, 9.7),
+            ("BE", 44, 11.0),
+            ("BF", 50, 12.5),
+        ],
+    ),
+    (
+        4.4,
+        0.4,
+        &[
+            ("CA", 24, 5.0),
+            ("CB", 32, 6.5),
+            ("CC", 36, 7.8),
+            ("CD", 48, 9.7),
+        ],
+    ),
+    (
+        6.1,
+        0.65,
+        &[
+            ("DA", 24, 7.8),
+            ("DB", 28, 9.7),
+            ("DB-1", 30, 9.7),
+            ("DC", 32, 11.0),
+            ("DD", 36, 12.5),
+            ("DD-1", 38, 12.5),
+            ("DE", 40, 14.0),
+        ],
+    ),
+    (
+        6.1,
+        0.5,
+        &[
+            ("EA", 28, 7.8),
+            ("EB", 36, 9.7),
+            ("EC", 40, 11.0),
+            ("EC-1", 44, 11.0),
+            ("ED", 48, 12.5),
+            ("EE", 56, 14.0),
+            ("EF", 64, 17.0),
+        ],
+    ),
+    (
+        6.1,
+        0.4,
+        &[
+            ("FA", 36, 7.8),
+            ("FB", 48, 9.7),
+            ("FC", 52, 11.0),
+            ("FD", 56, 12.5),
+            ("FE", 64, 14.0),
+            ("FF", 80, 17.0),
+        ],
+    ),
+    (
+        8.0,
+        0.65,
+        &[
+            ("GA", 28, 9.7),
+            ("GB", 32, 11.0),
+            ("GC", 36, 12.5),
+            ("GD", 40, 14.0),
+        ],
+    ),
+    (
+        8.0,
+        0.5,
+        &[
+            ("HA", 36, 9.7),
+            ("HB", 40, 11.0),
+            ("HC", 48, 12.5),
+            ("HD", 56, 14.0),
+        ],
+    ),
+    (
+        8.0,
+        0.4,
+        &[
+            ("JA", 48, 9.7),
+            ("JB", 52, 11.0),
+            ("JC", 56, 12.5),
+            ("JC-1", 60, 12.5),
+            ("JD", 64, 14.0),
+            ("JD-1", 68, 14.0),
+        ],
+    ),
+];
+
 /// The variations of MO-153 besides those of 4.4 mm with a pitch of 0.65 mm.
 fn tssop() -> Vec<Outline> {
-    // Variation, pins and body length, by body width and pitch.
-    type Group = (f64, f64, &'static [(&'static str, usize, f64)]);
-    const GROUPS: [Group; 8] = [
-        (
-            4.4,
-            0.5,
-            &[
-                ("BA", 20, 5.0),
-                ("BB", 24, 6.5),
-                ("BC", 28, 7.8),
-                ("BC-1", 30, 7.8),
-                ("BD", 36, 9.7),
-                ("BD-1", 38, 9.7),
-                ("BE", 44, 11.0),
-                ("BF", 50, 12.5),
-            ],
-        ),
-        (
-            4.4,
-            0.4,
-            &[
-                ("CA", 24, 5.0),
-                ("CB", 32, 6.5),
-                ("CC", 36, 7.8),
-                ("CD", 48, 9.7),
-            ],
-        ),
-        (
-            6.1,
-            0.65,
-            &[
-                ("DA", 24, 7.8),
-                ("DB", 28, 9.7),
-                ("DB-1", 30, 9.7),
-                ("DC", 32, 11.0),
-                ("DD", 36, 12.5),
-                ("DD-1", 38, 12.5),
-                ("DE", 40, 14.0),
-            ],
-        ),
-        (
-            6.1,
-            0.5,
-            &[
-                ("EA", 28, 7.8),
-                ("EB", 36, 9.7),
-                ("EC", 40, 11.0),
-                ("EC-1", 44, 11.0),
-                ("ED", 48, 12.5),
-                ("EE", 56, 14.0),
-                ("EF", 64, 17.0),
-            ],
-        ),
-        (
-            6.1,
-            0.4,
-            &[
-                ("FA", 36, 7.8),
-                ("FB", 48, 9.7),
-                ("FC", 52, 11.0),
-                ("FD", 56, 12.5),
-                ("FE", 64, 14.0),
-                ("FF", 80, 17.0),
-            ],
-        ),
-        (
-            8.0,
-            0.65,
-            &[
-                ("GA", 28, 9.7),
-                ("GB", 32, 11.0),
-                ("GC", 36, 12.5),
-                ("GD", 40, 14.0),
-            ],
-        ),
-        (
-            8.0,
-            0.5,
-            &[
-                ("HA", 36, 9.7),
-                ("HB", 40, 11.0),
-                ("HC", 48, 12.5),
-                ("HD", 56, 14.0),
-            ],
-        ),
-        (
-            8.0,
-            0.4,
-            &[
-                ("JA", 48, 9.7),
-                ("JB", 52, 11.0),
-                ("JC", 56, 12.5),
-                ("JC-1", 60, 12.5),
-                ("JD", 64, 14.0),
-                ("JD-1", 68, 14.0),
-            ],
-        ),
-    ];
     let mut out = Vec::new();
-    for (width, e, variations) in GROUPS {
+    for (width, e, variations) in TSSOP.into_iter().skip(1) {
         let b = match e {
-            0.65 => r(0.19, 0.30),
+            0.65 => r(0.17, 0.30),
             0.5 => r(0.17, 0.27),
             _ => r(0.13, 0.23),
         };
@@ -150,7 +165,8 @@ fn tssop() -> Vec<Outline> {
                         ("L", n(0.45, 0.60, 0.75)),
                     ],
                 )
-                .classes(&["TSSOP", "HTSSOP"]),
+                .classes(&["TSSOP", "HTSSOP"])
+                .lead_exit(THIN_EXIT),
             );
         }
     }
@@ -187,6 +203,7 @@ fn tssop_fine() -> Vec<Outline> {
             ],
         )
         .classes(&["TSSOP", "TVSOP"])
+        .lead_exit(THIN_EXIT)
     })
     .collect()
 }
@@ -198,9 +215,13 @@ fn ssop() -> Vec<Outline> {
         ("AA", 8, 3.0),
         ("AB", 14, 6.2),
         ("AC", 16, 6.2),
+        ("AD", 18, 7.2),
         ("AE", 20, 7.2),
+        ("AF", 22, 8.2),
         ("AG", 24, 8.2),
         ("AH", 28, 10.2),
+        ("AJ", 30, 10.2),
+        ("AK", 38, 12.6),
     ] {
         out.push(
             outline(
@@ -225,7 +246,9 @@ fn ssop() -> Vec<Outline> {
         );
     }
     for (v, pins, long) in [
+        ("AA", 14, 4.90),
         ("AB", 16, 4.90),
+        ("AC", 18, 8.66),
         ("AD", 20, 8.66),
         ("AE", 24, 8.66),
         ("AF", 28, 9.90),
@@ -240,7 +263,7 @@ fn ssop() -> Vec<Outline> {
                     ("A", r(1.35, 1.75)),
                     ("A1", r(0.10, 0.25)),
                     ("b", r(0.20, 0.30)),
-                    ("c", r(0.18, 0.25)),
+                    ("c", r(0.10, 0.25)),
                     ("D", tol(long, 0.10)),
                     ("E", n(5.79, 6.00, 6.20)),
                     ("E1", n(3.81, 3.90, 3.99)),
@@ -251,7 +274,12 @@ fn ssop() -> Vec<Outline> {
             .classes(&["QSOP", "SSOP"]),
         );
     }
-    for (v, pins, long) in [("AA", 48, 15.875), ("AB", 56, 18.415)] {
+    for (v, pins, long) in [
+        ("AA", 48, 15.875),
+        ("AB", 56, 18.415),
+        ("AC", 28, 9.525),
+        ("AD", 64, 20.955),
+    ] {
         out.push(
             outline(
                 format!("MO-118-{v}"),
@@ -309,7 +337,8 @@ fn tsop() -> Vec<Outline> {
                         ("L", n(0.50, 0.60, 0.70)),
                     ],
                 )
-                .classes(&["TSOP-I", "TSOP"]),
+                .classes(&["TSOP-I", "TSOP"])
+                .lead_exit(THIN_EXIT),
             );
         }
     }
@@ -333,7 +362,7 @@ fn tsop() -> Vec<Outline> {
                     ("A1", r(0.05, 0.15)),
                     ("A2", n(0.95, 1.00, 1.05)),
                     ("b", b),
-                    ("c", r(0.12, 0.21)),
+                    ("c", r(0.10, 0.21)),
                     ("D", tol(long, 0.13)),
                     ("E", tol(11.76, 0.20)),
                     ("E1", tol(10.16, 0.13)),
@@ -341,7 +370,8 @@ fn tsop() -> Vec<Outline> {
                     ("L", n(0.40, 0.50, 0.60)),
                 ],
             )
-            .classes(&["TSOP-II", "TSOP"]),
+            .classes(&["TSOP-II", "TSOP"])
+            .lead_exit(THIN_EXIT),
         );
     }
     out
@@ -358,7 +388,7 @@ fn soic() -> Vec<Outline> {
             ("A1", r(0.10, 0.30)),
             ("A2", r(2.05, 2.55)),
             ("b", r(0.31, 0.51)),
-            ("c", r(0.20, 0.33)),
+            ("c", r(0.10, 0.33)),
             ("D", tol(9.00, 0.20)),
             ("E", n(10.00, 10.30, 10.65)),
             ("E1", tol(7.50, 0.10)),
@@ -373,10 +403,11 @@ fn soic() -> Vec<Outline> {
         "SOIC-32, 7.5 mm body, 1.27 mm pitch",
         Family::GullWingDual { pins: 32 },
         vec![
-            ("A", max(2.64)),
+            ("A", max(2.642)),
             ("A1", r(0.10, 0.30)),
+            ("A2", n(2.083, 2.235, 2.388)),
             ("b", n(0.355, 0.406, 0.508)),
-            ("c", r(0.15, 0.32)),
+            ("c", r(0.178, 0.32)),
             ("D", n(20.625, 20.777, 20.930)),
             ("E", n(10.287, 10.465, 10.643)),
             ("E1", n(7.417, 7.518, 7.595)),
@@ -392,10 +423,10 @@ fn soic() -> Vec<Outline> {
         Family::GullWingDual { pins: 6 },
         vec![
             ("A", r(2.25, 3.00)),
-            ("A1", r(0.05, 0.20)),
+            ("A1", n(0.05, 0.10, 0.20)),
             ("A2", n(2.20, 2.50, 2.80)),
             ("b", r(0.35, 0.50)),
-            ("c", r(0.10, 0.30)),
+            ("c", r(0.13, 0.20)),
             ("D", tol(3.60, 0.10)),
             ("E", tol(7.00, 0.20)),
             ("E1", tol(4.40, 0.10)),
@@ -405,7 +436,8 @@ fn soic() -> Vec<Outline> {
     )
     .classes(&["SOP", "SOIC"])
     .names(&["SOP-5", "SO-5"]);
-    five.numbers = vec!["1", "2", "3", "4", "", "5"];
+    // Pin 1 is on the side with two leads.
+    five.numbers = vec!["1", "", "2", "3", "4", "5"];
     vec![wide, long, five]
 }
 
@@ -848,7 +880,8 @@ fn quad_flat() -> Vec<Outline> {
         pins_y: y,
     };
     let lead = |e: f64| match e {
-        0.8 | 1.0 => n(0.30, 0.37, 0.45),
+        1.0 => n(0.35, 0.42, 0.50),
+        0.8 => n(0.30, 0.37, 0.45),
         0.65 => n(0.22, 0.32, 0.38),
         0.5 => n(0.17, 0.22, 0.27),
         _ => n(0.13, 0.18, 0.23),
@@ -856,6 +889,15 @@ fn quad_flat() -> Vec<Outline> {
     let mut out = Vec::new();
     // Pins on the left and at the bottom, body along X and Y, pitch.
     for (x, y, bx, by, e) in [
+        (5, 5, 4.0, 4.0, 0.65),
+        (6, 6, 4.0, 4.0, 0.5),
+        (8, 8, 4.0, 4.0, 0.4),
+        (10, 10, 7.0, 7.0, 0.65),
+        (9, 9, 10.0, 10.0, 1.0),
+        (11, 11, 12.0, 12.0, 1.0),
+        (13, 13, 12.0, 12.0, 0.8),
+        (30, 30, 14.0, 14.0, 0.4),
+        (40, 40, 28.0, 28.0, 0.65),
         (8, 8, 5.0, 5.0, 0.5),
         (10, 10, 5.0, 5.0, 0.4),
         (16, 16, 7.0, 7.0, 0.4),
@@ -884,10 +926,25 @@ fn quad_flat() -> Vec<Outline> {
             ("LQFP", max(1.60), n(1.35, 1.40, 1.45)),
             ("TQFP", max(1.20), n(0.95, 1.00, 1.05)),
         ] {
+            // Registered at 1.4 mm only.
+            if kind == "TQFP" && (pins, e) == (160, 0.65) {
+                continue;
+            }
+            // Sizes that are sold and that the standard does not register.
+            let own = match (pins, bx) {
+                (128, 14.0) => x == y,
+                (160, 24.0) => true,
+                (_, 28.0) => kind == "TQFP",
+                _ => false,
+            };
             out.push(
                 outline(
                     format!("{kind}-{pins}-{bx:.0}x{by:.0}-{e}"),
-                    "JEDEC MS-026",
+                    if own {
+                        "Common use, rows as MS-026 (typical)"
+                    } else {
+                        "JEDEC MS-026"
+                    },
                     format!("{kind}-{pins}, {bx:.0} x {by:.0} mm body, {e} mm pitch"),
                     quad(x, y),
                     vec![
@@ -908,7 +965,8 @@ fn quad_flat() -> Vec<Outline> {
                     &["LQFP", "QFP", "HLQFP"]
                 } else {
                     &["TQFP", "QFP", "HTQFP"]
-                }),
+                })
+                .typical(if own { &["*"] } else { &[] }),
             );
         }
     }
@@ -924,11 +982,12 @@ fn quad_flat() -> Vec<Outline> {
         ("JEDEC MS-029", 60, 60, 32.0, 32.0, 0.5, 4.10, 3.40),
     ] {
         let pins = 2 * (x + y);
-        let long = standard.ends_with("22");
-        let (more, foot) = if long {
-            (3.2, n(0.73, 0.88, 1.03))
+        let metric = standard.ends_with("22");
+        // Span beyond the body, standoff, lead thickness and foot.
+        let (more, a1, c, foot) = if metric {
+            (3.2, r(0.00, 0.25), r(0.11, 0.23), n(0.73, 0.88, 1.03))
         } else {
-            (2.6, n(0.45, 0.60, 0.75))
+            (2.6, r(0.25, 0.50), r(0.09, 0.20), n(0.45, 0.60, 0.75))
         };
         let b = match e {
             0.8 => r(0.29, 0.45),
@@ -943,10 +1002,10 @@ fn quad_flat() -> Vec<Outline> {
                 quad(x, y),
                 vec![
                     ("A", max(a)),
-                    ("A1", r(0.00, 0.25)),
+                    ("A1", a1),
                     ("A2", tol(a2, 0.20)),
                     ("b", b),
-                    ("c", r(0.11, 0.23)),
+                    ("c", c),
                     ("D", bsc(by + more)),
                     ("D1", bsc(by)),
                     ("E", bsc(bx + more)),

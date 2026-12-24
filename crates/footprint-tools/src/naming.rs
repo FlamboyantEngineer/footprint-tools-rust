@@ -112,8 +112,16 @@ const OWN: &[&str] = &[
     "SOT", "TSOT", "SC", "TO-269", "ABS", "DFS", "SMDIP", "SOP-4", "LSOP",
 ];
 
-/// Kinds of SOP that have a heat sink.
-const SLUGS: &[&str] = &["HSOP", "HSSOP", "HTSSOP", "PowerSSO", "HDSOP"];
+/// Kinds of SOP that have a heat sink, and those that their size does not tell from others.
+const KINDS: &[&str] = &[
+    "HSOP", "HSSOP", "HTSSOP", "PowerSSO", "HDSOP", "TSOP-I", "TSOP-II", "WSOP-I",
+];
+
+/// Which of [`KINDS`] the outline `id` is.
+fn kind_of(id: &str) -> Option<&'static str> {
+    let of = jedec::find(id)?.kinds().first().copied()?;
+    KINDS.iter().find(|k| k.eq_ignore_ascii_case(of)).copied()
+}
 
 /// A length without trailing zeros.
 fn num(v: f64) -> String {
@@ -209,8 +217,7 @@ pub fn kicad(spec: &Spec, family: &Family, d: &Dims, pkg: &Package, pins: usize)
             match outline.as_deref() {
                 Some(id) if OWN.iter().any(|k| id.starts_with(k)) => return id.to_owned(),
                 // Those with a heat sink go by their kind, and say where it is.
-                Some(id) if SLUGS.iter().any(|k| id.starts_with(k)) => {
-                    let class = id.split('-').next().unwrap_or(id);
+                Some(id) if let Some(class) = kind_of(id) => {
                     let name = full(class, nom("E1"), nom("D"), pkg.pitch);
                     return match d.get("D3").zip(d.get("E3")) {
                         Some((along, across)) => {

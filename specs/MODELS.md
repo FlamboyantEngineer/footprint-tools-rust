@@ -31,8 +31,8 @@ Main tests: the tests of [`src/model.rs`](../crates/footprint-tools/src/model.rs
   lead goes beyond the span. The foot is measured from the corner where the undersides of slope and
   foot meet, drawn sharp. The slope is 8 degrees from upright, so that the foot is as long at the
   gauge plane, and the rest of the room is level; it leans more only where the foot is too short for
-  its bend. The foot differs from the
-  picked `L` in two cases:
+  its bend. The foot lies flat on the board, where standards let it tilt up to 8 degrees. It differs
+  from the picked `L` in two cases:
   - More than stands out of the body, `(E - E1) / 2` at the pick, is cut to that without a note. Some
     built-in outlines have such a foot at `Max`.
   - A foot too short to bend the lead in the room there is grows, to 1.12 thicknesses at most. When
@@ -53,7 +53,8 @@ Main tests: the tests of [`src/model.rs`](../crates/footprint-tools/src/model.rs
   and height, at most 0.1 mm.
 - **FP-BODY-2.6** An exposed pad is a box, or a prism with a cut corner when it has a `chamfer`. On a
   gull-wing package it is flush with the bottom of the body, 0.005 mm out of it, but never more than
-  0.095 mm above the board, and goes 0.1 mm into the body.
+  0.095 mm above the board, and goes 0.1 mm into the body. A slug that reaches the ends of the body
+  ([FP-FAM-2.10](FAMILIES.md#2-bodies)) is a prism as thick as it is.
 - **FP-BODY-2.7** The lead of a molded flat package is a bar on the board. Under a body whose `A1` is
   above the lead's thickness it also rises, one thickness wide, just inside the body's side into its
   bottom.
@@ -69,7 +70,8 @@ Main tests: the tests of [`src/model.rs`](../crates/footprint-tools/src/model.rs
 - **FP-BODY-3.1** `pin1 = { kind = "dot" }` is a disc 0.01 mm high on the flat of the body top, with an optional
   `diameter` (12 % of the shorter side, 0.25 to 1 mm, but at most 60 % of the flat top) and
   centre `at` (near the corner of the body where [pin 1](FOOTPRINT.md#1-drawing) is, as on the
-  silkscreen). `{ kind = "none" }` leaves it out.
+  silkscreen). `{ kind = "none" }` leaves it out. The height of a package is that without the mark: a
+  model at `Max` is 0.01 mm higher than `A`.
 - **FP-BODY-3.2** Without `pin1` there is a dot, except on parts without polarity, on the
   [outlines](OUTLINES.md) that have none, and on cans, cylinders, headers and flange-mounted parts,
   which show it by a band, a stripe, a tab, their shape or the square pad. The dot of a dipped array is
@@ -178,6 +180,7 @@ files have the true surfaces: cylinders, balls and tori.
 ## Known gaps
 
 - Logos and images cannot be marked. Text uses the glyphs of one stroke font.
-- Bodies are boxes with draft. Notches and ejector marks are not drawn.
+- Bodies are boxes with draft and sharp edges, where standards allow small radii. The optional bevel
+  along pin 1 of an SOIC, ejector marks, and notches other than those of a heat slug are not drawn.
 - Leads of `custom` through-hole parts are not generated, apart from `lead_height`. Use a
   [supplied model](SUPPLIED-MODELS.md).
