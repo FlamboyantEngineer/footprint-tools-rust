@@ -1,6 +1,7 @@
 //! Outlines of through-hole packages.
 
 use super::{Names, Outline, bsc, max, n, outline, r, tol};
+use crate::dim::Dim;
 use crate::spec::Family;
 
 pub(super) fn all() -> Vec<Outline> {
@@ -11,103 +12,381 @@ pub(super) fn all() -> Vec<Outline> {
     out
 }
 
-/// MS-001, MS-010 and MS-011 of plastic, and MS-030 and MS-031 of ceramic.
-fn dual_in_line() -> Vec<Outline> {
-    let mut out = Vec::new();
-    for (pins, row, long, standard) in [
-        (4, 7.62, r(4.70, 5.16), "JEDEC MS-001"),
-        (6, 7.62, r(6.86, 7.62), "JEDEC MS-001"),
-        (8, 7.62, n(9.02, 9.27, 10.16), "JEDEC MS-001-BA"),
-        (14, 7.62, n(18.67, 19.05, 19.69), "JEDEC MS-001-AA"),
-        (16, 7.62, n(18.67, 19.18, 19.69), "JEDEC MS-001-BB"),
-        (18, 7.62, n(22.35, 22.86, 23.37), "JEDEC MS-001-AC"),
-        (20, 7.62, n(24.89, 26.16, 26.92), "JEDEC MS-001-AD"),
-        (22, 7.62, n(27.43, 27.94, 28.45), "JEDEC MS-001"),
-        (24, 7.62, n(31.24, 31.75, 32.51), "JEDEC MS-001-AF"),
-        (28, 7.62, n(34.29, 35.56, 36.32), "JEDEC MO-095"),
-        (22, 10.16, n(26.67, 27.94, 28.45), "JEDEC MS-010"),
-        (24, 10.16, n(29.97, 31.75, 32.26), "JEDEC MS-010"),
-        (24, 15.24, n(29.34, 31.75, 32.77), "JEDEC MS-011-AA"),
-        (28, 15.24, n(35.05, 36.83, 39.75), "JEDEC MS-011-AB"),
-        (32, 15.24, n(41.02, 41.91, 42.67), "JEDEC MS-011"),
-        (40, 15.24, n(50.29, 51.69, 53.21), "JEDEC MS-011-AC"),
-        (48, 15.24, n(60.71, 61.47, 63.12), "JEDEC MS-011-AD"),
-        (64, 22.86, n(79.25, 81.28, 83.31), "Common use (typical)"),
-    ] {
-        let narrow = row < 8.0;
-        let body = match row {
-            7.62 => n(6.10, 6.35, 7.11),
-            10.16 => n(8.38, 8.89, 9.40),
-            15.24 => n(12.32, 13.72, 14.73),
-            _ => n(20.07, 20.57, 21.08),
+/// A row in thousandths of an inch, to the hundredth of a millimetre.
+fn mil(min: f64, nom: f64, max: f64) -> Dim {
+    let mm = |v: f64| (v * 2.54).round() / 100.0;
+    n(mm(min), mm(nom), mm(max))
+}
+
+/// The same without a nominal.
+fn mils(min: f64, max: f64) -> Dim {
+    Dim {
+        nom: None,
+        ..mil(min, min, max)
+    }
+}
+
+/// What the sizes of one registration of dual-in-line packages share.
+struct Dual {
+    prefix: &'static str,
+    /// What they are called before the pin count, in their titles and by others.
+    title: &'static str,
+    kinds: &'static [&'static str],
+    /// Between the rows, and between the leads of one.
+    row: f64,
+    pitch: f64,
+    /// All rows but the length and those two.
+    rows: Vec<(&'static str, Dim)>,
+    /// Width of the leads at the ends of those sizes that have half ones there.
+    half: Dim,
+}
+
+/// The leads at the ends of a size: like the others, or cut to the half that is inwards.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Ends {
+    Full,
+    Half,
+}
+
+impl Dual {
+    fn size(
+        &self,
+        id: &str,
+        pins: usize,
+        standard: &'static str,
+        long: Dim,
+        ends: Ends,
+    ) -> Outline {
+        let mut rows = self.rows.clone();
+        rows.extend([("D", long), ("e", bsc(self.pitch)), ("eA", bsc(self.row))]);
+        if ends == Ends::Half {
+            rows.push(("b3", self.half));
+        }
+        let pitch = if self.pitch < 2.5 {
+            format!("{} mm pitch, ", self.pitch)
+        } else {
+            String::new()
         };
-        out.push(
-            outline(
-                if narrow || (pins > 28 && row < 16.0) || row > 16.0 {
-                    format!("DIP-{pins}")
-                } else {
-                    format!("DIP-{pins}-{row}")
-                },
-                standard,
-                format!("DIP-{pins}, rows {row} mm apart"),
-                Family::DualInLine {
-                    prefix: "DIP".into(),
-                    pins,
-                },
-                vec![
-                    ("A", max(if narrow { 5.33 } else { 6.35 })),
-                    ("A1", r(0.38, 0.76)),
-                    ("A2", n(2.92, 3.30, 4.95)),
-                    ("b", n(0.36, 0.46, 0.56)),
-                    ("b1", n(1.14, 1.52, 1.78)),
-                    ("c", n(0.20, 0.25, 0.36)),
-                    ("D", long),
-                    ("E1", body),
-                    ("e", bsc(2.54)),
-                    ("eA", bsc(row)),
-                    ("L", n(2.92, 3.30, 3.81)),
-                ],
-            )
-            .classes(&["DIP", "PDIP", "DIL"]),
-        );
+        let family = Family::DualInLine {
+            prefix: self.prefix.into(),
+            pins,
+        };
+        let what = format!("{}-{pins}, {pitch}rows {} mm apart", self.title, self.row);
+        outline(id, standard, what, family, rows).classes(self.kinds)
     }
-    for (pins, long) in [
-        (8, 9.91),
-        (14, 19.43),
-        (16, 19.43),
-        (18, 22.86),
-        (20, 24.26),
-        (24, 32.00),
-        (28, 36.83),
-        (40, 52.07),
-    ] {
-        let row = if pins > 20 { 15.24 } else { 7.62 };
-        out.push(
-            outline(
-                format!("CDIP-{pins}"),
-                "MIL-STD-1835 (typical)",
-                format!("Ceramic DIP-{pins}, rows {row} mm apart"),
-                Family::DualInLine {
-                    prefix: "CDIP".into(),
-                    pins,
-                },
-                vec![
-                    ("A", max(if pins > 20 { 5.72 } else { 5.08 })),
-                    ("A1", r(0.38, 1.52)),
-                    ("b", n(0.36, 0.46, 0.58)),
-                    ("b1", n(1.14, 1.52, 1.65)),
-                    ("c", n(0.20, 0.25, 0.38)),
-                    ("D", tol(long, 0.40)),
-                    ("E1", tol(if pins > 20 { 13.97 } else { 7.24 }, 0.35)),
-                    ("e", bsc(2.54)),
-                    ("eA", bsc(row)),
-                    ("L", r(3.18, 5.08)),
-                ],
-            )
-            .classes(&["CDIP", "CERDIP"])
+}
+
+/// MS-001, MS-010, MS-011 and others of plastic, and MS-030 to MS-032 of ceramic.
+fn dual_in_line() -> Vec<Outline> {
+    let mut out = plastic();
+    out.extend(ceramic());
+    out.extend(oscillators());
+    out
+}
+
+const DIP: &[&str] = &["DIP", "PDIP", "DIL"];
+const CDIP: &[&str] = &["CDIP", "CERDIP"];
+
+fn plastic() -> Vec<Outline> {
+    use Ends::{Full, Half};
+    let dual = |row, rows, half| Dual {
+        prefix: "DIP",
+        title: "DIP",
+        kinds: DIP,
+        row,
+        pitch: 2.54,
+        rows,
+        half,
+    };
+    let ms001 = dual(
+        7.62,
+        vec![
+            ("A", max(5.33)),
+            ("A1", r(0.38, 0.76)),
+            ("A2", mil(115.0, 130.0, 195.0)),
+            ("b", mil(14.0, 18.0, 22.0)),
+            ("b1", mil(45.0, 60.0, 70.0)),
+            ("c", mil(8.0, 10.0, 14.0)),
+            ("E1", mil(240.0, 250.0, 280.0)),
+            ("L", mil(115.0, 130.0, 150.0)),
+        ],
+        mil(30.0, 39.0, 45.0),
+    );
+    let mo001 = dual(
+        7.62,
+        vec![
+            ("A", r(2.92, 5.46)),
+            ("A1", r(0.38, 1.75)),
+            ("b", r(0.38, 0.53)),
+            ("b1", r(1.02, 1.78)),
+            ("c", r(0.20, 0.30)),
+            ("E1", r(5.71, 7.11)),
+            ("L", r(2.54, 3.81)),
+        ],
+        ms001.half,
+    );
+    let mo095 = dual(
+        7.62,
+        vec![
+            ("A", max(4.57)),
+            ("A1", r(0.38, 0.76)),
+            ("A2", n(3.05, 3.43, 3.81)),
+            ("b", n(0.36, 0.46, 0.56)),
+            ("b1", n(1.14, 1.27, 1.52)),
+            ("c", n(0.20, 0.25, 0.38)),
+            ("E1", n(6.99, 7.24, 7.49)),
+            ("L", n(2.79, 3.30, 3.81)),
+        ],
+        n(0.76, 1.02, 1.14),
+    );
+    let ms010 = dual(
+        10.16,
+        vec![
+            ("A", max(5.33)),
+            ("A1", r(0.38, 0.76)),
+            ("A2", mil(125.0, 140.0, 195.0)),
+            ("b", mil(14.0, 18.0, 22.0)),
+            ("b1", mil(45.0, 60.0, 65.0)),
+            ("c", mils(9.0, 15.0)),
+            ("E1", mil(330.0, 360.0, 390.0)),
+            ("L", mil(115.0, 130.0, 160.0)),
+        ],
+        ms001.half,
+    );
+    let ms011 = dual(
+        15.24,
+        vec![
+            ("A", max(6.35)),
+            ("A1", r(0.38, 0.76)),
+            ("A2", mils(125.0, 195.0)),
+            ("b", mils(14.0, 22.0)),
+            ("b1", mils(30.0, 70.0)),
+            ("c", mils(8.0, 15.0)),
+            ("E1", mils(485.0, 580.0)),
+            ("L", mils(115.0, 200.0)),
+        ],
+        ms001.half,
+    );
+    let mo015 = dual(
+        15.24,
+        vec![
+            ("A", mils(170.0, 200.0)),
+            ("A1", mils(15.0, 50.0)),
+            ("b", mils(16.0, 22.0)),
+            ("b1", mils(45.0, 67.0)),
+            ("c", mils(9.0, 15.0)),
+            ("E1", mils(530.0, 560.0)),
+            ("L", mils(120.0, 150.0)),
+        ],
+        ms001.half,
+    );
+    let mo016 = dual(
+        22.86,
+        vec![
+            ("A", max(5.59)),
+            ("A1", r(0.38, 0.76)),
+            ("A2", n(3.81, 4.32, 4.83)),
+            ("b", n(0.36, 0.46, 0.56)),
+            ("b1", n(1.27, 1.52, 1.78)),
+            ("c", n(0.20, 0.25, 0.38)),
+            ("E1", n(20.07, 20.32, 21.34)),
+            ("L", n(2.79, 3.30, 3.81)),
+        ],
+        ms001.half,
+    );
+    let common = "Common use (typical)";
+    vec![
+        ms001
+            .size("DIP-4", 4, common, r(4.70, 5.16), Full)
             .typical(&["*"]),
-        );
-    }
+        mo001.size("DIP-6", 6, "JEDEC MO-001-AM", r(8.13, 9.39), Full),
+        ms001.size(
+            "DIP-8",
+            8,
+            "JEDEC MS-001-BA",
+            mil(355.0, 365.0, 400.0),
+            Half,
+        ),
+        ms001.size(
+            "DIP-14",
+            14,
+            "JEDEC MS-001-AA",
+            mil(735.0, 750.0, 775.0),
+            Full,
+        ),
+        ms001.size(
+            "DIP-16",
+            16,
+            "JEDEC MS-001-BB",
+            mil(735.0, 755.0, 775.0),
+            Half,
+        ),
+        ms001.size(
+            "DIP-18",
+            18,
+            "JEDEC MS-001-AC",
+            mil(880.0, 900.0, 920.0),
+            Full,
+        ),
+        ms001.size(
+            "DIP-20",
+            20,
+            "JEDEC MS-001-AD",
+            mil(980.0, 1030.0, 1060.0),
+            Full,
+        ),
+        ms001.size(
+            "DIP-22",
+            22,
+            "JEDEC MS-001-AE",
+            mil(1145.0, 1155.0, 1165.0),
+            Full,
+        ),
+        ms001.size(
+            "DIP-24",
+            24,
+            "JEDEC MS-001-AF",
+            mil(1230.0, 1250.0, 1280.0),
+            Full,
+        ),
+        mo095.size(
+            "DIP-28",
+            28,
+            "JEDEC MO-095-AH",
+            n(34.16, 34.67, 35.18),
+            Half,
+        ),
+        ms010.size(
+            "DIP-22-10.16",
+            22,
+            "JEDEC MS-010-AA",
+            mil(1065.0, 1085.0, 1120.0),
+            Full,
+        ),
+        ms010.size(
+            "DIP-24-10.16",
+            24,
+            "JEDEC MS-010-AB",
+            mil(1165.0, 1185.0, 1220.0),
+            Full,
+        ),
+        ms011.size(
+            "DIP-24-15.24",
+            24,
+            "JEDEC MS-011-AA",
+            mils(1150.0, 1290.0),
+            Full,
+        ),
+        ms011.size(
+            "DIP-28-15.24",
+            28,
+            "JEDEC MS-011-AB",
+            mils(1380.0, 1565.0),
+            Full,
+        ),
+        mo015.size("DIP-32", 32, "JEDEC MO-015-AP", mils(1600.0, 1670.0), Full),
+        ms011.size("DIP-40", 40, "JEDEC MS-011-AC", mils(1980.0, 2095.0), Full),
+        ms011.size("DIP-48", 48, "JEDEC MS-011-AD", mils(2385.0, 2480.0), Full),
+        mo016.size(
+            "DIP-64",
+            64,
+            "JEDEC MO-016-AD",
+            n(81.28, 81.53, 81.79),
+            Full,
+        ),
+    ]
+}
+
+/// The rows that the ceramic ones have besides the height, the width and the length.
+fn sealed(high: f64, width: Dim) -> Vec<(&'static str, Dim)> {
+    vec![
+        ("A", max(high)),
+        ("A1", r(0.38, 0.76)),
+        ("A2", mils(140.0, 175.0)),
+        ("b", mils(15.0, 23.0)),
+        ("b1", mils(45.0, 65.0)),
+        ("c", mils(8.0, 14.0)),
+        ("E1", width),
+        ("L", mils(125.0, 200.0)),
+    ]
+}
+
+fn ceramic() -> Vec<Outline> {
+    use Ends::{Full, Half};
+    let dual = |row, rows| Dual {
+        prefix: "CDIP",
+        title: "Ceramic DIP",
+        kinds: CDIP,
+        row,
+        pitch: 2.54,
+        rows,
+        half: mils(23.0, 45.0),
+    };
+    let ms030 = dual(7.62, sealed(5.08, mil(280.0, 288.0, 296.0)));
+    let ms032 = dual(15.24, sealed(5.72, mil(512.0, 520.0, 528.0)));
+    vec![
+        ms030.size(
+            "CDIP-8",
+            8,
+            "JEDEC MO-036-AA",
+            mil(372.0, 380.0, 388.0),
+            Half,
+        ),
+        ms030.size(
+            "CDIP-14",
+            14,
+            "JEDEC MS-030-AB",
+            mil(752.0, 760.0, 780.0),
+            Full,
+        ),
+        ms030.size(
+            "CDIP-16",
+            16,
+            "JEDEC MS-030-AC",
+            mil(752.0, 760.0, 780.0),
+            Half,
+        ),
+        ms030.size(
+            "CDIP-18",
+            18,
+            "JEDEC MS-030-AD",
+            mil(882.0, 890.0, 910.0),
+            Full,
+        ),
+        ms030.size(
+            "CDIP-20",
+            20,
+            "JEDEC MS-030-AE",
+            mil(942.0, 950.0, 970.0),
+            Half,
+        ),
+        ms032.size(
+            "CDIP-24",
+            24,
+            "JEDEC MS-032-AA",
+            mil(1242.0, 1250.0, 1270.0),
+            Full,
+        ),
+        ms032.size(
+            "CDIP-28",
+            28,
+            "JEDEC MS-032-AB",
+            mil(1442.0, 1450.0, 1470.0),
+            Full,
+        ),
+        ms032.size(
+            "CDIP-40",
+            40,
+            "JEDEC MS-032-AD",
+            mil(2042.0, 2050.0, 2070.0),
+            Full,
+        ),
+    ]
+}
+
+/// Oscillators in a metal can on the pins of a DIP.
+fn oscillators() -> Vec<Outline> {
+    let mut out = Vec::new();
     for (pins, row, long) in [(14, 7.62, 20.32), (8, 7.62, 12.70)] {
         out.push(
             outline(
@@ -235,12 +514,13 @@ fn axial() -> Vec<Outline> {
             "JEDEC DO-204-AC",
             &["DO-204AC", "DO-204-AC"],
             r(5.80, 7.62),
-            r(2.60, 3.60),
+            r(2.65, 3.55),
             r(0.69, 0.89),
         ),
         (
             "DO-201AD",
             "JEDEC DO-201-AD",
+            // DO-27 is what the parts are called; the AA of DO-201 that it was has thinner leads.
             &["DO-201", "DO-201-AD", "DO-27"],
             r(7.20, 9.53),
             r(4.80, 5.30),
@@ -259,7 +539,7 @@ fn axial() -> Vec<Outline> {
             "JEDEC DO-201-AE",
             &["DO-201-AE"],
             r(7.50, 9.00),
-            r(5.00, 5.60),
+            r(4.78, 5.33),
             r(0.94, 1.07),
         ),
         (
