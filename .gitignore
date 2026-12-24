@@ -2,3 +2,4 @@ target/
 dist/
 /.pcb-build.lock
 /.pcb-build.active
+/.footprint-web-*/

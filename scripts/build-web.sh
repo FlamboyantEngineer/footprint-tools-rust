@@ -1,7 +1,7 @@
 #!/usr/bin/env sh
-# Builds the web previewer into dist/web (index.html, footprint_viewer.js, footprint_viewer_bg.wasm).
-# Needs `rustup target add wasm32-unknown-unknown` and
-# `cargo install wasm-bindgen-cli --version <the wasm-bindgen version in Cargo.lock>`.
+# Use the footprint alias, or opt into a standalone cold build with --cold.
+# --verify checks the generated assets without publishing to dist/web.
+# The Python runner selects the matching CLI and holds the lease through packaging.
 set -eu
 cd "$(dirname "$0")/.."
 case "$(uname -s)" in

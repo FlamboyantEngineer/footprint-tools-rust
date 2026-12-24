@@ -1,7 +1,7 @@
 //! An 8-lead QFN with an exposed pad, from an explicit recommendation: every land, opening and
 //! minimum is given, and the board is exactly that.
 //!
-//! `cargo run -p footprint-tools --no-default-features --example explicit_qfn`
+//! `python ../pcb-dev.py footprint run -p footprint-tools --no-default-features --example explicit_qfn`
 
 use ecad_model::Point;
 use ecad_model::board::PadShape;
