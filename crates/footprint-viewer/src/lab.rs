@@ -14,7 +14,7 @@ const CHIP_LEDS: &[&str] = &["LED-0*", "LED-1206", "LED-1210-4"];
 pub(crate) enum Kind {
     /// One package: a [package name](lookup::find) or a spec in TOML.
     One(&'static str),
-    /// The built-in outlines with these ids, or whose ids start with what is before a `*`. One
+    /// The built-in outlines with these ids, or whose ids start and end with what is around a `*`. One
     /// that fits several goes to the closest.
     Outlines(&'static [&'static str]),
     /// The same, and more packages with their titles.
@@ -442,13 +442,29 @@ pub(crate) const KINDS: &[(&str, &[Type])] = &[
         "Grid arrays",
         &[
             (
-                "BGA",
-                "ball",
+                "BGA, 1 mm and wider",
+                "ball grid",
+                Outlines(&["BGA-*-1.0", "BGA-*-1.27", "BGA-*-1.5"]),
+            ),
+            (
+                "BGA, 0.65 to 0.8 mm",
+                "ball grid FBGA",
+                Outlines(&["BGA-*-0.8", "BGA-*-0.75", "BGA-*-0.7", "BGA-*-0.65"]),
+            ),
+            (
+                "BGA, 0.5 mm and finer",
+                "ball grid FBGA WLCSP",
+                Outlines(&["BGA-*-0.5", "BGA-*-0.4", "BGA-*-0.35"]),
+            ),
+            (
+                "BGA, other grids",
+                "ball staggered two pitches",
                 More(
                     &["BGA-*"],
                     &[("BGA-50, staggered", "BGAS50C80P10X10_900X900X120N")],
                 ),
             ),
+            ("BGA, ceramic", "ball CBGA", Outlines(&["CBGA-*"])),
             (
                 "LGA",
                 "land",
@@ -462,9 +478,9 @@ pub(crate) const KINDS: &[(&str, &[Type])] = &[
             ),
             (
                 "CGA",
-                "column pillar",
+                "column pillar CCGA",
                 More(
-                    &[],
+                    &["CGA-*"],
                     &[
                         ("CGA-64, columns", "CGA64C127P8X8_1100X1100X500N"),
                         ("CGA-64, pillars", "PCGA64S127P8X8_1100X1100X500N"),
@@ -474,7 +490,10 @@ pub(crate) const KINDS: &[(&str, &[Type])] = &[
             (
                 "PGA",
                 "pin through-hole",
-                One("PGA100P254C10R10L2700X2700H450B"),
+                More(
+                    &["MS-017-*"],
+                    &[("PGA-100, full grid", "PGA100P254C10R10L2700X2700H450B")],
+                ),
             ),
         ],
     ),
@@ -694,10 +713,13 @@ pub(crate) fn packages() -> Vec<Vec<Vec<Package>>> {
             outline,
         })
         .collect();
-    // Chip sizes by their code, from 008004 up, before the arrays of them.
+    // Chip sizes by their code, from 008004 up, before the arrays of them, and grids by their
+    // balls.
     listed.sort_by_cached_key(|l| {
         let id = is_chip(&l.outline).then(|| l.outline.id.clone());
-        (id.is_none(), id)
+        let balls = matches!(l.outline.family(), Family::Bga { .. });
+        let balls = if balls { l.outline.pin_count() } else { 0 };
+        (id.is_none(), id, balls)
     });
     let built_in = |g: usize, k: usize| {
         let own = listed.iter().filter(|l| l.kind == Some((g, k)));
@@ -764,8 +786,8 @@ fn closest(o: &Outline) -> Option<(usize, usize)> {
                 continue;
             };
             for p in *patterns {
-                let fits = match p.strip_suffix('*') {
-                    Some(start) => o.id.starts_with(start),
+                let fits = match p.split_once('*') {
+                    Some((start, end)) => o.id.starts_with(start) && o.id.ends_with(end),
                     None => o.id == *p,
                 };
                 if fits && best.is_none_or(|(most, _)| p.len() > most) {
