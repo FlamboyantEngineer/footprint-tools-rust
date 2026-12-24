@@ -14,6 +14,8 @@ enum Slug {
 
 /// One package, or two when the metal can be on either side.
 struct Sop {
+    /// The variation, where another package has the same kind and pins.
+    variation: &'static str,
     /// Kind of package, pins and pitch.
     kind: &'static str,
     pins: usize,
@@ -34,6 +36,7 @@ struct Sop {
 
 pub(super) fn all() -> Vec<Outline> {
     let power_so = |pins, e, b, names| Sop {
+        variation: "",
         kind: "HSOP",
         pins,
         e,
@@ -46,6 +49,7 @@ pub(super) fn all() -> Vec<Outline> {
         slug: [tol(6.00, 0.20), tol(9.60, 0.20)],
     };
     let power_sso = |pins, e, b, names| Sop {
+        variation: "",
         kind: "PowerSSO",
         pins,
         e,
@@ -110,6 +114,7 @@ pub(super) fn all() -> Vec<Outline> {
         ),
         power_sso(36, 0.50, r(0.18, 0.36), [&["PSSO-36"], &["POWERSSO-36-UP"]]),
         Sop {
+            variation: "",
             kind: "HTSSOP",
             pins: 32,
             e: 0.65,
@@ -122,6 +127,7 @@ pub(super) fn all() -> Vec<Outline> {
             slug: [tol(3.71, 0.35), tol(3.81, 0.35)],
         },
         Sop {
+            variation: "",
             kind: "HTSSOP",
             pins: 44,
             e: 0.635,
@@ -134,6 +140,7 @@ pub(super) fn all() -> Vec<Outline> {
             slug: [r(3.85, 4.43), r(6.72, 7.30)],
         },
         Sop {
+            variation: "",
             kind: "HSOP",
             pins: 8,
             e: 1.27,
@@ -156,6 +163,7 @@ pub(super) fn all() -> Vec<Outline> {
             slug: [r(2.00, 2.41), r(2.60, 3.10)],
         },
         Sop {
+            variation: "",
             kind: "HSOP",
             pins: 32,
             e: 0.65,
@@ -168,6 +176,7 @@ pub(super) fn all() -> Vec<Outline> {
             slug: [tol(4.70, 0.20), tol(4.70, 0.20)],
         },
         Sop {
+            variation: "",
             kind: "HSOP",
             pins: 54,
             e: 0.65,
@@ -181,6 +190,7 @@ pub(super) fn all() -> Vec<Outline> {
         },
         // Power transistors cooled from the top.
         Sop {
+            variation: "",
             kind: "HDSOP",
             pins: 10,
             e: 1.14,
@@ -193,6 +203,7 @@ pub(super) fn all() -> Vec<Outline> {
             slug: [tol(10.60, 0.10), tol(5.32, 0.10)],
         },
         Sop {
+            variation: "",
             kind: "HDSOP",
             pins: 22,
             e: 1.14,
@@ -205,6 +216,7 @@ pub(super) fn all() -> Vec<Outline> {
             slug: [tol(9.33, 0.10), tol(13.20, 0.10)],
         },
         Sop {
+            variation: "",
             kind: "HDSOP",
             pins: 16,
             e: 1.20,
@@ -216,6 +228,45 @@ pub(super) fn all() -> Vec<Outline> {
             lead: [n(0.60, 0.70, 0.85), n(0.45, 0.50, 0.65), r(1.40, 1.60)],
             slug: [tol(5.67, 0.10), tol(9.46, 0.10)],
         },
+        Sop {
+            variation: "AC",
+            kind: "HDSOP",
+            pins: 22,
+            e: 1.14,
+            standard: "JEDEC MO-354",
+            names: [&[], &["MO-354-AC"]],
+            sides: &[Slug::Up],
+            body: [tol(15.00, 0.10), tol(15.40, 0.10), tol(20.96, 0.15)],
+            high: [n(2.20, 2.30, 2.35), r(0.00, 0.15)],
+            lead: [r(0.50, 0.70), n(0.46, 0.50, 0.58), r(1.20, 1.40)],
+            slug: [tol(10.33, 0.10), tol(13.20, 0.10)],
+        },
+        Sop {
+            variation: "",
+            kind: "HDSOP",
+            pins: 22,
+            e: 1.14,
+            standard: "JEDEC MO-354",
+            names: [&["MO-354-BA"], &[]],
+            sides: &[Slug::Down],
+            body: [tol(15.00, 0.10), tol(15.40, 0.10), tol(20.96, 0.15)],
+            high: [n(2.20, 2.30, 2.35), r(0.00, 0.15)],
+            lead: [r(0.50, 0.70), n(0.46, 0.50, 0.58), r(1.20, 1.40)],
+            slug: [tol(10.33, 0.10), tol(13.20, 0.10)],
+        },
+        Sop {
+            variation: "",
+            kind: "HSSOP",
+            pins: 10,
+            e: 1.00,
+            standard: "JEDEC MO-351",
+            names: [&[], &["MO-351"]],
+            sides: &[Slug::Up],
+            body: [tol(5.15, 0.10), tol(5.48, 0.10), tol(7.68, 0.20)],
+            high: [tol(1.35, 0.05), r(0.00, 0.06)],
+            lead: [r(0.40, 0.46), r(0.25, 0.27), tol(0.65, 0.10)],
+            slug: [tol(3.86, 0.10), tol(4.55, 0.10)],
+        },
     ];
     all.iter().flat_map(Sop::outlines).collect()
 }
@@ -226,7 +277,10 @@ impl Sop {
     }
 
     fn outline(&self, side: Slug) -> Outline {
-        let id = format!("{}-{}", self.kind, self.pins);
+        let mut id = format!("{}-{}", self.kind, self.pins);
+        if !self.variation.is_empty() {
+            id = format!("{id}-{}", self.variation);
+        }
         let ([d, e1, e], [across, along]) = (self.body, self.slug);
         let (words, names, metal) = match side {
             Slug::Down => (
@@ -285,6 +339,7 @@ impl Sop {
         match (self.kind, self.pins) {
             ("HDSOP", 16) => made.lead_exit(0.56),
             ("HDSOP", _) => made.lead_exit(0.53),
+            ("HSSOP", 10) => made.lead_exit(0.60),
             _ => made,
         }
     }
