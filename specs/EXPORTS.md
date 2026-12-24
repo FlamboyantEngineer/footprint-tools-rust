@@ -70,6 +70,18 @@ All writers return bytes or text and cannot fail. Heights are measured from the 
 - **FP-FILE-3.8** `ecad::number_pads` replaces the texts of a board by the number of each pad, in its
   middle, for a picture. The largest of several pads with one number gets it.
 
+## 4. Two models of one part
+
+- **FP-FILE-4.1** `Spec::for_rendering` gives the spec of the simplified model, without `inside`, and
+  `Spec::for_analysis` that of the detailed one, with the `inside` of the spec or an estimated one. The
+  footprint and its name are the same for both.
+- **FP-FILE-4.2** `ecad::analysis_model` gives the detailed model as `<name>.analysis.step`, for
+  `Component::analysis_models`, and `None` for a package whose inside is not drawn.
+- **FP-FILE-4.3** `analysis.file` names a detailed model for any package. It is read and placed as a
+  [supplied model](SUPPLIED-MODELS.md), and can go beside a generated or another supplied one.
+- **FP-FILE-4.4** `kicad_tools` stores it in the footprint without a 3D model entry, so that KiCad does not
+  draw it, and reads both back. `SceneOptions::models` of `pcb-scene3d` chooses which to show.
+
 ## Tested with
 
 Windows 11, 22 December 2026. The editor and board rule checks remain open.
