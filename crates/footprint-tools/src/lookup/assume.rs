@@ -141,6 +141,9 @@ pub(super) fn fill(n: &Named, t: &mut Table) {
             put(t, "L", Dim::new(0.30, 0.40, 0.50));
             put(t, "A", Dim::max_only(1.0));
             put(t, "A3", Dim::basic(0.2));
+            if n.set_in {
+                put(t, "L1", Dim::basic(0.05));
+            }
             if n.exposed {
                 let quad = matches!(n.family, Family::NoLeadQuad { .. });
                 let within = |v: f64| neat((v - 1.55).max(0.3 * v));

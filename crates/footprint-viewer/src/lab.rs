@@ -183,7 +183,14 @@ pub(crate) const KINDS: &[(&str, &[Type])] = &[
                 "DFN",
                 "",
                 More(
-                    &["DFN1006-2", "DFN0603-2"],
+                    &[
+                        "DFN1006-2",
+                        "DFN0603-2",
+                        "MO-343-*",
+                        "MO-236-AC",
+                        "MO-236-AD",
+                        "MO-236-EA",
+                    ],
                     &[("1.4 x 0.9 mm", "DIODFN140X90X50-2N")],
                 ),
             ),
@@ -231,6 +238,19 @@ pub(crate) const KINDS: &[(&str, &[Type])] = &[
                         ("Flat terminals, 1.8 x 1.2 mm", "LEDSF180X120X60-2N"),
                     ],
                 ),
+            ),
+            (
+                "SON",
+                "without exposed pad USON XSON",
+                Outlines(&[
+                    "MO-252-*",
+                    "MO-287-*",
+                    "MO-236-BA",
+                    "MO-236-DA",
+                    "MO-196-*",
+                    "MO-197-*",
+                    "MO-209-*",
+                ]),
             ),
             (
                 "PLCC",
@@ -412,7 +432,10 @@ pub(crate) const KINDS: &[(&str, &[Type])] = &[
                 "SOJ and SOL",
                 "J-leads",
                 More(
-                    &["MS-023-*", "MS-027-*"],
+                    &[
+                        "MS-023-*", "MS-027-*", "MO-077-*", "MO-088-*", "MO-091-*", "MO-105-*",
+                        "MO-121-*", "MO-123-*", "MO-124-*", "MO-165-*", "MO-181-*", "MO-199-*",
+                    ],
                     &[("SOL-26, leads bent in", "SOL127P900X380-26N")],
                 ),
             ),
@@ -466,16 +489,32 @@ pub(crate) const KINDS: &[(&str, &[Type])] = &[
             (
                 "Ceramic QFP",
                 "CQFP",
-                One(
-                    "[family]\ntype = \"chip_carrier\"\nprefix = \"CQFP\"\npins_x = 16\npins_y = 16\n\n[dims]\ne = 0.8\nb = [0.3, 0.45]\nL = [0.45, 0.75]\nE = 17.2\nE1 = 14\nD = 17.2\nD1 = 14\nA = 2.45\nA1 = 0.2\nc = 0.15\n",
-                ),
+                Outlines(&["MO-082-*", "MO-084-*", "MO-114-*"]),
             ),
-            ("QFN", "DHVQFN MO-241", Outlines(&["QFN-*", "MO-241-*"])),
+            (
+                "QFN",
+                "DHVQFN MO-241",
+                Outlines(&[
+                    "QFN-*", "MO-241-*", "WQFN-*", "UQFN-*", "MO-251-*", "MO-254-*", "MO-255-*",
+                    "MO-247-*", "MO-257-*", "MO-263-*",
+                ]),
+            ),
             (
                 "DFN",
                 "SON transistor",
                 More(
-                    &["DFN-*", "MO-240-*", "DFN1006-3"],
+                    &[
+                        "DFN-*",
+                        "UDFN-*",
+                        "MO-240-*",
+                        "MO-245-*",
+                        "MO-232-*",
+                        "MO-340-*",
+                        "MO-364-*",
+                        "DFN1006-3",
+                        "MO-236-AA",
+                        "MO-236-AB",
+                    ],
                     &[("Transistor, 1.2 x 0.8 mm", "TRXDFN120X80X50-3N")],
                 ),
             ),
@@ -483,7 +522,7 @@ pub(crate) const KINDS: &[(&str, &[Type])] = &[
                 "PLCC",
                 "chip carrier J-leads",
                 More(
-                    &["MS-018-*", "MS-016-*"],
+                    &["MS-018-*", "MS-016-*", "MO-047-*", "MO-087-*"],
                     &[
                         ("PLCC-36", "PLCC127P1500X1500X440-36N"),
                         ("PLCC-36, pin 1 at the side", "PLCCS127P1700X1700X440-36N"),
@@ -491,10 +530,15 @@ pub(crate) const KINDS: &[(&str, &[Type])] = &[
                 ),
             ),
             (
+                "Ceramic, three plates",
+                "TO-276 transistor",
+                Outlines(&["TO-276-*"]),
+            ),
+            (
                 "LCC",
                 "leadless chip carrier",
                 More(
-                    &["LCC-*"],
+                    &["LCC-*", "MO-041-*", "MS-014-*"],
                     &[("LCC-40, pin 1 at the side", "LCCS65P820X820X220-40N")],
                 ),
             ),

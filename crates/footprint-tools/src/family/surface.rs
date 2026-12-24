@@ -485,6 +485,9 @@ fn lidded(body: &mut Body, o: &Options, notched: bool) {
     body.panels = Some(vec![Panel::flat(Face::Top, middle, flat)]);
 }
 
+/// How far the metal up the ends of a small no-lead package goes into them and stands out, mm.
+const FLANK: f64 = 0.01;
+
 pub(super) fn dfn(
     d: &Dims,
     pick: Pick,
@@ -504,39 +507,88 @@ pub(super) fn dfn(
     } else {
         0.0
     };
+    let first = d.get("L1").filter(|_| pins == 2).unwrap_or(l);
     let single = if pins == 3 {
         (d.or("L1", l), d.need("b1")?)
     } else {
         (l, b)
     };
-    let left = -e / 2.0;
+    let right = d.get("e2").map_or(e / 2.0, |v| v.nominal());
+    if !(0.0..=e).contains(&right) {
+        return Err(Error::Invalid(format!(
+            "e2 is {right:.2} mm: the terminals on the right are 0 to e ({e:.2} mm) from the middle"
+        )));
+    }
+    let left = right - e;
     let places: Vec<([f64; 2], (Dim, Dim))> = match pins {
-        2 => vec![([left, 0.0], (l, b)), ([-left, 0.0], (l, b))],
+        2 => vec![([left, 0.0], (first, b)), ([right, 0.0], (l, b))],
         3 => vec![
             ([left, down], (l, b)),
             ([left, -down], (l, b)),
-            ([-left, 0.0], single),
+            ([right, 0.0], single),
         ],
         _ => vec![
             ([left, down], (l, b)),
             ([left, -down], (l, b)),
-            ([-left, -down], (l, b)),
-            ([-left, down], (l, b)),
+            ([right, -down], (l, b)),
+            ([right, down], (l, b)),
         ],
     };
     let ipc = Ipc::new(LeadFamily::Underbody, o.ipc);
     let z = d.or("A1", Dim::new(0.0, 0.02, 0.05)).pick(pick).max(0.005);
+    let end = bx.pick(pick) / 2.0;
+    let flank = d.get("b3").zip(d.get("T"));
+    let flank = flank.map(|(b3, t)| [b3.pick(pick), t.pick(pick)]);
+    let top = d.get("A").map_or(1.0, |a| a.pick(pick));
+    if let Some([_, high]) = flank.filter(|f| f[1] >= top) {
+        return Err(Error::Invalid(format!(
+            "the metal up the ends (T {high:.2} mm) is not lower than the body (A {top:.2} mm)"
+        )));
+    }
     let mut slots = Vec::new();
     for (i, (at, (l, b))) in places.into_iter().enumerate() {
         let id = (i + 1).to_string();
         let size = [ipc.around(l.maximum()), ipc.around(b.maximum())];
         let (hx, hy) = (l.pick(pick) / 2.0, b.pick(pick) / 2.0);
+        // The longest terminals beside metal on the ends stop at the end.
+        let hx = match flank {
+            Some(_) => hx.min((end - at[0].abs()).max(0.0)),
+            None => hx,
+        };
+        let min = [at[0] - hx, at[1] - hy, 0.0];
+        let max = [at[0] + hx, at[1] + hy, z + 0.05];
+        let lead = match flank {
+            Some([wide, high]) => {
+                // Metal on the end of the body, joined to the terminal by a neck as wide.
+                let (half, out) = (wide.min(2.0 * hy) / 2.0, at[0].signum());
+                let slab = |from: f64, to: f64, z: f64| {
+                    block(
+                        [from.min(to), at[1] - half, 0.0],
+                        [from.max(to), at[1] + half, z],
+                    )
+                };
+                let mut shapes = vec![
+                    block(min, max),
+                    slab(out * (end - FLANK), out * (end + FLANK), high),
+                ];
+                if out * at[0] + hx < end - FLANK - 1e-6 {
+                    shapes.push(slab(at[0] + out * hx, out * (end - FLANK), max[2]));
+                }
+                Lead::Formed {
+                    side: None,
+                    seat: Seat {
+                        center: at,
+                        size: [2.0 * hx, 2.0 * hy],
+                        round: false,
+                    },
+                    shapes,
+                }
+            }
+            None => Lead::Box { min, max },
+        };
         slots.push(Slot {
             land: free_land(&id, at, size, land_shape(o), o),
-            lead: Some(Lead::Box {
-                min: [at[0] - hx, at[1] - hy, 0.0],
-                max: [at[0] + hx, at[1] + hy, z + 0.05],
-            }),
+            lead: Some(lead),
             id,
         });
     }
@@ -738,7 +790,7 @@ pub(super) fn chip_array(
         } else {
             body.z1 -= metal;
         }
-        let ring = castellated::outline(size, &recesses);
+        let ring = castellated::outline(size, &recesses, [0.0; 4]);
         body.parts = super::forms::body(Shape::Prism {
             ring,
             z0: body.z0,
@@ -824,7 +876,7 @@ pub(super) fn chip_array(
             place.castellation(edge, long, 0.6 * body.z1)
         } else if through {
             let high = base + if lamp { 0.0 } else { castellated::METAL };
-            castellated::terminal(place, [edge, long], hole, high)
+            castellated::terminal(place, [edge, long], hole, high, true)
         } else {
             Lead::NoLead {
                 side,
@@ -941,6 +993,11 @@ pub(super) fn corner_concave(
 /// together, when the drawing does not give the contact span.
 const J_CURL: [f64; 2] = [2.4, 1.65];
 
+/// The standoff of a body with J-leads that its table lacks, mm.
+const J_STANDOFF: f64 = 0.6;
+/// The share of the overall height above which `A1` is the height of the leads.
+const HIGH_EXIT: f64 = 0.45;
+
 /// The span between the lines on which J-leads touch the board.
 fn contact_span(d: &Dims, symbol: &str, outer: Dim) -> Dim {
     d.get(symbol).unwrap_or_else(|| {
@@ -950,6 +1007,65 @@ fn contact_span(d: &Dims, symbol: &str, outer: Dim) -> Dim {
             (outer.maximum() - J_CURL[1]).max(least),
         )
     })
+}
+
+/// The molded body of a package with J-leads, `x` by `y`, and the height of the middle of its leads,
+/// `thick`, where they leave it at its parting line. Standards for these packages measure `A1` to
+/// the top of the leads there: it is that when it is over [`HIGH_EXIT`] of `A`. The standoff is then
+/// `A3`, or what `A2` leaves of `A1`.
+fn j_body(d: &Dims, pick: Pick, o: &Options, [x, y]: [f64; 2], thick: f64) -> (Body, f64) {
+    let (a, a1, a2) = (d.get("A"), d.get("A1"), d.get("A2"));
+    let height = a1
+        .zip(a)
+        .filter(|(a1, a)| a1.nominal() > HIGH_EXIT * a.nominal());
+    let (mut body, exit) = if let Some((a1, a)) = height {
+        let up = a1.pick(pick);
+        let under = a2.filter(|a2| a2.nominal() < a1.nominal());
+        let z0 = match (d.get("A3"), under) {
+            (Some(a3), _) => a3.pick(pick),
+            (None, Some(a2)) => up - a2.pick(pick),
+            (None, None) => J_STANDOFF,
+        };
+        let mut body = molded_body(d, pick, o, x, y, z0);
+        body.z1 = a.pick(pick);
+        (body, up - thick / 2.0)
+    } else {
+        let z0 = a1.unwrap_or(Dim::basic(J_STANDOFF)).pick(pick);
+        let body = molded_body(d, pick, o, x, y, z0);
+        let share = o.body.lead_exit.unwrap_or(0.5);
+        let exit = body.z0 + share * (body.z1 - body.z0);
+        (body, exit)
+    };
+    let exit = (o.body.parting.unwrap_or(exit))
+        .min(body.z1)
+        .max(body.z0)
+        .max(thick);
+    let slant = || super::slant([x, y], [body.z0, exit, body.z1]);
+    body.kind = BodyKind::Molded {
+        parting: exit.min(body.z1),
+        draft: o.body.draft.unwrap_or_else(slant),
+    };
+    (body, exit)
+}
+
+/// The width of J-leads at the body, from the row `symbol`.
+fn shoulder(
+    d: &Dims,
+    symbol: &str,
+    pick: Pick,
+    [b, pitch]: [f64; 2],
+) -> Result<Option<f64>, Error> {
+    let Some(wide) = d.get(symbol) else {
+        return Ok(None);
+    };
+    if wide.nominal() < b - 1e-9 || wide.maximum() >= pitch {
+        return Err(Error::Invalid(format!(
+            "the leads are {:.2} mm wide at the body ({symbol}): from b ({b:.2} mm) to less than the \
+             pitch ({pitch:.2} mm)",
+            wide.nominal()
+        )));
+    }
+    Ok(Some(wide.pick(pick)))
 }
 
 pub(super) fn small_outline(
@@ -978,13 +1094,21 @@ pub(super) fn small_outline(
     let c = d.or("c", Dim::range(0.10, 0.25));
     let j = kind.ends_with('J');
     let flat = kind.ends_with("FL");
-    let standoff = if j || kind.starts_with("DIPB") {
-        0.6
+    let standoff = if kind.starts_with("DIPB") { 0.6 } else { 0.05 };
+    let (size, thick) = ([bx.pick(pick), by.pick(pick)], c.pick(pick));
+    let (mut body, height_of_j) = if j {
+        j_body(d, pick, o, size, thick)
     } else {
-        0.05
+        let z0 = d.or("A1", Dim::basic(standoff)).pick(pick);
+        let body = molded_body(d, pick, o, size[0], size[1], z0);
+        let exit = f64::midpoint(body.z0, body.z1);
+        (body, exit)
     };
-    let z0 = d.or("A1", Dim::basic(standoff)).pick(pick);
-    let mut body = molded_body(d, pick, o, bx.pick(pick), by.pick(pick), z0);
+    let wide = if j {
+        shoulder(d, "b2", pick, [b.nominal(), pitch])?
+    } else {
+        None
+    };
     if kind.starts_with("LED") {
         body = lamps::housing(d, pick, o, [body.x, body.y], [body.z0, body.z1], pins);
     }
@@ -1021,7 +1145,7 @@ pub(super) fn small_outline(
             draft: o.body.draft.unwrap_or_else(slant),
         };
     }
-    let exit = f64::midpoint(body.z0, body.z1).max(t);
+    let exit = height_of_j.max(t);
     let foot = d.get("L").map_or(0.5, |v| v.pick(pick));
     // The leads of the first side can be longer than the others.
     let first = d.get("L1").filter(|_| !j && !kind.starts_with("DIPB"));
@@ -1039,7 +1163,7 @@ pub(super) fn small_outline(
             width: b.pick(pick),
         };
         let lead = if j {
-            place.j_lead(edge, tip, inner.pick(pick) / 2.0, exit, t)
+            place.j_lead(edge, [tip, inner.pick(pick) / 2.0], exit, t, wide)
         } else if kind.starts_with("DIPB") {
             let line = tip - t / 2.0;
             let path = super::forms::bent(&[[edge - 0.2, exit], [line, exit], [line, 0.0]], t);
@@ -1079,6 +1203,47 @@ pub(super) fn small_outline(
     })
 }
 
+/// Makes a molded body that of a ceramic package whose leads are sealed in glass between two slabs,
+/// with a lid on the upper one.
+fn sealed(body: &mut Body, o: &Options) {
+    let BodyKind::Molded { parting, .. } = body.kind else {
+        return;
+    };
+    let (hx, hy) = (body.x / 2.0, body.y / 2.0);
+    let high = body.z1 - body.z0;
+    let glass = (0.05 * high).min(0.15);
+    let top = body.z1 - 0.12 * high;
+    let ceramic = o.body.color.is_none().then_some(colors::DARK_CERAMIC);
+    let slab = |inset: f64, z0: f64, z1: f64| {
+        block([inset - hx, inset - hy, z0], [hx - inset, hy - inset, z1])
+    };
+    let lid = 0.22 * body.x.min(body.y);
+    let own = std::mem::take(&mut body.parts);
+    let (low, up) = (parting - glass, parting + glass);
+    body.parts = vec![
+        part("base", ceramic, Material::Body, slab(0.0, body.z0, low)),
+        part(
+            "glaze",
+            Some(colors::GLAZE),
+            Material::Body,
+            slab(0.05, low, up),
+        ),
+        part("body", ceramic, Material::Body, slab(0.0, up, top)),
+        part(
+            "lid",
+            Some(colors::CAN),
+            Material::Metal,
+            slab(lid, top, body.z1),
+        ),
+    ];
+    body.parts.extend(own);
+    body.kind = PARTS;
+    let dot = (0.1 * body.x.min(body.y)).min(1.0);
+    body.mark = Some([dot + lid - hx, hy - lid - dot]);
+    let flat = [body.x, body.y].map(|v| v - 2.0 * lid);
+    body.panels = Some(vec![Panel::flat(Face::Top, [0.0, 0.0, body.z1], flat)]);
+}
+
 /// The leads of a four-sided carrier in order: around from the top left, or from the middle of
 /// the top side.
 fn around(pins_x: usize, pins_y: usize, pitch: f64, from_top: bool) -> Vec<(Side, f64)> {
@@ -1094,6 +1259,9 @@ fn around(pins_x: usize, pins_y: usize, pitch: f64, from_top: bool) -> Vec<(Side
     }
     all
 }
+
+/// What stays free between the curls of the J-leads on both sides of a corner, mm.
+const CORNER_GAP: f64 = 0.05;
 
 pub(super) fn chip_carrier(
     d: &Dims,
@@ -1115,6 +1283,9 @@ pub(super) fn chip_carrier(
         ];
         let mut raw = super::gull_wing(d, pick, o, &sides)?;
         raw.ipc_stem = raw.ipc_stem.replacen("QFP", prefix, 1);
+        if prefix.starts_with('C') {
+            sealed(&mut raw.body, o);
+        }
         return Ok(raw);
     }
     let from_top = prefix != "LCCS";
@@ -1150,15 +1321,27 @@ pub(super) fn chip_carrier(
             ));
         }
     }
-    let mut body = if leadless {
-        ceramic_body(d, pick, o, ex.pick(pick), ey.pick(pick))
-    } else {
-        let z0 = d.or("A1", Dim::basic(0.6)).pick(pick);
-        let (x, y) = (d.need("E1")?.pick(pick), d.need("D1")?.pick(pick));
-        molded_body(d, pick, o, x, y, z0)
-    };
     let c = d.or("c", Dim::range(0.18, 0.28)).pick(pick);
-    let exit = f64::midpoint(body.z0, body.z1);
+    let (mut body, exit) = if leadless {
+        let body = ceramic_body(d, pick, o, ex.pick(pick), ey.pick(pick));
+        (body, 0.0)
+    } else {
+        let size = [d.need("E1")?.pick(pick), d.need("D1")?.pick(pick)];
+        j_body(d, pick, o, size, c)
+    };
+    let wide = if leadless {
+        None
+    } else {
+        shoulder(d, "b1", pick, [b.nominal(), pitch])?
+    };
+    // Half holes that leave metal beside them and ceramic between them.
+    let most = (0.45 * b.pick(pick)).min(0.4 * pitch);
+    let hole = d
+        .or("R", Dim::range(0.178, 0.279))
+        .pick(pick)
+        .min(most)
+        .max(2.0 * castellated::METAL);
+    let mut holes = Vec::new();
     let mut slots = Vec::new();
     for (i, (side, along)) in around(pins_x, pins_y, pitch, from_top)
         .into_iter()
@@ -1185,10 +1368,15 @@ pub(super) fn chip_carrier(
         }
         let edge = [body.x, body.y][k] / 2.0;
         let lead = if let Some(l) = own {
-            place.castellation(edge, l.pick(pick), 0.6 * body.z1)
+            holes.push(Bite::hole(place, hole));
+            castellated::terminal(place, [edge, l.pick(pick)], hole, 0.6 * body.z1, false)
         } else {
-            let outer = [ex, ey][k].pick(pick) / 2.0;
-            place.j_lead(edge, outer, spans[k].pick(pick) / 2.0, exit, c)
+            let [outer, contact] = [[ex, ey][k], spans[k]].map(|v| v.pick(pick) / 2.0);
+            // The curl ends before the last lead of the side around the corner.
+            let last = ([pins_y, pins_x][k] as f64 - 1.0) / 2.0 * pitch;
+            let end = last + place.width / 2.0 + CORNER_GAP;
+            let contact = contact.max((outer + end + c / 2.0) / 2.0).min(outer);
+            place.j_lead(edge, [outer, contact], exit, c, wide)
         };
         slots.push(Slot {
             land: land_of(&id, place, pair, o),
@@ -1198,12 +1386,38 @@ pub(super) fn chip_carrier(
     }
     if leadless {
         lidded(&mut body, o, false);
+        let size = [body.x, body.y];
+        let room = [(pins_y, size[0]), (pins_x, size[1])].map(|(n, side)| {
+            let last = (n as f64 - 1.0) / 2.0 * pitch + hole;
+            (side / 2.0 - last - 0.05).max(0.0)
+        });
+        let least = room[0].min(room[1]);
+        let cut = |row: &str, usual: Dim| d.or(row, usual).pick(pick).min(least);
+        // Three corners are cut alike, and that at pin 1 less.
+        let (other, first) = (
+            cut("h", Dim::basic(1.02)),
+            cut("h1", Dim::range(0.25, 0.51)),
+        );
+        let own = castellated::outline(size, &holes, [other, other, other, first]);
+        if let Some(Shape::Prism { ring, .. }) = body.parts.first_mut().map(|p| &mut p.shape) {
+            *ring = own;
+        }
     }
     if from_top {
         let first = slots.first().map_or(0.0, |s| s.land.center[0]);
-        body.mark = Some([first, body.y / 2.0 - 0.14 * body.y.min(8.0)]);
+        let corner = body.mark.filter(|_| leadless).map(|m| m[1]);
+        let usual = body.y / 2.0 - 0.14 * body.y.min(8.0);
+        body.mark = Some([first, corner.unwrap_or(usual)]);
         if !leadless && o.body.pin1_chamfer.is_none() {
             body.pin1_chamfer = 1.14_f64.min(0.15 * body.x.min(body.y));
+        }
+        if !leadless && body.kind != PARTS && prefix != "PLCCS" {
+            body.beveled = true;
+            // The dot is on the flat of the top.
+            let below = body.pin1_chamfer + body.inset();
+            body.mark = body
+                .mark
+                .map(|[x, y]| [x, y.min(body.y / 2.0 - below - 0.7)]);
         }
         if prefix == "PLCCS" {
             open_socket(&mut body);

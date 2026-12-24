@@ -208,7 +208,7 @@ pub(super) fn array(
     o: &Options,
 ) -> Body {
     let board = Shape::Prism {
-        ring: castellated::outline([x, y], recesses),
+        ring: castellated::outline([x, y], recesses, [0.0; 4]),
         z0: castellated::METAL,
         z1: chip_base(high) - castellated::METAL,
     };

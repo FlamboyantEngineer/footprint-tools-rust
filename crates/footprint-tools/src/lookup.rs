@@ -17,13 +17,14 @@ mod template;
 mod usual;
 
 use std::collections::BTreeMap;
+use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
 
 use crate::dim::{Dim, Table};
 use crate::jedec::{self, Outline};
-use crate::spec::{Family, PinMap, Spec};
-use crate::{Error, ipc::Density};
+use crate::spec::{Family, Naming, PinMap, Settings, Spec};
+use crate::{Error, Pick, generate_with, ipc::Density};
 
 /// Longest name that is read, in bytes.
 pub const MAX_NAME: usize = 128;
@@ -97,10 +98,56 @@ pub fn find(name: &str) -> Result<Vec<Candidate>, Error> {
     if !named.is_empty() {
         return Ok(titled(named, name));
     }
+    if let Some(found) = by_own_pads(&text) {
+        return Ok(titled(found, name));
+    }
     if let Some(found) = ipc::read(&text) {
         return found.map(|c| titled(c, name));
     }
     common::read(&text).map(|c| titled(c, name))
+}
+
+/// The built-in outlines with pads of their own that generate a footprint of this name: what their
+/// family makes of a name has none of those pads.
+fn by_own_pads(text: &str) -> Option<Vec<Candidate>> {
+    static NAMES: OnceLock<Vec<([String; 2], Outline)>> = OnceLock::new();
+    let names = NAMES.get_or_init(|| {
+        (jedec::all().into_iter())
+            .filter(Outline::has_own_pads)
+            .filter_map(|o| {
+                let spec = Spec {
+                    jedec: Some(o.id.clone()),
+                    ..Spec::default()
+                };
+                let named = |naming| {
+                    let settings = Settings {
+                        naming,
+                        ..Settings::default()
+                    };
+                    generate_with(&spec, Pick::Nom, &BTreeMap::new(), &settings)
+                        .map(|g| g.footprint.name.to_uppercase())
+                };
+                Some(([named(Naming::Ipc).ok()?, named(Naming::Kicad).ok()?], o))
+            })
+            .collect()
+    });
+    let level = Density::ALL
+        .into_iter()
+        .find(|d| text.ends_with(d.suffix()));
+    let stem = |name: &str| name.strip_suffix(char::is_alphabetic).map(str::to_owned);
+    let found: Vec<Candidate> = (names.iter())
+        .filter_map(|([ipc, kicad], o)| {
+            // The last letter of an IPC name is the density level.
+            let same = level.is_some() && stem(ipc) == stem(text);
+            if !same && kicad != text {
+                return None;
+            }
+            let mut c = common::plain(o);
+            c.spec.footprint.ipc.density = level.filter(|_| same);
+            Some(c)
+        })
+        .collect();
+    (!found.is_empty()).then_some(found)
 }
 
 /// The prefixes of the IPC names that [`find`] reads, those with the same fields behind them
@@ -142,6 +189,8 @@ struct Named {
     /// Whether it has an exposed pad.
     exposed: bool,
     density: Option<Density>,
+    /// Whether the terminals under it stop short of the edge of the body.
+    set_in: bool,
     /// Positions without a lead.
     missing: Vec<String>,
     notes: Vec<String>,
@@ -156,6 +205,7 @@ impl Named {
             height: None,
             exposed: false,
             density: None,
+            set_in: false,
             missing: Vec::new(),
             notes: Vec::new(),
         }
@@ -238,6 +288,10 @@ fn alike(a: &Family, b: &Family) -> bool {
         | (Family::GullWingQuad { .. }, Family::GullWingQuad { .. })
         | (Family::NoLeadQuad { .. }, Family::NoLeadQuad { .. })
         => true,
+        (
+            Family::ChipCarrier { prefix: a, .. },
+            Family::ChipCarrier { prefix: b, .. },
+        ) => a == b,
         // The sizes of resistors are those of any chip.
         (Family::Chip { prefix }, Family::Chip { .. }) if prefix == "RESC" => true,
         _ => a == b,

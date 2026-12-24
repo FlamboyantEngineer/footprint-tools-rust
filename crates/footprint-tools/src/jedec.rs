@@ -6,23 +6,27 @@
 //! should replace them. A spec names an outline with `jedec = "<id>"` and its own `[dims]` rows win
 //! over the outline's.
 
+mod carriers;
 mod chips;
 mod inductors;
+mod inner;
 mod lamps;
 mod leaded;
 mod leadless;
+mod nolead;
 mod passive;
 mod quads;
 mod slugs;
 mod small;
 mod sops;
+mod thin;
 mod through;
 mod transistors;
 
 use std::sync::OnceLock;
 
 use crate::dim::{Dim, Table};
-use crate::spec::{Family, Form, PadOverride, PinMap};
+use crate::spec::{CustomPad, ExposedPad, Family, Form, PadOverride, PinMap};
 
 /// A built-in outline.
 #[derive(Debug, Clone)]
@@ -45,6 +49,10 @@ pub struct Outline {
     typical: &'static [&'static str],
     /// The id of another outline that it is a form of, whose names it goes by too.
     other: Option<&'static str>,
+    /// Pads that its family does not place: inner rows of terminals, and those of a custom family.
+    extra: Vec<CustomPad>,
+    /// What its pins are called before their number: the outer of two rows is `A1`, `A2` and on.
+    letter: Option<char>,
     /// The form of its body, when it is not the usual one of its family.
     pub(crate) form: Option<Form>,
     /// The color of its body, when it is not the usual one of its family.
@@ -71,6 +79,7 @@ impl Outline {
             && self.table() == other.table()
             && self.numbers == other.numbers
             && self.overrides == other.overrides
+            && (&self.extra, self.letter) == (&other.extra, other.letter)
             && (self.form, self.color, self.chamfer) == (other.form, other.color, other.chamfer)
             && (self.cut_corner, self.pin1_mark, self.lead_exit)
                 == (other.cut_corner, other.pin1_mark, other.lead_exit)
@@ -131,7 +140,12 @@ impl Outline {
     pub fn pin_count(&self) -> usize {
         let positions = self.family.positions();
         let empty = |n: &&&str| matches!(n.trim(), "" | "-");
-        positions - self.numbers.iter().filter(empty).count()
+        positions - self.numbers.iter().filter(empty).count() + self.extra.len()
+    }
+
+    /// Whether it has pads that its family does not place.
+    pub(crate) fn has_own_pads(&self) -> bool {
+        !self.extra.is_empty()
     }
 
     /// The outline's pin map defaults (SOT-23 numbering, the SOT-223 tab).
@@ -143,6 +157,16 @@ impl Outline {
                 .iter()
                 .map(|(k, v)| ((*k).to_owned(), v.clone()))
                 .collect(),
+            rename: (self.letter.iter())
+                .flat_map(|c| (1..=self.family.positions()).map(move |i| (c, i)))
+                .map(|(c, i)| (i.to_string(), format!("{c}{i}")))
+                .collect(),
+            extra: self.extra.clone(),
+            exposed: ExposedPad {
+                // What follows the last pin would be the number of none.
+                number: self.letter.map(|_| "EP".to_owned()),
+                ..ExposedPad::default()
+            },
             ..PinMap::default()
         }
     }
@@ -182,6 +206,11 @@ fn tol(v: f64, t: f64) -> Dim {
     Dim::new(v - t, v, v + t)
 }
 
+/// A length in inches, as many of these drawings have them.
+fn inch(v: f64) -> f64 {
+    (v * 25.4 * 1000.0).round() / 1000.0
+}
+
 fn outline(
     id: impl Into<String>,
     standard: &'static str,
@@ -197,6 +226,8 @@ fn outline(
         rows,
         numbers: Vec::new(),
         overrides: Vec::new(),
+        extra: Vec::new(),
+        letter: None,
         names: &[],
         classes: &[],
         typical: &[],
@@ -630,8 +661,8 @@ fn outlines() -> Vec<Outline> {
                     ("b", n(0.18, 0.25, 0.30)),
                     ("D", bsc(body)),
                     ("E", bsc(body)),
-                    ("D2", tol(ep, 0.10)),
-                    ("E2", tol(ep, 0.10)),
+                    ("D2", tol(ep, 0.05)),
+                    ("E2", tol(ep, 0.05)),
                     ("e", bsc(0.5)),
                     ("L", n(0.30, 0.40, 0.50)),
                 ],
@@ -641,7 +672,19 @@ fn outlines() -> Vec<Outline> {
         );
     }
     // MO-229 DFN.
-    for (id, pins, d, e_body, e, b, d2, e2) in [
+    let long = n(0.30, 0.40, 0.50);
+    for (id, pins, d, e_body, e, b, d2, e2, l) in [
+        (
+            "DFN-6-2x2-0.65",
+            6,
+            2.0,
+            2.0,
+            0.65,
+            n(0.25, 0.30, 0.35),
+            1.50,
+            0.70,
+            n(0.20, 0.30, 0.45),
+        ),
         (
             "DFN-8-3x3-0.65",
             8,
@@ -651,6 +694,7 @@ fn outlines() -> Vec<Outline> {
             n(0.25, 0.30, 0.35),
             2.40,
             1.65,
+            long,
         ),
         (
             "DFN-10-3x3-0.5",
@@ -661,16 +705,7 @@ fn outlines() -> Vec<Outline> {
             n(0.18, 0.25, 0.30),
             2.40,
             1.65,
-        ),
-        (
-            "DFN-6-2x2-0.65",
-            6,
-            2.0,
-            2.0,
-            0.65,
-            n(0.25, 0.30, 0.35),
-            1.60,
-            0.90,
+            long,
         ),
     ] {
         out.push(
@@ -692,10 +727,10 @@ fn outlines() -> Vec<Outline> {
                     ("b", b),
                     ("D", bsc(d)),
                     ("E", bsc(e_body)),
-                    ("D2", tol(d2, 0.10)),
-                    ("E2", tol(e2, 0.10)),
+                    ("D2", tol(d2, 0.05)),
+                    ("E2", tol(e2, 0.05)),
                     ("e", bsc(e)),
-                    ("L", n(0.30, 0.40, 0.50)),
+                    ("L", l),
                 ],
             )
             .classes(DFN)
@@ -753,6 +788,10 @@ fn outlines() -> Vec<Outline> {
     }
     out.extend(leaded::all());
     out.extend(leadless::all());
+    out.extend(carriers::all());
+    out.extend(nolead::all());
+    out.extend(thin::all());
+    out.extend(inner::all());
     out.extend(passive::all());
     out.extend(through::all());
     out.extend(transistors::all());

@@ -36,6 +36,9 @@ where the datasheet differs and generated. It needs no feature.
 - **FP-NAME-2.5** Every prefix of the [families](FAMILIES.md) is read, with the fields that
   [FOOTPRINT.md](FOOTPRINT.md#2-names) lists. A name does not have every row: lead sizes, body heights
   and the like are assumed.
+- **FP-NAME-2.6** The name of a built-in outline with pads of its own, see
+  [OUTLINES.md](OUTLINES.md#2-the-outlines), gives that outline. `PQFN` and `PSON` are terminals that
+  stop short of the edge: without an outline, `L1` is assumed to be 0.05 mm.
 - **FP-NAME-2.4** On a four-sided package, one pin more than a multiple of four is the exposed pad. Its
   size is assumed when the name has none. Without that pin the package has none.
 

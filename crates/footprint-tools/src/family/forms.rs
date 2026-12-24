@@ -86,6 +86,9 @@ pub(super) fn tipped(mut shape: Shape, at: [bool; 2]) -> Shape {
     shape
 }
 
+/// Least height of the narrow part of a J-lead above the board, mm.
+const NARROW: f64 = 1.0;
+
 /// A place in a row of leads.
 #[derive(Clone, Copy)]
 pub(super) struct Place {
@@ -131,26 +134,42 @@ impl Place {
     }
 
     /// A J-lead: out of the body at the height `exit`, down at `outer`, and curled in under it to
-    /// where it touches the board at `contact`.
-    pub fn j_lead(self, edge: f64, outer: f64, contact: f64, exit: f64, thickness: f64) -> Lead {
+    /// where it touches the board at `contact`. From the body down to the bend it can have another
+    /// width, that of its `shoulder`.
+    pub fn j_lead(
+        self,
+        edge: f64,
+        [outer, contact]: [f64; 2],
+        exit: f64,
+        thickness: f64,
+        shoulder: Option<f64>,
+    ) -> Lead {
         let t = thickness;
         let line = outer - t / 2.0;
         let inner = (2.0 * contact - outer).min(line - 1.5 * t);
-        let path = bent(
-            &[
-                [edge - 0.2, exit],
-                [line, exit],
-                [line, t / 2.0],
-                [inner, t / 2.0],
-                [inner, (exit * 0.5).max(t)],
-            ],
-            (line - inner) / 2.0,
+        let radius = ((line - inner) / 2.0).min(0.6 * exit - t).max(0.0);
+        // The curl, and the narrow part of the lead, end here.
+        let round = t / 2.0 + radius + 0.02;
+        let bend = round.max(NARROW).min(0.7 * exit).max(round);
+        // With ends so long that the curl is round, which are then cut.
+        let far = bend + radius + t;
+        let mut foot = bent(
+            &[[line, far], [line, t / 2.0], [inner, t / 2.0], [inner, far]],
+            radius,
         );
-        self.lead(
-            contact.min(outer - t) - t / 2.0,
-            contact.min(outer - t) + t / 2.0,
-            vec![self.strip(&path, t)],
-        )
+        if let [first, .., last] = &mut foot[..] {
+            (first[1], last[1]) = (bend, round);
+        }
+        let top = bent(&[[edge - 0.2, exit], [line, exit], [line, bend]], 1.5 * t);
+        let shapes = if let Some(width) = shoulder {
+            let wide = Place { width, ..self };
+            vec![self.strip(&foot, t), wide.strip(&top, t)]
+        } else {
+            let whole: Vec<[f64; 2]> = top.into_iter().chain(foot.into_iter().skip(1)).collect();
+            vec![self.strip(&whole, t)]
+        };
+        let at = contact.min(outer - t);
+        self.lead(at - t / 2.0, at + t / 2.0, shapes)
     }
 
     /// A lead that leaves the body at the height `exit`, runs down its side and in under it.

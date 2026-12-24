@@ -465,6 +465,18 @@ fn custom_pin(
         .lead_height
         .map(|h| {
             let b = land.bounds();
+            if c.boxes.is_empty() && c.rotation.rem_euclid(90.0) > 1e-9 {
+                // A pad that stands at an angle has a lead that does.
+                let (sin, cos) = c.rotation.to_radians().sin_cos();
+                let [x, y] = c.size.map(|v| v / 2.0);
+                let corner =
+                    |[u, v]: [f64; 2]| [c.at[0] + u * cos - v * sin, c.at[1] + u * sin + v * cos];
+                return Lead::Prism {
+                    ring: [[-x, -y], [x, -y], [x, y], [-x, y]].map(corner).to_vec(),
+                    z0: 0.0,
+                    z1: h,
+                };
+            }
             Lead::Box {
                 min: [b[0][0], b[0][1], 0.0],
                 max: [b[1][0], b[1][1], h],

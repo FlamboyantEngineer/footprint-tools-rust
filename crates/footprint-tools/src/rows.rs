@@ -114,7 +114,12 @@ const NO_LEAD: &[Row] = &[
     A1,
     A2,
     A3,
-    may("L1", "Pullback of the terminals from the body's edge"),
+    may(
+        "L1",
+        "Pullback of the terminals from the body's edge, a part of L",
+    ),
+    may("E1", "Mold cap along X, on a frame as large as the body"),
+    may("D1", "Mold cap along Y, on a frame as large as the body"),
     D2,
     E2,
     D3,
@@ -181,12 +186,22 @@ const INDUCTOR: &[Row] = &[
     A1,
     C,
 ];
+const OFF_CENTRE: Row = may(
+    "e2",
+    "From the middle of the body to the terminals on the right, if not half of e",
+);
+const FLANK_WIDTH: Row = may("b3", "Width of the metal up the ends of the body");
+const FLANK_HEIGHT: Row = may("T", "Height of the metal up the ends of the body");
 const DFN: &[Row] = &[
     need("E", "Body size along X"),
     need("D", "Body size along Y"),
     need("L", "Terminal size along X"),
     need("b", "Terminal size along Y"),
     need("e", "Distance between terminal centres along X"),
+    may("L1", "Size of terminal 1 along X, if it is another"),
+    OFF_CENTRE,
+    FLANK_WIDTH,
+    FLANK_HEIGHT,
     A,
     A1,
     A2,
@@ -200,6 +215,9 @@ const DFN_3: &[Row] = &[
     need("e1", "Distance between terminal centres along Y"),
     need("b1", "Size of the single terminal along Y"),
     may("L1", "Size of the single terminal along X"),
+    OFF_CENTRE,
+    FLANK_WIDTH,
+    FLANK_HEIGHT,
     A,
     A1,
     A2,
@@ -211,6 +229,9 @@ const DFN_4: &[Row] = &[
     need("b", "Terminal size along Y"),
     need("e", "Distance between terminal centres along X"),
     need("e1", "Distance between terminal centres along Y"),
+    OFF_CENTRE,
+    FLANK_WIDTH,
+    FLANK_HEIGHT,
     A,
     A1,
     A2,
@@ -248,6 +269,14 @@ const CHIP_ARRAY: &[Row] = &[
     HALF_HOLE,
     A1,
 ];
+const J_EXIT: Row = may(
+    "A1",
+    "Height of the leads where they leave the body, or below 0.45 A the standoff under it",
+);
+const J_CLEAR: Row = may(
+    "A3",
+    "Standoff under the body where A1 is the height of the leads",
+);
 const J_LEAD: &[Row] = &[
     PITCH,
     LEAD,
@@ -255,9 +284,11 @@ const J_LEAD: &[Row] = &[
     need("E1", "Body width, without the leads"),
     need("D", "Body length"),
     may("E2", "Span between the lead contacts on the board"),
+    may("b2", "Lead width at the body, down to the bend"),
     A,
-    A1,
+    J_EXIT,
     A2,
+    J_CLEAR,
     C,
 ];
 const LAMP: &[Row] = &[
@@ -308,9 +339,11 @@ const PLCC: &[Row] = &[
     need("D1", "Body size along Y"),
     may("E2", "Span between the lead contacts along X"),
     may("D2", "Span between the lead contacts along Y"),
+    may("b1", "Lead width at the body, down to the bend"),
     A,
-    A1,
+    J_EXIT,
     A2,
+    J_CLEAR,
     C,
 ];
 const LCC: &[Row] = &[
@@ -320,6 +353,9 @@ const LCC: &[Row] = &[
     need("E", "Body size along X"),
     need("D", "Body size along Y"),
     may("L1", "Length of terminal 1, if longer"),
+    HALF_HOLE,
+    may("h", "Cut of the corners of the body"),
+    may("h1", "Cut of the corner at pin 1"),
     A,
     A1,
     A2,

@@ -70,6 +70,8 @@ pub mod colors {
     pub const POLYFUSE: Rgba = [0.90, 0.66, 0.12, 1.0];
     /// Dark ceramic of crystals, oscillators and carriers with a metal lid.
     pub const DARK_CERAMIC: Rgba = [0.25, 0.23, 0.22, 1.0];
+    /// Glass that seals the leads of a ceramic package.
+    pub const GLAZE: Rgba = [0.50, 0.50, 0.47, 1.0];
     /// Housing of a surface-mount LED.
     pub const LED_HOUSING: Rgba = [0.95, 0.95, 0.93, 1.0];
     /// Resin with the phosphor of a white LED.
@@ -622,6 +624,11 @@ fn shape_solid(
     }
 }
 
+/// What is left of a cut corner when every side is moved in by `draft`.
+fn left_of(chamfer: f64, draft: f64) -> f64 {
+    chamfer - (2.0 - std::f64::consts::SQRT_2) * draft
+}
+
 /// The ring of [`rect_ring`] with every side moved in by `draft`. That shortens the cut corner;
 /// one that would shrink to less than nothing is a sharp corner, still of two points.
 fn inset(x: f64, y: f64, chamfer: f64, draft: f64) -> Vec<[f64; 2]> {
@@ -629,7 +636,7 @@ fn inset(x: f64, y: f64, chamfer: f64, draft: f64) -> Vec<[f64; 2]> {
     if chamfer <= 0.0 {
         return rect_ring(x, y, 0.0);
     }
-    let left = chamfer - (2.0 - std::f64::consts::SQRT_2) * draft;
+    let left = left_of(chamfer, draft);
     if left > 1e-6 {
         return rect_ring(x, y, left);
     }
@@ -699,7 +706,22 @@ fn body_solids(b: &Body, palette: Palette, mirror: [f64; 2]) -> Vec<Solid> {
             } else {
                 sections.push((&ring, b.z0));
             }
-            sections.push((&small, b.z1));
+            // The bevel is as wide and as high as what is left of the cut corner at the top.
+            let room = b.z1 - parting.max(b.z0);
+            let bevel = left_of(chamfer, draft);
+            let below = placed(inset(b.x, b.y, chamfer, draft * (1.0 - bevel / room)));
+            let mut top = inset(b.x, b.y, chamfer, draft);
+            if let (true, [.., back, first, last]) = (b.beveled, &mut top[..]) {
+                back[1] -= bevel;
+                *first = *last;
+            }
+            let top = placed(top);
+            if b.beveled && bevel > 1e-6 && bevel < room {
+                sections.push((&below, b.z1 - bevel));
+                sections.push((&top, b.z1));
+            } else {
+                sections.push((&small, b.z1));
+            }
             vec![Solid::loft("body", color, Material::Body, &sections)]
         }
         BodyKind::Chip { radius, .. } => vec![Solid::rounded_bar(
@@ -731,6 +753,20 @@ fn body_solids(b: &Body, palette: Palette, mirror: [f64; 2]) -> Vec<Solid> {
                 } else {
                     Solid::prism("body", color, Material::Body, &ring, mid, b.z1)
                 },
+            ]
+        }
+        BodyKind::Capped {
+            frame,
+            ledge: [lx, ly],
+            draft,
+        } => {
+            let foot = placed(rect_ring(b.x - 2.0 * lx, b.y - 2.0 * ly, 0.0));
+            let (x, y) = (b.x - 2.0 * (lx + draft), b.y - 2.0 * (ly + draft));
+            let top = placed(rect_ring(x, y, 0.0));
+            let sections: [(&[[f64; 2]], f64); 2] = [(&foot, frame), (&top, b.z1)];
+            vec![
+                Solid::prism("base", color, Material::Body, &ring, b.z0, frame),
+                Solid::loft("body", color, Material::Body, &sections),
             ]
         }
         BodyKind::Parts => Vec::new(),

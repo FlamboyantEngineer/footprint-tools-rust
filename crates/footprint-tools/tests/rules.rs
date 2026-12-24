@@ -273,9 +273,12 @@ fn the_silkscreen_stays_inside_the_courtyard() {
     use footprint_tools::footprint::{Draw, Layer};
     use footprint_tools::package::Land;
     let a_dfn = |text: &str| {
-        ["DFN", "MO-240", "XTAL-", "OSC-"]
-            .iter()
-            .any(|p| text.contains(p))
+        [
+            "DFN", "XTAL-", "OSC-", "MO-196", "MO-197", "MO-209", "MO-232", "MO-236", "MO-240",
+            "MO-245", "MO-252", "MO-287", "MO-340", "MO-343",
+        ]
+        .iter()
+        .any(|p| text.contains(p))
     };
     // Whether a line is one of those around the upper left corner of a land.
     let marks = |l: &Land, dfn: bool, points: &[[f64; 2]]| {
