@@ -63,10 +63,12 @@ Main tests: the tests of [`src/model.rs`](../crates/footprint-tools/src/model.rs
   in STEP.
 - **FP-BODY-2.9** The leads of the forms in [FAMILIES.md](FAMILIES.md#7-surface-mount-forms) follow the
   picked dimensions. Holes, and the pitch and row spacing between them, are nominal at every pick.
+- **FP-BODY-2.10** A J-lead curls in under the body in a half circle about the line on which it stands. Its
+  wide part ends 1 mm above the board, or at the curl where that is higher.
 
 ## 3. Pin 1 mark
 
-- **FP-BODY-3.1** `pin1 = { kind = "dot" }` is a disc 0.01 mm high on the body top, with an optional
+- **FP-BODY-3.1** `pin1 = { kind = "dot" }` is a disc 0.01 mm high on the body top, not counted in `A`, with an optional
   `diameter` (12 % of the shorter side, 0.25 to 1 mm, but at most 60 % of the flat top) and
   centre `at` (near the corner of the body where [pin 1](FOOTPRINT.md#1-drawing) is, as on the
   silkscreen). `{ kind = "none" }` leaves it out.

@@ -409,6 +409,11 @@ pub fn generate_with(
     let mut body = spec.body.clone();
     let cut = built_in.as_ref().and_then(|o| o.chamfer);
     body.pin1_chamfer = body.pin1_chamfer.or(cut);
+    let bare = matches!(family, spec::Family::Custom { .. });
+    if bare && pinmap.extra.iter().any(|p| !p.terminals.is_empty()) {
+        // A body with terminals under it has upright sides.
+        body.draft = body.draft.or(Some(0.0));
+    }
     let exit = built_in.as_ref().and_then(|o| o.lead_exit);
     body.lead_exit = body.lead_exit.or(exit);
     let corner = built_in.as_ref().and_then(|o| o.cut_corner);

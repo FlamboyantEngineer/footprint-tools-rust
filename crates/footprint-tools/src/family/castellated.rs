@@ -13,7 +13,7 @@ pub(super) const METAL: f64 = 0.02;
 /// Edges in a quarter of a circle.
 const QUARTER: usize = 4;
 
-/// A recess in the left or the right side of a body: a half hole when it is as deep as half its
+/// A recess in a side of a body: a half hole when it is as deep as half its
 /// width, and otherwise a slot with round corners.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Bite {
@@ -61,23 +61,40 @@ impl Bite {
     }
 }
 
-/// The outline of a body, `x` by `y`, with recesses in its left and right sides.
-pub(super) fn outline([x, y]: [f64; 2], bites: &[Bite]) -> Vec<[f64; 2]> {
-    let (hx, hy) = (x / 2.0, y / 2.0);
-    let mut ring = Vec::new();
-    // Up the right side and down the left one, which is the right one turned by half a turn.
-    for (side, turn) in [(Side::Right, 1.0), (Side::Left, -1.0)] {
-        let mut own: Vec<(f64, &Bite)> = (bites.iter())
-            .filter(|b| b.side == side)
-            .map(|b| (turn * b.along * side.along()[1], b))
-            .collect();
-        own.sort_by(|a, b| a.0.total_cmp(&b.0));
-        ring.push([turn * hx, -turn * hy]);
-        for (middle, b) in own {
-            let line = b.line(0.0).into_iter();
-            ring.extend(line.map(|[deep, v]| [turn * (hx - deep), turn * (middle + v)]));
+/// The outline of a body, `x` by `y`, with recesses in its sides and cut corners. `cuts` go
+/// counter-clockwise from the lower left corner.
+pub(super) fn outline([x, y]: [f64; 2], bites: &[Bite], cuts: [f64; 4]) -> Vec<[f64; 2]> {
+    let mut ring: Vec<[f64; 2]> = Vec::new();
+    let sides = [Side::Bottom, Side::Right, Side::Top, Side::Left];
+    for (side, [first, last]) in sides.into_iter().zip([
+        [cuts[0], cuts[1]],
+        [cuts[1], cuts[2]],
+        [cuts[2], cuts[3]],
+        [cuts[3], cuts[0]],
+    ]) {
+        let (out, up) = (side.out(), side.along());
+        let (edge, half) = if out[0] == 0.0 {
+            (y / 2.0, x / 2.0)
+        } else {
+            (x / 2.0, y / 2.0)
+        };
+        let at = |deep: f64, v: f64| {
+            let s = edge - deep;
+            [out[0] * s + up[0] * v, out[1] * s + up[1] * v]
+        };
+        let mut own: Vec<&Bite> = bites.iter().filter(|b| b.side == side).collect();
+        own.sort_by(|a, b| a.along.total_cmp(&b.along));
+        ring.push(at(0.0, first - half));
+        for b in own {
+            ring.extend((b.line(0.0).into_iter()).map(|[deep, v]| at(deep, b.along + v)));
         }
-        ring.push([turn * hx, turn * hy]);
+        ring.push(at(0.0, half - last));
+    }
+    ring.dedup_by(|a, b| (a[0] - b[0]).hypot(a[1] - b[1]) < 1e-9);
+    if let ([first, ..], Some(end)) = (&ring[..], ring.last())
+        && (first[0] - end[0]).hypot(first[1] - end[1]) < 1e-9
+    {
+        ring.pop();
     }
     ring
 }
@@ -114,8 +131,14 @@ pub(super) fn corners(half: [f64; 2], radius: f64) -> [Vec<[f64; 2]>; 4] {
 }
 
 /// The terminal of a chip `high` high whose edge is `edge` from its middle: metal `length` long under
-/// it and on top of it, joined by the lining of its half hole.
-pub(super) fn terminal(place: Place, [edge, length]: [f64; 2], radius: f64, high: f64) -> Lead {
+/// it and, with `over`, on top of it, joined by the lining of its half hole.
+pub(super) fn terminal(
+    place: Place,
+    [edge, length]: [f64; 2],
+    radius: f64,
+    high: f64,
+    over: bool,
+) -> Lead {
     let bite = Bite::hole(place, radius);
     let half = place.width / 2.0;
     // From how far in and how far along the side to a place in plan.
@@ -145,9 +168,12 @@ pub(super) fn terminal(place: Place, [edge, length]: [f64; 2], radius: f64, high
     let lining = Shape::Prism {
         ring: ring(lining),
         z0: METAL,
-        z1: high - METAL,
+        z1: if over { high - METAL } else { high },
     };
-    let shapes = vec![level(0.0), lining, level(high - METAL)];
+    let mut shapes = vec![level(0.0), lining];
+    if over {
+        shapes.push(level(high - METAL));
+    }
     place.lead(edge - length, edge, shapes)
 }
 

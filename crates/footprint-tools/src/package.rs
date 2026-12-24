@@ -500,6 +500,8 @@ impl Lead {
                 shapes,
             } => {
                 let v = side.along();
+                // A lead of two widths keeps their proportion.
+                let was = (seat.size[0] * v[0] + seat.size[1] * v[1]).abs();
                 let from = seat.center[0] * v[0] + seat.center[1] * v[1];
                 let by = [v[0] * (a - from), v[1] * (a - from)];
                 for k in 0..2 {
@@ -515,7 +517,11 @@ impl Lead {
                         ..
                     } = s
                     {
-                        *width = w;
+                        *width = if *width > was + 1e-9 && was > 0.0 {
+                            *width * w / was
+                        } else {
+                            w
+                        };
                     }
                 }
             }
@@ -619,6 +625,16 @@ pub enum BodyKind {
         /// 0 when the package is sawn through both.
         ledge: f64,
     },
+    /// A mold cap on a lead frame that is larger than it, as of a no-lead package that is punched
+    /// out of its strip.
+    Capped {
+        /// Height of the top of the frame.
+        frame: f64,
+        /// How much of the frame is seen beside the cap, along X and along Y.
+        ledge: [f64; 2],
+        /// Draft inset of the top of the cap.
+        draft: f64,
+    },
     /// Made of [`Body::parts`].
     Parts,
 }
@@ -638,6 +654,9 @@ pub struct Body {
     pub kind: BodyKind,
     /// Pin 1 corner chamfer in plan.
     pub pin1_chamfer: f64,
+    /// Whether the back edge of the top of a molded body is beveled, as far as its corner is cut:
+    /// a carrier whose pin 1 is there.
+    pub beveled: bool,
     /// Centre in plan.
     pub at: [f64; 2],
     /// Outline in plan.
@@ -674,6 +693,7 @@ impl Body {
             BodyKind::Bga { substrate, ledge } if ledge > 0.0 => {
                 ledge + 0.5 * (self.z1 - self.z0 - substrate)
             }
+            BodyKind::Capped { ledge, draft, .. } => ledge[0].max(ledge[1]) + draft,
             _ => 0.0,
         }
     }
@@ -690,7 +710,8 @@ impl Body {
             from = end.clamp(from, to);
         }
         let center = [self.at[0] + f64::midpoint(from, to), self.at[1], self.z1];
-        let mut size = [to - from, self.y - 2.0 * draft];
+        let bevel = if self.beveled { self.pin1_chamfer } else { 0.0 };
+        let mut size = [to - from, self.y - 2.0 * (draft + bevel)];
         if self.outline == Outline::Circle {
             size = [0.8 * size[0], 0.6 * size[1]];
         }
@@ -706,6 +727,7 @@ impl Body {
             z1,
             kind,
             pin1_chamfer: 0.0,
+            beveled: false,
             at: [0.0; 2],
             outline: Outline::Rect,
             parts: Vec::new(),

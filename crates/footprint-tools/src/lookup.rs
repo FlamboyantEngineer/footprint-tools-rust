@@ -238,6 +238,10 @@ fn alike(a: &Family, b: &Family) -> bool {
         | (Family::GullWingQuad { .. }, Family::GullWingQuad { .. })
         | (Family::NoLeadQuad { .. }, Family::NoLeadQuad { .. })
         => true,
+        (
+            Family::ChipCarrier { prefix: a, .. },
+            Family::ChipCarrier { prefix: b, .. },
+        ) => a == b,
         // The sizes of resistors are those of any chip.
         (Family::Chip { prefix }, Family::Chip { .. }) if prefix == "RESC" => true,
         _ => a == b,

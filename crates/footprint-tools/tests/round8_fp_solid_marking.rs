@@ -120,6 +120,7 @@ fn the_dot_lies_on_the_flat_top_under_the_ink() {
         let rim = match b.kind {
             BodyKind::Molded { draft, .. } => draft,
             BodyKind::Chip { radius, .. } => radius,
+            BodyKind::Capped { .. } => b.inset(),
             BodyKind::Bga { .. } | BodyKind::Parts => 0.0,
         };
         let dot = (g.model.solids.iter())

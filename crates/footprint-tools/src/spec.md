@@ -10,14 +10,14 @@ Orientation: top view, X right, Y up, package centre at the origin, pin 1 at the
   - `{"type":"molded_flat","prefix":"SODFL"}` (DIOM, CAPMP, INDM a molded power inductor): D E A L Lp b c
   - `{"type":"gull_wing_dual","pins":8}` (SOIC, TSSOP, SOT-23): A A1 b c D E E1 e L, D3 E3 for metal in the top
   - `{"type":"gull_wing_quad","pins_x":16,"pins_y":16}` (QFP): A A1 b c D D1 E E1 e L
-  - `{"type":"no_lead_dual","pins":8}` (DFN, SON) and `{"type":"no_lead_quad","pins_x":8,"pins_y":8}` (QFN): A A1 A3 b D E e L, with D2 E2 for the exposed pad
+  - `{"type":"no_lead_dual","pins":8}` (DFN, SON) and `{"type":"no_lead_quad","pins_x":8,"pins_y":8}` (QFN): A A1 A3 b D E e L, with D2 E2 for the exposed pad, L1 the pullback of the terminals (L, from the edge of the body, contains it), E1 D1 a mold cap smaller than its frame
   - `{"type":"bga","rows":12,"cols":12}`: A A1 b D E e
   - `{"type":"melf","prefix":"RESMELF"}` (DIOMELF): L D t
   - `{"type":"can","prefix":"CAPAE"}` (aluminium electrolytic; XTAL; INDS a shielded power inductor, with `body.form` shielded, tower, corner or base): base E D, A, L span, Lp, b
-  - `{"type":"dfn","prefix":"DIODFN","pins":2}` (2 to 4 terminals under a small body; TRXDFN, XTALDFN, OSCDFN): E D A L b e, e1 with 3 or 4, b1 L1 for the single one of 3
+  - `{"type":"dfn","prefix":"DIODFN","pins":2}` (2 to 4 terminals under a small body; TRXDFN, XTALDFN, OSCDFN): E D A L b e, e1 with 3 or 4, b1 L1 for the single one of 3, L1 terminal 1 of 2, e2 from the middle to the right terminals when they are off centre, b3 T metal up the ends
   - `{"type":"chip_array","prefix":"RESCAXE","pins":8}` (RESCAV concave; DIOCAV, DIOCAF, LEDCAV, LEDCAF for diodes, bridges and LEDs on a small board): e E D A L b, b1 for wider corners, R radius of the half holes, with 2 pins of a diode or bridge E1 length of a raised middle and A3 height of the ends; `{"type":"corner_concave","prefix":"OSCCC"}`: E D A L b
-  - `{"type":"small_outline","prefix":"SOJ","pins":28}` (J-leads; SOTFL flat, SOL inward, DIPB butt, CFP flat pack): e b E E1 D A c, E2 between J-lead contacts, L for the others; LEDSOL and LEDSOFL are an LED in a white housing with a round opening D1 or a rectangular one E3 D3
-  - `{"type":"chip_carrier","prefix":"PLCC","pins_x":7,"pins_y":7}` (LCC, CQFP): e b E E1 E2 D D1 D2 A; LCC: e b L E D A
+  - `{"type":"small_outline","prefix":"SOJ","pins":28}` (J-leads; SOTFL flat, SOL inward, DIPB butt, CFP flat pack): e b E E1 D A c, E2 between J-lead contacts, b2 their width at the body, L for the others; LEDSOL and LEDSOFL are an LED in a white housing with a round opening D1 or a rectangular one E3 D3
+  - `{"type":"chip_carrier","prefix":"PLCC","pins_x":7,"pins_y":7}` (LCC, CQFP): e b b1 E E1 E2 D D1 D2 A, b1 the lead width at the body; LCC: e b L E D A, R of its half holes, h h1 its cut corners. `A1` of a package with J-leads can be the height of the leads at the body, as standards have it (over 0.45 A), with A3 the standoff under the body
   - `{"type":"tab","prefix":"TO","pins":3}` (DPAK, D2PAK, SOT-89; leads left, tab right): e b c L E E1 D A, E2 D2 metal of the tab, L3 beyond the body
   - `{"type":"grid_array","prefix":"LGA","rows":8,"cols":8}` (CGA, BGAS, PGA; `staggered`, `square`): A A1 b D E e
   - `{"type":"axial","prefix":"RESAD"}` (DIOAD, CAPPAD, JUMP; `vertical`): b L D, e hole spacing, L2 lead length below the board; `{"type":"radial","prefix":"CAPPRD"}` (CAPRD, CAPRB disc, CAPRR box, LEDRD and LEDRR lamps, `pins` 3 or 4 for several colors, XTALR): b e A, D or L W, L2, and with 4 `pins` e1 for a square of leads

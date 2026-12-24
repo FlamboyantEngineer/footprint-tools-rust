@@ -17,6 +17,8 @@ enum Fields {
     Rows,
     /// Pitch, `P`, both spans, height, pins.
     Quad,
+    /// The same of a ceramic carrier with gull wings.
+    Carrier,
     /// Pitch, `P`, both body sizes, height, pins, exposed pad, on two sides.
     Son,
     /// The same on four sides.
@@ -50,7 +52,7 @@ const PREFIXES: &[(&str, Fields)] = &[
     ("RESC", Fields::Chip),
     ("THRMC", Fields::Chip),
     ("VARC", Fields::Chip),
-    ("CQFP", Fields::Quad),
+    ("CQFP", Fields::Carrier),
     ("QFP", Fields::Quad),
     ("QFN", Fields::Qfn),
     ("SON", Fields::Son),
@@ -304,7 +306,13 @@ fn rows(fields: Fields, c: &mut Cursor) -> Result<Named, Error> {
                      a guess from the body"
                 ));
             }
-            if fields == Fields::Quad {
+            if fields == Fields::Carrier {
+                Family::ChipCarrier {
+                    prefix: "CQFP".into(),
+                    pins_x,
+                    pins_y,
+                }
+            } else if fields == Fields::Quad {
                 Family::GullWingQuad { pins_x, pins_y }
             } else {
                 Family::NoLeadQuad { pins_x, pins_y }
