@@ -729,6 +729,19 @@ pub struct Body {
     /// Where the band of the cathode is on a body that lies: its two ends along X. The silkscreen
     /// has a line as wide there.
     pub cathode: Option<[f64; 2]>,
+    /// The opening in the wall of a box header for the key of its plug.
+    pub key: Option<Key>,
+}
+
+/// An opening in the middle of one side of a body, as seen from above.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Key {
+    /// The side it is open to, left or right.
+    pub side: Side,
+    /// Its size along that side.
+    pub width: f64,
+    /// How far it reaches in from there.
+    pub depth: f64,
 }
 
 /// Share of the height of a body below which its parting line is low.
@@ -821,6 +834,7 @@ impl Body {
             panels: None,
             sides: None,
             cathode: None,
+            key: None,
         }
     }
 
