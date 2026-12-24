@@ -42,7 +42,7 @@ pub(super) fn is_case(body: &Body) -> bool {
 /// Takes a space from the solids called `body` and, where a seal is between its halves, from that.
 fn hollow(all: &mut [Solid], space: &[&Solid]) {
     for s in all.iter_mut() {
-        if ["body", "base", "seam"].contains(&s.name.as_str())
+        if ["body", "base", "seam", "glaze"].contains(&s.name.as_str())
             && let Some(left) = cut(s, space)
         {
             *s = left;

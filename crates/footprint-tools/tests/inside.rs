@@ -1,6 +1,6 @@
 //! The lead frame and the die inside packages.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use footprint_tools::component::{self, Faces, Role};
 use footprint_tools::solid::{Material, Solid};
@@ -152,7 +152,7 @@ fn every_outline_has_an_inside_that_shorts_nothing() {
             .collect();
         work.into_iter().map(|w| w.join().expect("checked")).sum()
     });
-    assert!(filled > 1800, "only {filled} of {}", outlines.len());
+    assert!(filled > 1850, "only {filled} of {}", outlines.len());
 }
 
 /// Checks one outline, and says whether it has an inside.
@@ -892,6 +892,44 @@ fn the_die_of_a_lamp_is_in_the_middle_of_its_cup() {
     assert!(holds(lead, [0.004, die.1[1] + 0.02, z]));
     assert!(lead.bounds().0[1] < die.0[1]);
     assert!(!holds(lead, [0.004, die.0[1] - 0.05, z]));
+}
+
+/// FP-BODY-7.23: the die of a ceramic carrier is on the gold floor of the hollow under its lid, and each
+/// lead goes on as a finger to the shelf around that, short of the others.
+#[test]
+fn a_ceramic_carrier_has_fingers_on_a_shelf() {
+    for id in ["LCC-20", "MO-041-AB", "MS-014-AH", "MO-082-AA", "MO-114-CA"] {
+        for pick in [Pick::Min, Pick::Nom, Pick::Max] {
+            let g = made(&format!("jedec = \"{id}\"\n[inside]\n"), pick).expect("generates");
+            let (die, floor) = (bounds(&g, "die"), bounds(&g, "paddle"));
+            let lid = bounds(&g, "lid");
+            assert!((die.0[2] - floor.1[2]).abs() < 1e-9, "{id} {pick:?}");
+            assert!(floor.0[0] < die.0[0] && die.1[0] < floor.1[0], "{id}");
+            // Nothing is over the die, up to the lid, nor over the end of a finger.
+            let empty = |p: [f64; 3]| !g.model.solids.iter().any(|s| holds(s, p));
+            assert!(empty([0.011, 0.007, die.1[2] + 0.02]), "{id} {pick:?}");
+            assert!(empty([0.011, 0.007, lid.0[2] - 0.02]), "{id} {pick:?}");
+            let pins: BTreeSet<&str> = g.package.leads().map(|(n, _)| n).collect();
+            for n in &pins {
+                // One piece, from the outside of the package to the shelf.
+                let lead = one(&g.model.solids, &format!("pin_{n}"));
+                // The long pad of the first lead goes under the floor.
+                let up = lead.vertices.iter().filter(|p| p[2] > floor.1[2]);
+                let out = |k: usize, v: f64| (v - floor.1[k]).max(floor.0[k] - v);
+                let near = up.map(|p| out(0, p[0]).max(out(1, p[1])));
+                let near = near.fold(f64::MAX, f64::min);
+                let wide = lid.1[0] - floor.1[0];
+                assert!(near > 0.0 && near < wide, "{id} {pick:?} {n}: {near}");
+            }
+            assert!(pins.len() >= 20, "{id}");
+        }
+    }
+    let ring = part("LCC-20", "");
+    let seam = one(&ring.model.solids, "seam");
+    let (lo, hi) = seam.bounds();
+    assert!(!holds(seam, [0.01, 0.02, f64::midpoint(lo[2], hi[2])]));
+    let much = made("jedec = \"LCC-20\"\n[inside]\ndie = [6.0, 6.0]", Pick::Nom);
+    assert!(matches!(much, Err(Error::Invalid(m)) if m.contains("the die")));
 }
 
 /// FP-BODY-7.17: the die of a small DFN lies on what one terminal goes on as, short of the other.
