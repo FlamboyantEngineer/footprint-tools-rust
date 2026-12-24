@@ -184,37 +184,37 @@ pub(super) fn all() -> Vec<Outline> {
             kind: "HDSOP",
             pins: 10,
             e: 1.14,
-            standard: "Common use (typical)",
-            names: [&[], &["DDPAK-10", "PG-HDSOP-10-1"]],
+            standard: "JEDEC MO-354",
+            names: [&[], &["DDPAK-10", "PG-HDSOP-10-1", "MO-354-AA"]],
             sides: &[Slug::Up],
             body: [tol(6.50, 0.10), tol(15.40, 0.10), tol(20.96, 0.15)],
-            high: [r(2.20, 2.35), r(0.01, 0.16)],
-            lead: [r(0.51, 0.71), r(0.46, 0.58), r(1.00, 1.40)],
-            slug: [tol(8.00, 0.30), tol(5.20, 0.20)],
+            high: [n(2.20, 2.30, 2.35), r(0.00, 0.15)],
+            lead: [r(0.50, 0.70), n(0.46, 0.50, 0.58), r(1.20, 1.40)],
+            slug: [tol(10.60, 0.10), tol(5.32, 0.10)],
         },
         Sop {
             kind: "HDSOP",
             pins: 22,
             e: 1.14,
-            standard: "Common use (typical)",
-            names: [&[], &["QDPAK", "PG-HDSOP-22-1"]],
+            standard: "JEDEC MO-354",
+            names: [&[], &["QDPAK", "PG-HDSOP-22-1", "MO-354-AB"]],
             sides: &[Slug::Up],
             body: [tol(15.00, 0.10), tol(15.40, 0.10), tol(20.96, 0.15)],
-            high: [r(2.20, 2.35), r(0.01, 0.16)],
-            lead: [r(0.51, 0.71), r(0.46, 0.58), r(1.00, 1.40)],
-            slug: [tol(8.00, 0.30), tol(13.20, 0.20)],
+            high: [n(2.20, 2.30, 2.35), r(0.00, 0.15)],
+            lead: [r(0.50, 0.70), n(0.46, 0.50, 0.58), r(1.20, 1.40)],
+            slug: [tol(9.33, 0.10), tol(13.20, 0.10)],
         },
         Sop {
             kind: "HDSOP",
             pins: 16,
             e: 1.20,
-            standard: "Common use (typical)",
-            names: [&[], &["TOLT", "TOLT-16", "PG-HDSOP-16"]],
+            standard: "JEDEC MO-332",
+            names: [&[], &["TOLT", "TOLT-16", "PG-HDSOP-16", "MO-332"]],
             sides: &[Slug::Up],
-            body: [tol(9.90, 0.10), tol(10.10, 0.10), tol(15.00, 0.20)],
-            high: [r(2.20, 2.35), r(0.01, 0.16)],
-            lead: [r(0.60, 0.80), r(0.40, 0.60), r(1.00, 1.60)],
-            slug: [tol(5.60, 0.30), tol(8.20, 0.20)],
+            body: [tol(9.90, 0.20), n(10.00, 10.10, 10.30), tol(15.00, 0.20)],
+            high: [n(2.20, 2.30, 2.35), r(0.01, 0.16)],
+            lead: [n(0.60, 0.70, 0.85), n(0.45, 0.50, 0.65), r(1.40, 1.60)],
+            slug: [tol(5.67, 0.10), tol(9.46, 0.10)],
         },
     ];
     all.iter().flat_map(Sop::outlines).collect()
@@ -261,7 +261,7 @@ impl Sop {
             Slug::Down => id,
             Slug::Up => format!("{id}-UP"),
         };
-        outline(
+        let made = outline(
             id,
             self.standard,
             what,
@@ -280,6 +280,12 @@ impl Sop {
             &["*"]
         } else {
             &["D2", "E2", "D3", "E3"]
-        })
+        });
+        // The metal in the top is thick, so that the leads leave the body in its upper half.
+        match (self.kind, self.pins) {
+            ("HDSOP", 16) => made.lead_exit(0.56),
+            ("HDSOP", _) => made.lead_exit(0.53),
+            _ => made,
+        }
     }
 }
