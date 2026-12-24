@@ -13,8 +13,8 @@ on triangles and needs no feature. Reading files needs `models`, and STEP files 
 - **FP-SUP-1.2** A STEP file without the feature `step` is an error that says so.
 - **FP-SUP-1.3** The file goes into the board and the libraries with its bytes unchanged, unless it
   was compressed or the spec colours its parts.
-- **FP-SUP-1.4** `ModelFile` keeps the triangles it read and the last colouring, to place one file on
-  several footprints without reading it again.
+- **FP-SUP-1.4** `ModelFile` reads its file once, to place it on several footprints, to colour it and to
+  list its parts (`ModelFile::parts`). It keeps the last colouring.
 
 ## 2. Placement
 

@@ -944,6 +944,7 @@ mod file {
     use ecad_model::geometry::{Point3, mm};
     use pcb_scene3d::gzip::{MAX_INFLATED, gunzip};
     use pcb_scene3d::loaders::{load_bytes, model_format};
+    use pcb_scene3d::mesh::Mesh;
 
     use super::{Fit, Footprint, MAX_WORK, Site, Triangle, Work, possible, search};
     use crate::Error;
@@ -959,12 +960,15 @@ mod file {
         ))
     }
 
-    #[cfg(not(feature = "step"))]
-    fn color_file(name: &str, _: ModelFormat, _: &[u8], _: &Colors) -> Result<Vec<u8>, Error> {
-        Err(no_step(name))
+    /// What a file looks like in the colours of a spec.
+    #[derive(Debug, Clone)]
+    struct Colored {
+        colors: Colors,
+        data: Arc<[u8]>,
+        /// The colour of each part, when it got one.
+        #[cfg(feature = "step")]
+        parts: Vec<Option<crate::solid::Rgba>>,
     }
-    #[cfg(feature = "step")]
-    use crate::parts::color_file;
 
     /// Reads the triangles of a VRML or STL file, or with the `step` feature a STEP file, in
     /// millimetres.
@@ -979,12 +983,16 @@ mod file {
         }
         let model = load_bytes(bytes, format)
             .ok_or_else(|| Error::Parse(format!("{name} is not a STEP, VRML or STL model")))?;
+        Ok(of_meshes(&model.meshes))
+    }
+
+    fn of_meshes<'a>(meshes: impl IntoIterator<Item = &'a Mesh>) -> Vec<Triangle> {
         let mut out = Vec::new();
-        for mesh in &model.meshes {
+        for mesh in meshes {
             let at = |i: u32| mesh.positions[i as usize].map(f64::from);
             out.extend(mesh.indices.as_chunks::<3>().0.iter().map(|t| t.map(at)));
         }
-        Ok(out)
+        out
     }
 
     /// Places a supplied model file on a footprint: as the spec says, and by
@@ -1024,8 +1032,14 @@ mod file {
         format: ModelFormat,
         bytes: Arc<[u8]>,
         triangles: Option<Vec<Triangle>>,
-        /// The file with the last colours, and those.
-        colored: Option<(Colors, Arc<[u8]>)>,
+        /// The parts of a STEP file.
+        #[cfg(feature = "step")]
+        solids: Option<Vec<pcb_scene3d::step::StepPart>>,
+        /// The file with the last colours.
+        colored: Option<Colored>,
+        /// How often the file was read.
+        #[cfg(test)]
+        pub(super) reads: usize,
     }
 
     impl ModelFile {
@@ -1042,7 +1056,99 @@ mod file {
                 name,
                 bytes: gunzip(bytes, MAX_INFLATED).map_or_else(|| Arc::from(bytes), Arc::from),
                 triangles: None,
+                #[cfg(feature = "step")]
+                solids: None,
                 colored: None,
+                #[cfg(test)]
+                reads: 0,
+            }
+        }
+
+        /// Its triangles, read once.
+        fn triangles(&mut self) -> Result<&[Triangle], Error> {
+            let read = match self.triangles.take() {
+                Some(read) => read,
+                None => self.read_triangles()?,
+            };
+            Ok(self.triangles.insert(read))
+        }
+
+        fn read_triangles(&mut self) -> Result<Vec<Triangle>, Error> {
+            #[cfg(feature = "step")]
+            if self.format == ModelFormat::Step {
+                let meshes = self.solids()?.iter().map(|p| &p.mesh);
+                return Ok(of_meshes(meshes));
+            }
+            #[cfg(test)]
+            {
+                self.reads += 1;
+            }
+            triangles(&self.name, &self.bytes)
+        }
+
+        /// The parts of a STEP file, read once.
+        #[cfg(feature = "step")]
+        fn solids(&mut self) -> Result<&[pcb_scene3d::step::StepPart], Error> {
+            let read = if let Some(read) = self.solids.take() {
+                read
+            } else {
+                #[cfg(test)]
+                {
+                    self.reads += 1;
+                }
+                crate::parts::read_step(&self.name, self.format, &self.bytes)?
+            };
+            Ok(self.solids.insert(read))
+        }
+
+        #[cfg(feature = "step")]
+        fn color(&mut self, colors: &Colors) -> Result<Colored, Error> {
+            let (name, bytes) = (self.name.clone(), self.bytes.clone());
+            let (data, parts) = crate::parts::color_text(&name, &bytes, self.solids()?, colors)?;
+            Ok(Colored {
+                colors: colors.clone(),
+                data: data.into(),
+                parts,
+            })
+        }
+
+        #[cfg(not(feature = "step"))]
+        fn color(&mut self, _: &Colors) -> Result<Colored, Error> {
+            Err(no_step(&self.name))
+        }
+
+        /// The parts of the model that [`ModelFile::place`] put on the footprint, as
+        /// `parts::of_supplied` gives them, without reading the file again.
+        ///
+        /// # Errors
+        /// When the file is not a STEP model, or does not read.
+        pub fn parts(
+            &mut self,
+            placed: &Model3d,
+            footprint: &Footprint,
+        ) -> Result<Vec<crate::parts::Part>, Error> {
+            #[cfg(not(feature = "step"))]
+            {
+                // Only the STEP reader uses them.
+                let _ = (placed, footprint);
+                Err(no_step(&self.name))
+            }
+            #[cfg(feature = "step")]
+            {
+                let ModelSource::Embedded { data, .. } = &placed.source else {
+                    return Err(Error::Invalid("the 3D model is not embedded".into()));
+                };
+                let colored = self.colored.as_ref();
+                let colors = colored.filter(|c| Arc::ptr_eq(&c.data, data));
+                let colors = colors.map(|c| c.parts.clone());
+                if colors.is_none() && !Arc::ptr_eq(&self.bytes, data) {
+                    // Another file, or one with colours of an earlier time.
+                    return crate::parts::of_supplied(placed, footprint);
+                }
+                let site = Site::of(footprint);
+                let found = self.solids()?;
+                let colors = colors.unwrap_or_default();
+                Ok(crate::parts::placed(found, &colors, placed, &site))
             }
         }
 
@@ -1086,31 +1192,18 @@ mod file {
             let (rotation, offset, found) = match (spec.rotation, spec.offset) {
                 (Some(r), Some(o)) => (r, o, None),
                 (rotation, offset) => {
-                    let read = match self.triangles.take() {
-                        Some(t) => t,
-                        None => triangles(&self.name, &self.bytes)?,
-                    };
-                    let found = search(
-                        self.triangles.insert(read),
-                        site,
-                        rotation,
-                        &mut Work(MAX_WORK),
-                    )?;
+                    let found = search(self.triangles()?, site, rotation, &mut Work(MAX_WORK))?;
                     (found.rotation, offset.unwrap_or(found.offset), Some(found))
                 }
             };
             let data = if spec.colors.is_empty() {
                 self.bytes.clone()
             } else {
-                match &self.colored {
-                    Some((colors, data)) if *colors == spec.colors => data.clone(),
-                    _ => {
-                        let data: Arc<[u8]> =
-                            color_file(&self.name, self.format, &self.bytes, &spec.colors)?.into();
-                        self.colored = Some((spec.colors.clone(), data.clone()));
-                        data
-                    }
-                }
+                let colored = match self.colored.take() {
+                    Some(last) if last.colors == spec.colors => last,
+                    _ => self.color(&spec.colors)?,
+                };
+                self.colored.insert(colored).data.clone()
             };
             let model = Model3d {
                 format: self.format,
@@ -1134,6 +1227,49 @@ mod file {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// FP-SUP-1.4: a manufacturer's file can take seconds, so it is read once for its place, its
+    /// colours and its parts.
+    #[cfg(feature = "step")]
+    #[test]
+    fn a_step_file_is_read_once() {
+        use crate::spec::{Color, SuppliedModel};
+        use crate::{Pick, Spec, export, generate, parts};
+        use std::collections::BTreeMap;
+
+        let spec = Spec::from_toml("jedec = 'SOT-23'").expect("a spec");
+        let made = generate(&spec, Pick::Nom, &BTreeMap::new()).expect("generates");
+        let step = export::step::write(&made.model, &export::step::StepInfo::default());
+        let mut file = ModelFile::new("a.step", step.as_bytes());
+        let mut own = SuppliedModel {
+            file: "a.step".into(),
+            ..SuppliedModel::default()
+        };
+        let (plain, fit) = file.place(&own, &made.footprint).expect("fits");
+        assert_eq!(fit.map(|f| f.matched), Some(3));
+        let list = file.parts(&plain, &made.footprint).expect("has parts");
+        assert_eq!(
+            list,
+            parts::of_supplied(&plain, &made.footprint).expect("parts")
+        );
+        let pin = list.iter().find(|p| p.pads == ["2"]).expect("pin 2");
+        let red = Color::Hex("#ff0000".into());
+        own.colors = BTreeMap::from([(pin.id.clone(), red)]);
+        let (colored, _) = file.place(&own, &made.footprint).expect("fits");
+        let list = file.parts(&colored, &made.footprint).expect("has parts");
+        let again = parts::of_supplied(&colored, &made.footprint).expect("parts");
+        assert_eq!(list, again);
+        let red = list
+            .iter()
+            .filter(|p| p.color == Some([1.0, 0.0, 0.0, 1.0]));
+        assert_eq!(red.count(), 1);
+        // The model of an earlier call has its own colours.
+        assert_eq!(
+            file.parts(&plain, &made.footprint).expect("has parts"),
+            parts::of_supplied(&plain, &made.footprint).expect("parts")
+        );
+        assert_eq!(file.reads, 1);
+    }
 
     /// A model that takes too many steps ends in an error that says what to do.
     #[test]

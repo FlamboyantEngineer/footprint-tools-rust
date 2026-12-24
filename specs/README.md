@@ -21,8 +21,10 @@ same commit. What is not supported is said so in the area it belongs to, under "
 | [COMPONENT.md](COMPONENT.md) | `FP-COMP` | 3D models from a dimensioned drawing or an ECAD file, tied to their contacts, with markings and files |
 | [EDIT.md](EDIT.md) | `FP-EDIT` | Changes to a footprint of a library |
 | [SYMBOLS.md](SYMBOLS.md) | `FP-SYM` | Schematic symbols with named pins, automatic layout or custom drawings and pin positions |
+| [PART.md](PART.md) | `FP-PART` | A symbol, its footprint and 3D model drawn together, with what to check |
 | [CARRIER.md](CARRIER.md) | `FP-CAR` | A reel with loaded tape |
 | [EXTRACTION.md](EXTRACTION.md) | `FP-PDF` | Draft specs from datasheet tables and drawings |
+| [DATASHEET.md](DATASHEET.md) | `FP-SHEET` | Number, revision and parts of a datasheet, from its text |
 | [EXPORTS.md](EXPORTS.md) | `FP-FILE` | STEP, VRML, GLB, STL, SVG, JSON, KiCad and Altium |
 | [VALIDATION.md](VALIDATION.md) | `FP-VAL` | Limits and errors |
 | [CLI.md](CLI.md) | `FP-CLI` | The `fptool` command line |
