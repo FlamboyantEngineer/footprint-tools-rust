@@ -37,6 +37,8 @@ fptool extract <datasheet.pdf|table.txt> [--out spec.toml] [--page N] [--dump]
 | `--altium DIR` | Also write an Altium library | |
 | `--lib NAME` | Name of the libraries | `footprint-tools` |
 | `--model FILE` | A supplied 3D model, for exactly one spec | the spec's `model.file` |
+| `--analysis` | Also make a detailed model for analysis | when the spec has `[analysis]` |
+| `--analysis-model FILE` | A supplied detailed model, for exactly one spec | the spec's `analysis.file` |
 | `--density A\|B\|C\|all` | IPC-7352 density level | `B` |
 | `--heels goals\|equation` | What the inner land edges are measured from | `goals` |
 | `--naming ipc\|kicad` | Style of generated names | `ipc` |
@@ -68,6 +70,11 @@ fptool extract <datasheet.pdf|table.txt> [--out spec.toml] [--page N] [--dump]
 - **FP-CLI-2.9** A spec or supplied model that the run read is never written over: a file that would
   take its place, such as the report `LM358.json` of a part of that name, is an error and nothing is
   written. A supplied model already in the library stays as it is.
+- **FP-CLI-2.10** With `--analysis`, `--analysis-model` or `[analysis]` a part has
+  [two models](EXPORTS.md#4-two-models-of-one-part). The one that shows it has nothing inside. A generated
+  one for analysis is also written to `--out` as `<name>.analysis.step`, when `--format` has `step`, in
+  its nominal size, whatever `--pick` says. The report has `analysis_model`: its `solids`, or the place of
+  a supplied file as `supplied_model` has it. A package with nothing to draw inside gets a warning.
 
 ## 3. Libraries
 
@@ -84,6 +91,10 @@ fptool extract <datasheet.pdf|table.txt> [--out spec.toml] [--page N] [--dump]
 - **FP-CLI-3.4** An Altium library takes STEP models only. A supplied VRML or STL model is an error.
 - **FP-CLI-3.5** What the KiCad and the Altium writer leave out is printed to standard error. That a
   `.kicad_mod` does not hold the height is said once, for the first footprint that has one.
+
+- **FP-CLI-3.6** With a model for analysis, both models are stored inside the `.kicad_mod`, as with
+  `--embed`, and only the other one is the 3D model of the footprint. An Altium library does not get
+  it, which is said once.
 
 ## 4. `parts`
 

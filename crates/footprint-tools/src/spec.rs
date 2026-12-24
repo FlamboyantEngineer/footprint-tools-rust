@@ -90,6 +90,31 @@ pub struct Spec {
     /// A 3D model file supplied with the part, to use instead of the generated model, and
     /// colours for the parts of either.
     pub model: Option<SuppliedModel>,
+    /// A detailed 3D model for analysis, to go beside the model that shows the part: this file, or
+    /// without one the generated model with its inside ([`Spec::for_analysis`]).
+    pub analysis: Option<SuppliedModel>,
+}
+
+impl Spec {
+    /// The spec of the simplified model that shows the part: nothing inside the package.
+    #[must_use]
+    pub fn for_rendering(&self) -> Self {
+        Self {
+            inside: None,
+            ..self.clone()
+        }
+    }
+
+    /// The spec of the detailed model for analysis: with a lead frame and a die, those of
+    /// [`Self::inside`] or estimated ones. [`crate::ecad::analysis_model`] is `None` for a package
+    /// whose inside is not drawn.
+    #[must_use]
+    pub fn for_analysis(&self) -> Self {
+        Self {
+            inside: Some(self.inside.clone().unwrap_or_default()),
+            ..self.clone()
+        }
+    }
 }
 
 /// What is drawn inside a molded package. All of it is an estimate from the outside, but for what is

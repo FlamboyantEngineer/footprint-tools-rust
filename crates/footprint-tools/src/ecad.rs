@@ -183,21 +183,48 @@ fn contour(points: &[[f64; 2]]) -> Contour {
 /// # Ok::<(), footprint_tools::Error>(())
 /// ```
 pub fn library_board(g: &crate::Generated) -> Board {
+    to_board(&g.footprint, vec![step_model(g, "")])
+}
+
+/// The model of a package with something inside, for [`Component::analysis_models`]: a STEP file
+/// named as the KiCad reader finds it. `None` when nothing is drawn inside, as in a chip resistor.
+///
+/// ```
+/// use std::collections::BTreeMap;
+/// use footprint_tools::{Pick, Spec, ecad, generate};
+///
+/// let spec = Spec::from_toml("jedec = 'SOT-23'")?;
+/// let make = |spec: &Spec| generate(spec, Pick::Nom, &BTreeMap::new());
+/// let mut board = ecad::library_board(&make(&spec.for_rendering())?);
+/// let detailed = ecad::analysis_model(&make(&spec.for_analysis())?);
+/// board.components[0].analysis_models.extend(detailed);
+/// assert_eq!(board.components[0].analysis_models.len(), 1);
+/// # Ok::<(), footprint_tools::Error>(())
+/// ```
+pub fn analysis_model(g: &crate::Generated) -> Option<Model3d> {
+    let mut solids = g.model.solids.iter();
+    solids
+        .any(|s| s.name == "die")
+        .then(|| step_model(g, ".analysis"))
+}
+
+/// The STEP file of a generated model, with `mark` in its name.
+fn step_model(g: &crate::Generated, mark: &str) -> Model3d {
     let info = crate::export::step::StepInfo {
         name: g.footprint.name.clone(),
         description: g.footprint.description.clone(),
         timestamp: String::new(),
     };
     let step = crate::export::step::write(&g.model, &info);
-    let model = Model3d {
+    let name = crate::export::safe_name(&g.footprint.name);
+    Model3d {
         source: ModelSource::Embedded {
-            name: format!("{}.step", crate::export::safe_name(&g.footprint.name)),
+            name: format!("{name}{mark}.step"),
             data: step.into_bytes().into(),
         },
         format: ModelFormat::Step,
         ..Model3d::from_path("")
-    };
-    to_board(&g.footprint, vec![model])
+    }
 }
 
 /// The footprint as a board with one component at the origin. `models` are attached to the

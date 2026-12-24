@@ -169,6 +169,14 @@ For simulation, `elements::of` takes the generated package apart: the encapsulan
 and every lead are closed solids that say what they are and which pin they belong to, each with a
 watertight surface or as a solid of its own in a STEP file. See [specs/ELEMENTS.md](specs/ELEMENTS.md).
 
+A library footprint can carry both: a simplified model that KiCad shows, and the detailed one for
+analysis, which it stores and does not draw.
+
+```sh
+fptool generate --jedec MS-012-AA --kicad lib --analysis                      # with the lead frame and die
+fptool generate part.toml --kicad lib --analysis-model detailed.step          # with a file of your own
+```
+
 Draft a spec from a table copied out of a datasheet. With the feature `pdf`, `pdf::pages` gives the
 pages of a file instead:
 

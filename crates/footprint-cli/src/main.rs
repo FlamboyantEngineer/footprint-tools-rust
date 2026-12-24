@@ -27,6 +27,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use ecad_model::board::{Board, Model3d, ModelFormat, ModelSource};
+use footprint_tools::ecad;
 use footprint_tools::export::{self, safe_name};
 use footprint_tools::footprint::Footprint;
 use footprint_tools::ipc::{Density, Heels};
@@ -41,7 +42,7 @@ const USAGE: &str = "usage:
   fptool list
   fptool find NAME [--out FILE]
   fptool parts <spec.toml|spec.json> | --jedec ID [--model FILE]
-  fptool generate <spec.toml|spec.json>... [--jedec ID]... [--out DIR] [--pick min|nom|max|all] [--format step,wrl,glb,stl,svg,json] [--set KEY=VALUE]... [--kicad DIR] [--embed] [--altium DIR] [--model FILE] [--lib NAME] [--density A|B|C|all] [--heels goals|equation] [--naming ipc|kicad] [--pads rounded|square] [--exposed-pads rounded|square] [--paste rounded|square] [--exposed-pin1-corner yes|no] [--silkscreen outer|edge|under] [--silk-pin1-corner yes|no] [--silk-polarity plus|half] [--markings along|across] [--vias package|always|never] [--via-drill MM] [--via-diameter MM]
+  fptool generate <spec.toml|spec.json>... [--jedec ID]... [--out DIR] [--pick min|nom|max|all] [--format step,wrl,glb,stl,svg,json] [--set KEY=VALUE]... [--kicad DIR] [--embed] [--altium DIR] [--model FILE] [--analysis] [--analysis-model FILE] [--lib NAME] [--density A|B|C|all] [--heels goals|equation] [--naming ipc|kicad] [--pads rounded|square] [--exposed-pads rounded|square] [--paste rounded|square] [--exposed-pin1-corner yes|no] [--silkscreen outer|edge|under] [--silk-pin1-corner yes|no] [--silk-polarity plus|half] [--markings along|across] [--vias package|always|never] [--via-drill MM] [--via-diameter MM]
   fptool extract <datasheet.pdf|table.txt> [--out spec.toml] [--page N] [--dump]";
 
 fn main() -> ExitCode {
@@ -321,6 +322,8 @@ fn run_generate(args: &[String]) -> Result<(), String> {
     let mut altium: Option<PathBuf> = None;
     let mut lib = "footprint-tools".to_owned();
     let mut embed = false;
+    let mut analysis = false;
+    let mut analysis_model: Option<PathBuf> = None;
     let mut settings = Settings::default();
     let mut densities = vec![Density::B];
     let mut it = args.iter();
@@ -351,6 +354,8 @@ fn run_generate(args: &[String]) -> Result<(), String> {
             "--altium" => altium = Some(PathBuf::from(next()?)),
             "--embed" => embed = true,
             "--model" => model = Some(PathBuf::from(next()?)),
+            "--analysis" => analysis = true,
+            "--analysis-model" => analysis_model = Some(PathBuf::from(next()?)),
             "--lib" => lib = next()?,
             "--naming" => {
                 settings.naming = match next()?.as_str() {
@@ -441,21 +446,32 @@ fn run_generate(args: &[String]) -> Result<(), String> {
     if specs.is_empty() {
         return Err("give a spec file or --jedec ID".to_owned());
     }
-    if let Some(model) = model {
-        let [(spec, path)] = &mut specs[..] else {
-            return Err("--model goes with one spec".to_owned());
-        };
-        // Relative to where the command runs, not to the spec.
-        path.clear();
-        spec.model.get_or_insert_default().file = model.to_string_lossy().into_owned();
+    for (option, given) in [("--model", &model), ("--analysis-model", &analysis_model)] {
+        if given.is_some() && specs.len() != 1 {
+            return Err(format!("{option} goes with one spec"));
+        }
     }
-    let mut supplied: Vec<Option<Supplied>> = (specs.iter())
-        .map(|(spec, path)| {
-            let model = spec.model.as_ref().filter(|m| !m.file.is_empty());
-            model.map(|m| Supplied::read(m, path))
-        })
-        .map(Option::transpose)
-        .collect::<Result<_, _>>()?;
+    // An option is relative to where the command runs, a file in a spec to the spec.
+    let read = |given: Option<&PathBuf>, own: Option<&SuppliedModel>, spec: &Path| {
+        let mut model = own.cloned().unwrap_or_default();
+        let beside = match given {
+            Some(file) => {
+                model.file = file.to_string_lossy().into_owned();
+                Path::new("")
+            }
+            None => spec,
+        };
+        let named = !model.file.is_empty();
+        named.then(|| Supplied::read(&model, beside)).transpose()
+    };
+    let mut supplied = Vec::new();
+    for (spec, path) in &specs {
+        supplied.push(Models {
+            shown: read(model.as_ref(), spec.model.as_ref(), path)?,
+            detailed: read(analysis_model.as_ref(), spec.analysis.as_ref(), path)?,
+            analysis: analysis || spec.analysis.is_some(),
+        });
+    }
     // The library holds a model of every pick, the output folder of those asked for.
     let made = if kicad.is_some() || altium.is_some() {
         &Pick::ALL[..]
@@ -474,7 +490,7 @@ fn run_generate(args: &[String]) -> Result<(), String> {
                 density: *density,
                 ..settings
             };
-            let job = Job::new(spec, &values, &settings, supplied.as_mut(), made)?;
+            let job = Job::new(spec, &values, &settings, supplied, made)?;
             if let Some(name) = job.made.first().map(|m| &m.g.footprint.name)
                 && !names.insert(safe_name(name).to_lowercase())
             {
@@ -508,9 +524,14 @@ fn run_generate(args: &[String]) -> Result<(), String> {
     for job in &jobs {
         outputs(&mut plan, job, &out, &picks, &formats)?;
         if let Some(dir) = &kicad {
+            // A detailed model can only be inside the footprint, and the other goes with it.
+            let embed = embed || job.analysis.is_some();
             kicad_library(&mut plan, job, dir, &lib, embed)?;
         }
         if let Some(dir) = &altium {
+            if job.analysis.is_some() && !std::mem::replace(&mut plan.analysis_left_out, true) {
+                warn("fptool: Altium: left out: the models for analysis");
+            }
             boards.push(altium_board(&mut plan, job, dir, &lib)?);
         }
     }
@@ -518,7 +539,11 @@ fn run_generate(args: &[String]) -> Result<(), String> {
         altium_library(&mut plan, &boards, dir, &lib);
     }
     let given = specs.iter().map(|(_, path)| path.clone());
-    let models = supplied.into_iter().flatten().map(|s| s.path);
+    let models = supplied
+        .into_iter()
+        .flat_map(|m| [m.shown, m.detailed])
+        .flatten()
+        .map(|s| s.path);
     let inputs: Vec<PathBuf> = (given.filter(|p| !p.as_os_str().is_empty()))
         .chain(models)
         .collect();
@@ -534,6 +559,8 @@ struct Plan {
     lines: Vec<String>,
     /// Whether it was said that a KiCad library does not hold the heights.
     height_left_out: bool,
+    /// Whether it was said that an Altium library does not hold the models for analysis.
+    analysis_left_out: bool,
 }
 
 impl Plan {
@@ -636,6 +663,22 @@ fn place_of(path: &Path) -> String {
 struct Job {
     made: Vec<Made>,
     supplied: Option<Placed>,
+    analysis: Option<Detailed>,
+}
+
+/// The model files given for one spec, and whether a detailed model is made without one.
+struct Models {
+    shown: Option<Supplied>,
+    detailed: Option<Supplied>,
+    analysis: bool,
+}
+
+/// The detailed model for analysis, which goes with the one that shows the part.
+enum Detailed {
+    /// A file given for it.
+    Given(Placed),
+    /// Generated, with the lead frame and the die, and the names of its solids.
+    Made(Model3d, Vec<String>),
 }
 
 /// One pick of a spec.
@@ -650,11 +693,18 @@ impl Job {
         spec: &Spec,
         values: &BTreeMap<String, String>,
         settings: &Settings,
-        supplied: Option<&mut Supplied>,
+        models: &mut Models,
         picks: &[Pick],
     ) -> Result<Self, String> {
+        let detailed = models.analysis || models.detailed.is_some();
+        // What the detailed model shows is left out of the other.
+        let shown = if detailed {
+            &spec.for_rendering()
+        } else {
+            spec
+        };
         // A supplied model is one size, and its file is there already.
-        let picks = if supplied.is_some() {
+        let picks = if models.shown.is_some() {
             &[Pick::Nom]
         } else {
             picks
@@ -663,16 +713,47 @@ impl Job {
             .iter()
             .map(|pick| {
                 Ok(Made {
-                    g: generate_with(spec, *pick, values, settings).map_err(|e| e.to_string())?,
+                    g: generate_with(shown, *pick, values, settings).map_err(|e| e.to_string())?,
                     step: OnceCell::new(),
                 })
             })
             .collect::<Result<_, String>>()?;
-        let supplied = match (supplied, made.first()) {
-            (Some(s), Some(m)) => Some(s.place(&m.g.footprint)?),
-            _ => None,
+        let place = |given: &mut Option<Supplied>| match (given, made.first()) {
+            (Some(s), Some(m)) => s.place(&m.g.footprint).map(Some),
+            _ => Ok(None),
         };
-        Ok(Self { made, supplied })
+        let supplied = place(&mut models.shown)?;
+        let mut analysis = place(&mut models.detailed)?.map(Detailed::Given);
+        if detailed && analysis.is_none() {
+            let g = generate_with(&spec.for_analysis(), Pick::Nom, values, settings);
+            let g = g.map_err(|e| e.to_string())?;
+            let names = g.model.solids.iter().map(|s| s.name.clone()).collect();
+            analysis = ecad::analysis_model(&g).map(|model| Detailed::Made(model, names));
+            if analysis.is_none() {
+                warn(&format!(
+                    "fptool: {}: nothing is drawn inside this package, so it has no model for \
+                     analysis; --analysis-model takes one",
+                    g.footprint.name
+                ));
+            }
+        }
+        Ok(Self {
+            made,
+            supplied,
+            analysis,
+        })
+    }
+
+    /// The footprint with the model that shows it and the one for analysis.
+    fn board(&self, footprint: &Footprint, shown: Model3d) -> Board {
+        let mut board = ecad::to_board(footprint, vec![shown]);
+        if let (Some(analysis), Some(part)) = (&self.analysis, board.components.first_mut()) {
+            part.analysis_models.push(match analysis {
+                Detailed::Given(placed) => placed.model.clone(),
+                Detailed::Made(model, _) => model.clone(),
+            });
+        }
+        board
     }
 }
 
@@ -871,8 +952,24 @@ fn outputs(
             }
         }
         let model = (job.supplied.as_ref()).map(|placed| report_supplied(plan, placed));
+        // One size of it is made, so it is written and told once.
+        let analysis = job.analysis.as_ref().filter(|_| i == 0).map(|analysis| {
+            let (model, solids) = match analysis {
+                Detailed::Given(placed) => return report_supplied(plan, placed),
+                Detailed::Made(model, solids) => (model, solids),
+            };
+            if let ModelSource::Embedded { name, data } = &model.source {
+                if formats.iter().any(|f| f == "step") {
+                    plan.file(out.join(name), data.to_vec());
+                }
+                plan.lines
+                    .push(format!("{name}: {} solids for analysis", solids.len()));
+            }
+            serde_json::json!({ "solids": solids })
+        });
         report.push(serde_json::json!({
             "supplied_model": model,
+            "analysis_model": analysis,
             "pick": pick,
             "name": g.footprint.name,
             "ipc_name": g.package.ipc_name,
@@ -936,7 +1033,7 @@ fn kicad_library(
                          model: Model3d,
                          file: &str|
      -> Result<(), String> {
-        let board = footprint_tools::ecad::to_board(footprint, vec![model]);
+        let board = job.board(footprint, model);
         let options = kicad_tools::write::FootprintOptions {
             tags: Vec::new(),
             model_paths: vec![format!("${{KIPRJMOD}}/{lib}.3dshapes/{file}")],
@@ -989,17 +1086,14 @@ fn altium_board(plan: &mut Plan, job: &Job, dir: &Path, lib: &str) -> Result<Boa
             ));
         }
         let models = vec![own.model.clone()];
-        return Ok(footprint_tools::ecad::to_board(&made.g.footprint, models));
+        return Ok(ecad::to_board(&made.g.footprint, models));
     }
     let mut board = None;
     for made in &job.made {
         let file = made.library_step(plan, &shapes);
         if made.g.pick == Pick::Nom {
             let model = embedded(file, made.step());
-            board = Some(footprint_tools::ecad::to_board(
-                &made.g.footprint,
-                vec![model],
-            ));
+            board = Some(ecad::to_board(&made.g.footprint, vec![model]));
         }
     }
     board.ok_or_else(|| "no nominal model was made".to_owned())
