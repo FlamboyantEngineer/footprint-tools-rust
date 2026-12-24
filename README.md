@@ -48,10 +48,12 @@ for repo in footprint-tools-rust pcb-viewer-rust rusty-components kicad-tools-ru
   git clone https://github.com/FlamboyantEngineer/$repo
 done
 cd footprint-tools-rust
-# Standalone checkout without the optional parent launcher
-python scripts/clean-build.py build --locked --release -p fptool -p footprint-viewer
+python ../pcb-dev.py --help
+python ../pcb-dev.py footprint build --release -p fptool -p footprint-viewer
 ```
 
+For a standalone checkout without the launcher, use
+`python scripts/clean-build.py build --locked --release -p fptool -p footprint-viewer`.
 With the parent launcher, run the tool with `python ../pcb-dev.py footprint run --release -p fptool -- list`.
 For a system installation, install the built binary on your PATH. The examples below
 assume `fptool` is on PATH.
@@ -369,8 +371,12 @@ a spec, a datasheet or a 3D model on it. `scripts/build-web.sh` builds the web v
 [specs/PREVIEWER.md](specs/PREVIEWER.md).
 Install the `wasm32-unknown-unknown` target and the exact wasm-bindgen CLI version in
 `Cargo.lock` first. Use `python scripts/package.py --verify` to validate without publishing.
-Add `--debug` for dev outputs or `--cold` for the standalone path. The wrapper keeps the lease through wasm-bindgen
-and reads the WASM from the actual Cargo output directory.
+Add `--debug` for dev outputs or `--cold` for the standalone path. The wrapper
+keeps the lease through wasm-bindgen and reads the WASM from the output
+directory supplied by the runner. Staging uses a marked, checkout-local
+`.footprint-web-*` directory. A later packaging run removes abandoned files
+only after it verifies ownership, checks locks and recognizes every file.
+Other files in `dist/web` stay in place.
 
 ## Documentation
 
@@ -387,9 +393,19 @@ and pass `--locked` to each stage. This explicitly cleans the private target onc
 invocation. Chain stages with `:::` to reuse intermediates. See [AGENTS.md](AGENTS.md).
 
 ```sh
+python -B scripts/test-package.py
+python ../pcb-dev.py footprint check -p footprint-tools ::: check -p footprint-tools --features pdf
+python ../pcb-dev.py footprint check -p footprint-tools --features models ::: check -p footprint-tools --features step
+python ../pcb-dev.py footprint check --workspace --all-features
+python -B scripts/package.py --debug --verify
 python ../pcb-dev.py footprint test --workspace --all-features
 python ../pcb-dev.py footprint clippy --workspace --all-features --all-targets -- -D warnings
 ```
+
+If you have an old private target, run the shared checks twice, then review
+`python ../pcb-dev.py retire footprint`. For confirmed disposable output only,
+run `python ../pcb-dev.py retire footprint --apply`. This leaves other libraries
+and the shared cache alone.
 
 [AGENTS.md](AGENTS.md) lists every check that CI runs. [docs/images](docs/images/README.md) says how
 the pictures are made.

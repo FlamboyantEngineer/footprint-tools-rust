@@ -8,6 +8,12 @@ The v2 launcher locks the checkout and shared host cache, validates both Cargo
 directories and supplies `--locked`. Group dependent stages with `:::`.
 Only PCB Copilot maintains the shared cache. Never run Cargo clean against it.
 
+Run `python -B scripts/test-package.py` for isolated storage and packaging tests.
+Use `python -B scripts/package.py --debug --verify` to test the web previewer
+without changing `dist/web`. Leave unknown and busy staging directories intact.
+After verifying shared builds, preview `python ../pcb-dev.py retire footprint`.
+Only use `retire footprint --apply` for confirmed private build artifacts.
+
 Without the launcher, explicitly run `python scripts/clean-build.py --preview check --locked`
 then `python scripts/clean-build.py check --locked ::: test --locked` for a cold
 standalone build. This needs the sibling viewer runner. Stop on ownership or

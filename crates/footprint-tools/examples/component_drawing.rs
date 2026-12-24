@@ -1,8 +1,8 @@
 //! An 8-lead gull-wing package from its dimensioned drawing: every contact and dimension is
 //! given, and the solids are exactly those.
 //!
-//! `cargo run -p footprint-tools --example component_drawing -- [directory]` also writes the
-//! nominal package to that directory, as `soic-8.step` and, marked `A1`, as `soic-8.glb`.
+//! `python ../pcb-dev.py footprint run -p footprint-tools --example component_drawing -- [directory]`
+//! also writes the nominal package as `soic-8.step` and, marked `A1`, as `soic-8.glb`.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;

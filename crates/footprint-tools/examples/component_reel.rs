@@ -1,6 +1,7 @@
 //! A two-terminal chip in the first pockets of its tape, on a 180 mm reel.
 //!
-//! `cargo run -p footprint-tools --example component_reel -- [file.glb]` also writes the scene.
+//! `python ../pcb-dev.py footprint run -p footprint-tools --example component_reel -- [file.glb]`
+//! also writes the scene.
 
 use ecad_model::Side;
 use ecad_model::geometry::{Point, Size, to_mm};

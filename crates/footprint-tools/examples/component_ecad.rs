@@ -2,7 +2,7 @@
 //! model here is made of meshes; with the features `models` and `step`, give the bytes of a
 //! file as `ModelData::Bytes`.
 //!
-//! `cargo run -p footprint-tools --example component_ecad`
+//! `python ../pcb-dev.py footprint run -p footprint-tools --example component_ecad`
 
 use ecad_model::board::Model3d;
 use ecad_model::geometry::{Point, Size};
