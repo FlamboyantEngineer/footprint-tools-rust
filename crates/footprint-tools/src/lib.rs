@@ -52,7 +52,7 @@
 //! | Draft one from a datasheet | [`table`], [`drawing`], `pdf` |
 //! | Tell which datasheet it is | [`datasheet`] |
 //! | Lay out the package | [`family`], [`ipc`], [`pinmap`], giving a [`Package`] |
-//! | Draw the footprint | [`footprint`] |
+//! | Draw the footprint | [`footprint`], and [`shape`] for drawings of its own |
 //! | Build the 3D model | [`model`] from [`solid`], or [`supplied`] for a manufacturer's |
 //! | Name and colour its parts | [`parts`] |
 //! | Draw a symbol, its footprint and model together | `part` |
@@ -122,6 +122,7 @@ pub mod plan;
 mod resistance;
 mod rows;
 mod seat;
+pub mod shape;
 pub mod solid;
 pub mod spec;
 pub mod supplied;
@@ -447,6 +448,11 @@ pub fn generate_with(
     let cut = built_in.as_ref().and_then(|o| o.chamfer);
     body.pin1_chamfer = body.pin1_chamfer.or(cut);
     let bare = matches!(family, spec::Family::Custom { .. });
+    if body.at.is_some() && !bare {
+        return Err(Error::Invalid(
+            "body.at is for the family custom: the leads of the others are about the origin".into(),
+        ));
+    }
     if bare && pinmap.extra.iter().any(|p| !p.terminals.is_empty()) {
         // A body with terminals under it has upright sides.
         body.draft = body.draft.or(Some(0.0));
@@ -614,6 +620,10 @@ pub fn generate_with(
         &largest.body,
         draw,
     );
+    let artwork = shape::graphics(&spec.footprint.drawings, "footprint.drawings")?;
+    if !(artwork.is_empty() && spec.footprint.omit_drawings.is_empty()) {
+        fp.draw(artwork, &spec.footprint.omit_drawings);
+    }
     // The terminals of a chip can stand higher than its body.
     for slot in &largest.slots {
         match &slot.lead {

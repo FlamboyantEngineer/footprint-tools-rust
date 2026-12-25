@@ -333,6 +333,7 @@ pub fn to_board(fp: &Footprint, models: Vec<Model3d>) -> Board {
             keepout: None,
         });
     }
+    board.graphics.extend(fp.artwork.iter().cloned());
     for f in &fp.fields {
         let role = match f.role {
             FieldRole::Reference => TextRole::Designator,

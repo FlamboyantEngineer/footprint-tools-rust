@@ -1006,7 +1006,7 @@ fn exposed_pad(
             });
         }
     }
-    let center = opt.at.unwrap_or([0.0, 0.0]);
+    let center = opt.at.or(o.body.at).unwrap_or([0.0, 0.0]);
     let short = size[0].min(size[1]);
     let radius = match o.settings.exposed_pads {
         Corners::Rounded => opt.radius.unwrap_or((0.25 * short).min(0.25)),
@@ -1513,6 +1513,12 @@ fn custom(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Raw, Error>
     let by = d.need("D")?;
     let z0 = d.or("A1", Dim::basic(0.0)).pick(pick);
     let mut body = molded_body(d, pick, o, bx.pick(pick), by.pick(pick), z0);
+    if let Some(at) = o.body.at {
+        body.at = at;
+        for part in &mut body.parts {
+            part.shape.shift(at);
+        }
+    }
     // The body of a package without leads has upright sides.
     let upright = NO_LEADS.iter().any(|p| prefix.contains(p));
     if let (true, None, BodyKind::Molded { draft, .. }) = (upright, o.body.draft, &mut body.kind) {

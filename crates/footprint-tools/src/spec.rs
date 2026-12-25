@@ -33,6 +33,7 @@ use serde::{Deserialize, Serialize};
 use crate::dim::{Dim, Table, Unit, unique_keys};
 use crate::ipc::{Density, Heels, IpcOverrides};
 use crate::package::Side;
+use crate::shape::FootprintDrawing;
 use crate::solid::Rgba;
 
 /// How to write a [`Spec`], for people and agents that do so from a datasheet.
@@ -877,7 +878,8 @@ pub struct CustomPad {
 pub struct Terminal {
     /// Body edge it runs in from.
     pub edge: Side,
-    /// Centre along the edge: Y for the left and right edges, X for the top and bottom.
+    /// Centre along the edge, from the middle of the body: Y for the left and right edges, X for the
+    /// top and bottom.
     pub at: f64,
     /// Width along the edge.
     pub width: Dim,
@@ -943,6 +945,10 @@ pub struct ViaGrid {
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct BodyOptions {
+    /// Where the middle of the body is from the footprint's origin, for the family `custom` only:
+    /// its drawings, the exposed pad and the 3D model go with it. The origin itself when absent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub at: Option<[f64; 2]>,
     /// Body colour (sRGB, `[r, g, b]` or `[r, g, b, a]` in `[0, 1]`, `#rrggbb` or a name).
     pub color: Option<Color>,
     /// Form of the body of an axial, MELF or radial part, when it is not the usual one.
@@ -1210,6 +1216,25 @@ pub struct FootprintOptions {
     pub holes: Vec<MountingHole>,
     /// Holes and pads of a through-hole family.
     pub through: Through,
+    /// Lines and shapes of its own, at any place, open or filled. They are drawn as given: pads do
+    /// not cut them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub drawings: Vec<FootprintDrawing>,
+    /// Automatic drawings to leave out, for `drawings` that take their place. The texts stay.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub omit_drawings: Vec<Automatic>,
+}
+
+/// The drawings that a footprint gets from its package.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Automatic {
+    /// The outline and the marks of the first pin on the silkscreen.
+    Silkscreen,
+    /// The outline of the body on the fabrication layer.
+    Fabrication,
+    /// The box around the pads and the body.
+    Courtyard,
 }
 
 /// How the holes of a through-hole family are made.
