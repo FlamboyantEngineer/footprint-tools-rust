@@ -603,12 +603,17 @@ version = "0.1.0"
 dependencies = [
  "bytemuck",
  "ecad-draw",
+ "ecad-field",
  "ecad-model",
  "egui",
  "egui_glow",
  "log",
  "pcb-scene3d",
 ]
+
+[[package]]
+name = "ecad-field"
+version = "0.1.0"
 
 [[package]]
 name = "ecad-model"
