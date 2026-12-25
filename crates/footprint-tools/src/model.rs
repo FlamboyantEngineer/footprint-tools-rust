@@ -542,7 +542,11 @@ pub(crate) fn shape_solid(
                 ),
             };
             let across = [across[0], across[1], 0.0];
-            Solid::tube(name, color, material, path, across, &ring, round).tipped(*tips, ring.len())
+            Solid::tube(name, color, material, path, across, &ring, round).tipped(
+                *tips,
+                across,
+                ring.len(),
+            )
         }
         Shape::Plate {
             ring,
@@ -589,6 +593,7 @@ pub(crate) fn shape_solid(
             openings,
             wide,
             deep,
+            ..
         } => Solid::socket(
             name, color, material, *min, *max, *front, openings, *wide, *deep,
         ),

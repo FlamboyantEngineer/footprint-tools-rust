@@ -404,18 +404,31 @@ fn header_pins_have_usual_sizes_and_tips() {
             });
             hi - lo
         };
-        assert!((wide(low) - 0.384).abs() < 1e-6, "{prefix} {}", wide(low));
-        assert!((wide(low + 0.192) - 0.64).abs() < 1e-6, "{prefix}");
+        // The tail of a socket is a strip 0.42 mm thick: it narrows more, and along the row only.
+        let socket = prefix.starts_with("HDRS");
+        let (end, high) = if socket {
+            (0.3328, 0.378)
+        } else {
+            (0.384, 0.192)
+        };
+        assert!((wide(low) - end).abs() < 1e-6, "{prefix} {}", wide(low));
+        assert!((wide(low + high) - 0.64).abs() < 1e-6, "{prefix}");
         // Both ends of a pin are free, but only one of a contact of a socket.
-        let tips = if prefix.starts_with("HDRS") { 1 } else { 2 };
+        let tips = if socket { 1 } else { 2 };
         let straight = pin.faces.len() - 4 * tips - 2;
         assert_eq!(straight % 4, 0, "{prefix}");
+        let across = if socket { 0.42 } else { end };
         let small = pin.faces.iter().filter(|f| {
             let p = |k: usize| pin.vertices[f[k] as usize];
             let side = |a: [f64; 3], b: [f64; 3]| {
                 (0..3).map(|k| (a[k] - b[k]).powi(2)).sum::<f64>().sqrt()
             };
-            (0..f.len()).all(|k| (side(p(k), p((k + 1) % f.len())) - 0.384).abs() < 1e-6)
+            let mut sides: Vec<f64> = (0..f.len())
+                .map(|k| side(p(k), p((k + 1) % f.len())))
+                .collect();
+            sides.sort_by(f64::total_cmp);
+            let own = [end, end, across, across];
+            sides.len() == 4 && sides.iter().zip(own).all(|(a, b)| (a - b).abs() < 1e-6)
         });
         assert_eq!(small.count(), tips, "{prefix}");
         let own = of("dims = { e = 2.54, b = 0.5, A = 8.5 }\nbody.lead_color = '#c0c0c0'");
@@ -480,6 +493,24 @@ fn box_headers_have_a_wall() {
             .filter(|l| l.drill.is_some())
             .count();
         assert_eq!(holes, if prefix.starts_with("SM") { 0 } else { 10 });
+    }
+}
+
+/// FP-FAM-8.9: the wall is 0.85 mm thick at every usual pitch unless the spec says otherwise.
+#[test]
+fn box_headers_have_a_usual_wall() {
+    for prefix in ["HDRBV", "SMHDRBV", "HDRBRA"] {
+        for (e, high) in [(2.54, 8.8), (2.0, 6.8), (1.27, 5.8)] {
+            let of = |wall: &str| {
+                make(&format!(
+                    "family = {{ type = 'header', prefix = '{prefix}', rows = 2, pins = 5 }}\n\
+                     dims = {{ e = {e}, A = {high}{wall} }}"
+                ))
+            };
+            let usual = of("");
+            assert_eq!(usual.model, of(", T = 0.85").model, "{prefix} {e}");
+            assert_ne!(usual.model, of(", T = 0.9").model, "{prefix} {e}");
+        }
     }
 }
 

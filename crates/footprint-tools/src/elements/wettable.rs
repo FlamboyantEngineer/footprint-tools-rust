@@ -3,7 +3,7 @@
 use super::{Element, Kind};
 use crate::boolean::uncovered;
 use crate::package::{BodyKind, Lead, Package, PlateAxis, Section, Shape, Side};
-use crate::solid::{Mesh, P3, Rgba, Solid, add, cross, dot, normalize, scale, sub};
+use crate::solid::{Mesh, P3, Rgba, Solid, Tip, add, cross, dot, normalize, scale, sub};
 
 /// Areas under this, mm², are what rounding leaves.
 const LEAST: f64 = 1e-7;
@@ -572,13 +572,13 @@ fn is_end(shape: &Shape, patch: &Patch) -> bool {
         }
         _ => return false,
     };
-    let end = |points: [Option<&P3>; 2], pointed: bool| {
+    let end = |points: [Option<&P3>; 2], tip: Tip| {
         let [Some(last), Some(before)] = points else {
             return false;
         };
         let way = normalize(sub(*last, *before));
         let off = sub(patch.middle, *last);
-        !pointed && dot(way, patch.normal) > SQUARE && dot(off, off).sqrt() < AT_END
+        tip == Tip::Blunt && dot(way, patch.normal) > SQUARE && dot(off, off).sqrt() < AT_END
     };
     let [first, last] = *tips;
     end([path.first(), path.get(1)], first) || end([path.last(), path.iter().rev().nth(1)], last)

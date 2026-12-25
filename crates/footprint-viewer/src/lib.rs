@@ -1375,6 +1375,26 @@ mod tests {
 
     /// FP-VIEW-2.13 and 3.9: the lead frame and the die are switched on, are seen through the body,
     /// and the die is resized.
+    /// FP-VIEW-2.13: a socket has its contacts inside, and no die.
+    #[test]
+    fn the_contacts_of_a_socket_are_shown() {
+        let mut h = window([1500.0, 2600.0], "PinSocket_1x06_P2.54mm_Vertical");
+        let triangles = |h: &Harness<'_, ViewerApp>| {
+            let view = h.state().view3d.as_ref().expect("a 3D view");
+            let all = view.data().meshes.iter().map(|m| m.indices.len() / 3);
+            all.sum::<usize>()
+        };
+        let before = triangles(&h);
+        assert!(h.query_by_label("Frame and die").is_none());
+        click(&mut h, "Contacts");
+        h.run_steps(20);
+        assert!(triangles(&h) > before + 6 * 50);
+        assert!(h.query_by_label("Increase Die, along X").is_none());
+        click(&mut h, "Nothing");
+        h.run_steps(20);
+        assert_eq!(triangles(&h), before);
+    }
+
     #[test]
     fn the_inside_is_shown() {
         let mut h = window([1500.0, 2600.0], "MS-012-AA");

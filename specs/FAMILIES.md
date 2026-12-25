@@ -270,11 +270,12 @@ is `L2` for `axial` and `radial`, whose `L` is the length of the body.
   the length `L1`. `HDRSV` and `HDRSRA` are sockets, upright and at a right angle, with an opening for
   each pin; `pins.missing` takes out any pin of a header, and closes its opening. They are numbered as the header that goes into them, seen from the other side: pin 1 at
   the top right, and the housing of `HDRSRA` on the left. `L` is the length of the pins below the
-  board. `body.spacers` puts 0 to 8 spacers, `A3` high each and by default one pitch, between the board
+  board. The pins of a socket are strips, 0.42 mm thick for a header's pin of 0.64 mm and in proportion for
+  others, `b` wide along the row and narrower along it at their tails. Their holes are those of a square pin. `body.spacers` puts 0 to 8 spacers, `A3` high each and by default one pitch, between the board
   and the housing of an upright header or socket. `A` and `A2` are measured without them, and the
   pins keep their length below the board.
 - **FP-FAM-8.8** `test_point` is one lead under a round (`TPC`) or square (`TPR`) body.
-- **FP-FAM-8.9** `HDRBV` and `HDRBRA` are box headers: a wall of the thickness `T` around the pins,
+- **FP-FAM-8.9** `HDRBV` and `HDRBRA` are box headers: a wall of the thickness `T`, 0.85 mm unless given, around the pins,
   open over `N` on the side of pin 1 for the key of the plug, on a floor `A2` thick. `A3` is from the
   back to the tips of the pins. The prefixes `SMHDRV`, `SMHDRSV` and `SMHDRBV` are headers, sockets and
   box headers soldered on the board, with one or two rows and gull-wing leads of the span `S` and the

@@ -15,6 +15,7 @@ use crate::spec::{Family, Inside};
 mod can;
 mod carrier;
 mod clips;
+mod contacts;
 mod crystal;
 mod drawn;
 mod dual;
@@ -38,6 +39,9 @@ pub(crate) const INSULATOR: &str = "insulator";
 /// The plate of a crystal or an oscillator, and what it lies on.
 pub(crate) const QUARTZ: &str = "quartz";
 const MOUNT: &str = "mount";
+
+/// What a socket has inside. Its solids have the names of their pins.
+const CONTACT: &str = "contact";
 
 /// The block of a tantalum capacitor.
 pub(crate) const PELLET: &str = "pellet";
@@ -66,6 +70,11 @@ const MOST_GAP: f64 = 1.0;
 /// Shortest finger that is drawn, mm.
 const LEAST_FINGER: f64 = 0.05;
 
+/// Whether a model has more than its outside: a [core](is_core), or the contacts of a socket.
+pub(crate) fn is_drawn(pkg: &Package, all: &[Solid]) -> bool {
+    all.iter().any(is_core) || contacts::drawn(pkg, all)
+}
+
 /// Whether a body is plastic with its die on the metal that it shows.
 pub(crate) fn on_flange(body: &Body) -> bool {
     flange::plate(body).is_some()
@@ -74,7 +83,7 @@ pub(crate) fn on_flange(body: &Body) -> bool {
 impl Family {
     /// The name of the solids in a model of this family that its body is hollow for: `die`, or
     /// `resistive` for the element of a chip resistor, `pellet` for that of a tantalum capacitor, or
-    /// `quartz` for that of a crystal.
+    /// `quartz` for that of a crystal. A socket for a pin header has none, and gives `contact`.
     pub fn core_name(&self) -> &'static str {
         if self.resistive() {
             RESISTIVE
@@ -82,13 +91,16 @@ impl Family {
             PELLET
         } else if crystal::is_quartz(self) {
             QUARTZ
+        } else if matches!(self, Family::Header { .. }) {
+            CONTACT
         } else {
             DIE
         }
     }
 
     /// Whether [`Spec::inside`](crate::spec::Spec::inside) draws something in a `body` of this family:
-    /// one of mold compound over a lead frame or a substrate, or a [resistor chip](Self::resistive).
+    /// one of mold compound over a lead frame or a substrate, or a [resistor chip](Self::resistive),
+    /// or a socket for a pin header.
     pub fn takes_inside(&self, body: &Body) -> bool {
         if crystal::holder(self, body).is_some() {
             return true;
@@ -104,6 +116,7 @@ impl Family {
             }
             Family::SingleInLine { .. } => return !self.passive(),
             Family::RoundCan { .. } => return can::is_can(body),
+            Family::Header { .. } => return contacts::is_socket(body),
             Family::ChipCarrier { .. } if carrier::is_lidded(body) => return true,
             Family::Bga { .. } | Family::GridArray { .. }
                 if matches!(body.kind, BodyKind::Ceramic { .. }) =>
@@ -549,6 +562,11 @@ pub(crate) fn add(
     }
     if crystal::holder(family, &pkg.body).is_some() {
         let (solids, note) = crystal::build(asked, family, pkg, all)?;
+        let failed = fit(all, solids, asked.leadframe);
+        return Ok(note.into_iter().chain(failed).collect());
+    }
+    if matches!(family, Family::Header { .. }) && family.takes_inside(&pkg.body) {
+        let (solids, note) = contacts::build(asked, pkg, all);
         let failed = fit(all, solids, asked.leadframe);
         return Ok(note.into_iter().chain(failed).collect());
     }

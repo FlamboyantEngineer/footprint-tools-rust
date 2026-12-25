@@ -205,7 +205,7 @@ pub fn library_board(g: &crate::Generated) -> Board {
 /// # Ok::<(), footprint_tools::Error>(())
 /// ```
 pub fn analysis_model(g: &crate::Generated) -> Option<Model3d> {
-    if !g.model.solids.iter().any(inside::is_core) {
+    if !inside::is_drawn(&g.package, &g.model.solids) {
         return None;
     }
     let mut plain = g.clone();

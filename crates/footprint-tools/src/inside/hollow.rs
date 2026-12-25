@@ -7,7 +7,7 @@ use crate::Error;
 use crate::boolean::cut;
 use crate::model::{colors, shape_solid};
 use crate::package::{Body, BodyKind, Lead, Package, Part, Section, Shape};
-use crate::solid::{Material, Solid};
+use crate::solid::{Material, Solid, Tip};
 use crate::spec::Inside;
 
 /// Thickness of the walls of a metal case, as a share of its width, and of its lid, as a share of its
@@ -139,7 +139,7 @@ pub(super) fn case(asked: &Inside, pkg: &Package, all: &mut [Solid]) -> Result<V
                 path: ends.map(on).to_vec(),
                 across,
                 section,
-                tips: [false; 2],
+                tips: [Tip::Blunt; 2],
             };
             let ring = rod([outline.lo[1], inner.lo[1]], Section::Round(wide));
             let ring = shape_solid(INSULATOR, colors::WHITE, Material::Body, &ring, None);

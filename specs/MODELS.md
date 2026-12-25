@@ -198,7 +198,7 @@ frames, and their sizes are estimates from the package around them, but for what
   and a `grid_array` with a substrate, which the die is on; and for a `custom` one named as a QFN, SON or
   DFN. Passive parts, lamps and round diodes are in 7.10 to 7.15, ceramic DIPs in 7.18, metal cases with a
   flange in 7.19, ceramic grid arrays in 7.20, crystals and oscillators in 7.21, metal cans in 7.22,
-  and ceramic chip carriers and flat packs in 7.23.
+  ceramic chip carriers and flat packs in 7.23, and sockets for pin headers in 7.24.
   Any other package gets a note and no inside. The footprint and the outside of the model stay as they
   are.
 - **FP-BODY-7.2** `die` is its size and `die_at` its middle, X and Y from the footprint's origin. On a
@@ -274,11 +274,22 @@ frames, and their sizes are estimates from the package around them, but for what
   the wall as one solid with the lead: from the lining of its half hole, or from its end in the glass. The
   fingers of a side are closer together where the shelf is shorter than the row of leads. The gold `seam` under
   the lid is a ring.
+- **FP-BODY-7.24** In a `header` that is a socket (`HDRSV`, `HDRSRA`, `SMHDRSV`) every pin goes on as a flat fork, one
+  solid without a joint and of one thickness from its tail to its tips, in the proportions of a maker's drawing. The
+  strip widens along the row into two tines with heads that touch the pin. Their curves have few faces. Each stands in
+  a cavity of the housing, behind the opening, held by its tail. A socket has no die: `die`, `die_at` and
+  `die_thickness` get a note, as does `leadframe = false`, which leaves the contacts out. So does a housing without
+  room for them, which stays as it is without `inside`.
+- **FP-BODY-7.25** The tines are drawn as they are with a pin between them: a flat on each, half as long as the pin
+  is wide, is as far from the middle as the side of the usual pin of that pitch, 0.64 mm at 2.54 mm. A header put on the
+  socket thus touches the contacts over an area and shares no space with them. There is room for a pin up to 0.73 of
+  the height of the housing.
 
 ## Known gaps
 
 - Bond wires are not drawn, nor the inside of chip diodes, `TO-276`, chip, round and
-  square bridges, and sockets. A ceramic PLCC of MO-087 has the inside of a molded one. The layers and vias of a substrate are not drawn.
+  square bridges, and sockets for a dual-in-line package. The contacts of a socket for a pin header are estimates, as is
+  the size of the flat that touches the pin, and they are not drawn as they are without one. A ceramic PLCC of MO-087 has the inside of a molded one. The layers and vias of a substrate are not drawn.
 - The lead of a can or a case that is welded to its metal is drawn isolated as the others: which one it is
   depends on the part, not on the outline.
 - Logos and images cannot be marked. Text uses the glyphs of one stroke font.

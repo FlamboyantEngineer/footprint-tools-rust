@@ -321,6 +321,18 @@ pub enum Exact {
     },
 }
 
+/// The shape of an end of a lead.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Tip {
+    /// Cut off square.
+    #[default]
+    Blunt,
+    /// A slight chamfer all around.
+    Chamfer,
+    /// Narrower along its width only, as a contact stamped from sheet.
+    Wedge,
+}
+
 /// Surface kind of a solid.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Material {
@@ -987,16 +999,20 @@ impl Solid {
         s
     }
 
-    /// A [`Solid::tube`] whose section has `n` points, with a slight chamfer all around its start
-    /// and its end where `tips` says so.
+    /// A [`Solid::tube`] whose section has `n` points, with its start and its end shaped as `tips` says.
+    /// `wide` is the unit vector that a [`Tip::Wedge`] narrows along.
     #[must_use]
-    pub fn tipped(mut self, tips: [bool; 2], n: usize) -> Self {
-        /// Width and height of the chamfer, as a share of the section's smaller size.
-        const CHAMFER: [f64; 2] = [0.2, 0.3];
+    pub fn tipped(mut self, tips: [Tip; 2], wide: P3, n: usize) -> Self {
         if n < 3 || self.vertices.len() < 2 * n {
             return self;
         }
-        for (_, last) in (tips.into_iter().zip([false, true])).filter(|(tip, _)| *tip) {
+        for (tip, last) in tips.into_iter().zip([false, true]) {
+            // Width and height of the chamfer, as a share of the section's smaller size.
+            let [narrower, high] = match tip {
+                Tip::Blunt => continue,
+                Tip::Chamfer => [0.2, 0.3],
+                Tip::Wedge => [0.24, 0.9],
+            };
             let count = self.vertices.len();
             // The caps are the first and the last face of a tube.
             let cap = if last { self.faces.len() - 1 } else { 0 };
@@ -1014,10 +1030,16 @@ impl Solid {
             let next = if last { -(n as i64) } else { n as i64 };
             let run = sub(self.vertices[(i64::from(ring[0]) + next) as usize], ends[0]);
             let long = dot(run, run).sqrt();
-            let back = scale(normalize(run), (2.0 * half * CHAMFER[1]).min(0.5 * long));
+            let back = scale(normalize(run), (2.0 * half * high).min(0.5 * long));
             for (i, p) in ring.iter().zip(&ends) {
                 self.vertices[*i as usize] = add(*p, back);
-                let inward = scale(sub(middle, *p), 2.0 * CHAMFER[0]);
+                let inward = sub(middle, *p);
+                let inward = if tip == Tip::Wedge {
+                    scale(wide, dot(inward, wide))
+                } else {
+                    inward
+                };
+                let inward = scale(inward, 2.0 * narrower);
                 self.vertices.push(add(*p, inward));
             }
             let new = |k: usize| (count + k % n) as u32;
@@ -1191,6 +1213,30 @@ impl Solid {
         wide: [f64; 2],
         deep: [f64; 2],
     ) -> Self {
+        let levels = [
+            ([wide[0]; 2], 0.0),
+            ([wide[1]; 2], deep[0]),
+            ([wide[1]; 2], deep[1]),
+        ];
+        Self::openings(name, color, material, min, max, front, openings, &levels)
+    }
+
+    /// The same with openings of any sections: sides and depths from the face to the end, where two at
+    /// one depth are a step. The sides are in the order of the numbers of a place.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the look, the box and its openings"
+    )]
+    pub(crate) fn openings(
+        name: &str,
+        color: Rgba,
+        material: Material,
+        min: P3,
+        max: P3,
+        front: Option<f64>,
+        openings: &[[f64; 2]],
+        levels: &[([f64; 2], f64)],
+    ) -> Self {
         // Built with the openings on top; turning the axes round keeps the faces outward.
         let turn = front.map(f64::signum);
         let (lo, hi) = match turn {
@@ -1208,23 +1254,23 @@ impl Solid {
         let mut holes = Vec::with_capacity(openings.len());
         for at in openings {
             let start = s.vertices.len() as u32;
-            for (size, z) in [(wide[0], 0.0), (wide[1], deep[0]), (wide[1], deep[1])] {
-                let h = size / 2.0;
-                for [x, y] in [[-h, -h], [h, -h], [h, h], [-h, h]] {
+            for (size, z) in levels {
+                let [h, k] = size.map(|v| v / 2.0);
+                for [x, y] in [[-h, -k], [h, -k], [h, k], [-h, k]] {
                     let along = turn.unwrap_or(1.0) * at[0];
                     s.vertices.push([along + x, at[1] + y, top - z]);
                 }
             }
             holes.push((0..4).rev().map(|i| start + i).collect());
-            for level in [0, 4] {
+            let last = 4 * (levels.len() as u32).saturating_sub(1);
+            for k in (start..start + last).step_by(4) {
                 for i in 0..4 {
                     let j = (i + 1) % 4;
-                    let k = start + level;
                     // Seen from inside the opening.
                     s.faces.push(vec![k + i, k + j, k + 4 + j, k + 4 + i]);
                 }
             }
-            s.faces.push((0..4).map(|i| start + 8 + i).collect());
+            s.faces.push((0..4).map(|i| start + last + i).collect());
         }
         let lid = (0..s.faces.len()).find(|&i| s.face_normal(&s.faces[i])[2] > 0.5);
         if let Some(i) = lid {
