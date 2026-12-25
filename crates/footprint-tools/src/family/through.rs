@@ -11,7 +11,7 @@ use crate::model::colors;
 use crate::package::{Body, Land, LandShape, Lead, Outline, Part, PlateAxis, Seat, Section, Shape};
 use crate::panel::Panel;
 use crate::plan;
-use crate::solid::{Material, Rgba};
+use crate::solid::{Material, Rgba, Tip};
 use crate::spec::{Face, Finish, Form, MountingHole, Solder};
 
 /// Copper between two pads of a row at the least.
@@ -1028,7 +1028,10 @@ pub(super) fn dual_in_line(
             let section = pin.section(pick);
             let straight = |top: f64| {
                 let line = [[0.0, down], [0.0, top]];
-                tipped(rod(at, [k, 0.0], &line, section), [true, false])
+                tipped(
+                    rod(at, [k, 0.0], &line, section),
+                    [Tip::Chamfer, Tip::Blunt],
+                )
             };
             let shapes = if exit == Exit::Plain {
                 vec![straight(z0 + 0.05)]

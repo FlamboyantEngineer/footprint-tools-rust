@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::panel::Panel;
-use crate::solid::{Material, Rgba, Turn};
+use crate::solid::{Material, Rgba, Tip, Turn};
 use crate::spec::Face;
 
 /// Side of the body a lead leaves from.
@@ -341,8 +341,8 @@ pub enum Shape {
         across: [f64; 2],
         /// The section.
         section: Section,
-        /// Whether it ends in a chamfered tip, at the start and at the end of the line.
-        tips: [bool; 2],
+        /// How it ends, at the start and at the end of the line.
+        tips: [Tip; 2],
     },
     /// A plate with round holes through it.
     Plate {

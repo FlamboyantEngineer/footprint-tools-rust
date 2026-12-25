@@ -10,7 +10,7 @@ use crate::Error;
 use crate::dim::{Dim, Pick};
 use crate::ipc::{Ipc, LeadFamily};
 use crate::package::{Body, Key, Mating, Part, PlateAxis, Shape, Side};
-use crate::solid::Material;
+use crate::solid::{Material, Tip};
 
 /// The usual hole of a header, which its usual pin of 0.64 mm goes through, mm. Thinner pins get
 /// no larger one.
@@ -139,7 +139,6 @@ struct UsualBox {
     width: f64,
     height: f64,
     floor: f64,
-    wall: f64,
     notch: f64,
     /// From its back to the tips of the pins.
     tips: f64,
@@ -156,7 +155,6 @@ const USUAL_BOX: [UsualBox; 3] = [
         width: 6.3,
         height: 8.8,
         floor: 2.35,
-        wall: 1.2,
         notch: 4.5,
         tips: 8.2,
         tail: 3.3,
@@ -169,7 +167,6 @@ const USUAL_BOX: [UsualBox; 3] = [
         width: 4.3,
         height: 6.4,
         floor: 1.7,
-        wall: 0.9,
         notch: 2.6,
         tips: 5.6,
         tail: 2.8,
@@ -182,7 +179,6 @@ const USUAL_BOX: [UsualBox; 3] = [
         width: 4.08,
         height: 5.4,
         floor: 1.4,
-        wall: 1.0,
         notch: 1.9,
         tips: 4.4,
         tail: 3.0,
@@ -190,6 +186,9 @@ const USUAL_BOX: [UsualBox; 3] = [
         reach: 2.9,
     },
 ];
+
+/// Thickness of the wall of a box header, mm. One with a finer pitch than the usual ones has less.
+const SHROUD: f64 = 0.85;
 
 /// The entry whose pitch is nearest in proportion, and how much larger `e` is.
 fn nearest<T>(all: &[T], pitch: impl Fn(&T) -> f64, e: f64) -> (&T, f64) {
@@ -238,7 +237,7 @@ pub(crate) fn usual(prefix: &str, [rows, pins]: [usize; 2], [e, e1]: [f64; 2], s
             "A1" if kind.on_board => 0.4 * k,
             "A2" => k * b.floor,
             "A3" => k * b.tips,
-            "T" => k * b.wall,
+            "T" => SHROUD * k.min(1.0),
             "N" => k * b.notch,
             "F" => k * b.offset,
             "L" => k * b.tail,
@@ -477,7 +476,14 @@ impl House<'_> {
                     rod(at, [1.0, 0.0], &line, pin.section(pick))
                 };
                 // The end in the housing of a socket cannot be seen.
-                let shape = tipped(shape, [true, !self.kind.socket]);
+                let shape = tipped(
+                    shape,
+                    if self.kind.socket {
+                        [Tip::Wedge, Tip::Blunt]
+                    } else {
+                        [Tip::Chamfer; 2]
+                    },
+                );
                 Slot {
                     land: hole.land(&id, at, i == 0, o),
                     lead: Some(pin.lead(at, pick, false, vec![shape])),
@@ -496,6 +502,11 @@ impl House<'_> {
         let single = self.sizes.count[0] == 1;
         let thick = b.pick(self.pick);
         let tip = span.pick(self.pick) / 2.0;
+        let mating = if self.kind.socket {
+            Tip::Blunt
+        } else {
+            Tip::Chamfer
+        };
         let slots = (self.places().enumerate())
             .map(|(i, (_, at))| {
                 let id = (i + 1).to_string();
@@ -514,7 +525,7 @@ impl House<'_> {
                 let from = at[0] * side.out()[0];
                 let low = thick / 2.0;
                 let line = bent(&[[from, end], [from, low], [tip, low]], 0.8 * thick);
-                let shape = tipped(place.strip(&line, thick), [!self.kind.socket, false]);
+                let shape = tipped(place.strip(&line, thick), [mating, Tip::Blunt]);
                 Slot {
                     land: land_of(&id, place, pair, o),
                     lead: Some(place.lead(tip - foot.pick(self.pick), tip, vec![shape])),

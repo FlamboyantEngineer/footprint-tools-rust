@@ -7,7 +7,7 @@ use crate::boolean::cut;
 use crate::family::bar;
 use crate::model::{colors, shape_solid};
 use crate::package::{Body, Lead, Package, Part, PlateAxis, Section, Shape};
-use crate::solid::{Material, Solid};
+use crate::solid::{Material, Solid, Tip};
 use crate::spec::{Family, Inside};
 
 /// Thickness of a quartz plate, mm, and the most of it as a share of the room over it.
@@ -221,7 +221,7 @@ pub(super) fn build(
             path: vec![[x, y, p.from], [x, y, to]],
             across: [0.0, -1.0],
             section: Section::Round(p.wide),
-            tips: [false; 2],
+            tips: [Tip::Blunt; 2],
         };
         shape_solid(&p.name, colors::LEADFRAME, Material::Metal, &shape, sides)
     };

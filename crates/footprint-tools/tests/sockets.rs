@@ -182,6 +182,36 @@ fn a_header_that_is_plugged_in_touches_the_contacts() {
     }
 }
 
+/// FP-BODY-7.24: the fork is flat, and necks down both ways to the square tail.
+#[test]
+fn the_fork_is_flat_and_necks_down_to_the_tail() {
+    let g = detailed("PinSocket_1x06_P2.54mm_Vertical");
+    let pin = pins(&g)[0];
+    let middle = 6.35;
+    // Half of its size along the row and across, at a height, in steps of 10 um.
+    let half = |z: f64| {
+        let reach = |way: [f64; 2]| {
+            let steps = (0..200).map(|i| (f64::from(i) + 0.5) / 100.0);
+            let last = steps.filter(|s| holds(pin, [way[0] * s + 0.0013, middle + way[1] * s, z]));
+            last.fold(0.0, f64::max)
+        };
+        [reach([0.0, 1.0]), reach([1.0, 0.0])]
+    };
+    let near = |a: [f64; 2], b: [f64; 2]| (0..2).all(|k| (a[k] - b[k]).abs() < 0.03);
+    let (tail, neck, fork) = (half(0.5), half(1.2), half(2.0));
+    assert!(near(tail, [0.32, 0.32]), "{tail:?}");
+    assert!(near(fork, [0.9, 0.21]), "{fork:?}");
+    assert!(
+        tail[0] + 0.1 < neck[0] && neck[0] + 0.1 < fork[0],
+        "{neck:?}"
+    );
+    // The taper has the thickness of the tail all over, and gets thin on a ramp above it.
+    let at = |x: f64, y: f64, z: f64| holds(pin, [x, middle + y, z]);
+    assert!(at(0.3, neck[0] - 0.02, 1.2) && at(-0.3, 0.02 - neck[0], 1.2));
+    let ramp = half(1.42)[1];
+    assert!(0.23 < ramp && ramp < 0.3, "{ramp}");
+}
+
 /// FP-FILE-4.1: the detailed model of a socket goes with the footprint for analysis; a header has none.
 #[test]
 fn a_socket_has_a_model_for_analysis() {

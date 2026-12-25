@@ -264,7 +264,8 @@ is `L2` for `axial` and `radial`, whose `L` is the length of the body.
   `E` long, screws `Q` apart with holes of `P`, and the pins off the middle by `F`. The prefix `BR`
   is a bridge rectifier: a molded body, square with `E` and an optional screw hole `P`, or round with
   `D`, on four pins in a square of the side `e`.
-- **FP-FAM-8.7** `header` has square pins with a slight chamfer at their free ends, gold unless
+- **FP-FAM-8.7** `header` has square pins with a slight chamfer at their free ends, but for the tails
+  of sockets, which narrow along the row only, gold unless
   `body.lead_color` says otherwise. They are numbered across the rows first, so that a two-row header
   has 1 and 2 at the top. `HDRRA` has its housing beside the last row, `F` from it, and mating ends of
   the length `L1`. `HDRSV` and `HDRSRA` are sockets, upright and at a right angle, with an opening for
@@ -274,7 +275,7 @@ is `L2` for `axial` and `radial`, whose `L` is the length of the body.
   and the housing of an upright header or socket. `A` and `A2` are measured without them, and the
   pins keep their length below the board.
 - **FP-FAM-8.8** `test_point` is one lead under a round (`TPC`) or square (`TPR`) body.
-- **FP-FAM-8.9** `HDRBV` and `HDRBRA` are box headers: a wall of the thickness `T` around the pins,
+- **FP-FAM-8.9** `HDRBV` and `HDRBRA` are box headers: a wall of the thickness `T`, 0.85 mm unless given, around the pins,
   open over `N` on the side of pin 1 for the key of the plug, on a floor `A2` thick. `A3` is from the
   back to the tips of the pins. The prefixes `SMHDRV`, `SMHDRSV` and `SMHDRBV` are headers, sockets and
   box headers soldered on the board, with one or two rows and gull-wing leads of the span `S` and the

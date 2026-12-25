@@ -321,6 +321,18 @@ pub enum Exact {
     },
 }
 
+/// The shape of an end of a lead.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Tip {
+    /// Cut off square.
+    #[default]
+    Blunt,
+    /// A slight chamfer all around.
+    Chamfer,
+    /// Narrower along its width only, as a contact stamped from sheet.
+    Wedge,
+}
+
 /// Surface kind of a solid.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Material {
@@ -987,16 +999,20 @@ impl Solid {
         s
     }
 
-    /// A [`Solid::tube`] whose section has `n` points, with a slight chamfer all around its start
-    /// and its end where `tips` says so.
+    /// A [`Solid::tube`] whose section has `n` points, with its start and its end shaped as `tips` says.
+    /// `wide` is the unit vector that a [`Tip::Wedge`] narrows along.
     #[must_use]
-    pub fn tipped(mut self, tips: [bool; 2], n: usize) -> Self {
-        /// Width and height of the chamfer, as a share of the section's smaller size.
-        const CHAMFER: [f64; 2] = [0.2, 0.3];
+    pub fn tipped(mut self, tips: [Tip; 2], wide: P3, n: usize) -> Self {
         if n < 3 || self.vertices.len() < 2 * n {
             return self;
         }
-        for (_, last) in (tips.into_iter().zip([false, true])).filter(|(tip, _)| *tip) {
+        for (tip, last) in tips.into_iter().zip([false, true]) {
+            // Width and height of the chamfer, as a share of the section's smaller size.
+            let [narrower, high] = match tip {
+                Tip::Blunt => continue,
+                Tip::Chamfer => [0.2, 0.3],
+                Tip::Wedge => [0.24, 0.6],
+            };
             let count = self.vertices.len();
             // The caps are the first and the last face of a tube.
             let cap = if last { self.faces.len() - 1 } else { 0 };
@@ -1014,10 +1030,16 @@ impl Solid {
             let next = if last { -(n as i64) } else { n as i64 };
             let run = sub(self.vertices[(i64::from(ring[0]) + next) as usize], ends[0]);
             let long = dot(run, run).sqrt();
-            let back = scale(normalize(run), (2.0 * half * CHAMFER[1]).min(0.5 * long));
+            let back = scale(normalize(run), (2.0 * half * high).min(0.5 * long));
             for (i, p) in ring.iter().zip(&ends) {
                 self.vertices[*i as usize] = add(*p, back);
-                let inward = scale(sub(middle, *p), 2.0 * CHAMFER[0]);
+                let inward = sub(middle, *p);
+                let inward = if tip == Tip::Wedge {
+                    scale(wide, dot(inward, wide))
+                } else {
+                    inward
+                };
+                let inward = scale(inward, 2.0 * narrower);
                 self.vertices.push(add(*p, inward));
             }
             let new = |k: usize| (count + k % n) as u32;

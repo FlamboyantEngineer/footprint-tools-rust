@@ -274,15 +274,15 @@ frames, and their sizes are estimates from the package around them, but for what
   the wall as one solid with the lead: from the lining of its half hole, or from its end in the glass. The
   fingers of a side are closer together where the shelf is shorter than the row of leads. The gold `seam` under
   the lid is a ring.
-- **FP-BODY-7.24** In a `header` that is a socket (`HDRSV`, `HDRSRA`, `SMHDRSV`) every pin goes on as a fork, one
-  solid with its tail: a plate held in the plastic, and two tines along the row that come together, touch the pin of
-  the header and open again at their tips. Each stands in a cavity of the housing, behind the opening, and touches
-  the plastic only at its end. A socket has no die: `die`, `die_at` and `die_thickness` get a note, as does
-  `leadframe = false`, which leaves the contacts out. So does a housing without room for them, which stays as it
-  is without `inside`.
+- **FP-BODY-7.24** In a `header` that is a socket (`HDRSV`, `HDRSRA`, `SMHDRSV`) every pin goes on as a flat fork, one
+  solid with its tail, in the proportions of a maker's drawing. The square tail widens along the row into a taper as
+  thick as itself, a ramp takes that down to a sheet 0.65 of the header's pin thick, and two tines go on from there,
+  with heads that touch the pin. Each stands in a cavity of the housing, behind the opening, held by its tail. A
+  socket has no die: `die`, `die_at` and `die_thickness` get a note, as does `leadframe = false`, which leaves the
+  contacts out. So does a housing without room for them, which stays as it is without `inside`.
 - **FP-BODY-7.25** The tines are drawn as they are with a pin between them: a flat on each, half as long as the pin
   is wide, is as far from the middle as the side of the usual pin of that pitch, 0.64 mm at 2.54 mm. A header put on the
-  socket thus touches the contacts over an area and shares no space with them. There is room for a pin up to 0.77 of
+  socket thus touches the contacts over an area and shares no space with them. There is room for a pin up to 0.73 of
   the height of the housing.
 
 ## Known gaps
