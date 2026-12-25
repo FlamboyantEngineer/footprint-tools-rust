@@ -36,6 +36,12 @@ use crate::model::Model;
 use crate::package::BodyKind;
 use crate::solid::{Material, P3, Solid};
 
+mod volume;
+mod wettable;
+
+pub use volume::volumes;
+pub use wettable::{Facing, Finish, Flanks, Reach, Surface, SurfaceClass, wettable};
+
 /// What an element is. The order is that of [`of`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Kind {

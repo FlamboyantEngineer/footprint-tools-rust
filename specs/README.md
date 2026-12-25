@@ -16,7 +16,7 @@ same commit. What is not supported is said so in the area it belongs to, under "
 | [PIN-MAP.md](PIN-MAP.md) | `FP-PIN` | Missing, merged and renamed pins, extra pads, exposed pad, paste, vias |
 | [FOOTPRINT.md](FOOTPRINT.md) | `FP-ART` | Silkscreen, fabrication, courtyard, names, house style |
 | [MODELS.md](MODELS.md) | `FP-BODY` | 3D bodies, leads, pin 1 mark, markings, resistance codes |
-| [ELEMENTS.md](ELEMENTS.md) | `FP-ELEM` | The encapsulant, die, frame and leads one by one, for simulation |
+| [ELEMENTS.md](ELEMENTS.md) | `FP-ELEM` | The encapsulant, die, frame and leads one by one, their volumes and wettable surfaces |
 | [SUPPLIED-MODELS.md](SUPPLIED-MODELS.md) | `FP-SUP` | A manufacturer's 3D model: placement, parts, colours |
 | [EXPLICIT.md](EXPLICIT.md) | `FP-EXP` | Boards from an explicit land recommendation |
 | [COMPONENT.md](COMPONENT.md) | `FP-COMP` | 3D models from a dimensioned drawing or an ECAD file, tied to their contacts, with markings and files |

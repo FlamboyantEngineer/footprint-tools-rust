@@ -29,6 +29,9 @@ pub(crate) struct Pins {
     next: Option<String>,
     /// Whether the body is seen through.
     pub through: bool,
+    /// Whether the colors of the pins say what their surfaces are: then the selected ones keep theirs and
+    /// the others fade.
+    pub by_class: bool,
     /// The styles that the 3D view has.
     drawn: Option<PinStyles>,
     /// Where the 2D view is in the window.
@@ -73,6 +76,12 @@ impl Pins {
         for (number, strength) in hovered.chain(selected) {
             let style = Style::tint(SELECTED, strength);
             styles.pins.insert(number.clone(), style);
+        }
+        if self.by_class && !self.selected.is_empty() {
+            styles.others = Style::faded(THROUGH);
+            for number in &self.selected {
+                styles.pins.insert(number.clone(), Style::default());
+            }
         }
         styles
     }

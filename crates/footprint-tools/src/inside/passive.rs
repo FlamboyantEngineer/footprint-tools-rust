@@ -5,7 +5,7 @@ use super::{Area, RESISTIVE, unfit};
 use crate::Error;
 use crate::boolean::{cut, join};
 use crate::model::colors;
-use crate::package::Package;
+use crate::package::{Lead, Package, Side};
 use crate::solid::{Material, Solid};
 use crate::spec::{Family, Inside};
 
@@ -15,6 +15,10 @@ const FILM: f64 = 0.01;
 const WIDE: f64 = 0.7;
 /// How far it goes on under a terminal that lies on the ceramic, as a share of the terminal.
 const LAP: f64 = 0.2;
+
+/// Thickness of the metal of an end cap, mm, and the most of it as a share of the cap's shortest side.
+const COAT: f64 = 0.05;
+const MOST_COAT: f64 = 0.2;
 
 impl Family {
     /// Whether the part is a resistor, capacitor, inductor, fuse or varistor. For a simulation its body
@@ -64,6 +68,7 @@ pub(super) fn fit(
     let own = |s: &Solid| s.sheet || s.material == Material::Marking || s.name.starts_with("pin_");
     let (mut kept, parts): (Vec<Solid>, Vec<Solid>) =
         std::mem::take(all).into_iter().partition(own);
+    let cores = hollow_caps(pkg, &mut kept);
     let metal: Vec<Solid> = (kept.iter())
         .filter(|s| s.name.starts_with("pin_"))
         .cloned()
@@ -79,7 +84,7 @@ pub(super) fn fit(
         }
     }
     let tools: Vec<&Solid> = metal.iter().chain(&elements).collect();
-    let block = join(&parts.iter().collect::<Vec<_>>());
+    let block = join(&parts.iter().chain(&cores).collect::<Vec<_>>());
     let block = block.and_then(|b| cut(&b, &tools)).map(|b| Solid {
         name: "body".into(),
         material: Material::Body,
@@ -104,6 +109,52 @@ pub(super) fn fit(
     kept.extend(elements);
     *all = kept;
     Ok(note)
+}
+
+/// Makes each end cap of a chip a coat over the end of its block, and gives what the block has in it.
+fn hollow_caps(pkg: &Package, solids: &mut [Solid]) -> Vec<Solid> {
+    let mut cores = Vec::new();
+    for (number, lead) in pkg.leads() {
+        let Lead::EndCap {
+            side,
+            min,
+            max,
+            radius,
+        } = lead
+        else {
+            continue;
+        };
+        let shortest = [0, 1, 2].map(|k| max[k] - min[k]);
+        let shortest = shortest.into_iter().fold(f64::INFINITY, f64::min);
+        let coat = COAT.min(MOST_COAT * shortest);
+        let left = *side == Side::Left;
+        let (mut lo, mut hi) = (min.map(|v| v + coat), max.map(|v| v - coat));
+        // It goes on in the block.
+        if left {
+            hi[0] = max[0];
+        } else {
+            lo[0] = min[0];
+        }
+        let round = (radius - coat).max(0.0);
+        let core = Solid::rounded_bar(
+            "body",
+            colors::WHITE,
+            Material::Body,
+            lo,
+            hi,
+            round,
+            [left, !left],
+        );
+        let name = format!("pin_{number}");
+        let Some(cap) = solids.iter_mut().find(|s| s.name == name) else {
+            continue;
+        };
+        if let Some(thin) = cut(cap, &[&core]) {
+            *cap = thin;
+            cores.push(core);
+        }
+    }
+    cores
 }
 
 /// An element between the two terminals of each pair, at the top of the ceramic.
