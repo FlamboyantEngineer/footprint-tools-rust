@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::f64::consts::PI;
 
-use footprint_tools::elements::{self, Element, Facing, Finish, Flanks, Kind, Surface};
+use footprint_tools::elements::{self, Element, Facing, Finish, Flanks, Kind, Reach, Surface};
 use footprint_tools::solid::{Material, Solid};
 use footprint_tools::{Generated, Pick, Spec, generate};
 
@@ -293,4 +293,56 @@ fn elements_of_any_model_have_surfaces() {
         surfaces.iter().filter(|s| s.facing == Facing::Up).count(),
         0
     );
+}
+
+/// FP-ELEM-3.7: a joint gets to the top of a gull wing's foot and not to its shoulder.
+#[test]
+fn the_shoulder_of_a_lead_is_beyond_a_joint() {
+    let (made, all) = detailed("MS-012-AA");
+    let surfaces = elements::wettable(&all, Some(&made.package), Flanks::Cut);
+    let up = |reach: Reach| {
+        let own = |s: &&Surface| s.pin == "3" && s.facing == Facing::Up && s.reach == reach;
+        let found = surfaces.iter().find(own);
+        found.unwrap_or_else(|| panic!("no top {reach:?}"))
+    };
+    let (foot, shoulder) = (up(Reach::Joint), up(Reach::Beyond));
+    // The foot is 0.175 mm thick, and the shoulder over 0.6 mm up.
+    assert!(foot.heights()[0] < 0.2 && foot.heights()[1] < 0.3);
+    assert!(shoulder.heights()[0] > 0.6, "{:?}", shoulder.heights());
+    // Nor to the underside of the shoulder.
+    let down = |s: &&Surface| s.pin == "3" && s.facing == Facing::Down && s.reach == Reach::Joint;
+    let under = surfaces.iter().find(down).expect("a foot").heights();
+    assert!(under[1] < 0.3, "{under:?}");
+    assert!(foot.plating_up_to(10.0, 0.01) > 0.001);
+    assert!(shoulder.plating_up_to(10.0, 0.01).abs() < 1e-15);
+    // Nothing is lost or counted twice where a surface is split.
+    let own = |s: &&Surface| s.pin == "3";
+    let sum: f64 = surfaces.iter().filter(own).map(Surface::area).sum();
+    let plain = elements::wettable(&all, None, Flanks::Cut);
+    let whole: f64 = plain.iter().filter(own).map(Surface::area).sum();
+    assert!(near(sum, whole, 1e-6), "{sum} {whole}");
+    assert!(plain.iter().all(|s| s.reach == Reach::Joint));
+}
+
+/// FP-ELEM-3.7: the same for leads bent under the body and pins through the board, and all of a part whose
+/// metal is at the board.
+#[test]
+fn other_contacts_have_their_own_limit() {
+    let far = |id: &str| -> Vec<Surface> {
+        let all = surfaces(id, Flanks::Cut).into_iter();
+        all.filter(|s| s.reach == Reach::Beyond).collect()
+    };
+    for id in ["SMA", "MS-018-AA"] {
+        let beyond = far(id);
+        assert!(beyond.iter().any(|s| s.facing == Facing::Up), "{id}");
+        assert!(beyond.iter().all(|s| s.heights()[0] > 0.5), "{id}");
+    }
+    for id in ["TO-220-3", "DIP-8", "DO-41"] {
+        let beyond = far(id);
+        assert!(beyond.iter().any(|s| s.facing == Facing::Side), "{id}");
+        assert!(beyond.iter().all(|s| s.heights()[0] > -1e-9), "{id}");
+    }
+    for id in ["0805", "QFN-32-5x5-0.5", "LCC-20", "BGA-256-17x17-1.0"] {
+        assert_eq!(far(id), [], "{id}");
+    }
 }

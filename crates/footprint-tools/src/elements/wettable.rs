@@ -11,6 +11,8 @@ const LEAST: f64 = 1e-7;
 const AT_END: f64 = 0.01;
 /// The thinnest sheet of a lead frame, mm.
 const THINNEST: f64 = 0.05;
+/// A contact that reaches further below the board's surface goes through it, mm.
+const THROUGH: f64 = 0.1;
 /// Cosine of the most that a cut face leans from its end.
 const SQUARE: f64 = 0.99;
 
@@ -40,6 +42,16 @@ pub enum Finish {
     Cut,
 }
 
+/// Whether the solder of the board gets to a surface.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Reach {
+    /// A joint can cover it: the foot, the toe, the heel and what rises from them.
+    Joint,
+    /// It is too far up the lead: the shoulder of a gull wing, next to the body, or a pin over the board
+    /// that it goes through.
+    Beyond,
+}
+
 /// How the terminals at the sides of a no-lead package are finished.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum Flanks {
@@ -50,7 +62,7 @@ pub enum Flanks {
     Wettable,
 }
 
-/// The surface of one element that faces one way and has one finish.
+/// The surface of one element that faces one way, has one finish and is in reach of a joint or not.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Surface {
     /// The number of the pin.
@@ -61,6 +73,8 @@ pub struct Surface {
     pub facing: Facing,
     /// What is on it.
     pub finish: Finish,
+    /// Whether solder gets there.
+    pub reach: Reach,
     /// It, in millimetres, counter-clockwise seen from outside.
     pub triangles: Vec<[P3; 3]>,
 }
@@ -87,11 +101,12 @@ impl Surface {
     }
 
     /// The volume of a coat of plating, mm³, on what is no higher than `z` over the board: what melts
-    /// into a joint of that height. There is none on a [`Finish::Cut`] surface. `thickness` is in mm.
+    /// into a joint of that height. There is none on a [`Finish::Cut`] surface, and none from one that is
+    /// [`Reach::Beyond`]. `thickness` is in mm.
     pub fn plating_up_to(&self, z: f64, thickness: f64) -> f64 {
-        match self.finish {
-            Finish::Plated => thickness * self.area_up_to(z),
-            Finish::Cut => 0.0,
+        match (self.finish, self.reach) {
+            (Finish::Plated, Reach::Joint) => thickness * self.area_up_to(z),
+            (Finish::Cut, _) | (_, Reach::Beyond) => 0.0,
         }
     }
 
@@ -106,33 +121,45 @@ impl Surface {
 
 /// The area of the part of a triangle that is no higher than `z`.
 fn area_under(triangle: [P3; 3], z: f64) -> f64 {
+    split(triangle, z)[0].iter().map(|t| area(*t)).sum()
+}
+
+/// The parts of a triangle that are no higher than `z`, and those that are.
+fn split(triangle: [P3; 3], z: f64) -> [Vec<[P3; 3]>; 2] {
     let [a, b, c] = triangle;
-    let mut kept: Vec<P3> = Vec::with_capacity(4);
+    let mut parts: [Vec<P3>; 2] = [Vec::with_capacity(4), Vec::with_capacity(4)];
+    let [under, over] = &mut parts;
     for (p, q) in [(a, b), (b, c), (c, a)] {
         if p[2] <= z {
-            kept.push(p);
+            under.push(p);
+        } else {
+            over.push(p);
         }
         if (p[2] <= z) != (q[2] <= z) {
             let share = (z - p[2]) / (q[2] - p[2]);
-            kept.push(add(p, scale(sub(q, p), share)));
+            let cut = add(p, scale(sub(q, p), share));
+            under.push(cut);
+            over.push(cut);
         }
     }
-    let Some((first, others)) = kept.split_first() else {
-        return 0.0;
-    };
-    let fan = others.windows(2).filter_map(|w| match w {
-        [p, q] => Some(area([*first, *p, *q])),
-        _ => None,
-    });
-    fan.sum()
+    parts.map(|corners| {
+        let Some((first, others)) = corners.split_first() else {
+            return Vec::new();
+        };
+        let fan = others.windows(2).filter_map(|w| match w {
+            [p, q] => Some([*first, *p, *q]),
+            _ => None,
+        });
+        fan.filter(|t| area(*t) > 0.0).collect()
+    })
 }
 
-/// The surfaces of the pins that nothing of the package covers, by element, way and finish. Metal in the
+/// The surfaces of the pins that nothing of the package covers, by element, way, finish and reach. Metal in the
 /// hollow of a case is not among them.
 ///
 /// The `package` that the elements were generated from tells where each lead goes and where it was cut.
 /// Elements of any other model can do without: then a pin has only [`Facing::Down`], [`Facing::Up`] and
-/// [`Facing::Side`], and all of it is [`Finish::Plated`].
+/// [`Facing::Side`], and all of it is [`Finish::Plated`] and in [`Reach::Joint`].
 ///
 /// ```
 /// use std::collections::BTreeMap;
@@ -166,6 +193,7 @@ pub fn wettable(elements: &[Element], package: Option<&Package>, flanks: Flanks)
         let leads: Vec<&Lead> = (package.into_iter().flat_map(Package::leads))
             .filter_map(|(n, lead)| (n == pin).then_some(lead))
             .collect();
+        let through = e.solid.bounds().0[2] < -THROUGH;
         let first = surfaces.len();
         for patch in patches(&e.solid, &others, walls.as_deref()) {
             let lead = nearest(&leads, patch.middle);
@@ -176,22 +204,36 @@ pub fn wettable(elements: &[Element], package: Option<&Package>, flanks: Flanks)
             } else {
                 Finish::Plated
             };
-            let own = surfaces.iter_mut().skip(first);
-            let mut same = own.filter(|s| s.facing == facing && s.finish == finish);
-            if let Some(s) = same.next() {
-                s.triangles.extend(patch.triangles);
-            } else {
-                surfaces.push(Surface {
-                    pin: pin.clone(),
-                    element: e.id.clone(),
-                    facing,
-                    finish,
-                    triangles: patch.triangles,
-                });
+            let limit = lead.map_or(f64::INFINITY, |l| highest_joint(l, through));
+            let parts = patch.triangles.iter().map(|t| split(*t, limit));
+            let mut reached = [Vec::new(), Vec::new()];
+            for [under, over] in parts {
+                reached[0].extend(under);
+                reached[1].extend(over);
+            }
+            for (reach, triangles) in [Reach::Joint, Reach::Beyond].into_iter().zip(reached) {
+                if triangles.iter().map(|t| area(*t)).sum::<f64>() < LEAST {
+                    continue;
+                }
+                let own = surfaces.iter_mut().skip(first);
+                let mut same =
+                    own.filter(|s| (s.facing, s.finish, s.reach) == (facing, finish, reach));
+                if let Some(s) = same.next() {
+                    s.triangles.extend(triangles);
+                } else {
+                    surfaces.push(Surface {
+                        pin: pin.clone(),
+                        element: e.id.clone(),
+                        facing,
+                        finish,
+                        reach,
+                        triangles,
+                    });
+                }
             }
         }
         if let Some(own) = surfaces.get_mut(first..) {
-            own.sort_by_key(|s| (s.facing, s.finish));
+            own.sort_by_key(|s| (s.facing, s.finish, s.reach));
         }
     }
     surfaces
@@ -345,6 +387,44 @@ fn nearest<'a>(leads: &[&'a Lead], p: P3) -> Option<&'a Lead> {
     };
     let nearest = leads.iter().min_by(|a, b| off(a).total_cmp(&off(b)));
     nearest.copied()
+}
+
+/// How far up a lead a joint can get: to half a thickness under where a bent one leaves the body, so that
+/// the bend there is beyond it, or to the board that a pin goes `through`. No limit where all of the metal is at the board.
+fn highest_joint(lead: &Lead, through: bool) -> f64 {
+    if through {
+        return 0.0;
+    }
+    match lead {
+        Lead::GullWing {
+            exit_z, thickness, ..
+        } => exit_z - thickness,
+        Lead::Formed {
+            side: Some(_),
+            shapes,
+            ..
+        } => {
+            let bent = shapes.iter().filter_map(|s| match s {
+                Shape::Rod {
+                    path,
+                    section: Section::Flat { thickness, .. },
+                    ..
+                } if *thickness >= THINNEST => {
+                    let top = path.iter().map(|p| p[2]).fold(f64::NEG_INFINITY, f64::max);
+                    Some(top - thickness)
+                }
+                _ => None,
+            });
+            bent.reduce(f64::max).unwrap_or(f64::INFINITY)
+        }
+        Lead::Formed { side: None, .. }
+        | Lead::Flat { .. }
+        | Lead::EndCap { .. }
+        | Lead::NoLead { .. }
+        | Lead::Ball { .. }
+        | Lead::Box { .. }
+        | Lead::Prism { .. } => f64::INFINITY,
+    }
 }
 
 fn facing(side: Option<Side>, normal: P3) -> Facing {
