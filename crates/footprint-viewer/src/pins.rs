@@ -29,6 +29,8 @@ pub(crate) struct Pins {
     next: Option<String>,
     /// Whether the body is seen through.
     pub through: bool,
+    /// Whether the package has something in its body to see.
+    inside: bool,
     /// Whether the colors of the pins say what their surfaces are: then the selected ones keep theirs and
     /// the others fade.
     pub by_class: bool,
@@ -40,16 +42,14 @@ pub(crate) struct Pins {
 }
 
 impl Pins {
-    /// Takes another footprint. Its pins keep their selection by number.
-    pub(crate) fn follow(&mut self, board: Board, view: Option<View>) {
+    /// Takes another footprint. Its pins keep their selection by number. `inside` says that there is something
+    /// in the body to see.
+    pub(crate) fn follow(&mut self, board: Board, view: Option<View>, inside: bool) {
         self.selected
             .retain(|n| board.pads.iter().any(|p| p.number == *n));
-        let inside = |v: &Option<View>| {
-            let mut meshes = v.iter().flat_map(|v| &v.meshes);
-            meshes.any(|m| ["die", "pellet", "quartz"].contains(&m.name.as_str()))
-        };
         // It is asked for to be seen.
-        self.through |= inside(&view) && !inside(&self.view);
+        self.through |= inside && !self.inside;
+        self.inside = inside;
         self.board = board;
         self.view = view;
         self.drawn = None;

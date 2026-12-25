@@ -81,7 +81,7 @@ views between them. The docks and their widgets are those of rusty-components.
   number. A click selects it, or no longer when it was the only one. With Shift, Ctrl or Cmd it is added
   or taken away. A click beside the pins selects none. The next package keeps the numbers it has.
 - **FP-VIEW-3.9** "See-through body" fades the body and its markings, and the pointer reaches the pins
-  through it. It is switched on when a package gets a die.
+  through it. It is switched on when a package gets a die, or a socket its contacts.
 - **FP-VIEW-3.10** "Wettable surfaces" shows the [surfaces of the pins that solder can wet](ELEMENTS.md#3-wettable-surfaces)
   of the detailed model, each in the color of its class, without the markings. A legend at the bottom right
   has the classes that the package has and the area of each, on the selected pins or on all of them.
