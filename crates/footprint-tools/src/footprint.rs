@@ -1,7 +1,11 @@
 //! The footprint: lands, silkscreen, fabrication drawing and courtyard.
 
+use ecad_model::board::Graphic;
+use ecad_model::geometry::{BBox, to_mm};
+
 use crate::package::{Body, BodyKind, Key, Land, LandShape, Outline, Package};
-use crate::spec::MountingHole;
+use crate::shape::DrawingLayer;
+use crate::spec::{Automatic, MountingHole};
 
 /// A layer of footprint artwork.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -96,14 +100,72 @@ pub struct Footprint {
     pub lands: Vec<Land>,
     /// Unplated holes.
     pub holes: Vec<MountingHole>,
-    /// Artwork.
+    /// Artwork made from the package.
     pub draws: Vec<Draw>,
+    /// Lines and shapes that the spec draws, after the others.
+    pub artwork: Vec<Graphic>,
     /// Text.
     pub fields: Vec<Field>,
     /// Courtyard bounds.
     pub courtyard: [[f64; 2]; 2],
     /// Height of the part at its largest (for the library's height property).
     pub height: f64,
+}
+
+impl Footprint {
+    /// Adds the drawings of a spec and leaves out the automatic ones of `omit`. A courtyard that is
+    /// drawn in place of the automatic one gives the bounds, and the texts beside the footprint
+    /// move clear of the drawings.
+    pub(crate) fn draw(&mut self, artwork: Vec<Graphic>, omit: &[Automatic]) {
+        self.draws.retain(|d| {
+            let (Draw::Line { layer, .. }
+            | Draw::Circle { layer, .. }
+            | Draw::Polygon { layer, .. }) = d;
+            let automatic = match layer {
+                Layer::Silk => Automatic::Silkscreen,
+                Layer::Fab => Automatic::Fabrication,
+                Layer::Courtyard => Automatic::Courtyard,
+            };
+            !omit.contains(&automatic)
+        });
+        let before = self.courtyard;
+        let mm = |b: BBox| [b.min, b.max].map(|p| [to_mm(p.x), to_mm(p.y)]);
+        if omit.contains(&Automatic::Courtyard) {
+            let courtyard = DrawingLayer::TopCourtyard.board_layer();
+            let own = artwork.iter().filter(|g| g.layer == courtyard);
+            let own = own.fold(BBox::EMPTY, |mut all, g| {
+                all.union(&g.shape.bbox());
+                all
+            });
+            if !own.is_empty() {
+                self.courtyard = mm(own);
+            }
+        }
+        self.artwork = artwork;
+        let room = self.bounds();
+        for f in &mut self.fields {
+            match f.role {
+                FieldRole::Reference => f.at[1] += room[1][1] - before[1][1],
+                FieldRole::Value => f.at[1] += room[0][1] - before[0][1],
+                FieldRole::FabReference => continue,
+            }
+            f.at[0] = f64::midpoint(room[0][0], room[1][0]);
+        }
+    }
+
+    /// The box around the courtyard and the drawings of the spec.
+    pub(crate) fn bounds(&self) -> [[f64; 2]; 2] {
+        let mut all = self.courtyard;
+        let drawn = crate::shape::bounds(&self.artwork);
+        if !drawn.is_empty() {
+            let (min, max) = (drawn.min, drawn.max);
+            for (k, (low, high)) in [(min.x, max.x), (min.y, max.y)].into_iter().enumerate() {
+                all[0][k] = all[0][k].min(to_mm(low));
+                all[1][k] = all[1][k].max(to_mm(high));
+            }
+        }
+        all
+    }
 }
 
 /// Where the silkscreen outline goes.
@@ -461,6 +523,7 @@ pub fn build(
         lands: pads,
         holes: holes.to_vec(),
         draws,
+        artwork: Vec::new(),
         fields,
         courtyard: cy,
         height: body_max.z1,

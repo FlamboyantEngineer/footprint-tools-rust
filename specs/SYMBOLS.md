@@ -16,11 +16,14 @@ See the [capacitor example](../README.md#schematic-symbols) and
   simulation and the automatic layout. Without `drawing`, pins go around a rectangular
   body by function or according to the layouts in `units`.
 - **FP-SYM-1.4** With `drawing`, the given graphics and pin locations replace the automatic
-  layout. A drawing has one unit. Omit `units` and the pin layout keys `group`, `side` and
-  `unit`. The result includes the schematic symbol and any warnings.
+  layout. Omit `units` and the pin layout keys `group` and `side`. The `unit` of pins and of shapes,
+  1 when absent, makes several units; each has a pin. The result includes the schematic symbol and any
+  warnings.
 - **FP-SYM-1.5** `symbol::schema()` returns the JSON schema of a whole `SymbolSpec`, with every field
   of `schematic-tools`, and `symbol::drawing_schema()` that of the `drawing` field alone.
   Call `build()` to check geometry and match placements to electrical pins.
+- **FP-SYM-1.7** Without `drawing`, `shapes` draws the graphics of section 3 over the automatic box, each in
+  its `unit`. With `drawing` it is an error.
 - **FP-SYM-1.6** Unknown keys fail to parse. Invalid layouts and geometry return
   `footprint_tools::Error::Invalid` from `build()`. Drawing numbers must be finite.
 
@@ -34,7 +37,7 @@ See the [capacitor example](../README.md#schematic-symbols) and
   Y up. The pin extends from there toward the body in `direction` (`right`, `up`, `left`
   or `down`) by `length` (0 to 500 mm). Drawing coordinates range from -500 to 500 mm on
   each axis. Coordinates are converted to integer nanometres without snapping to a grid.
-- **FP-SYM-2.3** Stacked pins share one placement. Separate placements must have distinct
+- **FP-SYM-2.3** Stacked pins share one placement. Separate placements in one unit must have distinct
   wire ends.
 - **FP-SYM-2.4** `drawing.showPinNames` and `drawing.showPinNumbers` default to `false`.
   They control the labels independently of the electrical names and numbers.
@@ -76,7 +79,7 @@ the body between -2.54 mm and 2.54 mm. This JSON is a complete symbol input.
 | `line` | Two distinct points, `start` and `end` |
 | `polyline` | An open path of 2 to 4096 `points` |
 | `polygon` | A closed path of 3 to 4096 `points` with nonzero signed area |
-| `rect` | Opposite corners `start` and `end` with nonzero width and height |
+| `rect` | Opposite corners `start` and `end` with nonzero width and height, and `cornerRadius` from 0 (default) to half the shorter side |
 | `circle` | `center` and `radius` |
 | `arc` | `center`, `radius`, `startAngle` and `sweep` |
 
@@ -93,8 +96,19 @@ the body between -2.54 mm and 2.54 mm. This JSON is a complete symbol input.
 For an LED, draw the diode with a polygon, a bar on the cathode side and two outward
 arrows. Check the pin numbers against the footprint and the polarity against the datasheet.
 
+## 4. Editing a symbol of a library
+
+- **FP-SYM-4.1** `symbol::SymbolEdit` has the keys of `schematic_tools::edit::SymbolEdit` and
+  `add_shapes` and `remove_shapes`. `symbol::edit_schema()` is its JSON schema.
+- **FP-SYM-4.2** `symbol::apply` takes out the shapes of `remove_shapes`, then makes the other changes,
+  then draws `add_shapes`, the graphics of section 3, after what is there. A shape is named by its
+  index in `symbol::describe_shapes`, through all units. An unknown index and an edit that changes
+  nothing are errors.
+- **FP-SYM-4.3** `symbol::describe_shapes` gives each shape with its unit, geometry, line width and fill, in
+  the words of `add_shapes`. A shape that has none, such as an ellipse, has the box around it.
+
 ## Known gaps
 
 - `fptool` and `fpview` have no schematic symbol interface.
-- Custom drawings cover a single unit. The caller checks that the body ends of the pins
+- The caller checks that the body ends of the pins
   meet the artwork and that labels are clear.

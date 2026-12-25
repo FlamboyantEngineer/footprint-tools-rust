@@ -24,6 +24,9 @@ Main tests: the tests of [`src/edit.rs`](../crates/footprint-tools/src/edit.rs).
 | `pads` | Changes to pads, in this order |
 | `add_pads` | New pads: `number`, `center`, `like`, and optionally `size` and `rotation` |
 | `remove_pads` | Numbers of pads to take out |
+| `remove_drawings` | Drawings to take out, by their index in `edit::describe` |
+| `clear_layers` | Layers to take all drawings from |
+| `add_drawings` | New lines and shapes, as `footprint.drawings` of a [spec](FOOTPRINT.md#1-drawing) |
 | `model` | `file`, `rotation`, `offset`, `colors`, `remove` |
 
 ## 2. Pads
@@ -69,22 +72,31 @@ Main tests: the tests of [`src/edit.rs`](../crates/footprint-tools/src/edit.rs).
 - **FP-EDIT-3.4** `edit::apply_with_warnings` also returns what to check: that a new model fits more than
   one way around, unless the edit gives its rotation.
 
-## 4. Helpers
+## 4. Drawings
+
+- **FP-EDIT-5.1** `add_drawings` draws lines and shapes at any place, open or filled, on the layers and
+  with the limits of FP-ART-1.17. They come after the drawings that are there.
+- **FP-EDIT-5.2** `remove_drawings` takes out drawings by their index in the footprint as it was read, an
+  unknown one being an error. `clear_layers` takes out all that are on a layer. Both come before
+  `add_drawings`, and texts stay. A drawing is changed by removing it and adding the new one.
+
+## 5. Helpers
 
 - **FP-EDIT-4.1** `outline` gives the numbered lands and the unplated holes of a board as a `Footprint`,
   to place models on it and to list their parts. The center of a drilled land is that of its hole, and a
   free-form pad is the box around its copper. A slot is a round hole of its width there:
   [`supplied::fit_board`](SUPPLIED-MODELS.md#2-placement) takes the board itself.
 - **FP-EDIT-4.2** `changes` lists the differences of two versions for people, one line for pads that
-  changed alike.
-- **FP-EDIT-4.3** `edit::describe` gives the name, the description, the pads and the models of a footprint
+  changed alike and one for each layer whose drawings changed.
+- **FP-EDIT-4.3** `edit::describe` gives the name, the description, the pads, the drawings and the models of a footprint
   in the units and the words of an edit. A pad described so and put into an edit changes nothing. It
   also has what an edit cannot give: the length, direction and offset of a slot, openings without
-  copper, and shapes of their own by their name (`PadShape::as_str` of `ecad-model`).
+  copper, and shapes of their own by their name (`PadShape::as_str` of `ecad-model`). A drawing that
+  FP-ART-1.17 cannot say, such as an ellipse, has the box around it instead.
 
 ## Known gaps
 
-- Silkscreen, fabrication and courtyard do not follow the pads.
+- Silkscreen, fabrication and courtyard do not follow the pads. Texts cannot be changed.
 - Mask and paste settings and layers cannot be changed, nor pads without a number other than with the
   pad they belong to.
 - `fptool` and the previewer have no command for it.
