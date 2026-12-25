@@ -264,14 +264,14 @@ is `L2` for `axial` and `radial`, whose `L` is the length of the body.
   `E` long, screws `Q` apart with holes of `P`, and the pins off the middle by `F`. The prefix `BR`
   is a bridge rectifier: a molded body, square with `E` and an optional screw hole `P`, or round with
   `D`, on four pins in a square of the side `e`.
-- **FP-FAM-8.7** `header` has square pins with a slight chamfer at their free ends, but for the tails
-  of sockets, which narrow along the row only, gold unless
+- **FP-FAM-8.7** `header` has square pins with a slight chamfer at their free ends, gold unless
   `body.lead_color` says otherwise. They are numbered across the rows first, so that a two-row header
   has 1 and 2 at the top. `HDRRA` has its housing beside the last row, `F` from it, and mating ends of
   the length `L1`. `HDRSV` and `HDRSRA` are sockets, upright and at a right angle, with an opening for
   each pin; `pins.missing` takes out any pin of a header, and closes its opening. They are numbered as the header that goes into them, seen from the other side: pin 1 at
   the top right, and the housing of `HDRSRA` on the left. `L` is the length of the pins below the
-  board. `body.spacers` puts 0 to 8 spacers, `A3` high each and by default one pitch, between the board
+  board. The pins of a socket are strips, 0.42 mm thick for a header's pin of 0.64 mm and in proportion for
+  others, `b` wide along the row and narrower along it at their tails. Their holes are those of a square pin. `body.spacers` puts 0 to 8 spacers, `A3` high each and by default one pitch, between the board
   and the housing of an upright header or socket. `A` and `A2` are measured without them, and the
   pins keep their length below the board.
 - **FP-FAM-8.8** `test_point` is one lead under a round (`TPC`) or square (`TPR`) body.

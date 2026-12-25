@@ -1,10 +1,10 @@
-//! The contacts of a socket for a pin header: a flat fork on the end of each pin, whose two tines hold the
+//! The contacts of a socket for a pin header: each pin is a flat strip that ends in a fork, whose two tines hold the
 //! pin of the header, and a cavity in the housing around it. The proportions are those of a maker's drawing
 //! of a 2.54 mm socket 8.5 mm high.
 
-use crate::model::colors;
-use crate::package::{Body, Lead, Mating, Package, Section, Shape};
-use crate::solid::{Material, P3, Solid};
+use crate::model::shape_solid;
+use crate::package::{Body, Lead, Mating, Package, Shape};
+use crate::solid::{P3, Solid};
 use crate::spec::Inside;
 
 // Along the row, in pitches.
@@ -26,15 +26,10 @@ const SHOULDER: f64 = 0.8;
 const NARROW: f64 = 0.92;
 /// The end of the cavity.
 const FLOOR: f64 = 0.93;
-/// How long the tail takes to get as thin as the sheet of the fork.
-const THINNED: f64 = 0.035;
-
 // In sides of the pin that goes in.
 /// How long an opening stays narrow after its funnel, and how wide it is at least.
 const NECK: f64 = 0.3;
 const PASS: f64 = 1.2;
-/// Thickness of the sheet that the fork is cut from.
-const SHEET: f64 = 0.65;
 /// Lengths of the head of a tine: from its tip to the flat that touches the pin, that, and from there to
 /// where the tine is slender.
 const LEAD: f64 = 0.95;
@@ -50,17 +45,6 @@ const ROUND: f64 = 0.25;
 /// Width of a tine behind its head, and at the root.
 const SLENDER: f64 = 0.62;
 const STRONG: f64 = 0.75;
-
-/// Straight pieces of each curve of a tine.
-const STEPS: usize = 6;
-
-/// The end of a pin in the housing.
-struct Tail {
-    end: P3,
-    /// Its size along the row, and across.
-    width: f64,
-    thickness: f64,
-}
 
 /// The housing of a socket whose contacts are known.
 struct Housing<'a> {
@@ -119,40 +103,24 @@ pub(crate) fn drawn(pkg: &Package, all: &[Solid]) -> bool {
     };
     pkg.leads().any(|(n, lead)| {
         let name = format!("pin_{n}");
-        h.tail(lead).is_some_and(|t| {
+        h.end(lead).is_some_and(|(_, end)| {
             let mut own = all.iter().filter(|s| s.name == name);
-            own.any(|s| tip(s) < h.depth(t.end) - 0.01)
+            own.any(|s| tip(s) < h.depth(end) - 0.01)
         })
     })
 }
 
-/// A curve from one point to another that is level at both ends: distances from the middle over depths.
-fn eased([d0, x0]: [f64; 2], [d1, x1]: [f64; 2]) -> impl Iterator<Item = [f64; 2]> {
-    (0..=STEPS).map(move |i| {
-        let t = i as f64 / STEPS as f64;
-        [d0 + t * (d1 - d0), x0 + t * t * (3.0 - 2.0 * t) * (x1 - x0)]
-    })
-}
-
 impl Housing<'_> {
-    /// The end of a pin in the housing: that of its line which is nearer to the openings.
-    fn tail(&self, lead: &Lead) -> Option<Tail> {
+    /// The shape of a pin and its end in the housing: that of its line which is nearer to the openings.
+    fn end<'a>(&self, lead: &'a Lead) -> Option<(&'a Shape, P3)> {
         let Lead::Formed { shapes, .. } = lead else {
             return None;
         };
         shapes.iter().find_map(|s| match s {
-            Shape::Rod { path, section, .. } => {
+            Shape::Rod { path, .. } => {
                 let ends = path.first().into_iter().chain(path.last()).copied();
                 let end = ends.min_by(|a, b| self.depth(*a).total_cmp(&self.depth(*b)))?;
-                let [width, thickness] = match section {
-                    Section::Flat { width, thickness } => [*width, *thickness],
-                    Section::Round(d) => [*d, *d],
-                };
-                Some(Tail {
-                    end,
-                    width,
-                    thickness,
-                })
+                Some((s, end))
             }
             _ => None,
         })
@@ -167,10 +135,23 @@ impl Housing<'_> {
         }
     }
 
+    /// The axis that the openings are along.
+    fn axis(&self) -> usize {
+        if self.front.is_some() { 0 } else { 2 }
+    }
+
     /// Its height, or its depth when it is open to the front.
     fn height(&self) -> f64 {
-        let along = if self.front.is_some() { 0 } else { 2 };
-        self.max[along] - self.min[along]
+        self.max[self.axis()] - self.min[self.axis()]
+    }
+
+    /// The point `depth` behind the face with the openings, `row` along it and else where `p` is.
+    fn behind(&self, p: P3, depth: f64, row: f64) -> P3 {
+        match self.front {
+            Some(k) if k < 0.0 => [self.min[0] + depth, row, p[2]],
+            Some(_) => [self.max[0] - depth, row, p[2]],
+            None => [p[0], row, self.max[2] - depth],
+        }
     }
 
     /// Sides of the narrow part of an opening.
@@ -215,11 +196,12 @@ impl Housing<'_> {
         self.openings.iter().all(clear) && self.openings.iter().enumerate().all(apart)
     }
 
-    /// One tine, as distances from the middle over depths: from its outer
-    /// side, around its tip and down to the root of the slot. `None` when
-    /// the housing is too low for it.
+    /// Half of the outline of the fork, as distances from the middle over depths: from where it is as wide
+    /// as it gets up its outer side, around the tip of its tine and down to the middle of the root. Its
+    /// curves have few pieces, as a board can have hundreds of these. `None` when the housing is too low
+    /// for it.
     fn tine(&self) -> Option<Vec<[f64; 2]>> {
-        let Mating { pin, pitch } = self.mating;
+        let Mating { pin, pitch, .. } = self.mating;
         let high = self.height();
         let tip = (TIP * high).max(self.shoulder() + BEHIND * high);
         let root = ROOT * high;
@@ -229,94 +211,96 @@ impl Housing<'_> {
             return None;
         }
         let round = ROUND * head;
-        let quarter = |i: usize| (std::f64::consts::FRAC_PI_2 * i as f64 / STEPS as f64).sin_cos();
-        let mut line: Vec<[f64; 2]> = Vec::new();
-        line.extend((0..=STEPS).map(|i| {
-            let (sin, cos) = quarter(i);
-            [tip + round * (1.0 - sin), half - round * (1.0 - cos)]
-        }));
         let flare = near + FLARE * head;
-        line.extend((0..STEPS).map(|i| {
-            let (sin, cos) = quarter(i);
-            [tip + round * (1.0 - cos), flare + round * (1.0 - sin)]
-        }));
-        let flat = [tip + LEAD * pin, tip + (LEAD + FLAT) * pin];
-        line.extend(eased([tip + round, flare], [flat[0], near]));
-        let slot = half - SLENDER * head;
-        line.extend(eased([flat[1], near], [flat[1] + BACK * pin, slot]));
+        let flat = tip + LEAD * pin;
         // The root of the slot is round.
         let radius = half - STRONG * head;
-        line.extend((0..=STEPS).map(|i| {
-            let (sin, cos) = quarter(i);
-            [root - radius * (1.0 - sin), radius * cos]
-        }));
-        Some(line)
+        let turn = std::f64::consts::FRAC_1_SQRT_2 * radius;
+        Some(vec![
+            [SHOULDER * high, half],
+            [tip + round, half],
+            [tip, half - round],
+            [tip, flare + round],
+            [tip + round, flare],
+            [flat, near],
+            [flat + FLAT * pin, near],
+            [flat + (FLAT + BACK) * pin, half - SLENDER * head],
+            [root - radius, radius],
+            [root - radius + turn, turn],
+            [root, 0.0],
+        ])
     }
 
-    /// The pieces of the fork of a pin: the flat tines, the ramp where they get as thick as the tail, and
-    /// what of the taper is that thick.
-    fn fork(&self, name: &str, tine: &[[f64; 2]], tail: &Tail) -> [Solid; 3] {
-        let high = self.height();
-        let end = self.depth(tail.end);
-        let thin = end - THINNED * high;
-        // The taper ends inside the tail, whose sides it goes into.
-        let shoulder = [(SHOULDER * high).min(thin), FORK * self.mating.pitch];
-        let foot = [(NARROW * high).max(end + THINNED * high), 0.45 * tail.width];
-        let wide = |depth: f64| {
-            let share = (depth - shoulder[0]) / (foot[0] - shoulder[0]);
-            shoulder[1] + share * (foot[1] - shoulder[1])
+    /// Makes a fork of the end of a pin, whose flat sides go on around it: one solid without a joint.
+    fn forked(&self, pin: &mut Solid, tine: &[[f64; 2]]) {
+        let least = |f: &[u32]| {
+            let depths = f.iter().filter_map(|i| pin.vertices.get(*i as usize));
+            let depths = depths.map(|p| self.depth(*p));
+            depths.fold([f64::INFINITY, f64::NEG_INFINITY], |[lo, hi], d| {
+                [lo.min(d), hi.max(d)]
+            })
         };
-        let mirrored = |half: &[[f64; 2]], skip: usize| -> Vec<[f64; 2]> {
-            let other = half.iter().rev().skip(skip).map(|[d, x]| [-x, -d]);
-            half.iter().map(|[d, x]| [*x, -d]).chain(other).collect()
+        let ends = pin.faces.iter().map(|f| least(f)[1]);
+        let Some((cap, _)) = ends.enumerate().min_by(|a, b| a.1.total_cmp(&b.1)) else {
+            return;
         };
-        let mut half = vec![[thin, wide(thin)], shoulder];
-        half.dedup();
-        half.extend(tine);
-        // The root of the slot is in the middle, and is there once.
-        let tines = mirrored(&half, 1);
-        let taper = mirrored(&[foot, [end, wide(end)]], 0);
-
-        let (thick, flat) = (tail.thickness / 2.0, SHEET * self.mating.pin / 2.0);
-        let ramp = [[-thick, -end], [thick, -end], [flat, -thin], [-flat, -thin]];
-
-        let row: P3 = [0.0, 1.0, 0.0];
-        // Out of the opening, and square to that and the row, from the point of the face over the pin.
-        let [x, y, z] = tail.end;
-        let (out, side, face): (P3, P3, P3) = if let Some(k) = self.front {
-            let (k, x) = if k < 0.0 {
-                (-1.0, self.min[0])
-            } else {
-                (1.0, self.max[0])
-            };
-            ([k, 0.0, 0.0], [0.0, 0.0, -k], [x, y, z])
-        } else {
-            ([0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [x, y, self.max[2]])
-        };
-        // The sweeps go to the side and, for the ramp, against the row.
-        let from = |way: P3, by: f64| [0, 1, 2].map(|i| face[i] + way[i] * by);
-        let (color, metal) = (colors::LEADFRAME, Material::Metal);
-        let sheet = |ring: &[[f64; 2]], half: f64| {
-            let origin = from(side, -half);
-            Solid::sweep(name, color, metal, ring, origin, row, out, 2.0 * half)
-        };
-        let (origin, long) = (from(row, wide(end)), 2.0 * wide(end));
-        let mut ramp = Solid::sweep(name, color, metal, &ramp, origin, side, out, long);
-        // Its sides go on along those of the taper.
-        for v in &mut ramp.vertices {
-            let at = wide(self.depth(*v));
-            v[1] = y + at.copysign(v[1] - y);
+        let cap = pin.faces.remove(cap);
+        for i in &cap {
+            let v = &mut pin.vertices[*i as usize];
+            *v = self.behind(*v, NARROW * self.height(), v[1]);
         }
-        [sheet(&tines, flat), ramp, sheet(&taper, thick)]
+        let middle = cap
+            .iter()
+            .map(|i| pin.vertices[*i as usize][1])
+            .sum::<f64>()
+            / cap.len() as f64;
+        // The two edges of the end that run along the row, each the end of a flat side.
+        let mut rims: Vec<Vec<u32>> = Vec::with_capacity(2);
+        for k in 0..cap.len() {
+            // A side has the edge the other way round than the end.
+            let (to, from) = (cap[k], cap[(k + 1) % cap.len()]);
+            let (a, b) = (pin.vertices[from as usize], pin.vertices[to as usize]);
+            if (a[1] - b[1]).abs() < 1e-9 {
+                continue;
+            }
+            let way = (a[1] - middle).signum();
+            let back = tine.iter().rev().skip(1).map(|[d, x]| [*d, -x]);
+            let mut rim = vec![from];
+            for [depth, x] in tine.iter().copied().chain(back) {
+                rim.push(pin.vertices.len() as u32);
+                pin.vertices.push(self.behind(a, depth, middle + way * x));
+            }
+            rim.push(to);
+            for f in &mut pin.faces {
+                let n = f.len();
+                let edge = (0..n).find(|i| f[*i] == from && f[(i + 1) % n] == to);
+                if let Some(i) = edge {
+                    let rest = f.split_off(i + 1);
+                    f.extend(&rim[1..rim.len() - 1]);
+                    f.extend(rest);
+                }
+            }
+            rims.push(rim);
+        }
+        let [one, other] = rims.as_slice() else {
+            return;
+        };
+        // The edges of the sheet all around the fork.
+        let other: Vec<u32> = other.iter().rev().copied().collect();
+        for (p, q) in one.windows(2).zip(other.windows(2)) {
+            if let ([a, b], [c, d]) = (p, q) {
+                pin.faces.push(vec![*b, *a, *c, *d]);
+            }
+        }
     }
 }
 
-/// The forks of a socket, and in `all` the housing with a cavity for each. The text is a note for the author
-/// of the spec.
+/// The pins of a socket with a fork each, taken out of `all`, where the housing gets a cavity for each. The
+/// text is a note for the author of the spec.
 pub(super) fn build(
     asked: &Inside,
     pkg: &Package,
-    all: &mut [Solid],
+    all: &mut Vec<Solid>,
 ) -> (Vec<Solid>, Option<String>) {
     let note = |text: &str| Some(format!("inside: {text}"));
     let Some(h) = housing(&pkg.body) else {
@@ -332,11 +316,6 @@ pub(super) fn build(
         let text = "the housing of this socket has no room for its contacts, which are left out";
         return (Vec::new(), note(text));
     };
-    let forks = pkg.leads().filter_map(|(n, lead)| {
-        let tail = h.tail(lead)?;
-        Some(h.fork(&format!("pin_{n}"), &tine, &tail))
-    });
-    let forks = forks.flatten().collect();
     let [along, across] = h.cavity();
     let cavity = if h.front.is_some() {
         [along, across]
@@ -354,6 +333,16 @@ pub(super) fn build(
     *own = Solid::openings(
         h.name, color, material, h.min, h.max, h.front, h.openings, &levels,
     );
+    let forks = pkg.leads().filter_map(|(n, lead)| {
+        let (shape, _) = h.end(lead)?;
+        let name = format!("pin_{n}");
+        let own = all.iter().find(|s| s.name == name)?;
+        let mut pin = shape_solid(&name, own.color, own.material, shape, None);
+        h.forked(&mut pin, &tine);
+        Some(pin)
+    });
+    let forks: Vec<Solid> = forks.collect();
+    all.retain(|s| forks.iter().all(|f| f.name != s.name));
     let unused = asked.die.is_some() || asked.die_at.is_some() || asked.die_thickness.is_some();
     let text = "a socket has contacts and no die";
     (forks, unused.then(|| note(text)).flatten())

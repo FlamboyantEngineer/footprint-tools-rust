@@ -1388,7 +1388,7 @@ mod tests {
         assert!(h.query_by_label("Frame and die").is_none());
         click(&mut h, "Contacts");
         h.run_steps(20);
-        assert!(triangles(&h) > before + 6 * 100);
+        assert!(triangles(&h) > before + 6 * 50);
         assert!(h.query_by_label("Increase Die, along X").is_none());
         click(&mut h, "Nothing");
         h.run_steps(20);

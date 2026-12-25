@@ -1011,7 +1011,7 @@ impl Solid {
             let [narrower, high] = match tip {
                 Tip::Blunt => continue,
                 Tip::Chamfer => [0.2, 0.3],
-                Tip::Wedge => [0.24, 0.6],
+                Tip::Wedge => [0.24, 0.9],
             };
             let count = self.vertices.len();
             // The caps are the first and the last face of a tube.

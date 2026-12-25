@@ -275,11 +275,11 @@ frames, and their sizes are estimates from the package around them, but for what
   fingers of a side are closer together where the shelf is shorter than the row of leads. The gold `seam` under
   the lid is a ring.
 - **FP-BODY-7.24** In a `header` that is a socket (`HDRSV`, `HDRSRA`, `SMHDRSV`) every pin goes on as a flat fork, one
-  solid with its tail, in the proportions of a maker's drawing. The square tail widens along the row into a taper as
-  thick as itself, a ramp takes that down to a sheet 0.65 of the header's pin thick, and two tines go on from there,
-  with heads that touch the pin. Each stands in a cavity of the housing, behind the opening, held by its tail. A
-  socket has no die: `die`, `die_at` and `die_thickness` get a note, as does `leadframe = false`, which leaves the
-  contacts out. So does a housing without room for them, which stays as it is without `inside`.
+  solid without a joint and of one thickness from its tail to its tips, in the proportions of a maker's drawing. The
+  strip widens along the row into two tines with heads that touch the pin. Their curves have few faces. Each stands in
+  a cavity of the housing, behind the opening, held by its tail. A socket has no die: `die`, `die_at` and
+  `die_thickness` get a note, as does `leadframe = false`, which leaves the contacts out. So does a housing without
+  room for them, which stays as it is without `inside`.
 - **FP-BODY-7.25** The tines are drawn as they are with a pin between them: a flat on each, half as long as the pin
   is wide, is as far from the middle as the side of the usual pin of that pitch, 0.64 mm at 2.54 mm. A header put on the
   socket thus touches the contacts over an area and shares no space with them. There is room for a pin up to 0.73 of

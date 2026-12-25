@@ -404,10 +404,10 @@ fn header_pins_have_usual_sizes_and_tips() {
             });
             hi - lo
         };
-        // The tail of a socket is stamped: it narrows more, and along the row only.
+        // The tail of a socket is a strip 0.42 mm thick: it narrows more, and along the row only.
         let socket = prefix.starts_with("HDRS");
         let (end, high) = if socket {
-            (0.3328, 0.384)
+            (0.3328, 0.378)
         } else {
             (0.384, 0.192)
         };
@@ -417,7 +417,7 @@ fn header_pins_have_usual_sizes_and_tips() {
         let tips = if socket { 1 } else { 2 };
         let straight = pin.faces.len() - 4 * tips - 2;
         assert_eq!(straight % 4, 0, "{prefix}");
-        let across = if socket { 0.64 } else { end };
+        let across = if socket { 0.42 } else { end };
         let small = pin.faces.iter().filter(|f| {
             let p = |k: usize| pin.vertices[f[k] as usize];
             let side = |a: [f64; 3], b: [f64; 3]| {

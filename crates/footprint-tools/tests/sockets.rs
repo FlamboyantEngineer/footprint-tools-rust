@@ -90,7 +90,7 @@ fn a_socket_has_a_fork_on_each_pin() {
             assert_eq!(before.len(), after.len(), "{name}");
             for (a, b) in before.iter().zip(&after) {
                 assert_eq!((&a.name, a.color), (&b.name, b.color));
-                assert!(b.faces.len() > a.faces.len() + 40, "{name} {}", b.name);
+                assert!(b.faces.len() > a.faces.len() + 15, "{name} {}", b.name);
             }
             let body = |g: &Generated| {
                 let mut all = g.model.solids.iter().filter(|s| s.name == "body");
@@ -182,34 +182,52 @@ fn a_header_that_is_plugged_in_touches_the_contacts() {
     }
 }
 
-/// FP-BODY-7.24: the fork is flat, and necks down both ways to the square tail.
+/// FP-BODY-7.24: a pin is one strip of one thickness, from its tail to the tips of its fork, with a flat side
+/// that is one face from the chamfer of its tail on.
 #[test]
-fn the_fork_is_flat_and_necks_down_to_the_tail() {
-    let g = detailed("PinSocket_1x06_P2.54mm_Vertical");
+fn a_pin_is_one_flat_strip() {
+    let name = "PinSocket_1x06_P2.54mm_Vertical";
+    for g in [make(&spec(name), Pick::Nom), detailed(name)] {
+        for pin in pins(&g) {
+            assert!(
+                pin.vertices
+                    .iter()
+                    .all(|v| (v[0].abs() - 0.21).abs() < 1e-9)
+            );
+        }
+    }
+    let g = detailed(name);
     let pin = pins(&g)[0];
-    let middle = 6.35;
-    // Half of its size along the row and across, at a height, in steps of 10 um.
+    let flat = pin
+        .faces
+        .iter()
+        .filter(|f| pin.face_normal(f)[0].abs() > 0.99);
+    assert_eq!(flat.count(), 4);
     let half = |z: f64| {
-        let reach = |way: [f64; 2]| {
-            let steps = (0..200).map(|i| (f64::from(i) + 0.5) / 100.0);
-            let last = steps.filter(|s| holds(pin, [way[0] * s + 0.0013, middle + way[1] * s, z]));
-            last.fold(0.0, f64::max)
-        };
-        [reach([0.0, 1.0]), reach([1.0, 0.0])]
+        let steps = (0..200).map(|i| (f64::from(i) + 0.5) / 100.0);
+        let last = steps.filter(|s| holds(pin, [0.0013, 6.35 + s, z]));
+        last.fold(0.0, f64::max)
     };
-    let near = |a: [f64; 2], b: [f64; 2]| (0..2).all(|k| (a[k] - b[k]).abs() < 0.03);
     let (tail, neck, fork) = (half(0.5), half(1.2), half(2.0));
-    assert!(near(tail, [0.32, 0.32]), "{tail:?}");
-    assert!(near(fork, [0.9, 0.21]), "{fork:?}");
     assert!(
-        tail[0] + 0.1 < neck[0] && neck[0] + 0.1 < fork[0],
-        "{neck:?}"
+        (tail - 0.32).abs() < 0.02 && (fork - 0.9).abs() < 0.02,
+        "{tail} {fork}"
     );
-    // The taper has the thickness of the tail all over, and gets thin on a ramp above it.
-    let at = |x: f64, y: f64, z: f64| holds(pin, [x, middle + y, z]);
-    assert!(at(0.3, neck[0] - 0.02, 1.2) && at(-0.3, 0.02 - neck[0], 1.2));
-    let ramp = half(1.42)[1];
-    assert!(0.23 < ramp && ramp < 0.3, "{ramp}");
+    assert!(tail + 0.1 < neck && neck + 0.1 < fork, "{neck}");
+}
+
+/// FP-BODY-7.24: the curves of a fork have few faces.
+#[test]
+fn a_contact_has_few_triangles() {
+    let count =
+        |s: &Solid| -> usize { (0..s.faces.len()).map(|i| s.face_triangles(i).len()).sum() };
+    for name in SOCKETS {
+        let (plain, with) = (make(&spec(name), Pick::Nom), detailed(name));
+        for (a, b) in pins(&plain).into_iter().zip(pins(&with)) {
+            let (a, b) = (count(a), count(b));
+            assert!(b <= a + 90, "{name}: {a} and {b}");
+        }
+    }
 }
 
 /// FP-FILE-4.1: the detailed model of a socket goes with the footprint for analysis; a header has none.
