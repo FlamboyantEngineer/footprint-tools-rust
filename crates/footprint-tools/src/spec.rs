@@ -136,6 +136,31 @@ pub struct Inside {
     /// Thickness of the die. When absent, 0.25 mm, or half of the room over what it lies on where
     /// that is less.
     pub die_thickness: Option<f64>,
+    /// How the contacts of a socket for a pin header are drawn.
+    #[serde(skip_serializing_if = "Contact::is_usual")]
+    pub contact: Contact,
+}
+
+/// How the contacts of a socket for a pin header are drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Contact {
+    /// A fork in the shape of a real one, that touches the pin with the heads of its tines.
+    #[default]
+    Fork,
+    /// The fewest faces that still touch the pin on two sides: a fork with straight tines, for a light
+    /// mesh.
+    Simplified,
+}
+
+impl Contact {
+    #[expect(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "serde passes the field by reference"
+    )]
+    fn is_usual(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 impl Default for Inside {
@@ -145,6 +170,7 @@ impl Default for Inside {
             die: None,
             die_at: None,
             die_thickness: None,
+            contact: Contact::default(),
         }
     }
 }
