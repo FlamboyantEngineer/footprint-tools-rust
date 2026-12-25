@@ -83,8 +83,9 @@ views between them. The docks and their widgets are those of rusty-components.
   through it. It is switched on when a package gets a die.
 - **FP-VIEW-3.10** "Wettable surfaces" shows the [surfaces of the pins that solder can wet](ELEMENTS.md#3-wettable-surfaces)
   of the detailed model, each in the color of its class, without the markings. A legend at the bottom right
-  has the classes that the package has and the area of each, on the selected pins or on all of them. It is
-  off at first, the next package keeps it, and a supplied model has none.
+  has the classes that the package has and the area of each, on the selected pins or on all of them.
+  Selected pins keep their colors there, and the others fade. It is off at first, the next package keeps it,
+  and a supplied model has none.
 
 ## 4. Dropped files
 

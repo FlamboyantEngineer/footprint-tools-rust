@@ -34,6 +34,20 @@ enum Asked {
     Only(usize),
 }
 
+/// How wide the list is over a view.
+fn width(view: egui::Rect) -> f32 {
+    (view.width() * 0.48).min(218.0)
+}
+
+/// What the list leaves of a view beside it.
+pub(crate) fn beside(view: egui::Rect) -> egui::Rect {
+    // The distance to the edge and the frame of the list, and as much again as a gap.
+    egui::Rect::from_min_max(
+        view.min,
+        egui::pos2(view.max.x - width(view) - 24.0, view.max.y),
+    )
+}
+
 /// Draws the list over `view`.
 fn show(ui: &egui::Ui, view: egui::Rect, id: &str, rows: &[Row]) -> Option<Asked> {
     let theme = Theme::of(ui);
@@ -51,7 +65,7 @@ fn show(ui: &egui::Ui, view: egui::Rect, id: &str, rows: &[Row]) -> Option<Asked
                 .corner_radius(4)
                 .inner_margin(2)
                 .show(ui, |ui| {
-                    ui.set_width((view.width() * 0.48).min(218.0));
+                    ui.set_width(width(view));
                     Disclosure::new("Layers", "Layers")
                         .indicator_position(IndicatorPosition::End)
                         .default_expanded(true)
@@ -184,6 +198,8 @@ pub(crate) struct Layers {
     meshes: Vec<(&'static str, Option<&'static str>)>,
     /// Kept from one package to the next.
     shown: BTreeMap<&'static str, bool>,
+    /// The color of the package in the list, where it is not that of its first mesh.
+    pub package: Option<[f32; 4]>,
 }
 
 impl Layers {
@@ -194,6 +210,7 @@ impl Layers {
             whole: Arc::default(),
             meshes: Vec::new(),
             shown: shown.into_iter().collect(),
+            package: None,
         }
     }
 
@@ -253,7 +270,8 @@ impl Layers {
             let Some(mesh) = first.and_then(|i| self.whole.meshes.get(i)) else {
                 continue;
             };
-            let [r, g, b, _] = mesh.color.map(|v| (v * 255.0).round() as u8);
+            let color = (self.package.filter(|_| layer == PACKAGE)).unwrap_or(mesh.color);
+            let [r, g, b, _] = color.map(|v| (v * 255.0).round() as u8);
             keys.push(layer);
             rows.push(Row {
                 name: name.to_owned(),

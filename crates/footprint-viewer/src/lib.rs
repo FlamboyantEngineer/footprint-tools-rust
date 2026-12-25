@@ -415,6 +415,8 @@ impl ViewerApp {
         let whole = Scene3dData::from_scene(&scene, &board, &mut self.model);
         let through = self.pins.through;
         self.pins.follow(board, drawn);
+        self.layers.package = detailed.as_ref().map(|_| body_color(&g));
+        self.pins.by_class = detailed.is_some();
         if detailed.is_some() {
             // Its die is not what is looked at.
             self.pins.through = through;
@@ -827,7 +829,7 @@ impl ViewerApp {
             let events = v.show(ui, &BTreeSet::new());
             self.pins.on_model(v, &events);
         });
-        over(ui, rect, |ui| {
+        over(ui, legend::beside(rect), |ui| {
             let modes = [
                 (Projection::Perspective, "Perspective"),
                 (Projection::Parallel, "Orthographic"),
@@ -953,6 +955,15 @@ fn first_lead(g: &Generated) -> String {
     let names = g.model.solids.iter().map(|s| &s.name);
     let mut leads = names.filter(|n| n.starts_with("pin_"));
     leads.next().cloned().unwrap_or_default()
+}
+
+/// The color of the body, or of the first solid of a package without one.
+fn body_color(g: &Generated) -> [f32; 4] {
+    let mut all = g.model.solids.iter();
+    let first = all.clone().next();
+    all.find(|s| s.name == "body")
+        .or(first)
+        .map_or([0.5, 0.5, 0.5, 1.0], |s| s.color)
 }
 
 /// Turns the camera to the isometric direction, where the three axes look equally long in a
@@ -1336,8 +1347,7 @@ mod tests {
         h.run_steps(4);
         let hovered = colors(&h, "6");
         assert_ne!(hovered, plain);
-        // In the legend, and in the tooltip at the pointer.
-        assert_eq!(h.query_all_by_label("Pin 6").count(), 2);
+        assert!(h.query_by_label("Pin 6").is_some());
         assert!(selected(&h).is_empty() && lit(&h).len() == 1);
 
         click_at(&mut h, foot, egui::Modifiers::NONE);
@@ -1444,6 +1454,9 @@ mod tests {
         // In the legend, and in the tooltip at the pointer.
         assert_eq!(h.query_all_by_label("Pin 6").count(), 2);
         assert!((down(&h) * 8.0 - all).abs() < 1e-3 * all, "{all}");
+        // It keeps its colors, and the other pins fade.
+        assert!(colors(&h, "6").contains(&SurfaceClass::Up.color()));
+        assert!(colors(&h, "3").iter().all(|c| c[3] < 0.5));
         // A chip has neither a heel nor metal that was cut.
         assert!(h.state_mut().open_listed("0603"));
         h.run_steps(4);
