@@ -36,7 +36,7 @@ and a mesh. `footprint_tools::elements`.
 - **FP-ELEM-3.2** A surface has one pin, one element, one finish, one reach and one way that it faces: `Down` to the
   board, `Up`, `Out` of the body along the lead, `In` to the body, or `Side`. On a gull wing `Out` has the
   toe and `In` the heel. A contact that leaves no side of the body, such as a ball or a pin of a grid, has
-  only `Down`, `Up` and `Side`.
+  only `Down`, `Up` and `Side`. Halfway between two, `Down` and `Up` come first, then `Out` and `In`.
 - **FP-ELEM-3.3** The finish is `Cut`, bare metal that may not take solder, where a lead was cut from its
   frame or wire after plating: the tip of a gull wing or a flat lead, the inner end of a lead folded under
   the body, the blunt ends of other leads, and the metal of a plastic no-lead package at the side of its
@@ -52,6 +52,9 @@ and a mesh. `footprint_tools::elements`.
   thickness under the lead where it leaves the body: the top of the foot, the toe, the heel and the riser are
   within it, and the shoulder is beyond. A pin through the board is within it below the board's upper side. All other metal is
   within it. A surface that goes over the limit is split there.
+- **FP-ELEM-3.8** `Surface::class` puts all of this in one word: `Beyond` for what is out of reach, else `Cut`
+  for bare metal, else the way that it faces. `SurfaceClass` has a name and a color for each, for a legend.
+  `component::wettable` [draws them](COMPONENT.md#8-styles-of-pins).
 
 ## Known gaps
 

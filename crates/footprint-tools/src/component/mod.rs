@@ -65,6 +65,7 @@ mod mesh;
 mod scene;
 mod style;
 mod template;
+mod wettable;
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -86,6 +87,7 @@ pub use measure::{Face, FaceReport, SolidReport, measure};
 pub use mesh::{Appearance, Finish, NamedMesh, View, Visibility, meshes};
 pub use style::{PinStyles, Style};
 pub use template::Template;
+pub use wettable::wettable;
 
 /// A point in nanometres: X, Y and Z.
 pub type Nm3 = [Coord; 3];

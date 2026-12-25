@@ -3,7 +3,10 @@
 use std::collections::BTreeMap;
 use std::f64::consts::PI;
 
-use footprint_tools::elements::{self, Element, Facing, Finish, Flanks, Kind, Reach, Surface};
+use footprint_tools::component::{self, PinStyles, Role};
+use footprint_tools::elements::{
+    self, Element, Facing, Finish, Flanks, Kind, Reach, Surface, SurfaceClass,
+};
 use footprint_tools::solid::{Material, Solid};
 use footprint_tools::{Generated, Pick, Spec, generate};
 
@@ -345,4 +348,63 @@ fn other_contacts_have_their_own_limit() {
     for id in ["0805", "QFN-32-5x5-0.5", "LCC-20", "BGA-256-17x17-1.0"] {
         assert_eq!(far(id), [], "{id}");
     }
+}
+
+/// FP-ELEM-3.2: the facets in the middle of round edges go the same way at every edge, so that a chip has as
+/// much metal above as below, and the same at both ends.
+#[test]
+fn a_chip_has_the_same_surfaces_all_around() {
+    for id in ["0201", "0402", "0805", "1206", "2512"] {
+        let all = surfaces(id, Flanks::Cut);
+        let of = |pin, facing| area(&all, pin, facing, Finish::Plated);
+        assert!(
+            near(of("1", Facing::Down), of("1", Facing::Up), 1e-6),
+            "{id}"
+        );
+        for facing in [Facing::Down, Facing::Out, Facing::Side, Facing::Up] {
+            assert!(
+                near(of("1", facing), of("2", facing), 1e-6),
+                "{id} {facing:?}"
+            );
+        }
+    }
+}
+
+/// FP-ELEM-3.8 and FP-COMP-8.6: a view for hosts has each surface once, in the color of its class and
+/// with its pin, and the rest of the package around them.
+#[test]
+fn surfaces_are_drawn_by_class() {
+    for id in ["MS-012-AA", "0603", "QFN-32-5x5-0.5", "BGA-256-17x17-1.0"] {
+        let (made, all) = detailed(id);
+        let own = elements::wettable(&all, Some(&made.package), Flanks::Cut);
+        let view = component::wettable(&all, &own, SurfaceClass::color);
+        for (s, m) in own.iter().zip(&view.meshes) {
+            assert_eq!(m.contact.as_ref(), Some(&s.pin), "{id}");
+            assert_eq!(m.finish.color, s.class().color(), "{id}");
+            assert_eq!(m.mesh.indices.len(), 3 * s.triangles.len(), "{id}");
+        }
+        let rest = view.meshes.get(own.len()..).expect("a body");
+        assert!(rest.iter().any(|m| m.role == Some(Role::Body)), "{id}");
+        assert!(rest.iter().all(|m| m.contact.is_none()), "{id}");
+        for (k, least) in view.bounds[0].iter().enumerate() {
+            let lo = all.iter().map(|e| e.solid.bounds().0[k]);
+            let lo = lo.fold(f64::INFINITY, f64::min);
+            assert!(near(*least, lo, 1e-6), "{id}");
+        }
+    }
+    let (made, all) = detailed("MS-012-AA");
+    let own = elements::wettable(&all, Some(&made.package), Flanks::Cut);
+    let classes = |s: &&Surface| s.pin == "6" && s.class() == SurfaceClass::Beyond;
+    assert!(own.iter().filter(classes).all(|s| s.reach == Reach::Beyond));
+    assert!(own.iter().any(|s| s.class() == SurfaceClass::Cut));
+    // Seen from above, the end of the foot of pin 6 is what solder gets to, and the shoulder is not.
+    let view = component::wettable(&all, &own, SurfaceClass::color);
+    let from_above = |x: f64| {
+        let hit = view.pick(&PinStyles::default(), [x, -0.635, 9.0], [0.0, 0.0, -1.0]);
+        hit.map(|m| (m.contact.clone(), m.finish.color))
+    };
+    let pin = Some("6".to_owned());
+    let (up, beyond) = (SurfaceClass::Up.color(), SurfaceClass::Beyond.color());
+    assert_eq!(from_above(2.85), Some((pin.clone(), up)));
+    assert_eq!(from_above(2.05), Some((pin, beyond)));
 }

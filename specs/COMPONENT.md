@@ -152,6 +152,10 @@ For highlighting and selecting. A change of style needs neither a new model nor 
   or its own colour makes invisible.
 - **FP-COMP-8.5** With the feature `models`, `View::scene_model` gives a model for the 3D scene with one
   mesh and one material for each mesh of the view, in the same order.
+- **FP-COMP-8.6** `wettable` gives a view of [elements](ELEMENTS.md#3-wettable-surfaces) and their wettable
+  surfaces: one mesh for each surface in the color of its class, with its pin, then the elements that have
+  none in their own colors. Metal of the pins that is covered is left out. Styles, `pick` and
+  `scene_model` work with it as with any view.
 
 ## Known gaps
 

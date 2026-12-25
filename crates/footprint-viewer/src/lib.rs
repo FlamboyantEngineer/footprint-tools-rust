@@ -24,6 +24,7 @@ mod legend;
 mod list;
 mod params;
 mod pins;
+mod wetting;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -35,6 +36,7 @@ use ecad_model::board::{Model3d, ModelFormat, ModelSource};
 use ecad_model::geometry::to_mm;
 use eframe::egui;
 use footprint_tools::component::{self, Faces};
+use footprint_tools::elements::{self, Flanks, SurfaceClass};
 use footprint_tools::footprint::Footprint;
 use footprint_tools::ipc::Density;
 use footprint_tools::spec::{Family, Marking, SuppliedModel};
@@ -191,6 +193,7 @@ pub struct ViewerApp {
     /// Layers over the 2D view that start hidden: kind, label, shown.
     layers: legend::Layers,
     pins: pins::Pins,
+    wetting: wetting::Wetting,
     /// Show the spec's text next: a draft was read that needs checking.
     show_text: bool,
     list: List,
@@ -231,6 +234,7 @@ impl ViewerApp {
             refit: true,
             layers: legend::Layers::new(),
             pins: pins::Pins::default(),
+            wetting: wetting::Wetting::default(),
             show_text: false,
             list: List::new(),
             params: params::Params::default(),
@@ -348,6 +352,24 @@ impl ViewerApp {
                 return;
             }
         };
+        // Those of the detailed model, which is made for them alone.
+        let detailed = if self.wetting.shown && supplied.is_none() {
+            match generate_with(
+                &spec.for_analysis(),
+                self.pick,
+                &self.edited,
+                &self.settings,
+            ) {
+                Ok(detailed) => Some(detailed),
+                Err(e) => {
+                    self.status = Err(e.to_string());
+                    return;
+                }
+            }
+        } else {
+            None
+        };
+        self.wetting.surfaces.clear();
         let mut drawn = None;
         let model = supplied.unwrap_or_else(|| {
             // What is inside is there to be seen through the body.
@@ -356,7 +378,15 @@ impl ViewerApp {
             } else {
                 Faces::Seen
             };
-            let view = component::drawn(&g, faces);
+            let view = if let Some(detailed) = &detailed {
+                let all = elements::of(detailed);
+                let surfaces = elements::wettable(&all, Some(&detailed.package), Flanks::Cut);
+                let view = component::wettable(&all, &surfaces, SurfaceClass::color);
+                self.wetting.surfaces = surfaces;
+                view
+            } else {
+                component::drawn(&g, faces)
+            };
             // As matt as the exported VRML has them.
             self.model.generated = view.scene_model(|m| if m.finish.slot == 1 { 0.4 } else { 0.9 });
             drawn = Some(view);
@@ -383,7 +413,12 @@ impl ViewerApp {
         }
         let scene = pcb_scene3d::build_scene(&board, &pcb_scene3d::SceneOptions::default());
         let whole = Scene3dData::from_scene(&scene, &board, &mut self.model);
+        let through = self.pins.through;
         self.pins.follow(board, drawn);
+        if detailed.is_some() {
+            // Its die is not what is looked at.
+            self.pins.through = through;
+        }
         let data = self.layers.follow(&scene, whole);
         if let Some(v) = &mut self.view3d {
             v.set_data(data);
@@ -806,8 +841,15 @@ impl ViewerApp {
                 let through = Checkbox::new(&mut self.pins.through, "See-through body");
                 ui.add(through.size(Size::Sm))
                     .on_hover_text("Shows the leads, and what is inside if the package has it");
+                let wetting = Checkbox::new(&mut self.wetting.shown, "Wettable surfaces");
+                let wetting = ui.add(wetting.size(Size::Sm));
+                self.dirty |= wetting.changed();
+                wetting.on_hover_text(
+                    "The metal of the pins that solder can wet, by the way that it faces",
+                );
             }
         });
+        self.wetting.legend(ui, rect, &self.pins.selected);
         self.layers.show(ui, rect, v);
         let count = model_triangles(self.layers.whole());
         if count > 0 {
@@ -1294,7 +1336,8 @@ mod tests {
         h.run_steps(4);
         let hovered = colors(&h, "6");
         assert_ne!(hovered, plain);
-        assert!(h.query_by_label("Pin 6").is_some());
+        // In the legend, and in the tooltip at the pointer.
+        assert_eq!(h.query_all_by_label("Pin 6").count(), 2);
         assert!(selected(&h).is_empty() && lit(&h).len() == 1);
 
         click_at(&mut h, foot, egui::Modifiers::NONE);
@@ -1373,6 +1416,45 @@ mod tests {
         assert!(h.state_mut().open_listed("WOB"));
         h.run_steps(4);
         assert!(h.query_by_label("Nothing").is_none());
+    }
+
+    /// FP-VIEW-3.10: the wettable surfaces are shown in their colors with a legend, whose areas are those
+    /// of the selected pins, and the package as it looks comes back.
+    #[test]
+    fn the_wettable_surfaces_are_shown() {
+        let mut h = window([1500.0, 1400.0], "MS-012-AA");
+        let plain = colors(&h, "3");
+        assert!(h.query_by_label("Out, the toe").is_none());
+        click(&mut h, "Wettable surfaces");
+        for class in SurfaceClass::ALL {
+            assert!(h.query_by_label(class.label()).is_some(), "{class:?}");
+            assert!(colors(&h, "3").contains(&class.color()), "{class:?}");
+        }
+        assert!(!h.state().pins.through);
+        let down = |h: &Harness<'_, ViewerApp>| {
+            let app = h.state();
+            let rows = app.wetting.areas(&app.pins.selected);
+            rows.first().expect("a row").1
+        };
+        let all = down(&h);
+        // The top of the foot of pin 6.
+        let foot = in_3d(&h, [2.8, -0.635, 0.21]);
+        click_at(&mut h, foot, egui::Modifiers::NONE);
+        assert!(h.state().pins.selected.contains("6"));
+        // In the legend, and in the tooltip at the pointer.
+        assert_eq!(h.query_all_by_label("Pin 6").count(), 2);
+        assert!((down(&h) * 8.0 - all).abs() < 1e-3 * all, "{all}");
+        // A chip has neither a heel nor metal that was cut.
+        assert!(h.state_mut().open_listed("0603"));
+        h.run_steps(4);
+        assert!(h.query_by_label("Up").is_some());
+        assert!(h.query_by_label("In, the heel").is_none());
+        assert!(h.query_by_label("Bare cut metal").is_none());
+        assert!(h.state_mut().open_listed("MS-012-AA"));
+        h.run_steps(4);
+        click(&mut h, "Wettable surfaces");
+        assert_eq!(colors(&h, "3"), plain);
+        assert!(h.query_by_label("Out, the toe").is_none());
     }
 
     /// FP-VIEW-2.9: a pin of a header is removed with its pad and put back; a header made shorter

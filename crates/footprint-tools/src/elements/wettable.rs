@@ -3,7 +3,7 @@
 use super::{Element, Kind};
 use crate::boolean::uncovered;
 use crate::package::{BodyKind, Lead, Package, PlateAxis, Section, Shape, Side};
-use crate::solid::{Mesh, P3, Solid, add, cross, dot, normalize, scale, sub};
+use crate::solid::{Mesh, P3, Rgba, Solid, add, cross, dot, normalize, scale, sub};
 
 /// Areas under this, mm², are what rounding leaves.
 const LEAST: f64 = 1e-7;
@@ -52,6 +52,65 @@ pub enum Reach {
     Beyond,
 }
 
+/// What a surface is to a joint, in one word: for a legend, and to draw each in a color of its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum SurfaceClass {
+    /// Plated, in reach of a joint, and [`Facing::Down`].
+    Down,
+    /// The same that faces [`Facing::Out`].
+    Out,
+    /// The same that faces [`Facing::In`].
+    In,
+    /// The same that faces [`Facing::Side`].
+    Side,
+    /// The same that faces [`Facing::Up`].
+    Up,
+    /// In reach of a joint, but bare: [`Finish::Cut`].
+    Cut,
+    /// [`Reach::Beyond`], whatever is on it.
+    Beyond,
+}
+
+impl SurfaceClass {
+    /// All of them, in the order of a legend.
+    pub const ALL: [Self; 7] = [
+        Self::Down,
+        Self::Out,
+        Self::In,
+        Self::Side,
+        Self::Up,
+        Self::Cut,
+        Self::Beyond,
+    ];
+
+    /// What a legend calls it.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Down => "Down, to the board",
+            Self::Out => "Out, the toe",
+            Self::In => "In, the heel",
+            Self::Side => "Side",
+            Self::Up => "Up",
+            Self::Cut => "Bare cut metal",
+            Self::Beyond => "Out of reach of solder",
+        }
+    }
+
+    /// An sRGB color that tells it from the others.
+    pub fn color(self) -> Rgba {
+        let [r, g, b] = match self {
+            Self::Down => [37, 99, 235],
+            Self::Out => [22, 163, 74],
+            Self::In => [245, 158, 11],
+            Self::Side => [139, 92, 246],
+            Self::Up => [6, 182, 212],
+            Self::Cut => [239, 68, 68],
+            Self::Beyond => [238, 238, 232],
+        };
+        [r, g, b, 255].map(|v: u8| f32::from(v) / 255.0)
+    }
+}
+
 /// How the terminals at the sides of a no-lead package are finished.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum Flanks {
@@ -90,6 +149,19 @@ fn area(triangle: [P3; 3]) -> f64 {
 }
 
 impl Surface {
+    /// What it is to a joint.
+    pub fn class(&self) -> SurfaceClass {
+        match (self.reach, self.finish, self.facing) {
+            (Reach::Beyond, _, _) => SurfaceClass::Beyond,
+            (Reach::Joint, Finish::Cut, _) => SurfaceClass::Cut,
+            (Reach::Joint, Finish::Plated, Facing::Down) => SurfaceClass::Down,
+            (Reach::Joint, Finish::Plated, Facing::Out) => SurfaceClass::Out,
+            (Reach::Joint, Finish::Plated, Facing::In) => SurfaceClass::In,
+            (Reach::Joint, Finish::Plated, Facing::Side) => SurfaceClass::Side,
+            (Reach::Joint, Finish::Plated, Facing::Up) => SurfaceClass::Up,
+        }
+    }
+
     /// Its area, mm².
     pub fn area(&self) -> f64 {
         self.triangles.iter().map(|t| area(*t)).sum()
@@ -427,13 +499,17 @@ fn highest_joint(lead: &Lead, through: bool) -> f64 {
     }
 }
 
+/// The way of a normal. Halfway between two, as the facet in the middle of a round edge is, it is the first
+/// of up or down, out or in, and the side.
 fn facing(side: Option<Side>, normal: P3) -> Facing {
+    /// More than rounding turns a normal.
+    const HALFWAY: f64 = 1e-6;
     let up = normal[2];
     let flat = normal[0].hypot(normal[1]);
     let out = side.map_or(0.0, |s| along(s.out(), normal));
-    if up.abs() > flat {
+    if up.abs() > flat - HALFWAY {
         if up > 0.0 { Facing::Up } else { Facing::Down }
-    } else if out.abs() > flat * std::f64::consts::FRAC_1_SQRT_2 {
+    } else if out.abs() > flat * std::f64::consts::FRAC_1_SQRT_2 - HALFWAY {
         if out > 0.0 { Facing::Out } else { Facing::In }
     } else {
         Facing::Side
