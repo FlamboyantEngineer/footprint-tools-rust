@@ -2,11 +2,12 @@
 
 use std::collections::BTreeSet;
 
-use ecad_model::board::{Board, Component, ModelSource, Pad, PadShape};
+use ecad_model::board::{Board, Component, Graphic, ModelSource, Pad, PadShape};
 use ecad_model::geometry::{Coord, to_mm};
 use serde::Serialize;
 
 use super::corner_ratio;
+use crate::shape::Primitive;
 
 /// A footprint as [`FootprintEdit`](super::FootprintEdit) can change it: lengths in millimetres,
 /// x to the right and y up.
@@ -19,6 +20,9 @@ pub struct FootprintDescription {
     pub description: String,
     /// Its pads, in the order of the library.
     pub pads: Vec<PadDescription>,
+    /// Its lines and shapes, without the texts.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub drawings: Vec<DrawingDescription>,
     /// Its 3D models. An edit changes the first.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub models: Vec<ModelDescription>,
@@ -73,6 +77,27 @@ pub struct PadDescription {
     /// It has no copper: an opening in the mask or the stencil.
     #[serde(skip_serializing_if = "is_false")]
     pub opening: bool,
+}
+
+/// A line or shape.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct DrawingDescription {
+    /// Its place among the drawings, for
+    /// [`FootprintEdit::remove_drawings`](super::FootprintEdit::remove_drawings).
+    pub index: usize,
+    /// Its layer; an edit can draw on those of [`DrawingLayer`](crate::shape::DrawingLayer).
+    pub layer: String,
+    /// Geometry in millimetres. Absent for an ellipse, a curve and a polygon with arcs or holes.
+    #[serde(flatten, skip_serializing_if = "Option::is_none")]
+    pub shape: Option<Primitive>,
+    /// The corners of the box around it, when `shape` is absent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bounds: Option<[[f64; 2]; 2]>,
+    /// Line width.
+    pub width: f64,
+    /// Whether the inside is filled.
+    #[serde(skip_serializing_if = "is_false")]
+    pub filled: bool,
 }
 
 /// A 3D model.
@@ -149,6 +174,20 @@ fn pad(p: &Pad) -> PadDescription {
     }
 }
 
+fn drawing((index, g): (usize, &Graphic)) -> DrawingDescription {
+    let shape = Primitive::from_shape(&g.shape);
+    let b = g.shape.bbox();
+    let bounds = [b.min, b.max].map(|p| [to_mm(p.x), to_mm(p.y)]);
+    DrawingDescription {
+        index,
+        layer: g.layer.key(),
+        bounds: shape.is_none().then_some(bounds),
+        shape,
+        width: to_mm(g.stroke.width.max(0)),
+        filled: g.filled,
+    }
+}
+
 /// What a footprint that a library reader gave has, in the names and units of an edit: the
 /// counterpart of [`apply`](super::apply).
 pub fn describe(board: &Board) -> FootprintDescription {
@@ -170,6 +209,7 @@ pub fn describe(board: &Board) -> FootprintDescription {
         name: component.map(|c| c.footprint.clone()).unwrap_or_default(),
         description: component.map_or("", Component::description).to_owned(),
         pads: board.pads.iter().map(pad).collect(),
+        drawings: board.graphics.iter().enumerate().map(drawing).collect(),
         models: models.collect(),
     }
 }

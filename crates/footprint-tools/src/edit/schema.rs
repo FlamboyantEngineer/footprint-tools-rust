@@ -3,6 +3,7 @@
 use serde_json::{Value, json};
 
 use super::MIN_LENGTH;
+use crate::shape::{DrawingLayer, drawings_schema};
 use crate::validate::MAX_VALUE;
 
 fn object(props: &Value, required: &[&str]) -> Value {
@@ -71,6 +72,9 @@ pub fn schema() -> Value {
             "pads":{"type":"array","items":pad,"description":"Pads to change, in this order."},
             "add_pads":{"type":"array","items":new_pad},
             "remove_pads":{"type":"array","items":text,"description":"Numbers of the pads to remove."},
+            "remove_drawings":{"type":"array","items":{"type":"integer","minimum":0},"description":"Drawings to take out, by their index in the footprint as it was read. To change one, remove it and add the new one."},
+            "clear_layers":{"type":"array","items":{"type":"string","enum":DrawingLayer::ALL},"description":"Layers to take all drawings from before the new ones come. Texts stay."},
+            "add_drawings":drawings_schema(),
             "model":said(model, "The 3D model.")
         }),
         &[],

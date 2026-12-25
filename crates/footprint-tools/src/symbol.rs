@@ -1,34 +1,35 @@
-//! Schematic symbols with a pin list and optional free drawing.
+//! Schematic symbols with a pin list and optional free drawing, and edits to those of a library.
 //!
 //! [`SymbolSpec::build`] uses the same electrical pin types, fields, stacked pins and simulation
 //! models for both layouts. [`Drawing`] replaces the rectangular body and places the wire ends
 //! explicitly. Coordinates are local millimetres, with X right and Y up.
 
+mod edit;
 mod schema;
 
+pub use crate::shape::Primitive;
+pub use edit::{ShapeDescription, SymbolEdit, apply, describe_shapes, edit_schema};
 pub use schema::{drawing_schema, schema};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::{Deref, DerefMut};
 
-use ecad_model::geometry::{
-    BBox, Contour, Fill, HAlign, Point, Polygon, Shape, Stroke, signed_area,
-};
+use ecad_model::geometry::{BBox, Fill, HAlign, Point, Stroke};
 use ecad_model::schematic::{FieldRole, SchGraphic, SchSymbol};
 use schematic_tools::symbol;
 use serde::{Deserialize, Serialize};
 
 use crate::Error;
-use crate::validate::symbol::{
-    self as check, MAX_COORD, MAX_PINS, MAX_POINTS, MAX_SHAPES, MAX_VERTICES, MAX_WIDTH, MIN_SIZE,
-    length, point,
+use crate::validate::shape::{
+    MAX_COORD, MAX_SHAPES, MAX_VERTICES, MAX_WIDTH, MIN_SIZE, length, point,
 };
+use crate::validate::symbol as check;
 
 fn invalid(message: impl Into<String>) -> Error {
     Error::Invalid(message.into())
 }
 
-/// A pin list with either the automatic layout or a single drawn unit.
+/// A pin list with either the automatic layout or drawn units.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SymbolSpec {
@@ -38,6 +39,10 @@ pub struct SymbolSpec {
     /// The explicit layout. Leave it out for a rectangular symbol with automatic or named sides.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub drawing: Option<Drawing>,
+    /// Shapes at any place, drawn over the box of the automatic layout. Not with `drawing`, which
+    /// has its own.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shapes: Vec<Graphic>,
 }
 
 impl Deref for SymbolSpec {
@@ -63,17 +68,24 @@ impl SymbolSpec {
     pub fn build(&self) -> Result<symbol::Symbol, Error> {
         if let Some(drawing) = &self.drawing {
             check::layout(&self.spec, drawing)?;
+            if !self.shapes.is_empty() {
+                return Err(invalid(
+                    "With symbol.drawing give all shapes in drawing.shapes",
+                ));
+            }
         }
         // Keep pin validation, electrical types, stacked pins, fields and simulation in one place.
         let mut built = symbol::build(&self.spec).map_err(|e| invalid(e.to_string()))?;
         if let Some(drawing) = &self.drawing {
             drawing.apply(&self.spec, &mut built.symbol)?;
         }
+        add_shapes(&self.shapes, "shapes", &mut built.symbol)?;
         Ok(built)
     }
 }
 
-/// Artwork and pin placements for a single unit.
+/// Artwork and pin placements. The pins of [`symbol::PinSpec::unit`] and the shapes of
+/// [`Graphic::unit`] make the units, each about its own origin.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Drawing {
@@ -129,6 +141,9 @@ pub struct Graphic {
     /// Only a rectangle, polygon or circle can be filled.
     #[serde(default, skip_serializing_if = "Paint::is_none")]
     pub fill: Paint,
+    /// The unit it belongs to, from 1; the first when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unit: Option<u32>,
 }
 
 fn default_width() -> f64 {
@@ -154,128 +169,12 @@ impl Paint {
     }
 }
 
-/// A path or shape in millimetres.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(
-    tag = "kind",
-    rename_all = "lowercase",
-    rename_all_fields = "camelCase",
-    deny_unknown_fields
-)]
-pub enum Primitive {
-    /// A straight segment.
-    Line {
-        /// First endpoint.
-        start: [f64; 2],
-        /// Second endpoint.
-        end: [f64; 2],
-    },
-    /// A series of connected segments, such as a zigzag resistor.
-    Polyline {
-        /// Vertices in order.
-        points: Vec<[f64; 2]>,
-    },
-    /// A closed outline, such as a diode triangle or an arrowhead.
-    Polygon {
-        /// Vertices in order. The last point connects back to the first.
-        points: Vec<[f64; 2]>,
-    },
-    /// An axis-aligned rectangle.
-    Rect {
-        /// One corner.
-        start: [f64; 2],
-        /// Opposite corner.
-        end: [f64; 2],
-    },
-    /// A full circle.
-    Circle {
-        /// Centre of the circle.
-        center: [f64; 2],
-        /// Radius in millimetres.
-        radius: f64,
-    },
-    /// Part of a circle.
-    Arc {
-        /// Centre of the circle.
-        center: [f64; 2],
-        /// Radius in millimetres.
-        radius: f64,
-        /// Degrees counterclockwise from positive X.
-        start_angle: f64,
-        /// Signed degrees, positive counterclockwise.
-        sweep: f64,
-    },
-}
-
 impl Graphic {
     fn draw(&self, remaining: &mut usize) -> Result<SchGraphic, Error> {
-        let shape = match &self.shape {
-            Primitive::Line { start, end } => {
-                let (start, end) = (point(*start)?, point(*end)?);
-                if start == end {
-                    return Err(invalid("A line needs two different endpoints"));
-                }
-                Shape::Line { start, end }
-            }
-            Primitive::Rect { start, end } => {
-                let mut bounds = BBox::EMPTY;
-                bounds.include(point(*start)?);
-                bounds.include(point(*end)?);
-                if bounds.width() == 0 || bounds.height() == 0 {
-                    return Err(invalid("A rectangle needs opposite corners"));
-                }
-                Shape::Rect {
-                    min: bounds.min,
-                    max: bounds.max,
-                    corner_radius: 0,
-                }
-            }
-            Primitive::Polyline { points } | Primitive::Polygon { points } => {
-                let polygon = matches!(self.shape, Primitive::Polygon { .. });
-                check::points(polygon, points.len(), remaining)?;
-                let points = points
-                    .iter()
-                    .copied()
-                    .map(point)
-                    .collect::<Result<Vec<_>, Error>>()?;
-                if points.windows(2).any(|pair| pair[0] == pair[1]) {
-                    return Err(invalid("Consecutive points must differ"));
-                }
-                if polygon {
-                    if signed_area(&points) == 0.0 {
-                        return Err(invalid("A polygon needs a nonzero area"));
-                    }
-                    Shape::Polygon(Polygon::simple(Contour::from_points(&points)))
-                } else {
-                    Shape::Polyline { points }
-                }
-            }
-            Primitive::Circle { center, radius } => Shape::Circle {
-                center: point(*center)?,
-                radius: length("radius", *radius, MIN_SIZE, MAX_COORD)?,
-            },
-            Primitive::Arc {
-                center,
-                radius,
-                start_angle,
-                sweep,
-            } => {
-                check::angles(*start_angle, *sweep)?;
-                Shape::Arc {
-                    center: point(*center)?,
-                    radius: length("radius", *radius, MIN_SIZE, MAX_COORD)?,
-                    start_angle: *start_angle,
-                    sweep: *sweep,
-                }
-            }
-        };
+        let shape = self.shape.shape(remaining)?;
         let fill = match self.fill {
             Paint::None => Fill::None,
-            _ if matches!(
-                shape,
-                Shape::Line { .. } | Shape::Polyline { .. } | Shape::Arc { .. }
-            ) =>
-            {
+            _ if !self.shape.is_closed() => {
                 return Err(invalid("Fill only a polygon, rectangle or circle"));
             }
             Paint::Outline => Fill::Outline,
@@ -293,19 +192,45 @@ impl Graphic {
     }
 }
 
+/// Draws `shapes` in their units, after what is there. `name` is where they stand, for an error.
+fn add_shapes(shapes: &[Graphic], name: &str, drawn: &mut SchSymbol) -> Result<(), Error> {
+    if shapes.len() > MAX_SHAPES {
+        return Err(invalid(format!("{name}: at most {MAX_SHAPES} shapes")));
+    }
+    let mut remaining = MAX_VERTICES;
+    for (i, graphic) in shapes.iter().enumerate() {
+        let bad = |why: String| invalid(format!("{name}[{i}]: {why}"));
+        let g = graphic.draw(&mut remaining).map_err(|e| match e {
+            Error::Invalid(why) => bad(why),
+            other => other,
+        })?;
+        let first = drawn.unit.max(1);
+        let unit = graphic.unit.unwrap_or(first);
+        if unit == first {
+            drawn.graphics.push(g);
+            continue;
+        }
+        let mut others = drawn.other_units.iter_mut();
+        let Some(body) = others.find(|u| u.unit == unit) else {
+            return Err(bad(format!("the symbol has no unit {unit}")));
+        };
+        body.graphics.push(g);
+    }
+    Ok(())
+}
+
 impl Drawing {
     fn apply(&self, spec: &symbol::SymbolSpec, drawn: &mut SchSymbol) -> Result<(), Error> {
-        let mut remaining = MAX_VERTICES;
-        let mut bounds = BBox::EMPTY;
         drawn.graphics.clear();
-        for (i, graphic) in self.shapes.iter().enumerate() {
-            let g = graphic
-                .draw(&mut remaining)
-                .map_err(|e| invalid(format!("drawing.shapes[{i}]: {e}")))?;
+        for unit in &mut drawn.other_units {
+            unit.graphics.clear();
+        }
+        add_shapes(&self.shapes, "drawing.shapes", drawn)?;
+        let mut bounds = BBox::EMPTY;
+        for g in &drawn.graphics {
             let b = g.shape.bbox();
             bounds.include_circle(b.min, g.stroke.width / 2);
             bounds.include_circle(b.max, g.stroke.width / 2);
-            drawn.graphics.push(g);
         }
 
         // build() may reorder the pins by function and expands each stack into physical pins.
@@ -332,7 +257,7 @@ impl Drawing {
                 ))
             })?;
             let at = point(p.at)?;
-            if !occupied.insert(at) {
+            if !occupied.insert((group.unit.unwrap_or(1), at)) {
                 return Err(invalid(
                     "Pins sharing a connection point must be stacked in one numbers list",
                 ));
@@ -348,22 +273,22 @@ impl Drawing {
                 placed.insert(number.trim(), (at, direction, len));
             }
         }
-        for pin in &mut drawn.pins {
+        let others = drawn.other_units.iter_mut().flat_map(|u| &mut u.pins);
+        for pin in drawn.pins.iter_mut().chain(others) {
             (pin.position, pin.direction, pin.length) = *placed
                 .get(pin.number.as_str())
                 .ok_or_else(|| invalid(format!("Missing placement for pin {}", pin.number)))?;
             pin.show_name = self.show_pin_names;
             pin.show_number = self.show_pin_numbers;
+        }
+        for pin in &drawn.pins {
             bounds.include(pin.position);
             bounds.include(pin.body_end());
         }
 
         // Put both fields beside vertical passives, out of the way of their connecting wires.
-        let vertical = !self.pins.is_empty()
-            && self
-                .pins
-                .iter()
-                .all(|p| matches!(p.direction, Direction::Up | Direction::Down));
+        let upright = |direction: f64| matches!(direction.round() as i64, 90 | 270);
+        let vertical = !drawn.pins.is_empty() && drawn.pins.iter().all(|p| upright(p.direction));
         let center = bounds.center();
         for field in &mut drawn.fields {
             let above = match field.role {

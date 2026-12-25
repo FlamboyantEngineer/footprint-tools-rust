@@ -704,8 +704,8 @@ fn bar(t: &Terminal, body: &Body, pick: Pick) -> plan::Ring {
     let inner = edge - t.length.pick(pick);
     let at = |s: f64, k: f64| {
         [
-            o[0] * s + a[0] * (along + k * half),
-            o[1] * s + a[1] * (along + k * half),
+            body.at[0] + o[0] * s + a[0] * (along + k * half),
+            body.at[1] + o[1] * s + a[1] * (along + k * half),
         ]
     };
     let corners = [

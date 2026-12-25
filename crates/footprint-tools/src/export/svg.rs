@@ -2,6 +2,10 @@
 
 use std::fmt::Write as _;
 
+use ecad_model::board::Graphic;
+use ecad_model::geometry::{Point, Shape, to_mm};
+use ecad_model::layer::{Layer as BoardLayer, Side};
+
 use crate::footprint::{Draw, Footprint, Layer};
 use crate::package::{Land, LandShape};
 use crate::plan;
@@ -96,7 +100,7 @@ fn polygon(l: &Land, ring: &[[f64; 2]], rot: &str) -> String {
 /// Draws the footprint: copper, paste, mask outline, silkscreen, fabrication and courtyard,
 /// with pad numbers.
 pub fn write(fp: &Footprint) -> String {
-    let [lo, hi] = fp.courtyard;
+    let [lo, hi] = fp.bounds();
     let m = 0.8;
     let (x0, y0, w, h) = (
         lo[0] - m,
@@ -206,6 +210,9 @@ pub fn write(fp: &Footprint) -> String {
             }
         }
     }
+    for g in &fp.artwork {
+        graphic(&mut s, g);
+    }
     s.push_str("<g font-family=\"sans-serif\" fill=\"#fff\" text-anchor=\"middle\" dominant-baseline=\"central\">");
     for l in &fp.lands {
         let size = (l.size[0].min(l.size[1]) * 0.55).clamp(0.08, 0.6);
@@ -226,6 +233,74 @@ pub fn write(fp: &Footprint) -> String {
     );
     s.push_str("</g></svg>");
     s
+}
+
+/// A line or shape that the spec draws, paler on the side away from the part.
+fn graphic(s: &mut String, g: &Graphic) {
+    let color = match g.layer {
+        BoardLayer::Silkscreen(_) => color(Layer::Silk),
+        BoardLayer::Fabrication(_) => color(Layer::Fab),
+        BoardLayer::Courtyard(_) => color(Layer::Courtyard),
+        BoardLayer::SolderMask(_) => "#3a7bd5",
+        _ => "#d9d9d9",
+    };
+    let faint = if g.layer.side() == Some(Side::Bottom) {
+        " opacity=\"0.45\""
+    } else {
+        ""
+    };
+    let at = |p: Point| format!("{:.4},{:.4}", to_mm(p.x), -to_mm(p.y));
+    let ring = |points: &[Point]| points.iter().copied().map(at).collect::<Vec<_>>().join(" ");
+    let shape = match &g.shape {
+        Shape::Polyline { points } => format!("<polyline points=\"{}\"", ring(points)),
+        Shape::Rect {
+            min,
+            max,
+            corner_radius,
+        } => format!(
+            "<rect x=\"{:.4}\" y=\"{:.4}\" width=\"{:.4}\" height=\"{:.4}\" rx=\"{:.4}\"",
+            to_mm(min.x),
+            -to_mm(max.y),
+            to_mm(max.x - min.x),
+            to_mm(max.y - min.y),
+            to_mm(*corner_radius)
+        ),
+        Shape::Circle { center, radius } => format!(
+            "<circle cx=\"{:.4}\" cy=\"{:.4}\" r=\"{:.4}\"",
+            to_mm(center.x),
+            -to_mm(center.y),
+            to_mm(*radius)
+        ),
+        Shape::Polygon(p) => {
+            // A tenth of a micrometre from the true curve does not show.
+            format!("<polygon points=\"{}\"", ring(&p.outline.flatten(100.0)))
+        }
+        Shape::Line { start, end } => format!("<polyline points=\"{}\"", ring(&[*start, *end])),
+        Shape::Arc {
+            center,
+            radius,
+            start_angle,
+            sweep,
+        } => {
+            let steps = (sweep.abs() / 3.0).ceil().max(1.0);
+            let on = |i: usize| {
+                let (sin, cos) = (start_angle + sweep * i as f64 / steps)
+                    .to_radians()
+                    .sin_cos();
+                *center + Point::from_f64(*radius as f64 * cos, *radius as f64 * sin)
+            };
+            let points: Vec<Point> = (0..=steps as usize).map(on).collect();
+            format!("<polyline points=\"{}\"", ring(&points))
+        }
+        // A spec has no such shape.
+        Shape::Ellipse { .. } | Shape::Bezier { .. } => return,
+    };
+    let fill = if g.filled { color } else { "none" };
+    let _ = write!(
+        s,
+        "{shape} fill=\"{fill}\" stroke=\"{color}\" stroke-width=\"{}\" stroke-linecap=\"round\" stroke-linejoin=\"round\"{faint}/>",
+        to_mm(g.stroke.width)
+    );
 }
 
 fn escape(t: &str) -> String {

@@ -8,17 +8,20 @@ mod schema;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use ecad_model::board::{Board, Drill, Model3d, Pad, PadKind, PadShape};
+use ecad_model::board::{Board, Drill, Graphic, Model3d, Pad, PadKind, PadShape};
 use ecad_model::geometry::{BBox, Coord, Point, Point3, mm, normalize_degrees, to_mm};
 use serde::{Deserialize, Serialize};
 
 use crate::footprint::Footprint;
 use crate::package::{Land, LandShape};
+use crate::shape::{self, DrawingLayer, FootprintDrawing};
 use crate::spec::{MountingHole, SuppliedModel};
 use crate::supplied::Fit;
 use crate::{Error, ecad, export};
 
-pub use describe::{FootprintDescription, ModelDescription, PadDescription, describe};
+pub use describe::{
+    DrawingDescription, FootprintDescription, ModelDescription, PadDescription, describe,
+};
 pub use schema::schema;
 
 /// What changes in a footprint. What is absent stays as it is. Lengths are in millimetres, x to
@@ -41,6 +44,15 @@ pub struct FootprintEdit {
     /// Numbers of the pads to remove.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub remove_pads: Vec<String>,
+    /// Drawings to take out, by [`DrawingDescription::index`].
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub remove_drawings: Vec<usize>,
+    /// Layers to take all drawings from, before the new ones come. Texts stay.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub clear_layers: Vec<DrawingLayer>,
+    /// Lines and shapes to draw, after those that are there.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub add_drawings: Vec<FootprintDrawing>,
     /// The 3D model.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<ModelEdit>,
@@ -481,6 +493,25 @@ fn change_pads(board: &mut Board, edit: &FootprintEdit) -> Result<(), Error> {
     Ok(())
 }
 
+fn change_drawings(board: &mut Board, edit: &FootprintEdit) -> Result<(), Error> {
+    let count = board.graphics.len();
+    if let Some(i) = edit.remove_drawings.iter().find(|i| **i >= count) {
+        return invalid(format!(
+            "remove_drawings: the footprint has no drawing {i}; it has {count}, counted from 0"
+        ));
+    }
+    let gone: BTreeSet<usize> = edit.remove_drawings.iter().copied().collect();
+    let cleared: Vec<_> = edit.clear_layers.iter().map(|l| l.board_layer()).collect();
+    let mut index = 0..;
+    board.graphics.retain(|g| {
+        let removed = index.next().is_some_and(|i| gone.contains(&i));
+        !removed && !cleared.contains(&g.layer)
+    });
+    let new = shape::graphics(&edit.add_drawings, "add_drawings")?;
+    board.graphics.extend(new);
+    Ok(())
+}
+
 /// The changed footprint. `file` holds the bytes of the model file the edit names.
 /// [`apply_with_warnings`] also says what to check.
 ///
@@ -522,6 +553,7 @@ pub fn apply_with_warnings(
         }
     }
     change_pads(&mut board, edit)?;
+    change_drawings(&mut board, edit)?;
     let mut warnings = Vec::new();
     if let Some(model) = &edit.model {
         let models = change_model(&board, model, file, &mut warnings)?;
@@ -529,7 +561,10 @@ pub fn apply_with_warnings(
     }
     // An explicit removal may leave only the mechanical part. Check after
     // changing models so that an edit cannot remove the last pad and body together.
-    if (!edit.remove_pads.is_empty() || edit.model.as_ref().is_some_and(|m| m.remove))
+    let drawings_go = !(edit.remove_drawings.is_empty() && edit.clear_layers.is_empty());
+    if (!edit.remove_pads.is_empty()
+        || drawings_go
+        || edit.model.as_ref().is_some_and(|m| m.remove))
         && board.pads.is_empty()
         && board.holes.is_empty()
         && board.graphics.is_empty()
@@ -710,6 +745,7 @@ pub fn outline(board: &Board) -> Footprint {
             })
             .collect(),
         draws: Vec::new(),
+        artwork: Vec::new(),
         fields: Vec::new(),
         courtyard: [[0.0; 2]; 2],
         height: 0.0,
@@ -800,6 +836,7 @@ pub fn changes(before: &Board, after: &Board) -> Vec<String> {
             (_, n) => format!("{named} and {n} without a number: {what}"),
         }
     }));
+    out.extend(drawing_changes(before, after));
     if old.models != new.models {
         let what = match (old.models.is_empty(), new.models.is_empty()) {
             (true, _) => "3D model added",
@@ -809,6 +846,30 @@ pub fn changes(before: &Board, after: &Board) -> Vec<String> {
         out.push(what.to_owned());
     }
     out
+}
+
+/// The drawings that came and went, a line for each layer.
+fn drawing_changes(before: &Board, after: &Board) -> Vec<String> {
+    let mut gone = before.graphics.clone();
+    let mut layers: BTreeMap<String, [usize; 2]> = BTreeMap::new();
+    let name = |g: &Graphic| g.layer.key().replace('_', " ");
+    for g in &after.graphics {
+        if let Some(at) = gone.iter().position(|old| old == g) {
+            gone.remove(at);
+        } else {
+            layers.entry(name(g)).or_default()[0] += 1;
+        }
+    }
+    for g in &gone {
+        layers.entry(name(g)).or_default()[1] += 1;
+    }
+    let line = |(layer, [added, removed]): (String, [usize; 2])| {
+        let counts = [(added, "added"), (removed, "removed")];
+        let counts = counts.iter().filter(|(n, _)| *n > 0);
+        let counts: Vec<String> = counts.map(|(n, what)| format!("{n} {what}")).collect();
+        format!("Drawings on {layer}: {}", counts.join(", "))
+    };
+    layers.into_iter().map(line).collect()
 }
 
 #[cfg(test)]
@@ -991,6 +1052,17 @@ mod tests {
                 rotation: Some(0.0),
             }],
             remove_pads: vec!["4".into()],
+            remove_drawings: vec![0],
+            clear_layers: vec![DrawingLayer::TopFabrication],
+            add_drawings: vec![FootprintDrawing {
+                layer: DrawingLayer::TopSilkscreen,
+                shape: shape::Primitive::Line {
+                    start: [0.0; 2],
+                    end: [1.0; 2],
+                },
+                width: Some(0.1),
+                filled: false,
+            }],
             model: Some(ModelEdit {
                 file: "a.step".into(),
                 rotation: Some([0.0; 3]),

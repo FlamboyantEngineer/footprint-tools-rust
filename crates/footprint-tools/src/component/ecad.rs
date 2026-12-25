@@ -446,6 +446,7 @@ fn footprint(pinout: &Pinout) -> Footprint {
         lands: lands.collect(),
         holes: pinout.holes.clone(),
         draws: Vec::new(),
+        artwork: Vec::new(),
         fields: Vec::new(),
         courtyard: [[0.0; 2]; 2],
         height: 0.0,

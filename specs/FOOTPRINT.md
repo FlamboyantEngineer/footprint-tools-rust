@@ -43,6 +43,20 @@ Main tests: [`tests/settings.rs`](../crates/footprint-tools/tests/settings.rs),
   0.6 mm below the courtyard; and `${REFERENCE}` at the centre of the fabrication layer, a quarter of
   the body's shorter side high, 0.2 to 1 mm. The lines of the last two are 15 % of their height.
 - **FP-ART-1.8** `footprint.holes` adds unplated round holes for pegs and screws, open to the mask.
+- **FP-ART-1.17** `footprint.drawings` adds lines and shapes, up to 1024, at any place within 500 mm of the
+  origin: `kind` and geometry as in [SYMBOLS.md](SYMBOLS.md#3-graphics), and a `layer`, which is
+  `top_` or `bottom_` with `silkscreen`, `fabrication`, `courtyard`, `solder_mask` or `solder_paste`.
+  The first five names also stand without `top_`. `width` is 0.001 to 5 mm; without it silkscreen lines are 0.12 mm,
+  courtyard lines 0.05 mm and others 0.1 mm wide. With `filled` the inside of a polygon, rectangle or
+  circle is filled, and its line is 0 wide unless given. Nothing cuts or moves these drawings.
+- **FP-ART-1.18** `footprint.omit_drawings` leaves out the automatic drawings of `silkscreen`, `fabrication` or
+  `courtyard`; the texts stay. A courtyard drawn in place of the automatic one is the footprint's.
+- **FP-ART-1.19** With drawings of the spec, the designator and the name of 1.7 stand clear of them too, in the
+  middle of what the courtyard and the drawings cover.
+- **FP-ART-1.20** `body.at` puts the middle of the body of the family `custom` at a place other than the origin.
+  Its outlines, courtyard, markings, 3D model, bottom terminals and exposed pad (without
+  `pins.exposed.at`) go with it; lands stay where the spec has them. It is an error with another
+  family, whose leads are about the origin.
 - **FP-ART-1.9** The footprint's height is the top of the body, or of a chip's end caps, at the
   maximum.
 - **FP-ART-1.10** The silkscreen does not cross the courtyard line. Where the courtyard excess leaves

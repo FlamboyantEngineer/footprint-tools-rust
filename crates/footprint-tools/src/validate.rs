@@ -368,16 +368,13 @@ pub(crate) fn made(body: &Body, pins: &[Pin]) -> Result<(), Error> {
     Ok(())
 }
 
-/// Limits for single-unit schematic drawings. Keep conversion from millimetres after
-/// the range checks so NaN, infinity or saturation cannot move a connection.
-#[cfg(feature = "symbols")]
-pub(crate) mod symbol {
+/// The numbers of lines and shapes that a spec or an edit draws. Keep conversion from millimetres
+/// after the range checks so NaN, infinity or saturation cannot move a connection.
+pub(crate) mod shape {
     use super::invalid;
     use crate::Error;
-    use crate::symbol::Drawing;
     use ecad_model::geometry::{Coord, Point, mm};
 
-    pub(crate) use super::MAX_PINS;
     pub(crate) const MAX_SHAPES: usize = 1024;
     pub(crate) const MAX_POINTS: usize = 4096;
     pub(crate) const MAX_VERTICES: usize = 16_384;
@@ -386,34 +383,9 @@ pub(crate) mod symbol {
     pub(crate) const MAX_WIDTH: f64 = 5.0;
     pub(crate) const MIN_SIZE: f64 = super::MIN_LENGTH;
 
-    pub(crate) fn layout(
-        spec: &schematic_tools::symbol::SymbolSpec,
-        drawing: &Drawing,
-    ) -> Result<(), Error> {
-        if !spec.units.is_empty()
-            || spec
-                .pins
-                .iter()
-                .any(|p| p.side.is_some() || p.unit.is_some() || !p.group.is_empty())
-        {
-            return invalid("With symbol.drawing omit units and pin side, unit and group".into());
-        }
-        if drawing.pins.len() > MAX_PINS || spec.pins.len() != drawing.pins.len() {
-            return invalid(format!(
-                "Give one drawing.pins placement per symbol.pins entry (0 to {MAX_PINS})"
-            ));
-        }
-        if !(1..=MAX_SHAPES).contains(&drawing.shapes.len()) {
-            return invalid(format!("Give 1 to {MAX_SHAPES} drawing shapes"));
-        }
-        Ok(())
-    }
-
     pub(crate) fn length(label: &str, n: f64, min: f64, max: f64) -> Result<Coord, Error> {
         if !(min..=max).contains(&n) {
-            return invalid(format!(
-                "drawing {label} must be between {min} and {max} mm"
-            ));
+            return invalid(format!("{label} must be between {min} and {max} mm"));
         }
         Ok(mm(n))
     }
@@ -442,6 +414,38 @@ pub(crate) mod symbol {
             ));
         }
         *remaining -= count;
+        Ok(())
+    }
+}
+
+/// The layout of a drawn symbol.
+#[cfg(feature = "symbols")]
+pub(crate) mod symbol {
+    use super::shape::MAX_SHAPES;
+    use super::{MAX_PINS, invalid};
+    use crate::Error;
+    use crate::symbol::Drawing;
+
+    pub(crate) fn layout(
+        spec: &schematic_tools::symbol::SymbolSpec,
+        drawing: &Drawing,
+    ) -> Result<(), Error> {
+        if !spec.units.is_empty()
+            || spec
+                .pins
+                .iter()
+                .any(|p| p.side.is_some() || !p.group.is_empty())
+        {
+            return invalid("With symbol.drawing omit units and pin side and group".into());
+        }
+        if drawing.pins.len() > MAX_PINS || spec.pins.len() != drawing.pins.len() {
+            return invalid(format!(
+                "Give one drawing.pins placement per symbol.pins entry (0 to {MAX_PINS})"
+            ));
+        }
+        if !(1..=MAX_SHAPES).contains(&drawing.shapes.len()) {
+            return invalid(format!("Give 1 to {MAX_SHAPES} drawing shapes"));
+        }
         Ok(())
     }
 }

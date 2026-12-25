@@ -5,7 +5,9 @@
 use ecad_model::geometry::{Fill, Point, Shape, mm};
 use ecad_model::schematic::{FieldRole, PinElectrical};
 use footprint_tools::Error;
-use footprint_tools::symbol::{SymbolSpec, drawing_schema, schema};
+use footprint_tools::symbol::{
+    SymbolEdit, SymbolSpec, apply, describe_shapes, drawing_schema, edit_schema, schema,
+};
 use serde_json::{Value, json};
 
 fn capacitor() -> Value {
@@ -182,11 +184,7 @@ fn placement_requires_one_wire_end_per_group_and_no_automatic_layout() {
             "{path}"
         );
     }
-    for (key, value) in [
-        ("side", json!("top")),
-        ("unit", json!(1)),
-        ("group", json!("supply")),
-    ] {
+    for (key, value) in [("side", json!("top")), ("group", json!("supply"))] {
         let mut bad = capacitor();
         bad["pins"][0][key] = value;
         assert!(matches!(spec(bad).build(), Err(Error::Invalid(_))), "{key}");
@@ -207,6 +205,8 @@ fn impossible_shapes_fail_before_drawing() {
         json!({"kind":"line","start":[0,0],"end":[1,0],"width":0}),
         json!({"kind":"line","start":[0,0],"end":[1,0],"fill":"outline"}),
         json!({"kind":"rect","start":[1,0],"end":[1,2]}),
+        json!({"kind":"rect","start":[0,0],"end":[1,2],"cornerRadius":0.6}),
+        json!({"kind":"circle","center":[0,0],"radius":1,"unit":2}),
         json!({"kind":"polyline","points":[[0,0]]}),
         json!({"kind":"polyline","points":[[0,0],[0,0],[1,1]]}),
         json!({"kind":"polygon","points":[[0,0],[1,1],[2,2]]}),
@@ -273,5 +273,94 @@ fn the_schema_lists_each_shape_and_all_placement_fields() {
     let required = drawing["pins"]["items"]["required"].as_array().unwrap();
     for key in ["number", "at", "direction", "length"] {
         assert!(required.contains(&json!(key)), "{key}");
+    }
+}
+
+/// FP-SYM-1.4: every unit has pins and shapes of its own, about its own origin.
+#[test]
+fn a_drawing_can_have_several_units() {
+    let mut gate = capacitor();
+    gate["pins"][1]["unit"] = json!(2);
+    gate["drawing"]["pins"][0]["at"] = json!([0, 2.54]);
+    gate["drawing"]["shapes"] = json!([
+        {"kind":"polygon","points":[[-1,-1],[1,-1],[0,1]],"fill":"outline"},
+        {"kind":"rect","start":[10,10],"end":[14,12],"cornerRadius":0.5,"fill":"background","unit":2}
+    ]);
+    let s = spec(gate).build().unwrap().symbol;
+    let other = &s.other_units[0];
+    assert_eq!((s.graphics.len(), other.graphics.len()), (1, 1));
+    assert_eq!((s.pins.len(), other.pins.len()), (1, 1));
+    assert_eq!(other.pins[0].position, Point::from_mm(0.0, 2.54));
+    assert_eq!(
+        other.graphics[0].shape,
+        Shape::Rect {
+            min: Point::from_mm(10.0, 10.0),
+            max: Point::from_mm(14.0, 12.0),
+            corner_radius: mm(0.5)
+        }
+    );
+}
+
+/// FP-SYM-1.7
+#[test]
+fn shapes_go_over_the_automatic_box() {
+    let mut value = capacitor();
+    let drawing = value.as_object_mut().unwrap().remove("drawing").unwrap();
+    let plain = spec(value.clone()).build().unwrap().symbol;
+    value["shapes"] = json!([{"kind":"circle","center":[20,-20],"radius":2,"fill":"outline"}]);
+    let s = spec(value.clone()).build().unwrap().symbol;
+    assert_eq!(s.graphics[..plain.graphics.len()], plain.graphics[..]);
+    let own = s.graphics.last().unwrap();
+    assert_eq!(own.fill, Fill::Outline);
+    assert_eq!(own.shape.bbox().min, Point::from_mm(18.0, -22.0));
+    assert_eq!(s.pins, plain.pins);
+    value["drawing"] = drawing;
+    assert!(spec(value).build().is_err());
+}
+
+/// FP-SYM-4.1 to FP-SYM-4.3
+#[test]
+fn an_edit_draws_and_erases_shapes() {
+    let edit = |v: Value| serde_json::from_value::<SymbolEdit>(v).unwrap();
+    let mut value = capacitor();
+    value.as_object_mut().unwrap().remove("drawing");
+    let before = spec(value).build().unwrap().symbol;
+    let there = describe_shapes(&before);
+    assert_eq!(there.len(), before.graphics.len());
+    let (after, _) = apply(
+        &before,
+        &edit(json!({
+            "value":"1u",
+            "remove_shapes":[there[0].index],
+            "add_shapes":[
+                {"kind":"rect","start":[-20,-20],"end":[-10,-15],"cornerRadius":1,"fill":"background"},
+                {"kind":"polyline","points":[[5,5],[6,7],[8,8]],"width":0.1}
+            ]
+        })),
+    )
+    .unwrap();
+    assert_eq!(after.graphics.len(), before.graphics.len() + 1);
+    assert_eq!((after.value.as_str(), &after.pins), ("1u", &before.pins));
+    let last = serde_json::to_value(describe_shapes(&after).last().unwrap()).unwrap();
+    assert_eq!(
+        last,
+        json!({"index":after.graphics.len() - 1,"unit":1,"kind":"polyline",
+            "points":[[5.0,5.0],[6.0,7.0],[8.0,8.0]],"width":0.1,"fill":"none"})
+    );
+    for (bad, why) in [
+        (json!({"remove_shapes":[99]}), "no shape 99"),
+        (json!({}), "changes nothing"),
+        (
+            json!({"add_shapes":[{"kind":"circle","center":[0,0],"radius":1,"unit":3}]}),
+            "add_shapes[0]",
+        ),
+    ] {
+        let error = apply(&before, &edit(bad)).unwrap_err().to_string();
+        assert!(error.contains(why), "{error}");
+    }
+    assert!(serde_json::from_value::<SymbolEdit>(json!({"typo":1})).is_err());
+    let known = edit_schema()["properties"].as_object().unwrap().clone();
+    for key in ["add_shapes", "remove_shapes", "pins", "value"] {
+        assert!(known.contains_key(key), "{key}");
     }
 }
