@@ -244,12 +244,20 @@ impl Params {
         let of = |inside: &Option<Inside>| inside.as_ref().map(|i| i.leadframe);
         let before = of(&spec.inside);
         let mut shown = before;
-        let row = PropertyRow::new("Inside").keywords(["lead frame", "die", "paddle", "chip"]);
+        let row = PropertyRow::new("Inside").keywords([
+            "lead frame",
+            "die",
+            "paddle",
+            "chip",
+            "contact",
+            "fork",
+        ]);
         let (core, choices): (_, &[_]) = match self.core {
             "resistive" => (
                 "Element",
                 &[(None, "Nothing"), (Some(true), "Resistive element")],
             ),
+            "contact" => ("Contact", &[(None, "Nothing"), (Some(true), "Contacts")]),
             "quartz" => (
                 "Quartz",
                 &[

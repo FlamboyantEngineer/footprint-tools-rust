@@ -9,7 +9,7 @@ use super::{Dims, Options, Raw, Slot, along_positions, hundredths};
 use crate::Error;
 use crate::dim::{Dim, Pick};
 use crate::ipc::{Ipc, LeadFamily};
-use crate::package::{Body, Key, Part, PlateAxis, Shape, Side};
+use crate::package::{Body, Key, Mating, Part, PlateAxis, Shape, Side};
 use crate::solid::Material;
 
 /// The usual hole of a header, which its usual pin of 0.64 mm goes through, mm. Thinner pins get
@@ -435,7 +435,8 @@ impl House<'_> {
         let own = self.own();
         let depth = self.sizes.get("E").nominal();
         match (socket, right_angle) {
-            (true, true) => [top, self.near + 0.3 * depth],
+            // As deep in the housing as those of an upright one: behind the pins that go in.
+            (true, true) => [top, self.near + 0.15 * depth],
             (true, false) => [top, top - 0.85 * own],
             (false, true) if shrouded => [top, self.near + self.at("A3")],
             (false, true) => [top, self.near + depth + self.sizes.get("L1").nominal()],
@@ -623,6 +624,11 @@ impl House<'_> {
             openings,
             wide: [0.6 * e.min(across), 1.35 * self.sizes.get("b").nominal()],
             deep: [0.2 * e, 0.8 * deep],
+            // Those of the usual header, whatever the tails of the socket are.
+            mating: Some(Mating {
+                pin: header_pin(e),
+                pitch: e,
+            }),
         }
     }
 

@@ -1191,6 +1191,30 @@ impl Solid {
         wide: [f64; 2],
         deep: [f64; 2],
     ) -> Self {
+        let levels = [
+            ([wide[0]; 2], 0.0),
+            ([wide[1]; 2], deep[0]),
+            ([wide[1]; 2], deep[1]),
+        ];
+        Self::openings(name, color, material, min, max, front, openings, &levels)
+    }
+
+    /// The same with openings of any sections: sides and depths from the face to the end, where two at
+    /// one depth are a step. The sides are in the order of the numbers of a place.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the look, the box and its openings"
+    )]
+    pub(crate) fn openings(
+        name: &str,
+        color: Rgba,
+        material: Material,
+        min: P3,
+        max: P3,
+        front: Option<f64>,
+        openings: &[[f64; 2]],
+        levels: &[([f64; 2], f64)],
+    ) -> Self {
         // Built with the openings on top; turning the axes round keeps the faces outward.
         let turn = front.map(f64::signum);
         let (lo, hi) = match turn {
@@ -1208,23 +1232,23 @@ impl Solid {
         let mut holes = Vec::with_capacity(openings.len());
         for at in openings {
             let start = s.vertices.len() as u32;
-            for (size, z) in [(wide[0], 0.0), (wide[1], deep[0]), (wide[1], deep[1])] {
-                let h = size / 2.0;
-                for [x, y] in [[-h, -h], [h, -h], [h, h], [-h, h]] {
+            for (size, z) in levels {
+                let [h, k] = size.map(|v| v / 2.0);
+                for [x, y] in [[-h, -k], [h, -k], [h, k], [-h, k]] {
                     let along = turn.unwrap_or(1.0) * at[0];
                     s.vertices.push([along + x, at[1] + y, top - z]);
                 }
             }
             holes.push((0..4).rev().map(|i| start + i).collect());
-            for level in [0, 4] {
+            let last = 4 * (levels.len() as u32).saturating_sub(1);
+            for k in (start..start + last).step_by(4) {
                 for i in 0..4 {
                     let j = (i + 1) % 4;
-                    let k = start + level;
                     // Seen from inside the opening.
                     s.faces.push(vec![k + i, k + j, k + 4 + j, k + 4 + i]);
                 }
             }
-            s.faces.push((0..4).map(|i| start + 8 + i).collect());
+            s.faces.push((0..4).map(|i| start + last + i).collect());
         }
         let lid = (0..s.faces.len()).find(|&i| s.face_normal(&s.faces[i])[2] > 0.5);
         if let Some(i) = lid {

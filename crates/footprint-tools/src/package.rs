@@ -412,6 +412,9 @@ pub enum Shape {
         wide: [f64; 2],
         /// How deep they narrow, and end.
         deep: [f64; 2],
+        /// The pins that go in, for the contacts that [`Spec::inside`](crate::Spec::inside) draws; `None`
+        /// where the contacts are not known.
+        mating: Option<Mating>,
     },
     /// A solid of revolution, or a skin over part of one.
     Turned {
@@ -429,6 +432,15 @@ pub enum Shape {
         /// that, without ends.
         on: Option<f64>,
     },
+}
+
+/// The pins that go into a [`Shape::Socket`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Mating {
+    /// Side of a square pin.
+    pub pin: f64,
+    /// Distance between two along their row, which is along Y.
+    pub pitch: f64,
 }
 
 /// A piece of the surface of a [`Shape::Turned`], such as a stripe along a can.

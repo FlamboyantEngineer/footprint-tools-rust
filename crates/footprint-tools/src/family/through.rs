@@ -804,6 +804,7 @@ fn open_frame(body: &mut Body, [row, e]: [f64; 2], count: usize) {
                 .collect(),
             wide: [0.6 * e, 0.3 * e],
             deep: [0.2 * e, deep],
+            mating: None,
         };
         parts.push(part(name, None, Material::Body, shape));
     }

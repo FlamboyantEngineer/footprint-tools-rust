@@ -589,6 +589,7 @@ pub(crate) fn shape_solid(
             openings,
             wide,
             deep,
+            ..
         } => Solid::socket(
             name, color, material, *min, *max, *front, openings, *wide, *deep,
         ),
