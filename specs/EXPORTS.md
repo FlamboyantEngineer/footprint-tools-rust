@@ -55,8 +55,10 @@ All writers return bytes or text and cannot fail. Heights are measured from the 
 - **FP-FILE-3.2** Unplated holes become unplated pads. Name, height, description and keywords are on
   the component.
 - **FP-FILE-3.3** `ecad::library_board` attaches the generated model as a STEP file inside the board.
-- **FP-FILE-3.4** `ecad::preview_board` adds an outline around the courtyard, or around all copper
-  and holes without one, and 1.6 mm of laminate.
+- **FP-FILE-3.4** `ecad::preview_board` and `ecad::mounted` fit a 1.6 mm thick board around the
+  courtyard and the footprint geometry together. The margin extends past the pads, holes, mask
+  and paste openings, strokes and visible lettering on copper, silkscreen, mask and paste on
+  either face. Hidden text and fabrication labels do not enlarge the board.
 - **FP-FILE-3.5** `kicad_tools::write::footprint` writes such a board as `.kicad_mod`, and
   `altium_tools::write::pcblib` several of them as one `.PcbLib`. `fptool` does both, see
   [CLI.md](CLI.md#3-libraries).

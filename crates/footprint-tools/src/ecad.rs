@@ -428,31 +428,60 @@ pub fn number_pads(board: &mut Board) {
     board.texts = texts.collect();
 }
 
-/// The footprint on a small two-layer board for previews: the board outline is the courtyard's
-/// extent (or the pads') grown by `margin_mm`, 1.6 mm thick.
+/// The footprint on a 1.6 mm thick preview board with `margin_mm` beyond the courtyard
+/// and the artwork on both faces, including the reference designator.
 pub fn preview_board(fp: &Footprint, models: Vec<Model3d>, margin_mm: f64) -> Board {
     mounted(to_board(fp, models), margin_mm)
 }
 
 /// A footprint as a library reader gives it, on a small board like that of [`preview_board`].
 pub fn mounted(mut board: Board, margin_mm: f64) -> Board {
-    let mut bbox = BBox::default();
-    for g in &board.graphics {
-        if g.layer == Layer::Courtyard(Side::Top) {
-            bbox.union(&g.shape.bbox());
+    // Board::bbox stops at an existing outline. Measure the primitives as well, and
+    // keep long fabrication labels off the board that carries the printed artwork.
+    let outlines = std::mem::take(&mut board.outlines);
+    let texts = std::mem::take(&mut board.texts);
+    let mut bbox = board.bbox();
+    board.texts = texts;
+    for outline in outlines.iter().filter(|o| !o.is_empty()) {
+        bbox.union(&outline.bbox());
+    }
+    for t in &board.texts {
+        if !t.text.visible
+            || !matches!(
+                t.layer,
+                Layer::Silkscreen(_)
+                    | Layer::Copper(_)
+                    | Layer::SolderMask(_)
+                    | Layer::SolderPaste(_)
+            )
+        {
+            continue;
+        }
+        bbox.union(&t.estimated_bbox());
+        // A row of wide glyphs can exceed the estimate even after adding the margin.
+        if let Some(ink) = ecad_draw::board::board_text_prim(t).stroke_bounds() {
+            bbox.include(pt(ink.min.map(f64::from)));
+            bbox.include(pt(ink.max.map(f64::from)));
         }
     }
-    if bbox.is_empty() {
-        for p in &board.pads {
-            bbox.union(&pad_bounds(p));
+    for pad in &board.pads {
+        for side in [Side::Top, Side::Bottom] {
+            if pad.mask_open(side) {
+                let margin = pad.mask_margin.unwrap_or_default();
+                for p in pad.placed_polygons(&pad.mask_geometry(side), margin) {
+                    bbox.union(&p.outline.bbox());
+                }
+            }
+            for p in pad.paste_polygons(side) {
+                bbox.union(&p.outline.bbox());
+            }
         }
     }
-    let m = mm(margin_mm);
     if !bbox.is_empty() {
-        board.outlines.push(Contour::rect(
-            Point::new(bbox.min.x - m, bbox.min.y - m),
-            Point::new(bbox.max.x + m, bbox.max.y + m),
-        ));
+        let margin = Point::from_mm(margin_mm, margin_mm);
+        board
+            .outlines
+            .push(Contour::rect(bbox.min - margin, bbox.max + margin));
     }
     board.thickness = mm(1.6);
     board

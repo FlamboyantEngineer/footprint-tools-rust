@@ -106,7 +106,7 @@ impl Drawn {
         })
     }
 
-    /// The same on a small board that reaches `margin_mm` past the courtyard, for a 3D view.
+    /// The same on a small board with `margin_mm` around the footprint and its printed artwork.
     pub fn mounted_board(&self, margin_mm: f64) -> Option<Board> {
         (self.library_board()).map(|board| ecad::mounted(board, margin_mm))
     }

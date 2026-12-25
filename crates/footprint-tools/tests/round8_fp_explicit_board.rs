@@ -3,8 +3,8 @@
 use std::collections::BTreeMap;
 
 use ecad_model::board::{Board, Component, Pad, PadShape, TextRole};
-use ecad_model::geometry::{Contour, Point, Polygon, Size, mm};
-use ecad_model::layer::{Layer, LayerSpan};
+use ecad_model::geometry::{Contour, Point, Polygon, Shape, Size, mm};
+use ecad_model::layer::{Layer, LayerSpan, Side};
 use footprint_tools::{Generated, Pick, Settings, Spec, ecad, generate_with};
 
 fn generate(text: &str) -> Generated {
@@ -24,6 +24,64 @@ fn the_reference_text_is_the_designator() {
         .collect();
     assert_eq!(plain, [designator]);
     assert!(board.texts.iter().all(|t| !t.text.text.contains('$')));
+}
+
+/// FP-FILE-3.4: the reference and an asymmetric silkscreen extend past the courtyard.
+#[test]
+fn a_courtyard_does_not_clip_the_print_on_either_face() {
+    let mut fp = generate("jedec = 'SOT-23'").footprint;
+    let label = fp.fields.iter_mut().find(|f| f.text == "REF**").unwrap();
+    label.at = [0.0, 20.0];
+    label.height = 1.0;
+    let mut silk = ecad::to_board(&fp, vec![]).graphics[0].clone();
+    silk.layer = Layer::Silkscreen(Side::Bottom);
+    silk.shape = Shape::Line {
+        start: Point::from_mm(-9.0, 0.0),
+        end: Point::ZERO,
+    };
+    silk.stroke.width = mm(0.4);
+    fp.artwork.push(silk);
+    let mounted = ecad::preview_board(&fp, vec![], 1.0);
+    let edge = mounted.outlines[0].bbox();
+    assert_eq!(edge.min.x, mm(-10.2));
+    assert!(edge.max.y >= mm(21.5));
+    assert_eq!(mounted.thickness, mm(1.6));
+}
+
+/// FP-FILE-3.4: the pads alone do not give the size of a library footprint.
+#[test]
+fn a_turned_reference_counts_but_hidden_and_fabrication_text_do_not() {
+    let mut b = ecad::library_board(&generate("jedec = 'SOT-23'"));
+    b.graphics.clear();
+    for text in &mut b.texts {
+        text.text.position = Point::from_mm(100.0, 100.0);
+    }
+    let reference = b
+        .texts
+        .iter_mut()
+        .find(|t| t.role == TextRole::Designator)
+        .unwrap();
+    reference.text.position = Point::from_mm(0.0, 10.0);
+    reference.text.rotation = 90.0;
+    reference.text.style.width = mm(2.0);
+    let mut hidden = reference.clone();
+    hidden.text.visible = false;
+    hidden.text.position = Point::from_mm(-100.0, -100.0);
+    b.texts.push(hidden);
+    let edge = ecad::mounted(b, 1.0).outlines[0].bbox();
+    assert!(edge.max.y > mm(15.0) && edge.max.y < mm(20.0));
+    assert!(edge.min.y > mm(-10.0));
+}
+
+/// FP-FILE-3.4: openings also need board under them on the component and solder sides.
+#[test]
+fn enlarged_mask_and_paste_extend_the_board() {
+    let mut p = pad("1", [0.0, 0.0], [2.0, 1.0]);
+    p.mask = [false, true];
+    p.mask_margin = Some(mm(0.3));
+    p.paste_margin_ratio = Some(0.2);
+    let edge = ecad::mounted(board(vec![p]), 0.5).outlines[0].bbox();
+    assert_eq!(edge.max, Point::from_mm(1.9, 1.3));
 }
 
 fn pad(number: &str, at: [f64; 2], size: [f64; 2]) -> Pad {
