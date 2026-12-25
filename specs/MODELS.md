@@ -227,7 +227,8 @@ frames, and their sizes are estimates from the package around them, but for what
   two solids share space, and what is around the die and the metal touches them everywhere. With the die
   alone the leads reach into the body, as they do without `inside`.
 - **FP-BODY-7.10** With `inside`, the body of a resistor, capacitor, inductor, fuse or varistor is one block,
-  hollow where its terminals are, whatever pieces it is drawn as. A note says so.
+  hollow where its terminals are, whatever pieces it is drawn as. A note says so. The end caps of a chip are
+  then a coat of 0.05 mm on the ends of the block, at most 0.2 of their shortest side, in place of solid metal.
 - **FP-BODY-7.11** A chip resistor or an array has a `resistive` element for each pair of terminals at the
   top of its ceramic, from one terminal to the other, 0.7 of their width and 0.01 mm thick. `die`,
   `die_at` and `die_thickness` are for it, and `die_at` moves those of an array together.

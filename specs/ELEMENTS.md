@@ -22,9 +22,40 @@ and a mesh. `footprint_tools::elements`.
 - **FP-ELEM-1.5** `model` gives elements to the [exporters](EXPORTS.md). A STEP file has one solid for each,
   by its id and in the order of the list, which holds for a mesher that does not read the names.
 
+## 2. Volumes
+
+- **FP-ELEM-2.1** `Element::volume` is what an element encloses, in mm³: that of the exact ball, or else of its
+  facets. `volumes` gives that of each in their order with shared space counted once, for the first (1.4),
+  so that the sum is the volume of the package.
+
+## 3. Wettable surfaces
+
+- **FP-ELEM-3.1** `wettable` gives the metal of the pins (`Lead`, `Pad` and `Ball`) that no other element
+  covers, as triangles in the place they have on the footprint. The hollow of a case is not outside, and
+  its metal is left out.
+- **FP-ELEM-3.2** A surface has one pin, one element, one finish and one way that it faces: `Down` to the
+  board, `Up`, `Out` of the body along the lead, `In` to the body, or `Side`. On a gull wing `Out` has the
+  toe and `In` the heel. A contact that leaves no side of the body, such as a ball or a pin of a grid, has
+  only `Down`, `Up` and `Side`.
+- **FP-ELEM-3.3** The finish is `Cut`, bare metal that may not take solder, where a lead was cut from its
+  frame or wire after plating: the tip of a gull wing or a flat lead, the inner end of a lead folded under
+  the body, the blunt ends of other leads, and the metal of a plastic no-lead package at the side of its
+  body. With `Flanks::Wettable` the last is `Plated`, as all else is.
+- **FP-ELEM-3.4** `area` is in mm². `area_up_to` is that of the part no higher over the board than a
+  joint, and `heights` gives the lowest and the highest point.
+- **FP-ELEM-3.5** `plating_up_to` is the volume of a coat of a given thickness on that part, in mm³: the
+  finish that melts into the joint. `Cut` metal has none. A ball melts as a whole: that is its volume.
+- **FP-ELEM-3.6** The elements can be those of any model, made by the caller from closed solids. Without a
+  generated package a pin has only `Down`, `Up` and `Side`, and all of it is `Plated`.
+
 ## Known gaps
 
 - The die and the lead frame are [estimates](MODELS.md#7-inside-the-package), and only there with `inside`
   in the spec. Bond wires, die attach and plating are not modelled.
-- An element has no material properties: its kind says what it is, not which compound or alloy.
-- A supplied model is not taken apart. Its [parts](SUPPLIED-MODELS.md) have names and colours.
+- An element has no material properties: its kind says what it is, not which compound or alloy. The simulation
+  has those, and the thickness and the alloy of the plating.
+- Round leads have up to 5 % less volume and area than true ones, by their facets, and so has the area of a ball.
+- Steps and dimples of wettable flanks are not drawn, only their finish differs.
+- The metal of a tab or a flange that has no pin number is in no surface, even if a part is soldered by it.
+- The surfaces of the contacts of a connector have the ends for the other half too: tell them by height.
+- A supplied model is not taken apart by `of`. Its [parts](SUPPLIED-MODELS.md) have names and colours.

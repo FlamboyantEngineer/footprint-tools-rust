@@ -170,7 +170,9 @@ element, a tantalum capacitor its pellet, and any other passive part is one bloc
 
 For simulation, `elements::of` takes the generated package apart: the encapsulant, the die, the frame
 and every lead are closed solids that say what they are and which pin they belong to, each with a
-watertight surface or as a solid of its own in a STEP file. See [specs/ELEMENTS.md](specs/ELEMENTS.md).
+watertight surface or as a solid of its own in a STEP file. `elements::volumes`
+gives their volumes, and `elements::wettable` the metal of each pin that solder can wet. See
+[specs/ELEMENTS.md](specs/ELEMENTS.md).
 
 A library footprint can carry both: a simplified model that KiCad shows, and the detailed one for
 analysis, which it stores and does not draw.

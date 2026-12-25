@@ -1,0 +1,429 @@
+//! The metal of the pins that solder can wet.
+
+use super::{Element, Kind};
+use crate::boolean::uncovered;
+use crate::package::{BodyKind, Lead, Package, PlateAxis, Section, Shape, Side};
+use crate::solid::{Mesh, P3, Solid, add, cross, dot, normalize, scale, sub};
+
+/// Areas under this, mm², are what rounding leaves.
+const LEAST: f64 = 1e-7;
+/// How near a cut face is to the end that it is of, mm.
+const AT_END: f64 = 0.01;
+/// The thinnest sheet of a lead frame, mm.
+const THINNEST: f64 = 0.05;
+/// Cosine of the most that a cut face leans from its end.
+const SQUARE: f64 = 0.99;
+
+/// The way a surface faces: down to the board, or along the lead as it leaves the body.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Facing {
+    /// To the board.
+    Down,
+    /// Away from the body: the toe of a gull wing, the flank of a no-lead terminal.
+    Out,
+    /// To the middle of the body: the heel of a gull wing.
+    In,
+    /// To the leads beside it, or any way in plan for a contact that leaves no side of the body, such
+    /// as a ball or a pin.
+    Side,
+    /// Away from the board.
+    Up,
+}
+
+/// What a surface is covered with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Finish {
+    /// The finish of the leads, which solder wets.
+    Plated,
+    /// Bare metal where the lead was cut from its frame after plating. It oxidizes, and solder may not
+    /// wet it.
+    Cut,
+}
+
+/// How the terminals at the sides of a no-lead package are finished.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum Flanks {
+    /// Sawn or punched after plating.
+    #[default]
+    Cut,
+    /// Plated, as those sold as wettable flanks.
+    Wettable,
+}
+
+/// The surface of one element that faces one way and has one finish.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Surface {
+    /// The number of the pin.
+    pub pin: String,
+    /// The [`id`](Element::id) of the element.
+    pub element: String,
+    /// Where it faces.
+    pub facing: Facing,
+    /// What is on it.
+    pub finish: Finish,
+    /// It, in millimetres, counter-clockwise seen from outside.
+    pub triangles: Vec<[P3; 3]>,
+}
+
+/// Twice the area of a triangle, along its normal.
+fn doubled([a, b, c]: [P3; 3]) -> P3 {
+    cross(sub(b, a), sub(c, a))
+}
+
+fn area(triangle: [P3; 3]) -> f64 {
+    let n = doubled(triangle);
+    dot(n, n).sqrt() / 2.0
+}
+
+impl Surface {
+    /// Its area, mm².
+    pub fn area(&self) -> f64 {
+        self.triangles.iter().map(|t| area(*t)).sum()
+    }
+
+    /// The area of what is no higher than `z` over the board, mm²: what a joint of that height wets.
+    pub fn area_up_to(&self, z: f64) -> f64 {
+        self.triangles.iter().map(|t| area_under(*t, z)).sum()
+    }
+
+    /// The volume of a coat of plating, mm³, on what is no higher than `z` over the board: what melts
+    /// into a joint of that height. There is none on a [`Finish::Cut`] surface. `thickness` is in mm.
+    pub fn plating_up_to(&self, z: f64, thickness: f64) -> f64 {
+        match self.finish {
+            Finish::Plated => thickness * self.area_up_to(z),
+            Finish::Cut => 0.0,
+        }
+    }
+
+    /// Its lowest and its highest point over the board, mm.
+    pub fn heights(&self) -> [f64; 2] {
+        let all = self.triangles.iter().flatten().map(|p| p[2]);
+        all.fold([f64::INFINITY, f64::NEG_INFINITY], |[lo, hi], z| {
+            [lo.min(z), hi.max(z)]
+        })
+    }
+}
+
+/// The area of the part of a triangle that is no higher than `z`.
+fn area_under(triangle: [P3; 3], z: f64) -> f64 {
+    let [a, b, c] = triangle;
+    let mut kept: Vec<P3> = Vec::with_capacity(4);
+    for (p, q) in [(a, b), (b, c), (c, a)] {
+        if p[2] <= z {
+            kept.push(p);
+        }
+        if (p[2] <= z) != (q[2] <= z) {
+            let share = (z - p[2]) / (q[2] - p[2]);
+            kept.push(add(p, scale(sub(q, p), share)));
+        }
+    }
+    let Some((first, others)) = kept.split_first() else {
+        return 0.0;
+    };
+    let fan = others.windows(2).filter_map(|w| match w {
+        [p, q] => Some(area([*first, *p, *q])),
+        _ => None,
+    });
+    fan.sum()
+}
+
+/// The surfaces of the pins that nothing of the package covers, by element, way and finish. Metal in the
+/// hollow of a case is not among them.
+///
+/// The `package` that the elements were generated from tells where each lead goes and where it was cut.
+/// Elements of any other model can do without: then a pin has only [`Facing::Down`], [`Facing::Up`] and
+/// [`Facing::Side`], and all of it is [`Finish::Plated`].
+///
+/// ```
+/// use std::collections::BTreeMap;
+/// use footprint_tools::elements::{self, Facing, Finish, Flanks};
+/// use footprint_tools::{Pick, Spec, generate};
+///
+/// let spec = Spec::from_toml("jedec = 'QFN-32-5x5-0.5'")?.for_analysis();
+/// let made = generate(&spec, Pick::Nom, &BTreeMap::new())?;
+/// let all = elements::of(&made);
+/// let surfaces = elements::wettable(&all, Some(&made.package), Flanks::Cut);
+/// let own = || surfaces.iter().filter(|s| s.pin == "1");
+/// assert!(own().any(|s| s.facing == Facing::Out && s.finish == Finish::Cut));
+/// // The tin of a coat of 10 um that a joint 0.1 mm high takes up, in cubic millimetres.
+/// let tin: f64 = own().map(|s| s.plating_up_to(0.1, 0.01)).sum();
+/// assert!((0.001..0.0013).contains(&tin));
+/// # Ok::<(), footprint_tools::Error>(())
+/// ```
+pub fn wettable(elements: &[Element], package: Option<&Package>, flanks: Flanks) -> Vec<Surface> {
+    // Only a case has a hollow, whose walls hide metal from outside.
+    let walls: Option<Vec<Wall>> = (!package.is_some_and(is_plastic)).then(|| {
+        let solids = elements.iter().map(|e| &e.solid);
+        solids.map(|s| (s.bounds(), s.mesh())).collect()
+    });
+    let mut surfaces: Vec<Surface> = Vec::new();
+    for (i, e) in elements.iter().enumerate() {
+        let (Some(pin), Kind::Pad | Kind::Lead | Kind::Ball) = (&e.pin, e.kind) else {
+            continue;
+        };
+        let others = elements.iter().enumerate().filter(|(o, _)| *o != i);
+        let others: Vec<&Solid> = others.map(|(_, o)| &o.solid).collect();
+        let leads: Vec<&Lead> = (package.into_iter().flat_map(Package::leads))
+            .filter_map(|(n, lead)| (n == pin).then_some(lead))
+            .collect();
+        let first = surfaces.len();
+        for patch in patches(&e.solid, &others, walls.as_deref()) {
+            let lead = nearest(&leads, patch.middle);
+            let facing = facing(lead.and_then(side_of), patch.normal);
+            let ends = package.zip(lead);
+            let finish = if ends.is_some_and(|(p, l)| is_cut(p, l, flanks, &patch)) {
+                Finish::Cut
+            } else {
+                Finish::Plated
+            };
+            let own = surfaces.iter_mut().skip(first);
+            let mut same = own.filter(|s| s.facing == facing && s.finish == finish);
+            if let Some(s) = same.next() {
+                s.triangles.extend(patch.triangles);
+            } else {
+                surfaces.push(Surface {
+                    pin: pin.clone(),
+                    element: e.id.clone(),
+                    facing,
+                    finish,
+                    triangles: patch.triangles,
+                });
+            }
+        }
+        if let Some(own) = surfaces.get_mut(first..) {
+            own.sort_by_key(|s| (s.facing, s.finish));
+        }
+    }
+    surfaces
+}
+
+/// A flat part of the surface.
+struct Patch {
+    normal: P3,
+    /// The middle of its triangles.
+    middle: P3,
+    triangles: Vec<[P3; 3]>,
+}
+
+/// The bounds and the surface of a solid.
+type Wall = ((P3, P3), Mesh);
+
+/// What of a solid is outside of the package, whose `walls` are given where it may have a hollow.
+fn patches(solid: &Solid, others: &[&Solid], walls: Option<&[Wall]>) -> Vec<Patch> {
+    let sheet = uncovered(solid, others);
+    let at = |i: u32| sheet.vertices.get(i as usize).copied();
+    let parts = (0..sheet.faces.len()).filter_map(|i| {
+        let corners = sheet.face_triangles(i).into_iter();
+        let triangles = corners.filter_map(|[a, b, c]| Some([at(a)?, at(b)?, at(c)?]));
+        let triangles: Vec<[P3; 3]> = triangles.collect();
+        let whole: f64 = triangles.iter().map(|t| area(*t)).sum();
+        if whole < LEAST {
+            return None;
+        }
+        let sum = (triangles.iter()).fold([0.0; 3], |sum, t| add(sum, doubled(*t)));
+        let middle = triangles.iter().fold([0.0; 3], |sum, t| {
+            let [a, b, c] = *t;
+            add(sum, scale(add(add(a, b), c), area(*t) / 3.0))
+        });
+        Some(Patch {
+            normal: normalize(sum),
+            middle: scale(middle, 1.0 / whole),
+            triangles,
+        })
+    });
+    let parts: Vec<Patch> = parts.collect();
+    let Some(walls) = walls else {
+        return parts;
+    };
+    let outside = |group: &Vec<Patch>| group.iter().any(|p| is_open(p, walls));
+    together(parts)
+        .into_iter()
+        .filter(outside)
+        .flatten()
+        .collect()
+}
+
+/// Puts patches that share a corner into one group.
+fn together(parts: Vec<Patch>) -> Vec<Vec<Patch>> {
+    const SAME: f64 = 1e-5;
+    let share = |a: &Patch, b: &Patch| {
+        let near = |p: &P3, q: &P3| (0..3).all(|k| (p[k] - q[k]).abs() < SAME);
+        let mut corners = a.triangles.iter().flatten();
+        corners.any(|p| b.triangles.iter().flatten().any(|q| near(p, q)))
+    };
+    let mut groups: Vec<Vec<Patch>> = Vec::new();
+    for part in parts {
+        let (own, mut kept): (Vec<_>, Vec<_>) =
+            (groups.into_iter()).partition(|g: &Vec<Patch>| g.iter().any(|p| share(p, &part)));
+        let mut own: Vec<Patch> = own.into_iter().flatten().collect();
+        own.push(part);
+        kept.push(own);
+        groups = kept;
+    }
+    groups
+}
+
+/// Whether there is a straight way from a patch out of the package.
+fn is_open(patch: &Patch, walls: &[Wall]) -> bool {
+    /// How far from the metal the way starts, mm.
+    const OFF: f64 = 1e-4;
+    let Some(largest) = (patch.triangles.iter()).max_by(|a, b| area(**a).total_cmp(&area(**b)))
+    else {
+        return false;
+    };
+    let [a, b, c] = *largest;
+    let from = add(
+        scale(add(add(a, b), c), 1.0 / 3.0),
+        scale(patch.normal, OFF),
+    );
+    let steps = || [-1.0, 0.0, 1.0].into_iter();
+    // Not quite along the axes, for no way to go along an edge.
+    let ways = steps().flat_map(|x| steps().flat_map(move |y| steps().map(move |z| [x, y, z])));
+    let ways = ways.map(|w| add(w, [0.0131, 0.0217, 0.0173]));
+    ways.filter(|w| dot(*w, patch.normal) > 0.1)
+        .any(|way| !walls.iter().any(|w| is_met(w, from, way)))
+}
+
+/// Whether a ray meets a solid.
+fn is_met(((lo, hi), mesh): &Wall, from: P3, way: P3) -> bool {
+    let (mut near, mut far) = (0.0_f64, f64::INFINITY);
+    for k in 0..3 {
+        let (a, b) = ((lo[k] - from[k]) / way[k], (hi[k] - from[k]) / way[k]);
+        near = near.max(a.min(b));
+        far = far.min(a.max(b));
+    }
+    near <= far && mesh.hit(from, way).is_some()
+}
+
+fn is_plastic(package: &Package) -> bool {
+    match package.body.kind {
+        BodyKind::Molded { .. } | BodyKind::Capped { .. } | BodyKind::Bga { .. } => true,
+        BodyKind::Chip { .. } | BodyKind::Ceramic { .. } | BodyKind::Parts => false,
+    }
+}
+
+fn side_of(lead: &Lead) -> Option<Side> {
+    match lead {
+        Lead::GullWing { side, .. }
+        | Lead::Flat { side, .. }
+        | Lead::EndCap { side, .. }
+        | Lead::NoLead { side, .. } => Some(*side),
+        Lead::Formed { side, .. } => *side,
+        Lead::Ball { .. } | Lead::Box { .. } | Lead::Prism { .. } => None,
+    }
+}
+
+fn along(plan: [f64; 2], p: P3) -> f64 {
+    plan[0] * p[0] + plan[1] * p[1]
+}
+
+/// The lead of a pin that a point is on, where the pin has several.
+fn nearest<'a>(leads: &[&'a Lead], p: P3) -> Option<&'a Lead> {
+    let off = |lead: &Lead| {
+        let row = match lead {
+            Lead::GullWing { side, along, .. }
+            | Lead::Flat { side, along, .. }
+            | Lead::NoLead { side, along, .. } => Some((*side, *along)),
+            Lead::EndCap { side, .. } => Some((*side, 0.0)),
+            Lead::Formed {
+                side: Some(side),
+                seat,
+                ..
+            } => {
+                let [x, y] = seat.center;
+                Some((*side, along(side.along(), [x, y, 0.0])))
+            }
+            Lead::Formed { side: None, .. }
+            | Lead::Ball { .. }
+            | Lead::Box { .. }
+            | Lead::Prism { .. } => None,
+        };
+        row.map_or(0.0, |(side, at)| {
+            let behind = (-along(side.out(), p)).max(0.0);
+            (along(side.along(), p) - at).abs() + behind
+        })
+    };
+    let nearest = leads.iter().min_by(|a, b| off(a).total_cmp(&off(b)));
+    nearest.copied()
+}
+
+fn facing(side: Option<Side>, normal: P3) -> Facing {
+    let up = normal[2];
+    let flat = normal[0].hypot(normal[1]);
+    let out = side.map_or(0.0, |s| along(s.out(), normal));
+    if up.abs() > flat {
+        if up > 0.0 { Facing::Up } else { Facing::Down }
+    } else if out.abs() > flat * std::f64::consts::FRAC_1_SQRT_2 {
+        if out > 0.0 { Facing::Out } else { Facing::In }
+    } else {
+        Facing::Side
+    }
+}
+
+/// Whether a part of a lead is where it was cut from its frame, or from its wire, after plating.
+fn is_cut(package: &Package, lead: &Lead, flanks: Flanks, patch: &Patch) -> bool {
+    let (n, p) = (patch.normal, patch.middle);
+    let at_tip = |side: Side, tip: f64| {
+        along(side.out(), n) > SQUARE && (along(side.out(), p) - tip).abs() < AT_END
+    };
+    match lead {
+        Lead::NoLead { side, edge, .. } => flanks == Flanks::Cut && at_tip(*side, *edge),
+        // A terminal or an exposed pad that ends at the side of the body.
+        Lead::Box { .. } | Lead::Prism { .. } => {
+            let b = &package.body;
+            let at_side = [(0, b.x), (1, b.y)].into_iter().any(|(k, size)| {
+                let from = (p[k] - b.at[k]) * n[k].signum();
+                n[k].abs() > SQUARE && (from - size / 2.0).abs() < AT_END
+            });
+            flanks == Flanks::Cut && is_plastic(package) && at_side
+        }
+        Lead::GullWing { side, tip, .. } => at_tip(*side, *tip),
+        Lead::Flat {
+            side,
+            tip,
+            thickness,
+            body_bottom,
+            ..
+        } => {
+            if body_bottom > thickness {
+                // Folded under the body: it ends at its inner end.
+                along(side.out(), n) < -SQUARE && p[2] < *thickness
+            } else {
+                at_tip(*side, *tip)
+            }
+        }
+        Lead::Formed { shapes, .. } => shapes.iter().any(|s| is_end(s, patch)),
+        Lead::EndCap { .. } | Lead::Ball { .. } => false,
+    }
+}
+
+/// Whether a patch is a blunt end of a bent strip or wire, or of a pin stamped from sheet.
+fn is_end(shape: &Shape, patch: &Patch) -> bool {
+    let (path, tips) = match shape {
+        // A thinner strip is metal on ceramic, which no frame holds.
+        Shape::Rod {
+            section: Section::Flat { thickness, .. },
+            ..
+        } if *thickness < THINNEST => {
+            return false;
+        }
+        Shape::Rod { path, tips, .. } => (path, tips),
+        Shape::Plate { ring, facing, .. } if *facing != PlateAxis::Up => {
+            let low = ring.iter().map(|p| p[1]).fold(f64::INFINITY, f64::min);
+            // One that goes through the board.
+            let at_low = low < 0.0 && (patch.middle[2] - low).abs() < AT_END;
+            return at_low && patch.normal[2] < -SQUARE;
+        }
+        _ => return false,
+    };
+    let end = |points: [Option<&P3>; 2], pointed: bool| {
+        let [Some(last), Some(before)] = points else {
+            return false;
+        };
+        let way = normalize(sub(*last, *before));
+        let off = sub(patch.middle, *last);
+        !pointed && dot(way, patch.normal) > SQUARE && dot(off, off).sqrt() < AT_END
+    };
+    let [first, last] = *tips;
+    end([path.first(), path.get(1)], first) || end([path.last(), path.iter().rev().nth(1)], last)
+}

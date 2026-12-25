@@ -101,24 +101,73 @@ pub(crate) fn join(parts: &[&Solid]) -> Option<Solid> {
     made.solid(first, others.iter(), false)
 }
 
+/// The parts of the surface of `solid` that none of the others covers or holds, as a sheet with a face for
+/// each part.
+pub(crate) fn uncovered(solid: &Solid, others: &[&Solid]) -> Solid {
+    let around = solid.bounds();
+    let near: Vec<Boxed> = (others.iter())
+        .map(|o| (*o, o.bounds()))
+        .filter(|(_, own)| meet(around, *own))
+        .collect();
+    let mut sheet = Solid {
+        vertices: Vec::new(),
+        faces: Vec::new(),
+        holes: Vec::new(),
+        exact: None,
+        sheet: true,
+        ..solid.clone()
+    };
+    for i in 0..solid.faces.len() {
+        let face = Face::of(solid, i);
+        let within = near.iter().flat_map(|o| face.section(o, Beside::Over));
+        let within: Rings = within.collect();
+        for shape in face.without(&within) {
+            let mut rings = shape.into_iter().map(|ring| {
+                let first = sheet.vertices.len() as u32;
+                sheet
+                    .vertices
+                    .extend(ring.into_iter().map(|p| face.lift(p)));
+                (first..sheet.vertices.len() as u32).collect::<Vec<u32>>()
+            });
+            if let Some(outline) = rings.next() {
+                let holes = rings.collect();
+                sheet.faces.push(outline);
+                sheet.holes.push(holes);
+            }
+        }
+    }
+    sheet
+}
+
+/// Square millimetres of a common surface that are more than an edge.
+const LEAST: f64 = 1e-7;
+
+/// Whether a part of the surface of `a` has `b` on one side of it.
+fn runs_through(a: &Solid, b: &Solid, side: Beside) -> bool {
+    let around = (b, b.bounds());
+    (0..a.faces.len()).any(|i| {
+        let face = Face::of(a, i);
+        let section = face.section(&around, side);
+        if section.is_empty() {
+            return false;
+        }
+        let common = overlay(&vec![face.rings], &section, OverlayRule::Intersect);
+        let area: f64 = common.iter().flatten().map(|r| signed_area(r)).sum();
+        area > LEAST
+    })
+}
+
 /// Whether two solids share space or a part of their surface.
 pub(crate) fn touch(a: &Solid, b: &Solid) -> bool {
-    /// Square millimetres that are more than an edge.
-    const LEAST: f64 = 1e-7;
-    let through = |a: &Solid, b: &Solid| {
-        let around = (b, b.bounds());
-        (0..a.faces.len()).any(|i| {
-            let face = Face::of(a, i);
-            let section = face.section(&around, Beside::Over);
-            if section.is_empty() {
-                return false;
-            }
-            let common = overlay(&vec![face.rings], &section, OverlayRule::Intersect);
-            let area: f64 = common.iter().flatten().map(|r| signed_area(r)).sum();
-            area > LEAST
-        })
-    };
+    let through = |a, b| runs_through(a, b, Beside::Over);
     meet(a.bounds(), b.bounds()) && (through(a, b) || through(b, a))
+}
+
+/// Whether a solid reaches into another, and does not only lie against it.
+pub(crate) fn reaches_into(a: &Solid, b: &Solid) -> bool {
+    let ((a0, a1), (b0, b1)) = (a.bounds(), b.bounds());
+    (0..3).all(|k| a0[k] < b1[k] - SAME && b0[k] < a1[k] - SAME)
+        && runs_through(a, b, Beside::Under)
 }
 
 /// Whether two boxes touch.
@@ -695,6 +744,25 @@ mod tests {
         assert!(touch(&body, &beside));
         assert!(!touch(&body, &block([4.0, 4.0, 0.0], [5.0; 3])), "an edge");
         assert!(!touch(&body, &block([4.1, 0.0, 0.0], [5.0; 3])));
+        assert!(!reaches_into(&beside, &body));
+        assert!(reaches_into(&block([3.5, 1.0, 1.0], [5.0; 3]), &body));
+    }
+
+    #[test]
+    fn what_another_covers_is_no_surface_of_a_block() {
+        let (body, pad) = (block([0.0; 3], [4.0; 3]), block([1.0; 3], [2.0, 2.0, 5.0]));
+        let sheet = uncovered(&pad, &[&body]);
+        let area = |i: usize| -> f64 {
+            let triangles = sheet.face_triangles(i).into_iter();
+            let area = triangles.map(|t| sheet.face_area(&t));
+            area.sum()
+        };
+        // Its top, and the upper quarter of its four sides.
+        assert_eq!(sheet.faces.len(), 5);
+        assert!(near((0..5).map(area).sum(), 5.0));
+        // The body has a hole where the pad comes out.
+        let around = uncovered(&body, &[&pad]);
+        assert_eq!(around.holes.iter().map(Vec::len).sum::<usize>(), 1);
     }
 
     #[test]

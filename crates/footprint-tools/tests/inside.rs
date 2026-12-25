@@ -328,7 +328,8 @@ fn the_lead_frame_is_optional() {
     let bare = part("MS-012-AA", "leadframe = false");
     assert_eq!(names(&bare, "MS-012-AA"), ["die"]);
     let chip = part("0603", "");
-    assert_eq!(names(&chip, "0603"), Vec::<String>::new());
+    // Nothing but its end caps, which are a coat (FP-BODY-7.10).
+    assert_eq!(names(&chip, "0603"), ["pin_1", "pin_2"]);
     let bridge = part("WOB", "");
     assert_eq!(names(&bridge, "WOB"), Vec::<String>::new());
     let note = bridge.notes.first().expect("a note");
