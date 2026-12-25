@@ -202,6 +202,18 @@ pub struct ViewerApp {
     inbox: Inbox,
 }
 
+/// Whether a package has something in its body that is asked for to be seen.
+fn has_inside(spec: &Spec, made: &Generated) -> bool {
+    let core = |name: &str| ["die", "pellet", "quartz"].contains(&name);
+    let contacts = || {
+        let family = spec.resolved().map(|r| r.0);
+        spec.inside.as_ref().is_some_and(|i| i.leadframe)
+            && family
+                .is_ok_and(|f| f.core_name() == "contact" && f.takes_inside(&made.package.body))
+    };
+    made.model.solids.iter().any(|s| core(&s.name)) || contacts()
+}
+
 impl ViewerApp {
     /// A previewer showing the first example, or the spec named by `initial` (an example title
     /// or a JEDEC outline id).
@@ -414,7 +426,8 @@ impl ViewerApp {
         let scene = pcb_scene3d::build_scene(&board, &pcb_scene3d::SceneOptions::default());
         let whole = Scene3dData::from_scene(&scene, &board, &mut self.model);
         let through = self.pins.through;
-        self.pins.follow(board, drawn);
+        let inside = drawn.is_some() && has_inside(&spec, &g);
+        self.pins.follow(board, drawn, inside);
         self.layers.package = detailed.as_ref().map(|_| body_color(&g));
         self.pins.by_class = detailed.is_some();
         if detailed.is_some() {
@@ -1373,9 +1386,7 @@ mod tests {
         assert_eq!(colors(&h, "6"), plain);
     }
 
-    /// FP-VIEW-2.13 and 3.9: the lead frame and the die are switched on, are seen through the body,
-    /// and the die is resized.
-    /// FP-VIEW-2.13: a socket has its contacts inside, and no die.
+    /// FP-VIEW-2.13, FP-VIEW-3.9: a socket has its contacts inside, seen through its housing, and no die.
     #[test]
     fn the_contacts_of_a_socket_are_shown() {
         let mut h = window([1500.0, 2600.0], "PinSocket_1x06_P2.54mm_Vertical");
@@ -1384,10 +1395,16 @@ mod tests {
             let all = view.data().meshes.iter().map(|m| m.indices.len() / 3);
             all.sum::<usize>()
         };
+        let alpha = |h: &Harness<'_, ViewerApp>| {
+            let view = h.state().view3d.as_ref().expect("a 3D view");
+            let mut package = view.data().meshes.iter().filter(|m| m.component.is_some());
+            package.next().expect("a housing").color[3]
+        };
         let before = triangles(&h);
-        assert!(h.query_by_label("Frame and die").is_none());
+        assert!(h.query_by_label("Frame and die").is_none() && alpha(&h) > 0.99);
         click(&mut h, "Contacts");
         h.run_steps(20);
+        assert!(alpha(&h) < 0.5);
         assert!(triangles(&h) > before + 6 * 50);
         assert!(h.query_by_label("Increase Die, along X").is_none());
         click(&mut h, "Nothing");
@@ -1395,6 +1412,8 @@ mod tests {
         assert_eq!(triangles(&h), before);
     }
 
+    /// FP-VIEW-2.13 and 3.9: the lead frame and the die are switched on, are seen through the body,
+    /// and the die is resized.
     #[test]
     fn the_inside_is_shown() {
         let mut h = window([1500.0, 2600.0], "MS-012-AA");
