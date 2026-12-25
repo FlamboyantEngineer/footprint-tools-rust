@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use eframe::egui;
 use footprint_tools::dim::{Dim, Qualifier};
-use footprint_tools::spec::{Color, Face, Family, Finish, Form, Inside, Marking};
+use footprint_tools::spec::{Color, Contact, Face, Family, Finish, Form, Inside, Marking};
 use footprint_tools::{Spec, Table, jedec};
 use rusty_components::{Button, Input, PropertyRow, PropertySection, Size, ToggleButton};
 
@@ -241,7 +241,11 @@ impl Params {
 
     /// The lead frame and the die.
     fn inside(&self, ui: &mut egui::Ui, spec: &Spec, changed: &mut Option<Spec>) {
-        let of = |inside: &Option<Inside>| inside.as_ref().map(|i| i.leadframe);
+        // What is drawn: whether the frame is, and how contacts are.
+        type Shown = Option<(bool, Contact)>;
+        const FRAME: Shown = Some((true, Contact::Fork));
+        const CORE: Shown = Some((false, Contact::Fork));
+        let of = |inside: &Option<Inside>| inside.as_ref().map(|i| (i.leadframe, i.contact));
         let before = of(&spec.inside);
         let mut shown = before;
         let row = PropertyRow::new("Inside").keywords([
@@ -255,37 +259,41 @@ impl Params {
         let (core, choices): (_, &[_]) = match self.core {
             "resistive" => (
                 "Element",
-                &[(None, "Nothing"), (Some(true), "Resistive element")],
+                &[(None, "Nothing"), (FRAME, "Resistive element")],
             ),
-            "contact" => ("Contact", &[(None, "Nothing"), (Some(true), "Contacts")]),
+            "contact" => (
+                "Contact",
+                &[
+                    (None, "Nothing"),
+                    (FRAME, "Contacts"),
+                    (Some((true, Contact::Simplified)), "Simplified contacts"),
+                ],
+            ),
             "quartz" => (
                 "Quartz",
                 &[
                     (None, "Nothing"),
-                    (Some(false), "Quartz"),
-                    (Some(true), "Mounts and quartz"),
+                    (CORE, "Quartz"),
+                    (FRAME, "Mounts and quartz"),
                 ],
             ),
             "pellet" => (
                 "Pellet",
                 &[
                     (None, "Nothing"),
-                    (Some(false), "Pellet"),
-                    (Some(true), "Frame and pellet"),
+                    (CORE, "Pellet"),
+                    (FRAME, "Frame and pellet"),
                 ],
             ),
             _ => (
                 "Die",
-                &[
-                    (None, "Nothing"),
-                    (Some(false), "Die"),
-                    (Some(true), "Frame and die"),
-                ],
+                &[(None, "Nothing"), (CORE, "Die"), (FRAME, "Frame and die")],
             ),
         };
         choice(ui, row, &mut shown, None, choices);
-        let mut next = shown.map(|leadframe| Inside {
+        let mut next = shown.map(|(leadframe, contact)| Inside {
             leadframe,
+            contact,
             ..spec.inside.clone().unwrap_or_default()
         });
         if let (Some(inside), Some((lo, hi))) = (&mut next, self.die) {

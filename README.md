@@ -166,7 +166,8 @@ die = [2.4, 2.4]        # optional, mm; centered unless die_at says otherwise
 
 The die is carved out of the body. So is the lead frame, whose leads are one solid each with what
 continues them inside; `leadframe = false` leaves the frame out. A chip resistor gets its resistive
-element, a tantalum capacitor its pellet, a socket for a pin header the forks that hold the pins, and any other passive part is one block.
+element, a tantalum capacitor its pellet, a socket for a pin header the forks that hold the pins
+(`contact = "simplified"` draws them with the fewest faces), and any other passive part is one block.
 
 For simulation, `elements::of` takes the generated package apart: the encapsulant, the die, the frame
 and every lead are closed solids that say what they are and which pin they belong to, each with a

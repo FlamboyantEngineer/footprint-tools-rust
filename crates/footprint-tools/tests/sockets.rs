@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use footprint_tools::elements::{self, Kind};
 use footprint_tools::solid::{P3, Solid};
+use footprint_tools::spec::{Contact, Inside};
 use footprint_tools::{Dim, Generated, Pick, Spec, ecad, generate, lookup};
 
 const SOCKETS: [&str; 9] = [
@@ -28,8 +29,24 @@ fn make(spec: &Spec, pick: Pick) -> Generated {
     generate(spec, pick, &BTreeMap::new()).expect("generates")
 }
 
+const CONTACTS: [Contact; 2] = [Contact::Fork, Contact::Simplified];
+
+fn with(name: &str, contact: Contact) -> Spec {
+    Spec {
+        inside: Some(Inside {
+            contact,
+            ..Inside::default()
+        }),
+        ..spec(name)
+    }
+}
+
 fn detailed(name: &str) -> Generated {
     make(&spec(name).for_analysis(), Pick::Nom)
+}
+
+fn triangles(s: &Solid) -> usize {
+    (0..s.faces.len()).map(|i| s.face_triangles(i).len()).sum()
 }
 
 /// Whether a point is in a closed solid: a ray from it leaves one time more than it enters.
@@ -76,21 +93,23 @@ fn pins(g: &Generated) -> Vec<&Solid> {
     all.filter(|s| s.name.starts_with("pin_")).collect()
 }
 
-/// FP-BODY-7.24: each contact is one closed solid from its tail to the tips of its fork, which touches no
+/// FP-BODY-7.24, FP-BODY-7.26: each contact is one closed solid from its tail to the tips of its fork, which touches no
 /// other, and nothing shares space with the housing.
 #[test]
 fn a_socket_has_a_fork_on_each_pin() {
-    for name in SOCKETS {
+    let kinds = [(Contact::Fork, 15), (Contact::Simplified, 7)];
+    let all = SOCKETS.iter().flat_map(|n| kinds.map(|k| (*n, k)));
+    for (name, (contact, more)) in all {
         for pick in [Pick::Min, Pick::Nom, Pick::Max] {
             let plain = make(&spec(name), pick);
-            let with = make(&spec(name).for_analysis(), pick);
+            let with = make(&with(name, contact), pick);
             assert_eq!(plain.footprint, with.footprint, "{name}");
             assert_eq!(plain.notes, with.notes, "{name}");
             let (before, after) = (pins(&plain), pins(&with));
             assert_eq!(before.len(), after.len(), "{name}");
             for (a, b) in before.iter().zip(&after) {
                 assert_eq!((&a.name, a.color), (&b.name, b.color));
-                assert!(b.faces.len() > a.faces.len() + 15, "{name} {}", b.name);
+                assert!(b.faces.len() > a.faces.len() + more, "{name} {}", b.name);
             }
             let body = |g: &Generated| {
                 let mut all = g.model.solids.iter().filter(|s| s.name == "body");
@@ -107,11 +126,11 @@ fn a_socket_has_a_fork_on_each_pin() {
     }
 }
 
-/// FP-BODY-7.24, FP-ELEM-1.4: every contact and the housing can be meshed.
+/// FP-BODY-7.24, FP-BODY-7.26, FP-ELEM-1.4: every contact and the housing can be meshed.
 #[test]
 fn the_contacts_are_watertight() {
-    for name in SOCKETS {
-        let g = detailed(name);
+    for (name, contact) in SOCKETS.iter().flat_map(|n| CONTACTS.map(|c| (*n, c))) {
+        let g = make(&with(name, contact), Pick::Nom);
         let all = elements::of(&g);
         let count = |kind| all.iter().filter(|e| e.kind == kind).count();
         assert_eq!(count(Kind::Lead), pins(&g).len(), "{name}");
@@ -131,17 +150,20 @@ fn the_contacts_are_watertight() {
     }
 }
 
-/// FP-BODY-7.25: a header put on the socket until the housings meet has each pin against both tines of
+/// FP-BODY-7.25, FP-BODY-7.26: a header put on the socket until the housings meet has each pin against both tines of
 /// one contact, and shares no space with it or with the housing.
 #[test]
 fn a_header_that_is_plugged_in_touches_the_contacts() {
-    for (size, long) in [
+    let headers = [
         ("1x06_P2.54mm", 8.5),
         ("2x05_P2.54mm", 8.5),
         ("2x05_P2.00mm", 6.0),
         ("2x05_P1.27mm", 4.0),
-    ] {
-        let socket = detailed(&format!("PinSocket_{size}_Vertical"));
+    ];
+    let all = headers.iter().flat_map(|h| CONTACTS.map(|c| (*h, c)));
+    for ((size, long), contact) in all {
+        let name = format!("PinSocket_{size}_Vertical");
+        let socket = make(&with(&name, contact), Pick::Nom);
         let header = make(&spec(&format!("PinHeader_{size}_Vertical")), Pick::Nom);
         let top = |g: &Generated| {
             let body = g.model.solids.iter().find(|s| s.name == "body");
@@ -219,14 +241,62 @@ fn a_pin_is_one_flat_strip() {
 /// FP-BODY-7.24: the curves of a fork have few faces.
 #[test]
 fn a_contact_has_few_triangles() {
-    let count =
-        |s: &Solid| -> usize { (0..s.faces.len()).map(|i| s.face_triangles(i).len()).sum() };
     for name in SOCKETS {
         let (plain, with) = (make(&spec(name), Pick::Nom), detailed(name));
         for (a, b) in pins(&plain).into_iter().zip(pins(&with)) {
-            let (a, b) = (count(a), count(b));
+            let (a, b) = (triangles(a), triangles(b));
             assert!(b <= a + 90, "{name}: {a} and {b}");
         }
+    }
+}
+
+/// FP-BODY-7.26: a simplified contact has the fewest triangles of a sheet with a slot, and is as large as a
+/// fork. The choice is kept in the text of a spec.
+#[test]
+fn a_simplified_contact_has_the_fewest_triangles() {
+    for name in SOCKETS {
+        let asked = with(name, Contact::Simplified);
+        let text = asked.to_toml().expect("a text");
+        assert!(text.contains("contact = \"simplified\""), "{text}");
+        assert_eq!(Spec::from_toml(&text).expect("a spec"), asked);
+        assert!(
+            !with(name, Contact::Fork)
+                .to_toml()
+                .expect("a text")
+                .contains("contact")
+        );
+        let (plain, fork, simple) = (
+            make(&spec(name), Pick::Nom),
+            detailed(name),
+            make(&asked, Pick::Nom),
+        );
+        let all = pins(&plain).into_iter().zip(pins(&fork)).zip(pins(&simple));
+        for ((a, b), c) in all {
+            // Eight corners more on both sides of the sheet, each a triangle there and two on the edge.
+            assert_eq!(triangles(c), triangles(a) + 32, "{name}");
+            let same = |a: P3, b: P3| (0..3).all(|k| (a[k] - b[k]).abs() < 1e-9);
+            assert!(same(b.bounds().0, c.bounds().0) && same(b.bounds().1, c.bounds().1));
+        }
+    }
+}
+
+/// FP-BODY-7.26: a package without contacts says so, and stays as it is.
+#[test]
+fn other_packages_have_no_contact_to_simplify() {
+    for name in ["PinHeader_1x06_P2.54mm_Vertical", "MS-012-AA"] {
+        let (usual, asked) = (
+            detailed(name),
+            make(&with(name, Contact::Simplified), Pick::Nom),
+        );
+        assert_eq!(usual.model, asked.model);
+        assert!(
+            asked
+                .notes
+                .iter()
+                .any(|n| n.contains("contact to simplify")),
+            "{:?}",
+            asked.notes
+        );
     }
 }
 

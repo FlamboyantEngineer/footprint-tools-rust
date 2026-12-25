@@ -284,6 +284,10 @@ frames, and their sizes are estimates from the package around them, but for what
   is wide, is as far from the middle as the side of the usual pin of that pitch, 0.64 mm at 2.54 mm. A header put on the
   socket thus touches the contacts over an area and shares no space with them. There is room for a pin up to 0.73 of
   the height of the housing.
+- **FP-BODY-7.26** `contact = "simplified"` draws every contact with the fewest faces that still touch the pin on two
+  sides: straight tines and a square slot, with the pin, the cavity and the thickness of 7.24. It is for a light mesh.
+  The tines touch the pin over their whole length, so the area is several times that of the usual `"fork"`. Any
+  other package gets a note.
 
 ## Known gaps
 

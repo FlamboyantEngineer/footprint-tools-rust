@@ -5,7 +5,7 @@
 use crate::model::shape_solid;
 use crate::package::{Body, Lead, Mating, Package, Shape};
 use crate::solid::{P3, Solid};
-use crate::spec::Inside;
+use crate::spec::{Contact, Inside};
 
 // Along the row, in pitches.
 /// Half of a cavity, and half of a fork.
@@ -198,9 +198,9 @@ impl Housing<'_> {
 
     /// Half of the outline of the fork, as distances from the middle over depths: from where it is as wide
     /// as it gets up its outer side, around the tip of its tine and down to the middle of the root. Its
-    /// curves have few pieces, as a board can have hundreds of these. `None` when the housing is too low
-    /// for it.
-    fn tine(&self) -> Option<Vec<[f64; 2]>> {
+    /// curves have few pieces, as a board can have hundreds of these. A simplified one has straight tines,
+    /// which touch the pin all along, and a square slot. `None` when the housing is too low for it.
+    fn tine(&self, contact: Contact) -> Option<Vec<[f64; 2]>> {
         let Mating { pin, pitch, .. } = self.mating;
         let high = self.height();
         let tip = (TIP * high).max(self.shoulder() + BEHIND * high);
@@ -209,6 +209,14 @@ impl Housing<'_> {
         let head = half - near;
         if root - tip < LEAST * pin || head <= 0.0 {
             return None;
+        }
+        if contact == Contact::Simplified {
+            return Some(vec![
+                [SHOULDER * high, half],
+                [tip, half],
+                [tip, near],
+                [root, near],
+            ]);
         }
         let round = ROUND * head;
         let flare = near + FLARE * head;
@@ -264,7 +272,9 @@ impl Housing<'_> {
                 continue;
             }
             let way = (a[1] - middle).signum();
-            let back = tine.iter().rev().skip(1).map(|[d, x]| [*d, -x]);
+            // A point in the middle is there once.
+            let back = tine.iter().rev().filter(|[_, x]| *x > 0.0);
+            let back = back.map(|[d, x]| [*d, -x]);
             let mut rim = vec![from];
             for [depth, x] in tine.iter().copied().chain(back) {
                 rim.push(pin.vertices.len() as u32);
@@ -310,7 +320,7 @@ pub(super) fn build(
         let text = "a socket has only its contacts, which leadframe = false leaves out";
         return (Vec::new(), note(text));
     }
-    let tine = h.tine().filter(|_| h.has_room());
+    let tine = h.tine(asked.contact).filter(|_| h.has_room());
     let own = all.iter_mut().find(|s| s.name == h.name);
     let (Some(tine), Some(own)) = (tine, own) else {
         let text = "the housing of this socket has no room for its contacts, which are left out";

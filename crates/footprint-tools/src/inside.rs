@@ -10,7 +10,7 @@ use crate::boolean::{cut, join, touch};
 use crate::model::{colors, lead_start, shape_solid};
 use crate::package::{Body, BodyKind, Lead, Package, Section, Shape, Side};
 use crate::solid::{Material, P3, Solid};
-use crate::spec::{Family, Inside};
+use crate::spec::{Contact, Family, Inside};
 
 mod can;
 mod carrier;
@@ -549,6 +549,24 @@ fn thickness(asked: &Inside, most: f64) -> Result<f64, Error> {
 /// # Errors
 /// When the die, or what a passive part has instead, does not fit.
 pub(crate) fn add(
+    asked: &Inside,
+    family: &Family,
+    pkg: &Package,
+    all: &mut Vec<Solid>,
+) -> Result<Vec<String>, Error> {
+    let mut notes = parts(asked, family, pkg, all)?;
+    let socket = matches!(family, Family::Header { .. }) && contacts::is_socket(&pkg.body);
+    if asked.contact != Contact::default() && !socket {
+        notes.push("inside: only a socket for a pin header has a contact to simplify".into());
+    }
+    Ok(notes)
+}
+
+/// Does what [`add`] says, each package in its own way.
+///
+/// # Errors
+/// When the die, or what a passive part has instead, does not fit.
+fn parts(
     asked: &Inside,
     family: &Family,
     pkg: &Package,
