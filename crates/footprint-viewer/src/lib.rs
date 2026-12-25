@@ -1408,7 +1408,7 @@ mod tests {
         assert!(triangles(&h) > before + 6 * 50);
         assert!(h.query_by_label("Increase Die, along X").is_none());
         let forks = triangles(&h);
-        click(&mut h, "Simplified contacts");
+        click(&mut h, "Simplified");
         h.run_steps(20);
         assert!(alpha(&h) < 0.5);
         assert!((before + 1..forks - 6 * 40).contains(&triangles(&h)));

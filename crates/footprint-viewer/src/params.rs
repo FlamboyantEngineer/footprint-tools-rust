@@ -266,7 +266,7 @@ impl Params {
                 &[
                     (None, "Nothing"),
                     (FRAME, "Contacts"),
-                    (Some((true, Contact::Simplified)), "Simplified contacts"),
+                    (Some((true, Contact::Simplified)), "Simplified"),
                 ],
             ),
             "quartz" => (
