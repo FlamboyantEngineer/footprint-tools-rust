@@ -62,7 +62,7 @@ views between them. The docks and their widgets are those of rusty-components.
 
 - **FP-VIEW-3.1** The 2D view shows copper, holes, silkscreen and the courtyard. Solder mask, solder
   paste and fabrication are off at first.
-- **FP-VIEW-3.2** The 3D view has the package on a small board, 1 mm larger than the courtyard. Solder
+- **FP-VIEW-3.2** The 3D view leaves 1 mm around the courtyard and artwork, including the reference. Solder
   paste is off at first. The projection is perspective or orthographic. "Wireframe" shows the package as
   the edges of its triangles, seen through, and is off at first.
 - **FP-VIEW-3.3** Another package fits both views again. Another setting or pick keeps them.
