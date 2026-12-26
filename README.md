@@ -65,11 +65,13 @@ As a library:
 footprint-tools = { path = "../footprint-tools-rust/crates/footprint-tools" }
 ```
 
-No feature is on by default. Package specs, footprints, generated models and their exports need none.
+Only `toml` is on by default. Package specs, footprints, generated models and their exports need no
+feature; without `toml`, specs are read as JSON alone.
 
 | Feature | Adds | Other crates built |
 | --- | --- | --- |
-| none | | 28 |
+| none | | 22 |
+| `toml` (default) | Specs as TOML text | 28 |
 | `pdf` | Reading the pages of a datasheet PDF | 74 |
 | `models` | Supplied VRML and STL models | 31 |
 | `step` | `models`, and supplied STEP models with colours for their parts | 109 |

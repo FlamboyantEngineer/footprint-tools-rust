@@ -191,6 +191,7 @@ impl Spec {
     /// # Errors
     /// [`Error::Parse`] when the text is not a valid spec. Whether its numbers make sense is
     /// checked when generating.
+    #[cfg(feature = "toml")]
     pub fn from_toml(text: &str) -> Result<Spec, Error> {
         toml::from_str(text).map_err(|e| Error::Parse(e.to_string()))
     }
@@ -209,6 +210,7 @@ impl Spec {
     ///
     /// # Errors
     /// When TOML cannot hold a value of it.
+    #[cfg(feature = "toml")]
     pub fn to_toml(&self) -> Result<String, Error> {
         toml::to_string(self).map_err(|e| Error::Invalid(format!("cannot write the spec: {e}")))
     }

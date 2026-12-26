@@ -210,6 +210,18 @@ fn words_end_where_the_font_says() {
     assert!((page.words[0].x1 - 119.44).abs() < 0.01, "{:?}", page.words);
 }
 
+/// FP-PDF-1.2: bold made of an outline over the filled text is one text. Text that is only
+/// outlined stays, and so does what stands next to it.
+#[test]
+fn outlined_bold_text_is_read_once() {
+    let text = "BT /F 10 Tf 2 Tr 100 700 Td (4.90 bold) Tj 1 Tr 100 0 Td (outline) Tj \
+                0 Tr 100 0 Td (11) Tj ET\n";
+    let doc = Document::open(document(&[text], "", &[])).expect("opens");
+    let text = doc.text(1).expect("reads");
+    assert_eq!(text.rows, "4.90 bold outline 11");
+    assert_eq!(text.drawn.trim(), "4.90 bold outline 11");
+}
+
 /// FP-PDF-1.7
 #[test]
 fn a_header_keeps_the_parts_apart_from_the_title() {
