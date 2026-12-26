@@ -78,6 +78,9 @@ pub(super) struct Collector {
     pub(super) room: Option<usize>,
     /// Bytes of the characters.
     text: usize,
+    /// Where the characters of the last text begin, when it was filled: an outline over them
+    /// comes as the same text again.
+    filled: Option<usize>,
 }
 
 impl Collector {
@@ -87,6 +90,7 @@ impl Collector {
             strokes: Vec::new(),
             room: Some(room),
             text: 0,
+            filled: None,
         }
     }
 
@@ -171,6 +175,9 @@ impl Collector {
     }
 }
 
+/// How far an outline may stand from the text under it, in type sizes.
+const SAME: f64 = 0.01;
+
 /// Straight pieces of a flattened curve.
 const PIECES: usize = 8;
 
@@ -232,7 +239,13 @@ impl Device<'_> for Collector {
         _: bool,
     ) {
     }
-    fn draw_glyph_run(&mut self, run: &GlyphRun<'_, '_>, props: DrawProps<'_>, _: &DrawMode) {
+    fn draw_glyph_run(&mut self, run: &GlyphRun<'_, '_>, props: DrawProps<'_>, mode: &DrawMode) {
+        // Bold made of an outline over the filled text: each character is kept once.
+        let mut under = match mode {
+            DrawMode::Stroke(_) => self.filled,
+            DrawMode::Fill(_) | DrawMode::FillAndStroke(..) | DrawMode::Invisible => None,
+        };
+        self.filled = matches!(mode, DrawMode::Fill(_)).then_some(self.chars.len());
         for glyph in run.glyphs() {
             let Some(u) = glyph.as_unicode() else {
                 continue;
@@ -250,9 +263,6 @@ impl Device<'_> for Collector {
             if !(size > 0.0 && along.hypot() > 0.0 && size.is_finite() && origin.is_finite()) {
                 continue;
             }
-            if !self.take_char(&c) {
-                return;
-            }
             let width = match &**glyph {
                 Glyph::Outline(g) => g.advance_width(),
                 Glyph::Type3(g) => g.advance_width(),
@@ -263,11 +273,25 @@ impl Device<'_> for Collector {
                 .map_or_else(|| advance(&c) * size, |w| f64::from(w) * along.hypot());
             let (turn, u) = Turn::of(along);
             let x = origin.x * u.x + origin.y * u.y;
+            let y = origin.y * u.x - origin.x * u.y;
+            if let Some(k) = under {
+                let near = |a: f64, b: f64| (a - b).abs() <= SAME * size;
+                if (self.chars.get(k))
+                    .is_some_and(|o| o.c == c && o.turn == turn && near(o.x, x) && near(o.y, y))
+                {
+                    under = Some(k + 1);
+                    continue;
+                }
+                under = None;
+            }
+            if !self.take_char(&c) {
+                return;
+            }
             self.chars.push(Char {
                 c,
                 x,
                 end: x + width,
-                y: origin.y * u.x - origin.x * u.y,
+                y,
                 size,
                 turn,
             });

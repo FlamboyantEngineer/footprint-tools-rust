@@ -45,8 +45,8 @@ conventions.
 
 ## 4. Features and platforms
 
-- **FP-CONV-4.1** No feature is on by default. Specs, footprints, generated models, `explicit` and all
-  exports need none.
+- **FP-CONV-4.1** Only `toml` is on by default. It adds `Spec::from_toml` and `Spec::to_toml`. Specs as
+  JSON, footprints, generated models, `explicit` and all exports need no feature.
 - **FP-CONV-4.2** `pdf` adds the module `pdf`, which reads the words and the text of PDF pages, and
   `pdf-render`, which turns `pdf` on, draws them.
 - **FP-CONV-4.3** `models` adds `supplied::place`, `supplied::triangles` and `supplied::ModelFile` for

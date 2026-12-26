@@ -14,6 +14,7 @@ are read from `table::Page` values. These come from a PDF with the feature `pdf`
   coloured lines. Rotated text and gray or black lines are left out.
 - **FP-PDF-1.2** Words are joined from characters whose gap is at most 0.15 of the type size, by the
   widths that the font states. A character without a width gets an estimate.
+  Bold made of an outline over the filled text counts once.
 - **FP-PDF-1.3** `pdf::pages` and `pdf::pages_in` give `Error::Parse` for what `pdf::Document` tells
   apart as `PdfError`: bytes that are no readable PDF, one that needs a password, one without pages or
   with more than 20,000, a page that does not exist, and a page that asks for too much (1.9).

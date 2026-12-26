@@ -46,7 +46,7 @@ RUSTDOCFLAGS="-D warnings" python ../pcb-dev.py footprint doc --locked --workspa
   match exactly; change them only when the output is meant to change, and say so in the commit.
 - Every number of a spec comes from a person, a model or a PDF: check it in
   `crates/footprint-tools/src/validate.rs` and refuse it with `Error::Invalid`; nothing panics on it.
-- Library features are opt-in. `fptool` and the previewer turn all of them on.
+- Library features are opt-in, except `toml`. `fptool` and the previewer turn all of them on.
 - A behaviour change updates its specification in [specs/](specs/README.md) in the same commit.
 - `src/spec.md` is the guide that people and models write specs from: keep it true.
 - Lock crates that the sibling repositories share at the versions they have.

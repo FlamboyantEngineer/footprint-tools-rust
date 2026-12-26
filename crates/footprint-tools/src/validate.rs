@@ -2,9 +2,7 @@
 //! before it is drawn. The generators divide by pitches, clamp to heights and hand outlines to a
 //! polygon library that panics on non-finite input, so nothing impossible may reach them.
 
-use std::fmt::Write as _;
-
-use toml::Value;
+mod numbers;
 
 use crate::Error;
 use crate::dim::{Dim, Pick, Table};
@@ -54,10 +52,7 @@ pub(crate) fn spec(
         pins: pins.clone(),
         ..spec.clone()
     };
-    match Value::try_from(&resolved) {
-        Ok(v) => numbers(&v, &mut String::new())?,
-        Err(e) => return invalid(e.to_string()),
-    }
+    numbers::check(&resolved)?;
     let dims = Dims {
         table,
         aliases: &spec.aliases,
@@ -247,37 +242,7 @@ fn counts(family: &Family, pins: &PinMap) -> Result<(), Error> {
 
 /// Every number of an edit is possible.
 pub(crate) fn edit(edit: &crate::edit::FootprintEdit) -> Result<(), Error> {
-    match Value::try_from(edit) {
-        Ok(v) => numbers(&v, &mut String::new()),
-        Err(e) => invalid(e.to_string()),
-    }
-}
-
-/// Every number under `v` is finite and of a possible size. `path` is where `v` is.
-fn numbers(v: &Value, path: &mut String) -> Result<(), Error> {
-    let end = path.len();
-    match v {
-        Value::Float(f) if !f.is_finite() => invalid(format!("{path} is {f}, not a finite number")),
-        Value::Float(f) if f.abs() > MAX_VALUE => {
-            invalid(format!("{path} is {f}: at most {MAX_VALUE}"))
-        }
-        Value::Array(a) => a.iter().enumerate().try_for_each(|(i, v)| {
-            let _ = write!(path, "[{i}]");
-            let checked = numbers(v, path);
-            path.truncate(end);
-            checked
-        }),
-        Value::Table(t) => t.iter().try_for_each(|(key, v)| {
-            if end > 0 {
-                path.push('.');
-            }
-            path.push_str(key);
-            let checked = numbers(v, path);
-            path.truncate(end);
-            checked
-        }),
-        _ => Ok(()),
-    }
+    numbers::check(edit)
 }
 
 /// A row in ascending order, no value of it below `least`.

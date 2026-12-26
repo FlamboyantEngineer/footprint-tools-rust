@@ -73,6 +73,7 @@ jobs:
           CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS: --cfg getrandom_backend="wasm_js"
         run: >-
           python3 scripts/clean-build.py
+          clippy --locked -p footprint-tools --no-default-features -- -D warnings :::
           clippy --locked -p footprint-tools --all-targets -- -D warnings :::
           clippy --locked -p footprint-tools --all-targets --features pdf -- -D warnings :::
           clippy --locked -p footprint-tools --all-targets --features pdf-render -- -D warnings :::
