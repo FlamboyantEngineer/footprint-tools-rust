@@ -124,6 +124,7 @@ fn draw(spec: &Spec, board: &mut Board) {
         Artwork::FABRICATION_STROKE,
     ));
     board.zones.extend(spec.keepouts.iter().map(|k| Zone {
+        settings: None,
         id: None,
         layer: Layer::KeepOut,
         net: None,
