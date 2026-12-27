@@ -3,6 +3,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use ecad_model::geometry::Coord;
+#[cfg(feature = "serde")]
+use serde::{Deserialize, Serialize};
 
 use super::{Datum, Drawing, Error, Feature, Geometry, Primitive, Role, Rule, Shape, Subject};
 use crate::explicit::{Contact, Envelope};
@@ -13,13 +15,15 @@ use crate::explicit::{Contact, Envelope};
 /// Contacts leave the body on the side where they reach out farthest. `E` is the edge of the
 /// body on that side, `heel` and `toe` the inner and outer end of the seated contact.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub enum Template {
     /// Formed leads on two or four sides (SOIC, QFP, SOT). Each is a `foot` on the seat, a
     /// `riser` above its heel and a `shoulder` into the middle of the body.
     GullWing,
     /// A chip with a `contact` under each end and a `cap` up its side.
     WrappedChip,
-    /// Terminals under the edge of the body, a `flank` each, and an optional `exposed` square.
+    /// Terminals under the edge of the body, a `flank` each, and an optional `exposed` pad.
     NoLead,
     /// Full balls between seat and body, on a grid.
     BallGrid,
@@ -28,16 +32,25 @@ pub enum Template {
     Header,
 }
 
+/// How far the contacts may lie apart in height, which a drawing need not give.
+pub(super) const COPLANARITY: &str = "coplanarity";
+/// Both sides of a square exposed pad.
+pub(super) const EXPOSED_SIDE: &str = "exposed_side";
+/// The sides of one that is not square, along X and Y.
+pub(super) const EXPOSED_SIDES: [&str; 2] = ["exposed_width", "exposed_depth"];
+
 /// What each dimension measures, and from where.
-const MEANINGS: [(&str, Feature, Datum); 15] = [
+const MEANINGS: [(&str, Feature, Datum); 17] = [
     ("ball_diameter", Feature::Ball, Datum::ContactCenter),
     ("body_depth", Feature::Body, Datum::PackageCenter),
     ("body_width", Feature::Body, Datum::PackageCenter),
     ("contact_length", Feature::Contact, Datum::ContactCenter),
     ("contact_thickness", Feature::Contact, Datum::SeatingPlane),
     ("contact_width", Feature::Contact, Datum::ContactCenter),
-    ("coplanarity", Feature::Grid, Datum::SeatingPlane),
-    ("exposed_side", Feature::ExposedPad, Datum::ContactCenter),
+    (COPLANARITY, Feature::Grid, Datum::SeatingPlane),
+    (EXPOSED_SIDES[1], Feature::ExposedPad, Datum::ContactCenter),
+    (EXPOSED_SIDE, Feature::ExposedPad, Datum::ContactCenter),
+    (EXPOSED_SIDES[0], Feature::ExposedPad, Datum::ContactCenter),
     ("height", Feature::Body, Datum::SeatingPlane),
     ("housing_height", Feature::Housing, Datum::SeatingPlane),
     ("lead_thickness", Feature::Lead, Datum::ContactCenter),
@@ -57,10 +70,11 @@ impl Template {
     /// package with an exposed pad.
     ///
     /// All have `body_width` (X), `body_depth` (Y), `height` (seat to highest point), `pitch`
-    /// (between neighbouring contacts) and `coplanarity`, which must be zero as every contact
-    /// stands on the seat. `contact_length` runs away from the body and `contact_width` along
+    /// (between neighbouring contacts) and `coplanarity`, which may be left out and must be zero as
+    /// every contact stands on the seat. `contact_length` runs away from the body and `contact_width` along
     /// it. `standoff` is the underside of the body above the seat; `lead_thickness` the sheet
-    /// of formed leads; `housing_height` the insulator of a header, `tail_length` what is below.
+    /// of formed leads; `exposed_side` can be two dimensions, `exposed_width` (X) and `exposed_depth`
+    /// (Y), instead; `housing_height` the insulator of a header, `tail_length` what is below.
     pub fn dimensions(self, exposed: bool) -> &'static [&'static str] {
         match self {
             Template::GullWing => &[
@@ -159,8 +173,8 @@ impl Values {
 
 pub(super) fn build(drawing: &Drawing, values: BTreeMap<String, Coord>) -> Result<Geometry, Error> {
     let v = Values(values);
-    if v.get("coplanarity") != 0 {
-        return Err(wrong("coplanarity", "every contact stands on the seat"));
+    if v.get(COPLANARITY) != 0 {
+        return Err(wrong(COPLANARITY, "every contact stands on the seat"));
     }
     if v.get("pitch") == 0 {
         return Err(wrong("pitch", "the pitch must be more than 0"));
@@ -260,14 +274,17 @@ fn perimeter(drawing: &Drawing, v: &Values) -> Result<Vec<Primitive>, Error> {
     for c in &drawing.contacts {
         let thickness = v.get("contact_thickness");
         if drawing.is_exposed(&c.id) {
-            let side = v.get("exposed_side");
+            let [width, depth] = EXPOSED_SIDES.map(|id| match v.get(EXPOSED_SIDE) {
+                0 => v.get(id),
+                side => side,
+            });
             solids.push(feature(
                 c,
                 "exposed",
                 Role::ExposedPad,
                 block(
-                    about(c.center.x, side),
-                    about(c.center.y, side),
+                    about(c.center.x, width),
+                    about(c.center.y, depth),
                     [0, thickness],
                 ),
             ));

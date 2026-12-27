@@ -21,28 +21,33 @@ A manufacturer's model for a generated footprint is [another thing](SUPPLIED-MOD
   between two things, and a sentence. The first problem found is returned.
 - **FP-COMP-1.6** Drawings, geometry and prepared meshes need no feature. Model files need `models`
   (VRML, STL) or `step`.
+- **FP-COMP-1.7** With the feature `serde` a host stores drawings, pinouts, exact geometry, looks and
+  styles, and the types of a [reel](CARRIER.md), and writes reports, diagnostics and errors. Names are in
+  snake case, lengths the integer nanometres or the millimetres of the type. A key that is not known is
+  an error. Meshes and views have files of their own.
 
 ## 2. From a drawing
 
-- **FP-COMP-2.1** A `Drawing` has a name, a revision, a `Template`, the contacts and exactly the
-  dimensions that `Template::dimensions` lists, each once:
+- **FP-COMP-2.1** A `Drawing` has a name, a revision, a `Template`, the contacts and the
+  dimensions that `Template::dimensions` lists, each once. `coplanarity` may be left out:
 
   | Template | Package | Dimensions besides `body_width`, `body_depth`, `height`, `pitch`, `coplanarity` |
   | --- | --- | --- |
   | `GullWing` | formed leads on two or four sides | `contact_length`, `contact_width`, `standoff`, `lead_thickness` |
   | `WrappedChip` | a chip with wrapped ends | `contact_length`, `contact_width`, `contact_thickness` |
-  | `NoLead` | terminals under the body's edge | the same, and `exposed_side` with an exposed pad |
+  | `NoLead` | terminals under the body's edge | the same, and with an exposed pad `exposed_side`, or `exposed_width` (X) and `exposed_depth` (Y) |
   | `BallGrid` | full balls on a grid | `ball_diameter` |
   | `Header` | two columns of posts through a housing | `housing_height`, `post_size`, `tail_length` |
 
 - **FP-COMP-2.2** A dimension has a minimum, nominal and maximum reading, 0 to 500 mm and in order. A
-  basic one has a single value. A reading that is `Missing` or `Uncertain` is an error, never a guess.
+  basic one has a single value. `Dimension::feature` and `Dimension::datum` tell what its id measures, and
+  from where.
 - **FP-COMP-2.3** `Dimension::minus` bounds the difference to another dimension. It is checked for the
   values selected.
 - **FP-COMP-2.4** `Selection::Pick` takes the minimum, nominal or maximum of every dimension.
   `Selection::Custom` takes given values within the limits, and the nominal of the others. A value
   taken is an even number of nanometres, so that edges lie on the grid.
-- **FP-COMP-2.5** `coplanarity` is 0: every contact stands on the seat. Contacts lie on the pitch.
+- **FP-COMP-2.5** `coplanarity`, when given, is 0: every contact stands on the seat. Contacts lie on the pitch.
 - **FP-COMP-2.6** `build` gives blocks and balls: `body` first, then the features of each contact in
   contact order, named `pin-<id>-<feature>`. Bends are square steps. No coordinate lies farther out
   than `Drawing::reach`, 20 mm unless changed.
@@ -68,12 +73,14 @@ A manufacturer's model for a generated footprint is [another thing](SUPPLIED-MOD
 
 - **FP-COMP-4.1** `from_ecad` takes 1 to 32 `EcadModel`s: the entry on the component (scale, then turns
   about X, Y and Z, then offset) with its embedded file, the bytes of a file, or meshes. A path in an
-  entry is never opened. Entries that are not visible are left out.
+  entry is never opened. Entries that are not visible are left out. The block of an entry that has an
+  outline and heights instead of a file is a part where it is drawn.
 - **FP-COMP-4.2** `Placement::Given` keeps the models where their entries put them, and a bad fit is
   only reported. `Placement::Inferred` turns and moves all of them together until their contacts meet
   the pinout's, by the search of [SUPPLIED-MODELS.md](SUPPLIED-MODELS.md#2-placement), and is an error
   when they do not.
-- **FP-COMP-4.3** `Pinout::holes` are the unplated holes and slots for pegs, of through-hole and surface parts.
+- **FP-COMP-4.3** `Pinout::through` names the contacts that go through the board. The others stand on it,
+  and a part can have both, such as a socket with tabs. `Pinout::holes` are the unplated holes and slots for pegs, of through-hole and surface parts.
 - **FP-COMP-4.4** With `polarized`, a model that fits more than one way around is refused until a turn or
   a `Binding` of a contact chooses. A model that fits upright is not taken to be tipped over.
 - **FP-COMP-4.5** A `Binding` says what a part is: its role and, but for the body, its contact. Without
@@ -85,12 +92,20 @@ A manufacturer's model for a generated footprint is [another thing](SUPPLIED-MOD
   poses that fit, the distance of every match, the contacts that nothing stands on or belongs to, and
   conflicts: a seat more than 0.1 mm off the board, or a bound part that is not on its contact. Where
   several parts are bound to a contact, one of them on it is enough, and the others stand on no other
-  contact. The seat of a part with pegs is the lowest point over any contact.
+  contact. The seat of a part with pegs or pins is the lowest point over any contact on
+  the board. Each part is looked at by itself, so a terminal that ends level with the body beside it stands
+  on its contact, and so does a flat lead that goes on inside the body, when it is no wider than the contact.
   A generated package has no seat to report.
 - **FP-COMP-4.8** `Supplied::check` refuses the first unmatched contact, conflict or, when pin 1 matters,
   ambiguous way around.
 - **FP-COMP-4.9** At most 4096 parts, 4 million triangles and 256 MiB a file. Placed parts lie within
   500 mm of the origin.
+- **FP-COMP-4.10** `Pinout::of_board` makes the pinout of a library footprint: a contact for each numbered
+  pad, as large as its copper or its hole, with its unplated holes. The first contact is `1` or `A1`, or
+  else the first pad.
+- **FP-COMP-4.11** `of_model` gives the embedded model of a library footprint as a view: a mesh for each part
+  of a STEP file, or for each look of a VRML file, in the frame of the file, with the number of the one pad that it
+  belongs to. `ModelFile::view` and `ModelFile::view_on_board` give the same for a file that is placed.
 
 ## 5. Drawing them
 
@@ -102,24 +117,32 @@ A manufacturer's model for a generated footprint is [another thing](SUPPLIED-MOD
   `source_colors` is off.
 - **FP-COMP-5.3** `Visibility` shows the body, the terminals and the unknown parts, each or not. A view
   without anything visible is an error, and so is a colour that is not within 0 to 1, here and in
-  `mark`.
+  a marking.
 - **FP-COMP-5.4** `mark` lays characters of 5 × 7 pixels in the middle of the top of the solid `body`,
   6 pixels apart, and a dot of 0.72 pitch radius one pitch from the edges in the corner of the first
   contact. Pixels are 0.92 of their pitch wide. The ink is flat, 0.001 mm above the body.
-- **FP-COMP-5.5** The pitch is the smallest of 1/16 of the width, 1/11 of the depth and 0.17 mm. Below
-  0.02 mm, or when the text is wider than the body, the marking is refused.
+- **FP-COMP-5.5** The pitch is the one asked for, or the smallest of 1/16 of the width, 1/11 of the depth
+  and 0.17 mm, and smaller for a longer text that would not fit the width so. Below 0.02 mm, or when the
+  text is larger than the body, the marking is refused.
 - **FP-COMP-5.6** `View::with` adds a marking only where its body is visible.
 - **FP-COMP-5.7** `mark_text` is `mark` without the dot and needs no first contact. It refuses a text
   without ink.
+- **FP-COMP-5.8** `text` writes with the stroke font of the generated models in the middle of the top, along
+  X, with the cap height asked for, or as large as 85 % of the top takes and at most 1.2 mm.
+- **FP-COMP-5.9** `print` puts polygons with holes on the top, such as a logo, in millimetres of the package.
+  Ink beyond the top is refused.
+- **FP-COMP-5.10** `View::by_finish` joins the meshes of one finish and material, for a scene that repeats a
+  part many times. It no longer tells the contacts apart.
 
 ## 6. Files
 
 - **FP-COMP-6.1** `glb` keeps vertices in millimetres, Z up. The root node alone turns them Y up and
-  scales them to metres. There is one material per slot and colour, named `slot_<number>`.
+  scales them to metres. There is one material per slot, colour and look, named
+  `slot_<number>`. Metal is a metal in it.
 - **FP-COMP-6.2** `step` writes AP214 with one closed solid per block or ball, in order and by name.
   A ball is a full sphere of eight faces with a vertex on each pole. Colours are those of the roles.
   Markings are not in it. The same geometry gives the same bytes.
-- **FP-COMP-6.3** `step` takes 1 to 256 solids. Names are 1 to 128 ASCII letters, digits, `-`, `_` or
+- **FP-COMP-6.3** `step` takes 1 to 2048 solids. Names are 1 to 128 ASCII letters, digits, `-`, `_` or
   `.`, each once. Sides and radii are at least 0.002 mm, and everything is within 1 m of the origin
   and spans at most 1 m.
 
@@ -154,11 +177,15 @@ For highlighting and selecting. A change of style needs neither a new model nor 
 - **FP-COMP-8.4** `View::pick` gives the nearest mesh that a ray meets, passing through what its style
   or its own colour makes invisible.
 - **FP-COMP-8.5** With the feature `models`, `View::scene_model` gives a model for the 3D scene with one
-  mesh and one material for each mesh of the view, in the same order.
+  mesh for each mesh of the view that has triangles, in the same order, with its contact as its pin.
+  Meshes that look the same share a material. `Look::of` makes metal shine and all else matt.
 - **FP-COMP-8.6** `wettable` gives a view of [elements](ELEMENTS.md#3-wettable-surfaces) and their wettable
   surfaces: one mesh for each surface in the color of its class, with its pin, then the elements that have
   none in their own colors. Metal of the pins that is covered is left out. Styles, `pick` and
   `scene_model` work with it as with any view.
+- **FP-COMP-8.7** `View::pick_in` is `pick` for a view that a scene shows moved, turned and scaled.
+- **FP-COMP-8.8** `View::restyled` gives the colours that styles change, by the number of the mesh in
+  `scene_model`.
 
 ## Known gaps
 

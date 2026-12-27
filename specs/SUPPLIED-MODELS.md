@@ -18,13 +18,17 @@ on triangles and needs no feature. Reading files needs `models`, and STEP files 
 - **FP-SUP-1.5** `supplied::to_step` makes a STEP file of a placed VRML or STL model, with its place,
   names, colours and finishes. Triangles that lie in one plane become one flat face. The faces are surfaces, not
   solids: such files are seldom closed. A STEP model stays as it is.
+- **FP-SUP-1.6** A STEP file whose names are in another encoding than UTF-8 is read and coloured, and keeps
+  the bytes of its names.
+- **FP-SUP-1.7** A refusal is a `ModelError`: a `ModelReason` for the program and a sentence for the user.
 
 ## 2. Placement
 
 - **FP-SUP-2.1** A model is turned about X, then Y, then Z, in degrees, and then moved by the offset in
   millimetres. The board's surface is at height 0.
 - **FP-SUP-2.2** With both `rotation` and `offset` the model is placed as given, and whether it fits is not
-  checked. Every angle and offset is a finite number of at most 1000, or the model is refused.
+  checked. A file that is no model is refused all the same; without the feature `step` a STEP file has only
+  to start as one. Every angle and offset is a finite number of at most 1000, or the model is refused.
 - **FP-SUP-2.3** On footprints with lands, without `rotation` the 24 quarter turns are tried.
   With `rotation` only that turn is tried. An `offset` given alone replaces the one found.
   Without lands, `place` and `place_on_board` use the model's own frame. Each missing transform
@@ -33,7 +37,8 @@ on triangles and needs no feature. Reading files needs `models`, and STEP files 
   up. Every piece of a cut must stand in a hole of its own, plated or not. Only where that fails may
   pieces share a hole: the prongs of a forked leg, which fit into it together and count as one. The
   highest cut with the most pieces gives the position, and the first level where something fits no hole is the seating
-  plane. A drilled land whose middle lies in a larger land of its number without a hole is a via, such
+  plane. Where the footprint also has lands without a hole, the contacts beside the pins begin at the
+  seating plane, and count when every such land has one. A drilled land whose middle lies in a larger land of its number without a hole is a via, such
   as a thermal via of an exposed pad: it is no hole for a pin.
 - **FP-SUP-2.5** That fit needs a piece in every plated hole and at most 0.25 mm from any hole's centre.
   Of the ways to put the pieces into holes, the one that fills the most plated holes counts, then the
@@ -57,6 +62,8 @@ on triangles and needs no feature. Reading files needs `models`, and STEP files 
 - **FP-SUP-2.11** A search takes at most 1,000,000,000 steps, about one for every triangle, hole or land
   looked at, which is some seconds. A model that needs more is an error that asks for a rotation and an
   offset, as is one that is not finite or reaches farther than 1 km.
+- **FP-SUP-2.12** `fits` and `fits_board` give the best fit and then the `alternatives` that are as good, for a
+  user to turn the model around.
 
 ## 3. Parts and colours
 

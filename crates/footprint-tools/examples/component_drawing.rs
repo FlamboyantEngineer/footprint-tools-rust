@@ -48,7 +48,7 @@ fn files(package: Geometry) -> Result<(String, Vec<u8>), Error> {
         slot: 2,
         color: [0.9, 0.9, 0.85, 1.0],
     };
-    let marking = component::mark(&package, &text, ink)?;
+    let marking = component::mark(&package, &text, None, ink)?;
     let step = component::step(&package)?;
     let look = Appearance::default();
     let view = component::meshes(&package.into(), &look, Visibility::default())?.with(&marking);

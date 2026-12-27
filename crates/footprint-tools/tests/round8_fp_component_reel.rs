@@ -56,8 +56,9 @@ fn load(reel: &Reel, tape: &Tape, sample: &Sample) -> Result<Loaded, Error> {
         appearance: &Appearance::default(),
         marking: None,
         envelope: largest.bounds(),
+        polarized: false,
     };
-    let up = Presentation::Known {
+    let up = Presentation {
         up: Side::Top,
         rotation: 90.0,
     };

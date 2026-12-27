@@ -6,20 +6,20 @@ use std::collections::HashSet;
 use ecad_model::geometry::Coord;
 
 use super::{
-    Appearance, Error, Geometry, MAX_COORDINATE, MAX_NAME, Role, Rule, Shape, Subject, View, mesh,
+    Appearance, Error, Geometry, MAX_COORDINATE, MAX_NAME, MAX_SOLIDS, Rule, Shape, Subject, View,
+    mesh,
 };
 use crate::export::glb::{Part, encode};
 use crate::export::step::{StepInfo, write};
 use crate::model::Model;
+use crate::solid::Material;
 
-/// Most solids in a STEP file.
-pub const MAX_STEP_SOLIDS: usize = 256;
 /// Smallest side of a block and radius of a ball in a STEP file, 2 µm: CAD programs merge
 /// points closer than about 1 µm.
 pub const MIN_STEP_LENGTH: Coord = 2_000;
 
-/// Writes a view as binary glTF 2.0: one node per mesh, and one material per slot and colour,
-/// named `slot_` with its number.
+/// Writes a view as binary glTF 2.0: one node per mesh, and one material per slot, colour and whether
+/// it is metal, named `slot_` with its number.
 ///
 /// Colours are limited to 0 to 1, as glTF asks, and what is not a number is 0. Vertices stay in
 /// millimetres, Z up. The root node alone turns them Y up and scales them to
@@ -30,7 +30,7 @@ pub fn glb(view: &View, name: &str) -> Vec<u8> {
         name: &m.name,
         mesh: Cow::Borrowed(&m.mesh),
         color: m.finish.color.map(share),
-        metal: matches!(m.role, Some(Role::Terminal | Role::ExposedPad | Role::Ball)),
+        metal: m.material == Some(Material::Metal),
         slot: Some(m.finish.slot),
     });
     encode(parts, name, true)
@@ -43,13 +43,13 @@ pub fn glb(view: &View, name: &str) -> Vec<u8> {
 /// markings are not part of it.
 ///
 /// # Errors
-/// When there are no solids or more than [`MAX_STEP_SOLIDS`], a name is not 1 to 128 ASCII
+/// When there are no solids or more than [`MAX_SOLIDS`], a name is not 1 to 128 ASCII
 /// letters, digits, `-`, `_` or `.`, or is there twice, a solid is smaller than
 /// [`MIN_STEP_LENGTH`] or further than 1 m from the origin, or all of them span more than 1 m.
 pub fn step(geometry: &Geometry) -> Result<String, Error> {
     let count = geometry.solids.len();
-    if !(1..=MAX_STEP_SOLIDS).contains(&count) {
-        let detail = format!("{count} solids; a STEP file takes 1 to {MAX_STEP_SOLIDS}");
+    if !(1..=MAX_SOLIDS).contains(&count) {
+        let detail = format!("{count} solids; a STEP file takes 1 to {MAX_SOLIDS}");
         return Err(Error::new(Rule::Count, Subject::Drawing, detail));
     }
     let mut names = HashSet::new();

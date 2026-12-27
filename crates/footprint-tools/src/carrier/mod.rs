@@ -26,6 +26,8 @@ mod surface;
 
 use ecad_model::Side;
 use ecad_model::geometry::{Coord, Point, to_mm as mm};
+#[cfg(feature = "serde")]
+use serde::{Deserialize, Serialize};
 
 use crate::component::{
     Appearance, Component, Error, Finish, Marking, NamedMesh, Nm3, Pose, Rule, Subject, View,
@@ -38,7 +40,7 @@ use crate::supplied::Turn;
 pub const REEL: usize = 0;
 /// Slot of the wound tape, its grooves, the return and the strip with its cavities.
 pub const TAPE: usize = 1;
-/// Slot of the first contact of every package.
+/// Slot of the first contact of every polarized package.
 pub const FIRST_CONTACT: usize = 2;
 /// Slot of the cover film.
 pub const FILM: usize = 3;
@@ -47,6 +49,8 @@ pub const PACKAGE: usize = 4;
 
 /// A reel, by its drawing. Diameters and lengths in nanometres.
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
 pub struct Reel {
     /// Diameter of the flanges.
     pub flange: Coord,
@@ -66,6 +70,8 @@ pub struct Reel {
 
 /// How far the wound tape reaches.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub enum Winding {
     /// As far as the area of the remaining tape asks, wound without gaps or compression.
     Estimated,
@@ -75,6 +81,8 @@ pub enum Winding {
 
 /// Where the molded details of a reel come from.
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub enum Details {
     /// [`Molding::illustration`]: what such a reel looks like, not what this one measures.
     Illustration,
@@ -84,6 +92,8 @@ pub enum Details {
 
 /// The molded details of a reel. Lengths in nanometres.
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
 pub struct Molding {
     /// Diameter of the spindle bore.
     pub bore: Coord,
@@ -123,6 +133,8 @@ impl Molding {
 
 /// An embossed carrier tape, by its drawing. Lengths in nanometres.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
 pub struct Tape {
     /// Width.
     pub width: Coord,
@@ -141,11 +153,14 @@ pub struct Tape {
     /// Which way the pockets count.
     pub feed: Feed,
     /// A cover film to draw over the pockets.
+    #[cfg_attr(feature = "serde", serde(default))]
     pub film: Option<Film>,
 }
 
 /// The row of sprocket holes. Lengths in nanometres.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
 pub struct Holes {
     /// Which edge they are along.
     pub row: Row,
@@ -161,6 +176,8 @@ pub struct Holes {
 
 /// An edge of the tape.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub enum Row {
     /// Y = 0.
     Lower,
@@ -171,6 +188,8 @@ pub enum Row {
 /// The direction in which the pockets count. The tape itself travels the other way past a
 /// pickup position.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub enum Feed {
     /// Pocket 1 is right of pocket 0.
     PositiveX,
@@ -198,6 +217,8 @@ impl Feed {
 
 /// A cover film, centred on the pockets. Lengths in nanometres.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
 pub struct Film {
     /// Width.
     pub width: Coord,
@@ -210,34 +231,35 @@ pub struct Film {
 pub struct Package<'a> {
     /// The component, from either source.
     pub component: &'a Component,
-    /// How it looks. The finish of the first contact is [`Colors::first_contact`] here.
+    /// How it looks. The finish of the first contact of a polarized one is
+    /// [`Colors::first_contact`] here.
     pub appearance: &'a Appearance,
     /// Its marking. It is left out of parts that lie on it.
     pub marking: Option<&'a Marking>,
     /// The lowest and highest corner that any such package reaches, in its own frame: what has
     /// to fit the smallest cavity.
     pub envelope: [Nm3; 2],
+    /// Whether it matters which end pin 1 is on, as for all but parts such as resistors and ceramic
+    /// capacitors. The first contact then has [`Colors::first_contact`], and a supplied model that
+    /// fits either way around is refused.
+    pub polarized: bool,
 }
 
-/// How the parts lie in the pockets, seen from above the open tape.
+/// How the parts lie in the pockets, seen from above the open tape, as a drawing or an inspection says.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Presentation {
-    /// As a drawing or an inspection says.
-    Known {
-        /// The side of the package that is up. A package with its bottom up is turned 180°
-        /// about X first.
-        up: Side,
-        /// Degrees counter-clockwise, after that.
-        rotation: f64,
-    },
-    /// Nothing says. Such a tape cannot be loaded.
-    Unknown,
-    /// Sources contradict each other. Such a tape cannot be loaded.
-    Conflicting,
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
+pub struct Presentation {
+    /// The side of the package that is up. A package with its bottom up is turned 180° about X first.
+    pub up: Side,
+    /// Degrees counter-clockwise, after that.
+    pub rotation: f64,
 }
 
 /// How much tape to draw.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
 pub struct Sample {
     /// Loaded pockets outside the roll.
     pub pockets: u32,
@@ -288,6 +310,8 @@ impl Sample {
 
 /// The two colours of the packaging, and that of the first contacts. sRGB, 8 bits a channel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(default, deny_unknown_fields))]
 pub struct Colors {
     /// All plastic of the reel.
     pub reel: [u8; 3],
@@ -330,6 +354,8 @@ impl Colors {
 
 /// What a group of meshes is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(Serialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub enum Group {
     /// The molded reel.
     Reel,
@@ -345,6 +371,7 @@ pub enum Group {
 
 /// A pocket that is drawn and the package in it.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct Pocket {
     /// Its centre on the tape.
     pub center: Point,
@@ -402,7 +429,7 @@ impl Loaded {
 ///
 /// # Errors
 /// When a dimension is not positive or does not suit the others, the tape does not fit the
-/// reel, the presentation is not known, the package's envelope does not fit the smallest cavity,
+/// reel, the rotation is not a number, the package's envelope does not fit the smallest cavity,
 /// a supplied model does not pass [`crate::component::Supplied::check`], or the sample is over
 /// its limits.
 pub fn build_reel(
@@ -412,15 +439,11 @@ pub fn build_reel(
     presentation: &Presentation,
     sample: &Sample,
 ) -> Result<Loaded, Error> {
-    let unclear = |detail| Err(Error::new(Rule::Ambiguous, Subject::Package, detail));
-    let (up, rotation) = match *presentation {
-        Presentation::Known { up, rotation } if rotation.is_finite() => (up, rotation),
-        Presentation::Known { .. } => return unclear("the rotation is not a number"),
-        Presentation::Unknown => return unclear("how the package lies in the tape is not known"),
-        Presentation::Conflicting => {
-            return unclear("sources disagree on how the package lies in the tape");
-        }
-    };
+    let Presentation { up, rotation } = *presentation;
+    if !rotation.is_finite() {
+        let detail = "the rotation is not a number";
+        return Err(Error::new(Rule::Range, Subject::Package, detail));
+    }
     let flipped = up == Side::Bottom;
     let molding = match &reel.details {
         Details::Illustration => Molding::illustration(reel.flange, reel.hub),
@@ -437,7 +460,7 @@ pub fn build_reel(
 
     let turn = Turn::new([if flipped { 180.0 } else { 0.0 }, 0.0, rotation]);
     if let Component::Supplied(s) = package.component {
-        s.check(true)?;
+        s.check(package.polarized)?;
     }
     check::clearance(package, tape, &turn)?;
     let local = local(package, flipped)?;
@@ -517,6 +540,7 @@ fn local(package: &Package<'_>, flipped: bool) -> Result<View, Error> {
         view = view.with(marking);
     }
     let first = package.component.first_contact().map(|c| &c.id);
+    let first = first.filter(|_| package.polarized);
     for m in &mut view.meshes {
         if m.contact.is_some() && m.contact.as_ref() == first {
             m.finish = Colors::default().finish(FIRST_CONTACT);

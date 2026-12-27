@@ -2,18 +2,21 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use ecad_model::board::{Model3d, ModelSource};
-use ecad_model::geometry::to_mm;
+use ecad_model::board::{Board, Model3d, ModelSource};
+use ecad_model::geometry::{Color, Contour, Coord, Point, Size, to_mm};
+#[cfg(feature = "serde")]
+use serde::{Deserialize, Serialize};
 
 use super::{Error, MAX_NAME, Role, Rule, Subject};
 use crate::explicit::limits::{MAX_HOLES, MAX_POSITION};
-use crate::explicit::{Contact, Envelope, Mounting};
+use crate::explicit::{Contact, Envelope};
 use crate::footprint::Footprint;
 use crate::package::{Land, LandShape};
 use crate::parts;
-use crate::solid::{Mesh, P3, Rgba, add, cross, dot, normalize, sub};
+use crate::seat::{even, nm};
+use crate::solid::{Material, Mesh, P3, Rgba, Solid, add, cross, dot, normalize, signed_area, sub};
 use crate::spec::MountingHole;
-use crate::supplied::{COPLANARITY, JOIN, Triangle, Turn, fit, quarter_turns, standing};
+use crate::supplied::{COPLANARITY, Triangle, Turn, fit, fits, is_via, standing};
 
 /// Most models of one component.
 pub const MAX_MODELS: usize = 32;
@@ -24,6 +27,8 @@ pub const MAX_TRIANGLES: usize = 4_000_000;
 /// Largest model file, 256 MiB, before and after inflating it.
 pub const MAX_BYTES: usize = 256 << 20;
 
+/// How far the outline of an extruded block may leave its curve, nanometres.
+const CURVE: f64 = 5_000.0;
 /// Farthest coordinate before the fit, millimetres: a model may be drawn far from its origin.
 const MAX_RAW: f64 = 10_000.0;
 
@@ -68,21 +73,71 @@ pub struct SourceMesh {
 
 /// The physical contacts that models must meet.
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
 pub struct Pinout {
     /// The contacts, in the package frame.
     pub contacts: Vec<Contact>,
     /// Id of the first contact.
     pub first_contact: String,
-    /// Whether the contacts stand on the board or go through it.
-    pub mounting: Mounting,
+    /// Ids of the contacts that go through the board. The others stand on it.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub through: BTreeSet<String>,
     /// Unplated holes for pegs, which would otherwise be taken to stand on the board.
+    #[cfg_attr(feature = "serde", serde(default))]
     pub holes: Vec<MountingHole>,
     /// What the caller knows about parts of the models.
+    #[cfg_attr(feature = "serde", serde(default))]
     pub bindings: Vec<Binding>,
+}
+
+impl Pinout {
+    /// The numbered pads of a footprint that a library reader gave, in its own frame: a contact for
+    /// each, as large as its copper or its hole. Vias in a larger pad of their number are none.
+    /// Two pads with one number are two contacts with one id, which [`from_ecad`] refuses.
+    pub fn of_board(board: &Board) -> Self {
+        let outline = crate::edit::outline(board);
+        let mut through = BTreeSet::new();
+        let lands = outline.lands.iter().filter(|l| !is_via(l, &outline.lands));
+        let contacts: Vec<Contact> = lands
+            .map(|l| {
+                let at = |x: f64, y: f64| Point::new(nm(x), nm(y));
+                if let Some(drill) = l.drill {
+                    through.insert(l.number.clone());
+                    let width = l.slot.map_or(drill, |s| s.length);
+                    return Contact::round(&l.number, at(l.center[0], l.center[1]), even(width), 0);
+                }
+                let [lo, hi] = l.bounds();
+                let center = at(f64::midpoint(lo[0], hi[0]), f64::midpoint(lo[1], hi[1]));
+                let size = Size::new(even(hi[0] - lo[0]), even(hi[1] - lo[1]));
+                if l.shape == LandShape::Circle {
+                    Contact::round(&l.number, center, size.width, 0)
+                } else {
+                    Contact::rect(&l.number, center, size, 0)
+                }
+            })
+            .collect();
+        Self {
+            first_contact: first_of(&contacts),
+            contacts,
+            through,
+            holes: outline.holes,
+            bindings: Vec::new(),
+        }
+    }
+}
+
+/// Id of the contact that is taken for the first where nobody says which it is.
+pub(super) fn first_of(contacts: &[Contact]) -> String {
+    let usual = |c: &&Contact| ["1", "A1"].contains(&c.id.as_str());
+    let first = contacts.iter().find(usual).or(contacts.first());
+    first.map(|c| c.id.clone()).unwrap_or_default()
 }
 
 /// What a part of a model is.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
 pub struct Binding {
     /// Which model, counted from 0.
     pub model: usize,
@@ -92,11 +147,14 @@ pub struct Binding {
     /// Its role.
     pub role: Role,
     /// Its contact; `None` for the body.
+    #[cfg_attr(feature = "serde", serde(default))]
     pub contact: Option<String>,
 }
 
 /// Where models go.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub enum Placement {
     /// Where their entries put them. The fit is only reported.
     Given,
@@ -114,6 +172,8 @@ pub enum Placement {
 
 /// A turn about X, then Y, then Z, in degrees, then a move in millimetres.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
 pub struct Pose {
     /// Degrees about X, Y and Z.
     pub rotation: [f64; 3],
@@ -168,6 +228,8 @@ pub struct Part {
 
 /// How the role or contact of a part is known.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(Serialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub enum Bound {
     /// A [`Binding`] says so.
     Caller,
@@ -177,6 +239,8 @@ pub enum Bound {
 
 /// Which way the surface of a part faces.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(Serialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub enum Facing {
     /// Closed and facing outwards.
     Outward,
@@ -188,6 +252,7 @@ pub enum Facing {
 
 /// How placed models fit their contacts.
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct Diagnostics {
     /// Where the way around comes from.
     pub orientation: Orientation,
@@ -207,6 +272,8 @@ pub struct Diagnostics {
 
 /// Where the way around of placed models comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(Serialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub enum Orientation {
     /// The caller gave it: the entries' placement, or the turn.
     Given,
@@ -220,6 +287,7 @@ pub enum Orientation {
 
 /// A contact with something on it.
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct Match {
     /// Id of the contact.
     pub contact: String,
@@ -229,6 +297,8 @@ pub struct Match {
 
 /// A contradiction between a placement and the contacts.
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub enum Conflict {
     /// The seating plane of the model is this far above the board, or below it when negative.
     Seating {
@@ -326,6 +396,14 @@ pub fn from_ecad(
         &Subject::Pinout,
     )?;
     holes(&pinout.holes)?;
+    let known = |id: &&String| pinout.contacts.iter().any(|c| c.id == **id);
+    if let Some(id) = pinout.through.iter().find(|id| !known(id)) {
+        return Err(Error::new(
+            Rule::Unknown,
+            Subject::Contact(id.clone()),
+            "it goes through the board but is not among the contacts",
+        ));
+    }
     if !(1..=MAX_MODELS).contains(&models.len()) {
         let rule = if models.is_empty() {
             Rule::Missing
@@ -348,7 +426,7 @@ pub fn from_ecad(
     }
     bind(&mut raw, models, pinout)?;
     let footprint = footprint(pinout);
-    let triangles: Vec<Triangle> = raw.iter().flat_map(Raw::triangles).collect();
+    let triangles = triangles(&raw);
     let (pose, orientation, alternatives) = match *placement {
         Placement::Given => (
             Pose::default(),
@@ -373,7 +451,7 @@ pub fn from_ecad(
         for r in &mut raw {
             r.pose(&pose);
         }
-        raw.iter().flat_map(Raw::triangles).collect()
+        self::triangles(&raw)
     };
     let reach = to_mm(MAX_POSITION);
     if let Some(r) = raw
@@ -393,6 +471,10 @@ pub fn from_ecad(
         &footprint,
         (pose, orientation, alternatives),
     ))
+}
+
+fn triangles(raw: &[Raw]) -> Vec<Triangle> {
+    raw.iter().flat_map(Raw::triangles).collect()
 }
 
 fn holes(holes: &[MountingHole]) -> Result<(), Error> {
@@ -430,7 +512,7 @@ fn footprint(pinout: &Pinout) -> Footprint {
                 Envelope::Circle => LandShape::Circle,
             },
             // Wide enough for the corners of a square post.
-            drill: (pinout.mounting != Mounting::Surface).then_some(match c.envelope {
+            drill: pinout.through.contains(&c.id).then_some(match c.envelope {
                 Envelope::Rect => size[0].hypot(size[1]),
                 Envelope::Circle => size[0],
             }),
@@ -572,7 +654,19 @@ fn load(
             read = file(index, &source, e, data)?;
             &read
         }
-        (ModelData::Embedded, _) => {
+        (
+            ModelData::Embedded,
+            ModelSource::Extruded {
+                outline,
+                standoff,
+                height,
+                color,
+            },
+        ) => {
+            read = vec![extruded(outline, [*standoff, *height], *color)];
+            &read
+        }
+        (ModelData::Embedded, ModelSource::Path { .. }) => {
             return fail(
                 Rule::Missing,
                 "the entry holds no file; give its bytes or meshes",
@@ -584,9 +678,19 @@ fn load(
     }
     budget.take(index, meshes)?;
     let mut ids = BTreeSet::new();
-    let pose = Pose {
-        rotation: e.rotation,
-        offset: offset.map(to_mm),
+    // An extruded block is drawn where it is.
+    let own_place = matches!(
+        (model.data, &e.source),
+        (ModelData::Embedded, ModelSource::Extruded { .. })
+    );
+    let (scale, pose) = if own_place {
+        ([1.0; 3], Pose::default())
+    } else {
+        let pose = Pose {
+            rotation: e.rotation,
+            offset: offset.map(to_mm),
+        };
+        (e.scale, pose)
     };
     for m in meshes {
         if m.id.trim().is_empty() || m.id.len() > MAX_NAME {
@@ -608,17 +712,17 @@ fn load(
             name: m.name.clone(),
             color: m.color,
             positions: (m.positions.iter())
-                .map(|p| std::array::from_fn(|k| p[k] * e.scale[k]))
+                .map(|p| std::array::from_fn(|k| p[k] * scale[k]))
                 .collect(),
             // Normals of a stretched surface lean the other way.
             normals: (m.normals.iter())
-                .map(|n| normalize(std::array::from_fn(|k| n[k] / e.scale[k])))
+                .map(|n| normalize(std::array::from_fn(|k| n[k] / scale[k])))
                 .collect(),
             indices: m.indices.clone(),
             binding: None,
         };
         // A mirrored surface is seen from the other side.
-        if e.scale.iter().filter(|v| **v < 0.0).count() % 2 == 1 {
+        if scale.iter().filter(|v| **v < 0.0).count() % 2 == 1 {
             flip(&mut raw.indices);
         }
         raw.pose(&pose);
@@ -633,6 +737,31 @@ fn load(
         out.push(raw);
     }
     Ok(())
+}
+
+/// The block that an entry without a file describes. One without an area or height is an empty mesh,
+/// which is refused like that of a file.
+fn extruded(outline: &Contour, heights: [Coord; 2], color: Option<Color>) -> SourceMesh {
+    let ring = outline.flatten(CURVE).into_iter();
+    let mut ring: Vec<[f64; 2]> = ring.map(|p| [to_mm(p.x), to_mm(p.y)]).collect();
+    if signed_area(&ring) < 0.0 {
+        ring.reverse();
+    }
+    let color = color.map(|c| [c.r, c.g, c.b, c.a].map(|v| f32::from(v) / 255.0));
+    let [z0, z1] = heights.map(to_mm);
+    let block = if ring.len() > 2 && z1 > z0 {
+        Solid::prism("body", [0.0; 4], Material::Body, &ring, z0, z1).mesh()
+    } else {
+        Mesh::default()
+    };
+    SourceMesh {
+        id: "1".to_owned(),
+        name: String::new(),
+        color,
+        positions: block.positions.iter().map(|p| p.map(f64::from)).collect(),
+        normals: block.normals.iter().map(|p| p.map(f64::from)).collect(),
+        indices: block.indices,
+    }
 }
 
 fn flip(indices: &mut [u32]) {
@@ -862,12 +991,12 @@ fn lowest_over(t: &Triangle, land: &Land) -> f64 {
     ring.iter().map(|p| p[2]).fold(f64::INFINITY, f64::min)
 }
 
-/// The lowest point of a model over any land. Pegs reach below the board, so what is beside the
-/// lands does not count.
+/// The lowest point of a model over any land that it stands on. Pegs and pins reach below the board,
+/// so what is beside those lands does not count.
 fn lowest_on_lands(triangles: &[Triangle], footprint: &Footprint) -> f64 {
     let mut lowest = f64::INFINITY;
     for t in triangles {
-        for land in &footprint.lands {
+        for land in footprint.lands.iter().filter(|l| l.drill.is_none()) {
             if t.iter().all(|p| p[2] >= lowest) {
                 break;
             }
@@ -882,18 +1011,10 @@ fn lowest_on_lands(triangles: &[Triangle], footprint: &Footprint) -> f64 {
     lowest
 }
 
-/// The ways to turn the models that bring every contact to a land, the best ones that fit
-/// equally well, upright ones first.
+/// The ways to turn the models that bring every contact to a land and fit equally well, the best
+/// one first.
 fn turns(triangles: &[Triangle], footprint: &Footprint, turn: Option<[f64; 3]>) -> Vec<Pose> {
-    let fits: Vec<_> = (turn.map_or_else(quarter_turns, |t| vec![t]).into_iter())
-        .filter_map(|t| fit(triangles, footprint, Some(t)).ok())
-        .collect();
-    let most = fits.iter().map(|f| f.matched).max().unwrap_or_default();
-    let least = (fits.iter().filter(|f| f.matched == most))
-        .map(|f| f.error)
-        .fold(f64::INFINITY, f64::min);
-    (fits.iter())
-        .filter(|f| f.matched == most && f.error - least < JOIN)
+    (fits(triangles, footprint, turn).unwrap_or_default().iter())
         .map(|f| Pose {
             rotation: f.rotation,
             offset: f.offset,
@@ -985,9 +1106,9 @@ fn finish(
     footprint: &Footprint,
     (pose, orientation, alternatives): (Pose, Orientation, Vec<Pose>),
 ) -> Supplied {
-    let through = pinout.mounting != Mounting::Surface;
+    let through = (pinout.contacts.iter()).all(|c| pinout.through.contains(&c.id));
     let bounds = around(triangles.iter().flatten().copied());
-    let lowest = if pinout.holes.is_empty() {
+    let lowest = if pinout.holes.is_empty() && pinout.through.is_empty() {
         bounds[0][2]
     } else {
         lowest_on_lands(triangles, footprint)
@@ -1002,17 +1123,18 @@ fn finish(
     if let Some(height) = height.filter(|h| h.abs() > COPLANARITY) {
         conflicts.push(Conflict::Seating { height });
     }
+    let shapes: Vec<Vec<Triangle>> = raw.iter().map(|r| r.triangles().collect()).collect();
     let mut matches = Vec::new();
     let mut unmatched = Vec::new();
-    for (land, found) in (footprint.lands.iter()).zip(standing(triangles, footprint, lowest)) {
+    for (land, found) in (footprint.lands.iter()).zip(standing(&shapes, footprint, lowest)) {
         let contact = land.number.clone();
         match found {
             Some(residual) => matches.push(Match { contact, residual }),
             None => unmatched.push(contact),
         }
     }
-    let shapes = (raw.iter())
-        .map(|r| (String::new(), String::new(), None, r.triangles().collect()))
+    let shapes = (shapes.into_iter())
+        .map(|triangles| (String::new(), String::new(), None, triangles))
         .collect();
     let described = parts::describe(shapes, footprint);
     // The parts that the caller bound to a contact, and what contradicts that.

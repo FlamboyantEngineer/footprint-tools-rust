@@ -2,7 +2,7 @@
 
 use footprint_tools::component::{
     Appearance, Component, Finish, Geometry, Glyph, Marking, Rule, Shape, Subject, Visibility,
-    mark, mark_text, meshes,
+    mark, mark_text, meshes, print, text,
 };
 
 use crate::fixture::{all, bga, made, mini4, qfn};
@@ -16,7 +16,7 @@ const INK: Finish = Finish {
 };
 
 fn marked(g: &Geometry) -> Marking {
-    mark(g, &[L, T], INK).unwrap_or_else(|e| panic!("{}: {e}", g.name))
+    mark(g, &[L, T], None, INK).unwrap_or_else(|e| panic!("{}: {e}", g.name))
 }
 
 /// Middle of every pixel: each is four vertices of its own, before the 24 of the dot.
@@ -35,7 +35,7 @@ fn near(a: [f64; 2], b: [f64; 2]) -> bool {
 fn text_is_centred_with_a_dot_at_the_first_contact() {
     let m = marked(&made(&qfn()));
     // 4 mm of body: the pitch is at its largest.
-    assert_eq!((m.pitch, m.anchor), (170_000, [0, 0, 900_000]));
+    assert_eq!((m.pitch, m.anchor), (Some(170_000), [0, 0, 900_000]));
     // Contact 1 is on the left, above the middle.
     assert_eq!(m.dot, Some([-1_830_000, 1_830_000]));
     let p = pixels(&m);
@@ -68,20 +68,23 @@ fn text_is_centred_with_a_dot_at_the_first_contact() {
 #[test]
 fn text_without_a_dot_is_the_same_text() {
     let mut g = made(&qfn());
-    let (dotted, plain) = (marked(&g), mark_text(&g, &[L, T], INK).expect("a marking"));
+    let (dotted, plain) = (
+        marked(&g),
+        mark_text(&g, &[L, T], None, INK).expect("a marking"),
+    );
     assert_eq!(plain.dot, None);
     assert_eq!((plain.anchor, plain.pitch), (dotted.anchor, dotted.pitch));
-    let (all, text) = (&dotted.mesh.mesh.positions, &plain.mesh.mesh.positions);
-    assert_eq!(text.len(), 4 * 22);
-    assert_eq!(all[..text.len()], text[..]);
+    let (all, plain_text) = (&dotted.mesh.mesh.positions, &plain.mesh.mesh.positions);
+    assert_eq!(plain_text.len(), 4 * 22);
+    assert_eq!(all[..plain_text.len()], plain_text[..]);
     // Eleven columns, less the 0.08 of a pitch that the pixels leave.
     let width = plain.mesh.bounds[1][0] - plain.mesh.bounds[0][0];
     assert!((width - 10.92 * 0.17).abs() < 1e-9);
     // Pin 1 does not matter, but some ink does.
     g.first_contact = "99".into();
-    assert_eq!(mark_text(&g, &[L, T], INK), Ok(plain));
+    assert_eq!(mark_text(&g, &[L, T], None, INK), Ok(plain));
     for nothing in [&[][..], &[[0; 7]]] {
-        let e = mark_text(&g, nothing, INK).expect_err("nothing");
+        let e = mark_text(&g, nothing, None, INK).expect_err("nothing");
         assert_eq!((e.rule, e.subject), (Rule::Empty, Subject::Marking));
     }
 }
@@ -95,7 +98,7 @@ fn every_package_takes_two_characters_inside_its_body() {
         let expected = ((hi[0] - lo[0]) / 16)
             .min((hi[1] - lo[1]) / 11)
             .min(170_000);
-        assert_eq!(m.pitch, expected, "{}", d.name);
+        assert_eq!(m.pitch, Some(expected), "{}", d.name);
         for k in 0..2 {
             assert!(m.mesh.bounds[0][k] > lo[k] as f64 / 1e6, "{}", d.name);
             assert!(m.mesh.bounds[1][k] < hi[k] as f64 / 1e6, "{}", d.name);
@@ -125,22 +128,84 @@ fn marking_shows_and_hides_with_the_body() {
     assert!((view.bounds[1][2] - 0.901).abs() < 1e-12);
 }
 
+/// FP-COMP-5.5: a longer line has smaller pixels, or those that are asked for.
+#[test]
+fn a_part_number_fits_the_body() {
+    // Four characters are 22.92 pitches of 0.17 mm, just inside 4 mm; five are not.
+    let g = made(&qfn());
+    let pitch = |n: usize| mark(&g, &vec![L; n], None, INK).expect("fits").pitch;
+    assert_eq!([4, 5, 7].map(pitch), [170_000, 133_333, 95_238].map(Some));
+    assert!(mark(&made(&mini4()), &[L; 3], None, INK).is_ok());
+    let small = mark(&g, &[L; 7], Some(50_000), INK).expect("fits");
+    assert!(near(
+        [
+            small.mesh.bounds[0][1],
+            small.pitch.map_or(0.0, |p| p as f64)
+        ],
+        [-0.05 * 3.46, 50_000.0]
+    ));
+    // As high as asked for, wider than the body, or over the dot.
+    for (n, pitch, fits) in [(7, 98_000, false), (1, 370_000, false), (1, 360_000, true)] {
+        let made = mark(&g, &vec![L; n], Some(pitch), INK);
+        assert_eq!(made.is_ok(), fits, "{n} of {pitch}");
+    }
+}
+
+/// FP-COMP-5.8, FP-COMP-5.9: text in the stroke font, and shapes of the caller.
+#[test]
+fn text_and_shapes_are_printed_on_the_body() {
+    let g = made(&qfn());
+    let size = |m: &Marking| [0, 1].map(|k| m.mesh.bounds[1][k] - m.mesh.bounds[0][k]);
+    let line = text(&g, "LM358DR", None, INK).expect("a text");
+    assert_eq!((line.pitch, line.dot), (None, None));
+    let [width, height] = size(&line);
+    assert!(
+        width > 3.2 && width < 3.6 && height > 0.3,
+        "{width} {height}"
+    );
+    let middle = f64::midpoint(line.mesh.bounds[1][0], line.mesh.bounds[0][0]);
+    assert!(middle.abs() < 0.1, "{middle}");
+    let low = text(&g, "LM358DR", Some(0.3), INK).expect("a text");
+    assert!(size(&low)[1] < 0.45 && size(&low)[0] < width);
+
+    let ring = |r: f64| vec![[-r, -r], [r, -r], [r, r], [-r, r]];
+    let logo = print(&g, &[vec![ring(1.0), ring(0.5)]], INK).expect("a logo");
+    let p = &logo.mesh.mesh.positions;
+    let area: f64 = (logo.mesh.mesh.indices.chunks(3))
+        .map(|t| {
+            let [a, b, c] = [0, 1, 2].map(|k| p[t[k] as usize].map(f64::from));
+            ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])) / 2.0
+        })
+        .sum();
+    assert!((area - 3.0).abs() < 1e-6, "{area}");
+
+    let refused = |m: Result<Marking, footprint_tools::component::Error>| m.expect_err("no").rule;
+    assert_eq!(refused(text(&g, "LM358DR", Some(2.0), INK)), Rule::Range);
+    assert_eq!(refused(text(&g, "L", Some(f64::NAN), INK)), Rule::Range);
+    assert_eq!(refused(text(&g, " ", None, INK)), Rule::Empty);
+    assert_eq!(refused(print(&g, &[vec![ring(2.1)]], INK)), Rule::Range);
+    let nan = vec![[f64::NAN, 0.0], [1.0, 0.0], [1.0, 1.0]];
+    assert_eq!(refused(print(&g, &[vec![nan]], INK)), Rule::Range);
+    assert_eq!(
+        refused(print(&g, &[vec![ring(1.0)[..2].to_vec()]], INK)),
+        Rule::Shape
+    );
+    assert_eq!(refused(print(&g, &[], INK)), Rule::Empty);
+}
+
 #[test]
 fn markings_that_do_not_fit_are_refused() {
     let g = made(&qfn());
     let rule = |g: &Geometry, glyphs: &[Glyph]| {
-        let e = mark(g, glyphs, INK).expect_err("refused");
+        let e = mark(g, glyphs, None, INK).expect_err("refused");
         assert_eq!(e.subject, Subject::Marking);
         e.rule
     };
-    // Four characters are 22.92 pitches of 0.17 mm, just inside 4 mm; five are not.
-    assert!(mark(&g, &[L; 4], INK).is_ok());
-    assert_eq!(rule(&g, &[L; 5]), Rule::Range);
-    // On a small body the pitch leaves room for two.
-    assert_eq!(rule(&made(&mini4()), &[L; 3]), Rule::Range);
+    // Not even the smallest pitch gives room.
+    assert_eq!(rule(&g, &[L; 40]), Rule::Range);
     assert_eq!(rule(&g, &[[32, 0, 0, 0, 0, 0, 0]]), Rule::Shape);
     // Without characters there is still the dot.
-    assert_eq!(pixels(&mark(&g, &[], INK).expect("a dot")).len(), 0);
+    assert_eq!(pixels(&mark(&g, &[], None, INK).expect("a dot")).len(), 0);
 
     let with_body = |max| {
         let mut g = made(&bga());
@@ -149,7 +214,7 @@ fn markings_that_do_not_fit_are_refused() {
         g
     };
     // 0.32 mm across gives the smallest pitch, 0.02 mm.
-    assert!(mark(&with_body([320_000, 320_000, 500_000]), &[L], INK).is_ok());
+    assert!(mark(&with_body([320_000, 320_000, 500_000]), &[L], None, INK).is_ok());
     assert_eq!(
         rule(&with_body([319_999, 320_000, 500_000]), &[L]),
         Rule::Range

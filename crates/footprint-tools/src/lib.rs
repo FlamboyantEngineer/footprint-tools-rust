@@ -178,6 +178,14 @@ pub enum Error {
     UnknownOutline(String),
     /// A package name that does not say which package it is, and why.
     UnknownName(String),
+    /// A supplied 3D model that cannot be used.
+    Model(supplied::ModelError),
+}
+
+impl From<supplied::ModelError> for Error {
+    fn from(e: supplied::ModelError) -> Self {
+        Self::Model(e)
+    }
 }
 
 impl fmt::Display for Error {
@@ -190,6 +198,7 @@ impl fmt::Display for Error {
             Error::Parse(s) => write!(f, "cannot read the spec: {s}"),
             Error::UnknownName(s) => write!(f, "no package from this name: {s}"),
             Error::UnknownOutline(s) => write!(f, "no built-in outline {s:?}"),
+            Error::Model(e) => e.fmt(f),
         }
     }
 }
@@ -215,7 +224,7 @@ impl Error {
             Error::NoFamily => Some("family".into()),
             Error::UnknownOutline(_) => Some("jedec".into()),
             Error::Field { at, .. } => Some(at.into()),
-            Error::Invalid(_) | Error::Parse(_) | Error::UnknownName(_) => None,
+            Error::Invalid(_) | Error::Parse(_) | Error::UnknownName(_) | Error::Model(_) => None,
         }
     }
 

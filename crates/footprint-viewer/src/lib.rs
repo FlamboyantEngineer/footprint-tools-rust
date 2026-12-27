@@ -404,7 +404,7 @@ impl ViewerApp {
                 component::drawn(&g, faces)
             };
             // As matt as the exported VRML has them.
-            self.model.generated = view.scene_model(|m| if m.finish.slot == 1 { 0.4 } else { 0.9 });
+            self.model.generated = view.scene_model(component::Look::of);
             drawn = Some(view);
             Model3d {
                 source: ModelSource::Embedded {

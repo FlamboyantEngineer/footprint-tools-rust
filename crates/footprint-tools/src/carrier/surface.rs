@@ -4,7 +4,7 @@ use std::f64::consts::TAU;
 
 use super::Finish;
 use crate::component::NamedMesh;
-use crate::solid::{Mesh, P3, cross, normalize, sub};
+use crate::solid::{Material, Mesh, P3, cross, normalize, sub};
 
 pub(super) type Xy = [f64; 2];
 
@@ -163,6 +163,7 @@ impl Surface {
             role: None,
             contact: None,
             finish,
+            material: Some(Material::Body),
             bounds: bounds(self.positions.iter().map(place)),
             mesh: Mesh {
                 positions: self.positions.iter().map(|p| single(place(p))).collect(),

@@ -1,5 +1,6 @@
 //! Placing models that somebody else made.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use ecad_model::board::{Model3d, ModelSource};
@@ -61,7 +62,11 @@ fn pinout(contacts: &[Contact], mounting: Mounting) -> Pinout {
     Pinout {
         contacts: contacts.to_vec(),
         first_contact: contacts[0].id.clone(),
-        mounting,
+        through: if mounting == Mounting::Through {
+            contacts.iter().map(|c| c.id.clone()).collect()
+        } else {
+            BTreeSet::new()
+        },
         holes: Vec::new(),
         bindings: Vec::new(),
     }
@@ -341,6 +346,29 @@ fn a_surface_part_goes_in_by_its_pegs() {
     let s = place(&parts, &entry(), &p, POLARIZED).expect("fits");
     assert_eq!(s.diagnostics.orientation, Orientation::Only);
     assert!((s.bounds[0][2] + 0.8).abs() < 1e-9 && s.check(true).is_ok());
+}
+
+/// FP-COMP-4.7: a chip whose body and terminals lie in one plane stands on both of its contacts, as
+/// three solids and as a single one.
+#[test]
+fn a_flat_chip_stands_on_its_contacts() {
+    let three = [
+        cuboid("1", [-0.8, -0.4, 0.0], [-0.5, 0.4, 0.6]),
+        cuboid("2", [-0.5, -0.4, 0.0], [0.5, 0.4, 0.6]),
+        cuboid("3", [0.5, -0.4, 0.0], [0.8, 0.4, 0.6]),
+    ];
+    let one = [cuboid("1", [-0.8, -0.4, 0.0], [0.8, 0.4, 0.6])];
+    for model in [&three[..], &one[..]] {
+        for how in [Placement::Given, ANY] {
+            let s = place(model, &entry(), &two_contacts(), how).expect("placed");
+            assert_eq!(s.check(false), Ok(()), "{} solids", model.len());
+            assert_eq!(s.diagnostics.matches.len(), 2);
+        }
+    }
+    // Beside its contacts it stands on none.
+    let aside = [cuboid("1", [-0.8, 1.4, 0.0], [0.8, 2.2, 0.6])];
+    let s = place(&aside, &entry(), &two_contacts(), Placement::Given).expect("placed");
+    assert_eq!(s.diagnostics.unmatched, ["1", "2"]);
 }
 
 #[test]
@@ -706,4 +734,202 @@ fn step_solids_keep_names_and_colours() {
     );
     let c = s.parts[1].color.expect("a colour");
     assert!((0..4).all(|k| (c[k] - gold[k]).abs() < 0.01), "{c:?}");
+}
+
+/// FP-COMP-4.3: four contacts on the board and two tabs through it, as a socket has them.
+#[test]
+fn contacts_on_the_board_and_through_it_go_together() {
+    let size = Size::new(400_000, 800_000);
+    let mut contacts: Vec<Contact> = (0..4)
+        .map(|i| {
+            let at = Point::new(-1_500_000 + 1_000_000 * i, 1_500_000);
+            Contact::rect((i + 1).to_string(), at, size, 0)
+        })
+        .collect();
+    for (id, x) in [("S1", -3_000_000), ("S2", 3_000_000)] {
+        contacts.push(Contact::rect(
+            id,
+            Point::new(x, 0),
+            Size::new(500_000, 500_000),
+            0,
+        ));
+    }
+    let mut parts = vec![cuboid("shell", [-3.4, -2.0, 0.3], [3.4, 1.0, 2.5])];
+    for c in &contacts {
+        let [x, y] = [c.center.x, c.center.y].map(|v| v as f64 / 1e6);
+        let [w, d] = [c.size.width, c.size.height].map(|v| v as f64 / 2e6);
+        let [z0, z1] = if c.id.starts_with('S') {
+            [-1.0, 0.3]
+        } else {
+            [0.0, 0.3]
+        };
+        parts.push(cuboid(&c.id, [x - w, y - d, z0], [x + w, y + d, z1]));
+    }
+    let mut p = pinout(&contacts, Mounting::Surface);
+    p.through = ["S1", "S2"].map(String::from).into();
+    for how in [Placement::Given, ANY] {
+        let s = place(&parts, &entry(), &p, how).expect("placed");
+        let d = &s.diagnostics;
+        near(d.pose.offset, [0.0; 3]);
+        assert_eq!(
+            (d.matches.len(), d.conflicts.len()),
+            (6, 0),
+            "{how:?}: {d:?}"
+        );
+        assert_eq!(s.check(true), Ok(()), "{how:?}");
+    }
+    p.through.insert("S3".into());
+    let e = place(&parts, &entry(), &p, ANY).expect_err("no such contact");
+    assert_eq!(
+        (e.rule, e.subject),
+        (Rule::Unknown, Subject::Contact("S3".into()))
+    );
+}
+
+/// FP-COMP-4.1: a block that a library gives in place of a file is a part among the others, where it
+/// is drawn.
+#[test]
+fn an_extruded_block_is_a_part() {
+    use ecad_model::geometry::Contour;
+    let block = Model3d {
+        source: ModelSource::Extruded {
+            outline: Contour::from_points(&[
+                Point::new(-500_000, -400_000),
+                Point::new(500_000, -400_000),
+                Point::new(500_000, 400_000),
+                Point::new(-500_000, 400_000),
+            ]),
+            standoff: 100_000,
+            height: 600_000,
+            color: None,
+        },
+        // It applies to files.
+        rotation: [0.0, 0.0, 90.0],
+        ..entry()
+    };
+    let ends = [
+        cuboid("1", [-0.95, -0.35, 0.0], [-0.5, 0.35, 0.6]),
+        cuboid("2", [0.5, -0.35, 0.0], [0.95, 0.35, 0.6]),
+    ];
+    let own = entry();
+    let models = [
+        EcadModel {
+            entry: &own,
+            data: ModelData::Meshes(&ends),
+        },
+        EcadModel {
+            entry: &block,
+            data: ModelData::Embedded,
+        },
+    ];
+    let s = from_ecad(&models, &two_contacts(), &Placement::Given).expect("placed");
+    assert_eq!(s.parts.len(), 3);
+    assert_eq!((s.parts[2].model, s.parts[2].facing), (1, Facing::Outward));
+    let about = s.parts[2]
+        .bounds
+        .map(|p| p.map(|v| (v * 1e5).round() / 1e5));
+    assert_eq!(about, [[-0.5, -0.4, 0.1], [0.5, 0.4, 0.6]]);
+}
+
+/// A generated SOT-23 as a library footprint with its STEP or VRML file.
+#[cfg(feature = "step")]
+fn sot23(name: &str, step: bool) -> (Model3d, ecad_model::board::Board) {
+    use footprint_tools::{Pick, Spec, ecad, export, generate};
+    let spec = Spec::from_toml("jedec = \"SOT-23\"").expect("a spec");
+    let made = generate(&spec, Pick::Nom, &std::collections::BTreeMap::new()).expect("generates");
+    let data = if step {
+        export::step::write(&made.model, &export::step::StepInfo::default())
+    } else {
+        export::wrl::write(&made.model)
+    };
+    let model = embedded(name, data.as_bytes());
+    (model.clone(), ecad::to_board(&made.footprint, vec![model]))
+}
+
+/// FP-COMP-4.11: the model of a library footprint is drawn with its pins, to be clicked and styled.
+#[cfg(feature = "step")]
+#[test]
+fn a_library_model_is_drawn_with_its_pins() {
+    use footprint_tools::component::{PinStyles, Style, of_model};
+    let (model, board) = sot23("sot23.step", true);
+    let view = of_model(&model, &board).expect("reads");
+    let mut pins: Vec<_> = view.meshes.iter().map(|m| m.contact.as_deref()).collect();
+    pins.sort_unstable();
+    assert_eq!(pins, [None, Some("1"), Some("2"), Some("3")]);
+    let lead = view
+        .meshes
+        .iter()
+        .find(|m| m.contact.as_deref() == Some("2"));
+    let lead = lead.expect("lead 2");
+    // Its foot, beyond the body.
+    let x = lead.bounds[usize::from(lead.bounds[0][0] >= -1.0)][0] * 0.95;
+    let from = [x, f64::midpoint(lead.bounds[0][1], lead.bounds[1][1]), 5.0];
+    let styles = PinStyles {
+        body: Style::faded(0.5),
+        ..PinStyles::default()
+    };
+    let hit = view.pick(&styles, from, [0.0, 0.0, -1.0]);
+    assert_eq!(hit.and_then(|m| m.contact.as_deref()), Some("2"));
+
+    // Moved to another place by its entry it meets no pads, and stays as it is in the file.
+    let pinned = |view: &footprint_tools::component::View| {
+        view.meshes.iter().filter(|m| m.contact.is_some()).count()
+    };
+    let aside = Model3d {
+        offset: Point3 {
+            x: mm(20.0),
+            ..Point3::default()
+        },
+        ..model
+    };
+    let moved = of_model(&aside, &board).expect("reads");
+    assert_eq!((pinned(&moved), moved.bounds), (0, view.bounds));
+
+    // A VRML file is read as one mesh for each look: its leads belong to no pad alone.
+    let (model, board) = sot23("sot23.wrl", false);
+    let view = of_model(&model, &board).expect("reads");
+    assert_eq!((view.meshes.len(), pinned(&view)), (2, 0));
+    let e = of_model(&entry(), &board).expect_err("no contents");
+    assert_eq!(
+        e.reason,
+        footprint_tools::supplied::ModelReason::NotEmbedded
+    );
+    let e = of_model(&embedded("a.step", b"nothing"), &board).expect_err("no model");
+    assert_eq!(e.reason, footprint_tools::supplied::ModelReason::Unreadable);
+}
+
+/// FP-COMP-4.10: the pads of a library footprint are the contacts of its pinout.
+#[cfg(feature = "step")]
+#[test]
+fn a_library_footprint_is_a_pinout() {
+    let (model, board) = sot23("sot23.step", true);
+    let pinout = Pinout::of_board(&board);
+    let ids: Vec<&str> = pinout.contacts.iter().map(|c| c.id.as_str()).collect();
+    assert_eq!(
+        (ids, pinout.first_contact.as_str()),
+        (vec!["1", "2", "3"], "1")
+    );
+    assert!(pinout.through.is_empty());
+    let data = ModelData::Embedded;
+    let s = from_ecad(
+        &[EcadModel {
+            entry: &model,
+            data,
+        }],
+        &pinout,
+        &POLARIZED,
+    )
+    .expect("fits");
+    assert_eq!((s.check(true), s.diagnostics.matches.len()), (Ok(()), 3));
+
+    let spec = footprint_tools::Spec::from_toml("jedec = \"DIP-8\"").expect("a spec");
+    let made = footprint_tools::generate(
+        &spec,
+        footprint_tools::Pick::Nom,
+        &std::collections::BTreeMap::new(),
+    )
+    .expect("generates");
+    let board = footprint_tools::ecad::to_board(&made.footprint, Vec::new());
+    let dip = Pinout::of_board(&board);
+    assert_eq!((dip.contacts.len(), dip.through.len()), (8, 8));
 }

@@ -136,6 +136,35 @@ pub fn qfp() -> Drawing {
     gull("QFP-32", size, c, 800_000, [120_000, 120_000])
 }
 
+pub fn qfp100() -> Drawing {
+    let c = perimeter([25; 4], 7_800_000, 500_000, [700_000, 220_000]);
+    let size = [14_000_000, 14_000_000, 1_400_000];
+    gull("QFP-100", size, c, 500_000, [120_000, 120_000])
+}
+
+/// Eight terminals and an exposed pad that is not square.
+pub fn dfn() -> Drawing {
+    let mut c = perimeter([4, 0, 4, 0], 1_300_000, 650_000, [400_000, 300_000]);
+    c.push(Contact::rect(
+        "9",
+        Point::ZERO,
+        Size::new(1_600_000, 2_400_000),
+        20_000,
+    ));
+    let mut v = body(3_000_000, 3_000_000, 900_000, 650_000);
+    v.retain(|(id, ..)| *id != "coplanarity");
+    v.extend([
+        ("contact_length", 400_000, 20_000),
+        ("contact_width", 300_000, 20_000),
+        ("contact_thickness", 100_000, 10_000),
+        ("exposed_width", 1_600_000, 20_000),
+        ("exposed_depth", 2_400_000, 20_000),
+    ]);
+    let mut d = drawing("DFN-8", Template::NoLead, c, "contact_thickness", &v);
+    d.exposed_contact = Some("9".into());
+    d
+}
+
 pub fn qfn() -> Drawing {
     let mut c = perimeter([4; 4], 1_800_000, 500_000, [450_000, 200_000]);
     let exposed = Size::new(2_000_000, 2_000_000);

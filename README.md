@@ -285,7 +285,7 @@ use ecad_model::board::Board;
 use footprint_tools::edit::{self, FootprintEdit, PadEdit};
 
 /// Longer lands, 0.1 mm further out, and what changed in words.
-fn longer(footprint: &Board) -> Result<(Board, Vec<String>), footprint_tools::Error> {
+fn longer(footprint: &Board) -> Result<(Board, Vec<String>), edit::EditError> {
     let edit = FootprintEdit {
         name: Some("SOIC-8_long".into()),
         pads: vec![PadEdit {
@@ -330,7 +330,7 @@ fn drawn(drawing: &Drawing) -> Result<View, Error> {
 /// STEP with one named solid each, and GLB of the package marked with 5 × 7 characters and a pin 1 dot.
 fn files(package: Geometry, text: &[Glyph], ink: Finish) -> Result<(String, Vec<u8>), Error> {
     let step = component::step(&package)?;
-    let marking = component::mark(&package, text, ink)?;
+    let marking = component::mark(&package, text, None, ink)?;
     let view = component::meshes(&package.into(), &Appearance::default(), Visibility::default())?;
     Ok((step, component::glb(&view.with(&marking), "name")))
 }

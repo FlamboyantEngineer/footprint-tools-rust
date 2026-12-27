@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use footprint_tools::spec::Family;
-use footprint_tools::supplied::{Fit, Triangle, fit};
+use footprint_tools::supplied::{Fit, Triangle, fit, fits};
 use footprint_tools::{Generated, Pick, Settings, Spec, generate_with, parts};
 
 fn generate(text: &str) -> Generated {
@@ -205,6 +205,22 @@ fn a_part_that_fits_both_ways_says_so() {
     let no_pegs: Vec<Triangle> = (t[..4 * 24].iter().chain(&t[t.len() - 12..]).copied()).collect();
     let f = fit(&no_pegs, &fp, None).expect("fits");
     assert_eq!((f.rotation, f.matched, f.alternatives), ([0.0; 3], 4, 1));
+}
+
+/// FP-SUP-2.12: every way around that fits as well is there to choose from, the best first.
+#[test]
+fn a_part_that_fits_both_ways_can_be_turned_around() {
+    let fp = generate("jedec = \"0805\"").footprint;
+    let chip = block([-1.0, -0.625, 0.0], [1.0, 0.625, 0.6], 0.0);
+    let all = fits(&chip, &fp, None).expect("fits");
+    let first = fit(&chip, &fp, None).expect("fits");
+    assert_eq!((all[0], all.len()), (first, first.alternatives + 1));
+    let half = |f: &Fit| {
+        let turn = (f.rotation[2] - first.rotation[2]).rem_euclid(360.0);
+        f.rotation[..2] == first.rotation[..2] && (turn - 180.0).abs() < 1e-9
+    };
+    assert_eq!(all.iter().filter(|f| half(f)).count(), 1, "{all:?}");
+    assert!(all.iter().all(|f| f.matched == first.matched));
 }
 
 /// Surface parts: every generated model stands on its own footprint without being moved.
@@ -583,6 +599,44 @@ fn a_supplied_step_file_takes_colors_by_part() {
     assert_eq!(data[..], wrl[..]);
 }
 
+/// FP-SUP-1.6: a file with names in another encoding than UTF-8 takes colours, and keeps the bytes of
+/// the names.
+#[cfg(feature = "step")]
+#[test]
+fn a_step_file_in_latin_1_takes_colors() {
+    use ecad_model::board::ModelSource;
+    use footprint_tools::spec::{Color, SuppliedModel};
+    use footprint_tools::{export, supplied};
+
+    let g = generate("jedec = \"SOT-23\"");
+    let info = export::step::StepInfo {
+        name: "GehXuse".into(),
+        ..export::step::StepInfo::default()
+    };
+    let mut step = export::step::write(&g.model, &info).into_bytes();
+    let count = |bytes: &[u8]| bytes.windows(7).filter(|w| w == b"Geh\xe4use").count();
+    let names: Vec<usize> = (0..step.len())
+        .filter(|i| step[*i..].starts_with(b"GehXuse"))
+        .collect();
+    for i in &names {
+        step[i + 3] = 0xe4;
+    }
+    assert!(!names.is_empty() && count(&step) == names.len());
+    let spec = SuppliedModel {
+        file: "sot23.step".into(),
+        colors: BTreeMap::from([("*".to_owned(), Color::Hex("#101010".into()))]),
+        ..SuppliedModel::default()
+    };
+    let (model, _) = supplied::place(&spec, &step, &g.footprint).expect("placed");
+    let list = parts::of_supplied(&model, &g.footprint).expect("parts");
+    let dark = |p: &parts::Part| p.color.is_some_and(|c| (c[0] - 16.0 / 255.0).abs() < 0.005);
+    assert!(list.len() == 4 && list.iter().all(dark));
+    let ModelSource::Embedded { data, .. } = &model.source else {
+        panic!("not embedded");
+    };
+    assert_eq!(count(data), names.len());
+}
+
 /// One file placed several times: read once, the same contents each time.
 #[cfg(feature = "models")]
 #[test]
@@ -615,6 +669,26 @@ fn a_model_file_is_placed_again() {
     file.place(&spec, &other.footprint)
         .expect_err("does not fit");
     file.place(&spec, &small.footprint).expect("fits once more");
+}
+
+/// FP-SUP-2.2: a place that the spec gives does not make a model of any file.
+#[cfg(feature = "models")]
+#[test]
+fn a_file_that_is_no_model_is_refused_wherever_it_goes() {
+    use footprint_tools::spec::SuppliedModel;
+    use footprint_tools::supplied::place;
+
+    let made = generate("jedec = 'SOT-23'");
+    for file in ["a.wrl", "a.stl", "a.step", "a.sldprt"] {
+        let spec = SuppliedModel {
+            file: file.into(),
+            rotation: Some([0.0; 3]),
+            offset: Some([0.0; 3]),
+            ..SuppliedModel::default()
+        };
+        let e = place(&spec, b"%PDF-1.7 <html>", &made.footprint).expect_err(file);
+        assert!(e.to_string().contains(file), "{e}");
+    }
 }
 
 /// Without the STEP reader, a STEP file is refused with the reason.

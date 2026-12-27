@@ -168,7 +168,7 @@ fn place(
     what: &str,
 ) -> Result<(Model3d, Option<&'static str>), Error> {
     let file = file.ok_or_else(|| unread(own, what))?;
-    let (placed, fit) = (file.place(own, &made.footprint)).map_err(|e| within(what, e))?;
+    let (placed, fit) = (file.place(own, &made.footprint)).map_err(|e| within(what, e.into()))?;
     Ok((placed, fit.and_then(|f| f.warning())))
 }
 
@@ -196,6 +196,10 @@ fn within(what: &str, e: Error) -> Error {
             message: format!("{what}: {message}"),
         },
         Error::Parse(s) => Error::Parse(format!("{what}: {s}")),
+        Error::Model(mut e) => {
+            e.detail.insert_str(0, &format!("{what}: "));
+            Error::Model(e)
+        }
         e @ (Error::MissingDimension(_)
         | Error::NoFamily
         | Error::UnknownOutline(_)
@@ -236,7 +240,7 @@ impl Drawn {
         match (&self.model, file) {
             (None, _) => Ok(parts::of_model(&made.model, &made.footprint)),
             (Some(model), _) if model.format != ModelFormat::Step => Ok(Vec::new()),
-            (Some(model), Some(file)) => file.parts(model, &made.footprint),
+            (Some(model), Some(file)) => Ok(file.parts(model, &made.footprint)?),
             (Some(model), None) => supplied(model, made),
         }
     }
@@ -244,7 +248,7 @@ impl Drawn {
 
 #[cfg(feature = "step")]
 fn supplied(model: &Model3d, made: &Generated) -> Result<Vec<Part>, Error> {
-    parts::of_supplied(model, &made.footprint)
+    Ok(parts::of_supplied(model, &made.footprint)?)
 }
 
 #[cfg(all(feature = "models", not(feature = "step")))]

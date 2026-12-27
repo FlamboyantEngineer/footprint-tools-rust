@@ -1514,10 +1514,19 @@ impl Solid {
         for v in &mut self.vertices {
             *v = turn(*v);
         }
+        self.exact = self.exact.and_then(|exact| match exact {
+            Exact::Sphere { center, radius } => Some(Exact::Sphere {
+                center: turn(center),
+                radius,
+            }),
+            // These stand upright, whatever way the solid is turned: its curves tell the rest.
+            Exact::TruncatedSphere { .. } | Exact::Cylinder { .. } => None,
+        });
         for c in &mut self.curves {
             c.center = turn(c.center);
-            if let CurveShape::Cylinder(axis) = &mut c.shape {
-                *axis = turn(*axis);
+            match &mut c.shape {
+                CurveShape::Cylinder(axis) | CurveShape::Torus { axis, .. } => *axis = turn(*axis),
+                CurveShape::Sphere => {}
             }
         }
         for v in self.blends.iter_mut().flatten() {
