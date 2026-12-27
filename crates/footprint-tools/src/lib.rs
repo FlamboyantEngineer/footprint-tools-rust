@@ -51,7 +51,7 @@
 //! | Get one from a package name | [`lookup`] |
 //! | Draft one from a datasheet | [`table`], [`drawing`], `pdf` |
 //! | Tell which datasheet it is | [`datasheet`] |
-//! | Lay out the package | [`family`], [`ipc`], [`pinmap`], giving a [`Package`] |
+//! | Lay out the package | [`ipc`] for the lands, giving a [`Package`] |
 //! | Draw the footprint | [`footprint`], and [`shape`] for drawings of its own |
 //! | Build the 3D model | [`model`] from [`solid`], or [`supplied`] for a manufacturer's |
 //! | Name and colour its parts | [`parts`] |
@@ -104,7 +104,7 @@ pub mod explicit;
 pub mod export;
 #[cfg(feature = "models")]
 mod faceted;
-pub mod family;
+mod family;
 pub mod footprint;
 mod inside;
 pub mod ipc;
@@ -119,7 +119,7 @@ pub mod part;
 pub mod parts;
 #[cfg(feature = "pdf")]
 pub mod pdf;
-pub mod pinmap;
+mod pinmap;
 pub mod plan;
 mod resistance;
 mod rows;

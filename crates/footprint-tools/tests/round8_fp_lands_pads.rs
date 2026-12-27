@@ -217,8 +217,8 @@ fn an_endless_row_name_is_no_position() {
         "jedec = 'BGA-64-5x5-0.5'\n[pins]\nmissing = ['{name}1:B2']"
     ));
     assert!(m.contains("pins.missing"), "{m}");
-    assert_eq!(footprint_tools::family::bga_row_index("AA"), Some(20));
-    assert_eq!(footprint_tools::family::bga_row_index(&name), None);
+    assert_eq!(footprint_tools::spec::bga_row_index("AA"), Some(20));
+    assert_eq!(footprint_tools::spec::bga_row_index(&name), None);
 }
 
 /// Edges of a closed outline that cross each other.
