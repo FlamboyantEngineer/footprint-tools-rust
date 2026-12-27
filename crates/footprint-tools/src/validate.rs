@@ -454,6 +454,14 @@ fn short(v: f64) -> f64 {
     (v * 1e6).round() / 1e6
 }
 
+/// The board stores a pad size and its margin as two independently rounded lengths.
+fn positive_size(size: [f64; 2], margin: f64) -> bool {
+    use ecad_model::geometry::mm;
+
+    size.into_iter()
+        .all(|v| v.is_finite() && v + 2.0 * margin > 0.0 && mm(v) > -2 * mm(margin))
+}
+
 /// Checks the body and the lands made for one pick.
 pub(crate) fn made(body: &Body, pins: &[Pin]) -> Result<(), Error> {
     if body.z1 <= body.z0 {
@@ -480,8 +488,7 @@ pub(crate) fn made(body: &Body, pins: &[Pin]) -> Result<(), Error> {
         );
     }
     for land in pins.iter().flat_map(|p| &p.lands) {
-        let sized = land.size.iter().all(|v| v.is_finite() && *v > 0.0);
-        if !sized || land.center.iter().any(|v| !v.is_finite()) {
+        if !positive_size(land.size, 0.0) || land.center.iter().any(|v| !v.is_finite()) {
             return invalid(format!("the land of pad {} has no size", land.number));
         }
         if let (Some(hole), None) = (land.drill, &land.side)
@@ -518,10 +525,12 @@ pub(crate) fn made(body: &Body, pins: &[Pin]) -> Result<(), Error> {
         }
         // Without windows of its own, the paste is the land less the margin. That of a free-form
         // land is its own mask opening, which was checked with it.
-        let plain = land.paste.is_none() && !matches!(land.shape, LandShape::Polygon(_));
-        let paste = land.paste.iter().flatten().map(|a| a.size);
-        let shrunk = plain.then(|| land.size.map(|v| v + 2.0 * land.paste_margin));
-        if (paste.chain(shrunk).flatten()).any(|v| !v.is_finite() || v <= 0.0) {
+        let free_form = matches!(land.shape, LandShape::Polygon(_));
+        let paste = match &land.paste {
+            Some(openings) => openings.iter().all(|a| positive_size(a.size, 0.0)),
+            None => free_form || positive_size(land.size, land.paste_margin),
+        };
+        if !paste {
             return field(
                 "footprint.paste_margin",
                 format!(
@@ -530,9 +539,11 @@ pub(crate) fn made(body: &Body, pins: &[Pin]) -> Result<(), Error> {
                 ),
             );
         }
-        if let Some(mask) = &land.mask
-            && mask.size.iter().any(|v| !v.is_finite() || *v <= 0.0)
-        {
+        let mask = match &land.mask {
+            Some(opening) => positive_size(opening.size, 0.0),
+            None => free_form || positive_size(land.size, land.mask_margin.unwrap_or_default()),
+        };
+        if !mask {
             return invalid(format!(
                 "the mask opening of pad {} has no size",
                 land.number
