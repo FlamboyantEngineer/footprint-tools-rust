@@ -61,6 +61,7 @@
 //! | Show it on its reel | [`carrier`] |
 //! | Change a footprint of a library | [`edit`] |
 //! | Write files | [`export`], and [`ecad`] for the KiCad and Altium writers and the viewers |
+//! | Make the files of a KiCad or Altium library | `library` |
 //!
 //! [`generate`] and [`generate_with`] do the middle steps; the modules behind them are public for
 //! callers that need one alone, such as [`ipc::Ipc::pair`]. [`Settings`] holds the house style.
@@ -79,6 +80,7 @@
 //! - `pdf-render`: `pdf`, and pictures of the pages.
 //! - `models`: `supplied::place`, for supplied VRML and STL models, and `supplied::to_step`.
 //! - `step`: `models`, and STEP files with the colours of their parts.
+//! - `kicad`, `altium`: the module `library`, with the files of such a library.
 //! - `symbols` with `models`: the module `part`, which draws a whole part with its checks.
 
 #![cfg_attr(
@@ -109,6 +111,8 @@ pub mod footprint;
 mod inside;
 pub mod ipc;
 pub mod jedec;
+#[cfg(any(feature = "kicad", feature = "altium"))]
+pub mod library;
 pub mod lookup;
 pub mod model;
 mod naming;

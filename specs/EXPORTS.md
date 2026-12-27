@@ -86,6 +86,22 @@ All writers return bytes or text and cannot fail. Heights are measured from the 
 - **FP-FILE-4.4** `kicad_tools` stores it in the footprint without a 3D model entry, so that KiCad does not
   draw it, and reads both back. `SceneOptions::models` of `pcb-scene3d` chooses which to show.
 
+## 5. Library folders
+
+`library::kicad` (feature `kicad`) and `library::altium` (feature `altium`) give the files of a library
+in memory, as paths in its folder with their contents, and [diagnostics](CONVENTIONS.md#3-generation) for
+what it does not hold. They write nothing. `fptool` writes them, see [CLI.md](CLI.md#3-libraries).
+
+- **FP-FILE-5.1** A KiCad library `X` has `X.pretty/<name>.kicad_mod` for each part, and in `X.3dshapes` a
+  STEP and a VRML model for each pick, with `_min` and `_max` behind the names of those two.
+- **FP-FILE-5.2** The footprints look for their models in `KicadOptions::model_dir`, which is
+  `${KIPRJMOD}/X.3dshapes` when nothing else is given. `embed` also stores the nominal model inside.
+- **FP-FILE-5.3** Two parts that need different files of one path, whatever its case, are an error. The
+  same contents are one file.
+- **FP-FILE-5.4** A supplied model takes the place of the generated ones under its own file name. An Altium
+  library holds STEP models only, so another format is converted, with a diagnostic. A model for
+  analysis goes into the KiCad footprint and not into an Altium library, which a diagnostic says once.
+
 ## Tested with
 
 Windows 11, 22 December 2026. The editor and board rule checks remain open.

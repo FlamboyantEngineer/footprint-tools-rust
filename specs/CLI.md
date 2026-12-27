@@ -5,10 +5,10 @@ The command line. Its source is one file,
 [`crates/footprint-cli/tests/cli.rs`](../crates/footprint-cli/tests/cli.rs).
 
 ```sh
-fptool list
+fptool list [--json]
 fptool generate <spec.toml|spec.json>... [--jedec ID]... [options]
-fptool find NAME [--out spec.toml]
-fptool parts <spec> | --jedec ID [--model FILE]
+fptool find NAME [--out spec.toml] [--json]
+fptool parts <spec> | --jedec ID [--model FILE] [--json]
 fptool survey <model.step|model.wrl>
 fptool extract <datasheet.pdf|table.txt> [--out spec.toml] [--page N] [--dump]
 ```
@@ -23,6 +23,8 @@ fptool extract <datasheet.pdf|table.txt> [--out spec.toml] [--page N] [--dump]
   byte order mark.
 - **FP-CLI-1.3** `list` prints the id, standard and description of every built-in outline.
 - **FP-CLI-1.4** There is no `--help` or `--version`.
+- **FP-CLI-1.5** With `--json`, `list`, `find` and `parts` print one JSON array instead of text: the
+  [outlines](OUTLINES.md#1-use), the [candidates](NAMES.md#1-results) and the parts of the model.
 
 ## 2. `generate`
 
@@ -34,6 +36,7 @@ fptool extract <datasheet.pdf|table.txt> [--out spec.toml] [--page N] [--dump]
 | `--format LIST` | Of `step,wrl,glb,stl,svg,json` | all |
 | `--set KEY=VALUE` | A marking value; may be repeated | the spec's |
 | `--kicad DIR` | Also write a KiCad library | |
+| `--model-dir PATH` | Where the KiCad footprints look for their models | `${KIPRJMOD}/<lib>.3dshapes` |
 | `--embed` | Put the STEP model inside the `.kicad_mod` | off |
 | `--altium DIR` | Also write an Altium library | |
 | `--lib NAME` | Name of the libraries | `footprint-tools` |
@@ -83,7 +86,8 @@ fptool extract <datasheet.pdf|table.txt> [--out spec.toml] [--page N] [--dump]
   `DIR/<lib>.3dshapes/` the nominal model as `<name>.step` and `.wrl` and the others with `_min` and
   `_max`, whatever `--pick` says.
 - **FP-CLI-3.2** The footprint refers to `${KIPRJMOD}/<lib>.3dshapes/<name>.step`. The library therefore
-  works from the project's folder. A supplied model is copied there under its own file name.
+  works from the project's folder. `--model-dir` names another place, such as
+  `${MY_LIBS}/<lib>.3dshapes` for a library that several projects share; the files stay in `DIR`. A supplied model is copied there under its own file name.
   If two supplied models in one run would write different bytes to the same KiCad model file
   (ignoring case), generation fails before writing anything and names both. Identical models can share
   a file.
@@ -112,7 +116,8 @@ fptool extract <datasheet.pdf|table.txt> [--out spec.toml] [--page N] [--dump]
   `--out`, and the rest to standard output. Without `--out` the draft goes to standard output, and
   the rest, with the text of `--dump`, to standard error.
 - **FP-CLI-5.3** Every note stands in the draft as a comment, `# CHECK: ...`.
-- **FP-CLI-5.4** `--page N` reads one page only, counted from 1. `--dump` prints the text of the pages.
+- **FP-CLI-5.4** `--page N` reads one page only, counted from 1: no other page costs time or can fail. A page
+  that is not there is an error, and text has only page 1. `--dump` prints the text of the pages.
 
 ## 6. `find`
 

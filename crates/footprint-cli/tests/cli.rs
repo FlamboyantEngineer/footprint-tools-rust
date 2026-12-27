@@ -3,6 +3,7 @@
 mod fixture;
 
 use fixture::folder;
+use std::fmt::Write as _;
 use std::path::Path;
 use std::process::{Command, Output};
 
@@ -141,4 +142,163 @@ fn a_name_becomes_a_spec() {
     let unknown = fptool(&dir, &["find", "FOO-8"]);
     assert_eq!(unknown.status.code(), Some(1));
     assert!(text(&unknown.stderr).contains("not a kind of package"));
+}
+
+/// FP-CLI-1.5: what the lists say is data for another program.
+#[test]
+fn lists_are_printed_as_json() {
+    let dir = folder("json");
+    let read = |args: &[&str]| -> serde_json::Value {
+        let out = fptool(&dir, args);
+        assert!(out.status.success(), "{}", text(&out.stderr));
+        serde_json::from_slice(&out.stdout).expect("JSON")
+    };
+    let found = read(&["find", "--json", "LQFP48", "--out", "a.toml"]);
+    assert_eq!(found[0]["name"], "LQFP-48-7x7-0.5");
+    assert_eq!(found[0]["spec"]["jedec"], found[0]["name"]);
+    assert_eq!(found[0]["origins"]["e"], "standard");
+    assert!(found[0]["notes"].is_array());
+    assert!(files(&dir).contains(&"a.toml".to_owned()));
+    let all = read(&["list", "--json"]);
+    assert!(all.as_array().is_some_and(|a| a.len() > 2000));
+    assert_eq!(
+        (&all[0]["jedec"], &all[0]["dims"]["L"]["nom"]),
+        (&"01005".into(), &0.4.into())
+    );
+    let parts = read(&["parts", "--jedec", "0603", "--json"]);
+    let ids: Vec<_> = (parts.as_array().expect("a list").iter())
+        .map(|p| p["id"].clone())
+        .collect();
+    assert!(ids.contains(&"body".into()), "{ids:?}");
+    assert_eq!(fptool(&dir, &["list", "all"]).status.code(), Some(1));
+}
+
+/// A PDF with these contents of its pages. `/X` is a drawing that repeats itself without end.
+fn pdf(contents: &[&str]) -> Vec<u8> {
+    let mut objects = vec![
+        "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+        String::new(),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>".into(),
+    ];
+    let stream = |dict: &str, body: &str| {
+        let length = body.len();
+        format!("<< {dict} /Length {length} >>\nstream\n{body}\nendstream")
+    };
+    let form = "/Type /XObject /Subtype /Form /BBox [0 0 600 800]";
+    for next in 5..13 {
+        let own = format!("{form} /Resources << /XObject << /X {next} 0 R >> >>");
+        objects.push(stream(&own, &"/X Do ".repeat(10)));
+    }
+    objects.push(stream(form, "0 0 m 9 9 l S"));
+    let mut kids = String::new();
+    for content in contents {
+        let page = objects.len() + 1;
+        write!(kids, "{page} 0 R ").expect("text");
+        objects.push(format!(
+            "<< /Type /Page /Parent 2 0 R /Contents {} 0 R >>",
+            page + 1
+        ));
+        objects.push(stream("", content));
+    }
+    objects[1] = format!(
+        "<< /Type /Pages /Kids [{kids}] /Count {} /MediaBox [0 0 600 800] \
+         /Resources << /Font << /F 3 0 R >> /XObject << /X 4 0 R >> >> >>",
+        contents.len()
+    );
+    let mut out = "%PDF-1.7\n".to_owned();
+    let mut table = String::new();
+    for (i, object) in objects.iter().enumerate() {
+        writeln!(table, "{:010} 00000 n ", out.len()).expect("text");
+        write!(out, "{} 0 obj\n{object}\nendobj\n", i + 1).expect("text");
+    }
+    let (start, size) = (out.len(), objects.len() + 1);
+    write!(
+        out,
+        "xref\n0 {size}\n0000000000 65535 f \n{table}trailer\n<< /Size {size} /Root 1 0 R >>\n\
+         startxref\n{start}\n%%EOF\n"
+    )
+    .expect("text");
+    out.into_bytes()
+}
+
+/// FP-CLI-5.4: one page is read alone.
+#[test]
+fn a_page_is_read_without_the_others() {
+    let dir = folder("page");
+    let rows = [
+        "PACKAGE SOIC-8",
+        "MILLIMETERS",
+        "SYMBOL     MIN     NOM     MAX",
+        "A     1.35     1.55     1.75",
+        "D     4.80     4.90     5.00",
+        "E     5.80     6.00     6.20",
+        "E1     3.80     3.90     4.00",
+        "L     0.40     0.60     1.27",
+        "b     0.31     0.41     0.51",
+        "e     1.27 BSC",
+    ];
+    let mut content = String::new();
+    for (i, row) in rows.iter().enumerate() {
+        for (k, cell) in row.split("     ").enumerate() {
+            let (x, y) = (50 + 100 * k, 700 - 20 * i);
+            writeln!(content, "BT /F 10 Tf {x} {y} Td ({cell}) Tj ET").expect("text");
+        }
+    }
+    std::fs::write(dir.join("a.pdf"), pdf(&[&content, "/X Do"])).expect("a PDF");
+    let run = |args: &[&str]| fptool(&dir, &[&["extract", "a.pdf"], args].concat());
+    let whole = run(&[]);
+    assert_eq!(whole.status.code(), Some(1), "the second page is too much");
+    let out = run(&["--page", "1", "--dump"]);
+    let said = text(&out.stderr);
+    assert!(out.status.success(), "{said}");
+    assert!(
+        said.contains("--- page 1") && !said.contains("--- page 2"),
+        "{said}"
+    );
+    let spec = footprint_tools::Spec::from_toml(&text(&out.stdout)).expect("a spec");
+    assert_eq!(spec.dims.get("D").and_then(|d| d.nom), Some(4.9));
+    for (page, why) in [
+        ("2", "page 2 draws too much"),
+        ("3", "no page 3: its pages are 1 to 2"),
+    ] {
+        let out = run(&["--page", page]);
+        assert_eq!(out.status.code(), Some(1));
+        let said = text(&out.stderr);
+        assert!(said.starts_with("fptool: ") && said.contains(why), "{said}");
+    }
+    std::fs::write(dir.join("a.txt"), rows.join("\n")).expect("a text");
+    let out = fptool(&dir, &["extract", "a.txt", "--page", "2"]);
+    assert!(text(&out.stderr).contains("no page 2"), "{out:?}");
+}
+
+/// FP-CLI-3.2: a library that several projects share has a path of its own.
+#[test]
+fn the_models_of_a_library_can_be_elsewhere() {
+    let dir = folder("model-dir");
+    let made = fptool(
+        &dir,
+        &[
+            "generate",
+            "--jedec",
+            "SOT-23",
+            "--format",
+            "json",
+            "--kicad",
+            ".",
+            "--lib",
+            "house",
+            "--model-dir",
+            "${HOUSE}/house.3dshapes/",
+        ],
+    );
+    assert!(made.status.success(), "{}", text(&made.stderr));
+    let footprint = std::fs::read_dir(dir.join("house.pretty"))
+        .expect("a library")
+        .next();
+    let path = footprint.expect("a footprint").expect("reads").path();
+    let written = std::fs::read_to_string(path).expect("reads");
+    assert!(
+        written.contains("(model \"${HOUSE}/house.3dshapes/SOT95"),
+        "{written}"
+    );
 }

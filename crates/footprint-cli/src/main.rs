@@ -1,11 +1,11 @@
 //! `fptool`: generates footprints and 3D models from package specs.
 //!
 //! ```text
-//! fptool list
+//! fptool list [--json]
 //! fptool generate <spec.toml|spec.json> [options]
 //! fptool generate --jedec MS-012-AA [options]
-//! fptool find NAME [--out spec.toml]
-//! fptool parts <spec.toml|spec.json> | --jedec ID [--model FILE]
+//! fptool find NAME [--out spec.toml] [--json]
+//! fptool parts <spec.toml|spec.json> | --jedec ID [--model FILE] [--json]
 //! fptool survey <model.step|model.wrl>
 //! fptool extract <datasheet.pdf|table.txt> [--out spec.toml] [--page N] [--dump]
 //! ```
@@ -16,13 +16,14 @@
 //! `parts` lists the parts of the 3D model with their colors, places and pads, for the `colors`
 //! of a spec's `[model]`.
 //!
+//! With `--json`, `list`, `find` and `parts` print one array instead of text.
+//!
 //! `survey` lists the colors of a supplied model and the writing on it, with what it recommends for the
 //! `finishes` and `remove_marks` of a spec's `[model]`.
 //!
 //! Several spec files and `--jedec` ids can be given at once; the libraries then hold all of
 //! their footprints.
 
-use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write as _;
 use std::io::Write as _;
@@ -30,24 +31,27 @@ use std::path::{Component, Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use ecad_model::board::{Board, Model3d, ModelFormat, ModelSource};
+use ecad_model::board::{Model3d, ModelSource};
+use footprint_tools::drawing;
 use footprint_tools::ecad;
 use footprint_tools::export::{self, safe_name};
 use footprint_tools::footprint::Footprint;
 use footprint_tools::ipc::{Density, Heels};
-use footprint_tools::lookup::{self, Origin};
+use footprint_tools::library::{self, Files, KicadOptions, Part};
+use footprint_tools::lookup::{self, Candidate, Origin};
+use footprint_tools::pdf::Document;
 use footprint_tools::spec::{
     Corners, MarkingDirection, Naming, SilkPolarity, Silkscreen, SuppliedModel, Vias,
 };
-use footprint_tools::supplied::{self, Fit, ModelFile};
+use footprint_tools::supplied::{Fit, ModelFile};
 use footprint_tools::{Generated, Pick, Settings, Spec, generate_with, jedec};
 
 const USAGE: &str = "usage:
-  fptool list
-  fptool find NAME [--out FILE]
-  fptool parts <spec.toml|spec.json> | --jedec ID [--model FILE]
+  fptool list [--json]
+  fptool find NAME [--out FILE] [--json]
+  fptool parts <spec.toml|spec.json> | --jedec ID [--model FILE] [--json]
   fptool survey <model.step|model.wrl>
-  fptool generate <spec.toml|spec.json>... [--jedec ID]... [--out DIR] [--pick min|nom|max|all] [--format step,wrl,glb,stl,svg,json] [--set KEY=VALUE]... [--kicad DIR] [--embed] [--altium DIR] [--model FILE] [--analysis] [--analysis-model FILE] [--lib NAME] [--density A|B|C|all] [--heels goals|equation] [--naming ipc|kicad] [--pads rounded|square] [--exposed-pads rounded|square] [--paste rounded|square] [--exposed-pin1-corner yes|no] [--silkscreen outer|edge|under] [--silk-pin1-corner yes|no] [--silk-polarity plus|half] [--markings along|across] [--vias package|always|never] [--via-drill MM] [--via-diameter MM]
+  fptool generate <spec.toml|spec.json>... [--jedec ID]... [--out DIR] [--pick min|nom|max|all] [--format step,wrl,glb,stl,svg,json] [--set KEY=VALUE]... [--kicad DIR] [--model-dir PATH] [--embed] [--altium DIR] [--model FILE] [--analysis] [--analysis-model FILE] [--lib NAME] [--density A|B|C|all] [--heels goals|equation] [--naming ipc|kicad] [--pads rounded|square] [--exposed-pads rounded|square] [--paste rounded|square] [--exposed-pin1-corner yes|no] [--silkscreen outer|edge|under] [--silk-pin1-corner yes|no] [--silk-polarity plus|half] [--markings along|across] [--vias package|always|never] [--via-drill MM] [--via-diameter MM]
   fptool extract <datasheet.pdf|table.txt> [--out spec.toml] [--page N] [--dump]";
 
 fn main() -> ExitCode {
@@ -69,14 +73,7 @@ fn run() -> Result<ExitCode, String> {
         .collect::<Result<_, _>>()?;
     let rest = args.get(1..).unwrap_or_default();
     match args.first().map(String::as_str) {
-        Some("list") => {
-            for o in jedec::all() {
-                say(&format!(
-                    "{:<26} {:<34} {}",
-                    o.id, o.standard, o.description
-                ))?;
-            }
-        }
+        Some("list") => run_list(rest)?,
         Some("find") => run_find(rest)?,
         Some("generate") => run_generate(rest)?,
         Some("parts") => run_parts(rest)?,
@@ -105,9 +102,39 @@ fn print(text: &str) -> Result<(), String> {
     }
 }
 
+/// Prints data for another program.
+fn print_json(value: &impl serde::Serialize) -> Result<(), String> {
+    say(&serde_json::to_string_pretty(value).map_err(|e| e.to_string())?)
+}
+
+/// Whether `--json` is among the arguments, and the others.
+fn take_json(args: &[String]) -> (bool, Vec<String>) {
+    let mut others = args.to_vec();
+    others.retain(|a| a != "--json");
+    (others.len() < args.len(), others)
+}
+
 /// Prints a line on standard error, where there is nowhere to report a failure of that.
 fn warn(line: &str) {
     let _ = writeln!(std::io::stderr(), "{line}");
+}
+
+/// Lists the built-in outlines.
+fn run_list(args: &[String]) -> Result<(), String> {
+    let (json, others) = take_json(args);
+    if let Some(other) = others.first() {
+        return Err(format!("list takes only --json, not {other}"));
+    }
+    if json {
+        return print_json(&jedec::outlines());
+    }
+    for o in jedec::outlines() {
+        say(&format!(
+            "{:<26} {:<34} {}",
+            o.id, o.standard, o.description
+        ))?;
+    }
+    Ok(())
 }
 
 /// Lists what a supplied model can lose or become.
@@ -147,14 +174,16 @@ fn run_survey(args: &[String]) -> Result<(), String> {
 
 /// Lists the packages a name can mean, and writes the first one as a spec.
 fn run_find(args: &[String]) -> Result<(), String> {
-    let (name, out) = match args {
+    let (json, args) = take_json(args);
+    let (name, out) = match &args[..] {
         [name] => (name, None),
         [name, option, out] if option == "--out" => (name, Some(out)),
         _ => return Err("give one name, and --out FILE for a spec".to_owned()),
     };
     let found = lookup::find(name).map_err(|e| e.to_string())?;
     let mut plan = Plan::default();
-    for c in &found {
+    let listed: &[Candidate] = if json { &[] } else { &found };
+    for c in listed {
         let standard = c.standard.as_deref().unwrap_or("not built in");
         let line = format!("{} ({standard}): {}", c.name, c.description);
         plan.lines.push(line);
@@ -174,11 +203,16 @@ fn run_find(args: &[String]) -> Result<(), String> {
         plan.file(PathBuf::from(out), text.into_bytes());
     }
     plan.check(&[])?;
-    plan.write()
+    plan.write()?;
+    if json {
+        return print_json(&found);
+    }
+    Ok(())
 }
 
 /// Lists the parts of a spec's 3D model, to colour them.
 fn run_parts(args: &[String]) -> Result<(), String> {
+    let (json, args) = take_json(args);
     let mut spec = None;
     let mut model = None;
     let one = |spec: &Option<_>| match spec {
@@ -219,6 +253,9 @@ fn run_parts(args: &[String]) -> Result<(), String> {
         }
         None => footprint_tools::parts::of_model(&g.model, &g.footprint),
     };
+    if json {
+        return print_json(&parts);
+    }
     say(&format!(
         "{:<20} {:<8} {:<10} {:<28} {:<28} name",
         "id", "color", "pads", "from (mm)", "to (mm)"
@@ -255,7 +292,7 @@ fn run_extract(args: &[String]) -> Result<(), String> {
             "--page" => {
                 page_only = Some(
                     it.next()
-                        .and_then(|p| p.parse::<u32>().ok())
+                        .and_then(|p| p.parse::<usize>().ok())
                         .ok_or("--page needs a number")?,
                 );
             }
@@ -277,17 +314,34 @@ fn run_extract(args: &[String]) -> Result<(), String> {
             out.display()
         ));
     }
-    let mut pages = if bytes.starts_with(b"%PDF") {
-        footprint_tools::pdf::pages(bytes).map_err(|e| e.to_string())?
+    let document = input
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    // One page is read alone: what the others hold costs nothing and cannot fail.
+    let (pages, draft) = if !bytes.starts_with(b"%PDF") {
+        if let Some(page) = page_only.filter(|p| *p != 1) {
+            return Err(format!("there is no page {page}: a text is one page"));
+        }
+        let text = String::from_utf8_lossy(&bytes);
+        let pages = vec![footprint_tools::table::Page::from_text(1, &text)];
+        let draft = drawing::draft(&pages, &document);
+        (pages, draft)
+    } else if let Some(page) = page_only {
+        let pdf = Document::open(bytes).map_err(|e| e.to_string())?;
+        let words = pdf.words(page).map_err(|e| e.to_string())?;
+        // The board layout of a drawing is on the pages behind its outline.
+        let pages = vec![words];
+        let draft = drawing::draft(&pages, &document).or_else(|e| {
+            let drawn = drawing::draft_at(&pdf, page, &document);
+            drawn.map_err(|_| e)
+        });
+        (pages, draft)
     } else {
-        vec![footprint_tools::table::Page::from_text(
-            1,
-            &String::from_utf8_lossy(&bytes),
-        )]
+        let pages = footprint_tools::pdf::pages(bytes).map_err(|e| e.to_string())?;
+        let draft = drawing::draft(&pages, &document);
+        (pages, draft)
     };
-    if let Some(n) = page_only {
-        pages.retain(|p| p.number == n);
-    }
     let tell = |line: String| {
         if out.is_some() {
             say(&line)
@@ -301,11 +355,7 @@ fn run_extract(args: &[String]) -> Result<(), String> {
             tell(format!("--- page {}\n{}", p.number, p.text()))?;
         }
     }
-    let document = input
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let (spec, notes) = footprint_tools::drawing::draft(&pages, &document)?;
+    let (spec, notes) = draft?;
     tell(spec.description.clone())?;
     // The rows a table gave, to compare with the datasheet; a drawing gives none.
     if spec.pins.extra.is_empty()
@@ -362,6 +412,7 @@ fn run_generate(args: &[String]) -> Result<(), String> {
     let mut kicad: Option<PathBuf> = None;
     let mut altium: Option<PathBuf> = None;
     let mut lib = "footprint-tools".to_owned();
+    let mut model_dir: Option<String> = None;
     let mut embed = false;
     let mut analysis = false;
     let mut analysis_model: Option<PathBuf> = None;
@@ -393,6 +444,7 @@ fn run_generate(args: &[String]) -> Result<(), String> {
             }
             "--kicad" => kicad = Some(PathBuf::from(next()?)),
             "--altium" => altium = Some(PathBuf::from(next()?)),
+            "--model-dir" => model_dir = Some(next()?),
             "--embed" => embed = true,
             "--model" => model = Some(PathBuf::from(next()?)),
             "--analysis" => analysis = true,
@@ -520,7 +572,7 @@ fn run_generate(args: &[String]) -> Result<(), String> {
         &picks
     };
     // Everything is made before the first file is written, so that a mistake leaves none behind.
-    let mut jobs = Vec::new();
+    let (mut jobs, mut parts) = (Vec::new(), Vec::new());
     let mut names = BTreeSet::new();
     for ((spec, _), supplied) in specs.iter().zip(&mut supplied) {
         // One footprint per density level, or one alone where the level makes no difference.
@@ -531,8 +583,8 @@ fn run_generate(args: &[String]) -> Result<(), String> {
                 density: *density,
                 ..settings
             };
-            let job = Job::new(spec, &values, &settings, supplied, made)?;
-            if let Some(name) = job.made.first().map(|m| &m.g.footprint.name)
+            let (job, part) = Job::new(spec, &values, &settings, supplied, made)?;
+            if let Some(name) = part.picks().next().map(|g| &g.footprint.name)
                 && !names.insert(safe_name(name).to_lowercase())
             {
                 return Err(format!(
@@ -541,6 +593,7 @@ fn run_generate(args: &[String]) -> Result<(), String> {
                 ));
             }
             jobs.push(job);
+            parts.push(part);
         }
     }
     // Different specs can share a supplied model, including across densities.
@@ -561,23 +614,22 @@ fn run_generate(args: &[String]) -> Result<(), String> {
         }
     }
     let mut plan = Plan::default();
-    let mut boards = Vec::new();
-    for job in &jobs {
-        outputs(&mut plan, job, &out, &picks, &formats)?;
-        if let Some(dir) = &kicad {
-            // A detailed model can only be inside the footprint, and the other goes with it.
-            let embed = embed || job.analysis.is_some();
-            kicad_library(&mut plan, job, dir, &lib, embed)?;
+    for (job, part) in jobs.iter().zip(&parts) {
+        outputs(&mut plan, job, part, &out, &picks, &formats)?;
+    }
+    if let Some(dir) = &kicad {
+        let mut options = KicadOptions::new(&lib);
+        options.embed = embed;
+        if let Some(path) = model_dir {
+            path.trim_end_matches('/')
+                .clone_into(&mut options.model_dir);
         }
-        if let Some(dir) = &altium {
-            if job.analysis.is_some() && !std::mem::replace(&mut plan.analysis_left_out, true) {
-                warn("fptool: Altium: left out: the models for analysis");
-            }
-            boards.push(altium_board(&mut plan, job, dir, &lib)?);
-        }
+        let files = library::kicad(&parts, &options).map_err(|e| e.to_string())?;
+        kicad_library(&mut plan, files, dir);
     }
     if let Some(dir) = &altium {
-        altium_library(&mut plan, &boards, dir, &lib);
+        let files = library::altium(&parts, &lib).map_err(|e| e.to_string())?;
+        altium_library(&mut plan, files, dir, parts.len());
     }
     let given = specs.iter().map(|(_, path)| path.clone());
     let models = supplied
@@ -598,10 +650,6 @@ fn run_generate(args: &[String]) -> Result<(), String> {
 struct Plan {
     files: Vec<(PathBuf, Arc<[u8]>)>,
     lines: Vec<String>,
-    /// Whether it was said that a KiCad library does not hold the heights.
-    height_left_out: bool,
-    /// Whether it was said that an Altium library does not hold the models for analysis.
-    analysis_left_out: bool,
 }
 
 impl Plan {
@@ -700,9 +748,8 @@ fn place_of(path: &Path) -> String {
     place.to_string_lossy().to_lowercase()
 }
 
-/// One footprint to write: its picks, each made once for every file they go into.
+/// What is told of a footprint to write besides the footprint: the models given for it.
 struct Job {
-    made: Vec<Made>,
     supplied: Option<Placed>,
     analysis: Option<Detailed>,
 }
@@ -722,13 +769,6 @@ enum Detailed {
     Made(Model3d, Vec<String>),
 }
 
-/// One pick of a spec.
-struct Made {
-    g: Generated,
-    /// Its STEP file in a library, written when first asked for.
-    step: OnceCell<Arc<[u8]>>,
-}
-
 impl Job {
     fn new(
         spec: &Spec,
@@ -736,7 +776,7 @@ impl Job {
         settings: &Settings,
         models: &mut Models,
         picks: &[Pick],
-    ) -> Result<Self, String> {
+    ) -> Result<(Self, Part), String> {
         let detailed = models.analysis || models.detailed.is_some();
         // What the detailed model shows is left out of the other.
         let shown = if detailed {
@@ -750,17 +790,12 @@ impl Job {
         } else {
             picks
         };
-        let made: Vec<Made> = picks
+        let made: Vec<Generated> = picks
             .iter()
-            .map(|pick| {
-                Ok(Made {
-                    g: generate_with(shown, *pick, values, settings).map_err(|e| e.to_string())?,
-                    step: OnceCell::new(),
-                })
-            })
+            .map(|pick| generate_with(shown, *pick, values, settings).map_err(|e| e.to_string()))
             .collect::<Result<_, String>>()?;
         let place = |given: &mut Option<Supplied>| match (given, made.first()) {
-            (Some(s), Some(m)) => s.place(&m.g.footprint).map(Some),
+            (Some(s), Some(g)) => s.place(&g.footprint).map(Some),
             _ => Ok(None),
         };
         let supplied = place(&mut models.shown)?;
@@ -778,52 +813,17 @@ impl Job {
                 ));
             }
         }
-        Ok(Self {
-            made,
-            supplied,
-            analysis,
-        })
-    }
-
-    /// The footprint with the model that shows it and the one for analysis.
-    fn board(&self, footprint: &Footprint, shown: Model3d) -> Board {
-        let mut board = ecad::to_board(footprint, vec![shown]);
-        if let (Some(analysis), Some(part)) = (&self.analysis, board.components.first_mut()) {
-            part.analysis_models.push(match analysis {
+        let mut part = Part::new(made);
+        if let Some(placed) = &supplied {
+            part = part.with_model(placed.model.clone());
+        }
+        if let Some(analysis) = &analysis {
+            part = part.with_analysis(match analysis {
                 Detailed::Given(placed) => placed.model.clone(),
                 Detailed::Made(model, _) => model.clone(),
             });
         }
-        board
-    }
-}
-
-impl Made {
-    /// The end of a library model's file name: none for the nominal one.
-    fn suffix(&self) -> String {
-        match self.g.pick {
-            Pick::Nom => String::new(),
-            pick => format!("_{}", pick.name()),
-        }
-    }
-
-    fn step(&self) -> Arc<[u8]> {
-        let write = || {
-            let name = format!("{}{}", self.g.footprint.name, self.suffix());
-            step(&self.g, name).into_bytes().into()
-        };
-        self.step.get_or_init(write).clone()
-    }
-
-    /// Puts the STEP file into a library's model folder and gives the name of the file.
-    fn library_step(&self, plan: &mut Plan, shapes: &Path) -> String {
-        let file = format!(
-            "{}{}.step",
-            safe_name(&self.g.footprint.name),
-            self.suffix()
-        );
-        plan.file(shapes.join(&file), self.step());
-        file
+        Ok((Self { supplied, analysis }, part))
     }
 }
 
@@ -843,15 +843,6 @@ fn write(path: &Path, bytes: &[u8]) -> Result<(), String> {
 
 fn create_dir(path: &Path) -> Result<(), String> {
     std::fs::create_dir_all(path).map_err(|e| format!("{}: {e}", path.display()))
-}
-
-/// A generated or supplied STEP file, inside the board it goes with.
-fn embedded(name: String, data: Arc<[u8]>) -> Model3d {
-    Model3d {
-        source: ModelSource::Embedded { name, data },
-        format: ModelFormat::Step,
-        ..Model3d::from_path("x.step")
-    }
 }
 
 /// A 3D model file given with a spec.
@@ -958,20 +949,21 @@ fn yes_no(option: &str, v: &str) -> Result<bool, String> {
 fn outputs(
     plan: &mut Plan,
     job: &Job,
+    part: &Part,
     out: &Path,
     picks: &[Pick],
     formats: &[String],
 ) -> Result<(), String> {
     let mut report = Vec::new();
     // The footprint and its name are the same for every pick.
-    let Some(stem) = job.made.first().map(|m| safe_name(&m.g.footprint.name)) else {
+    let Some(stem) = part.picks().next().map(|g| safe_name(&g.footprint.name)) else {
         return Ok(());
     };
-    for n in job.made.first().into_iter().flat_map(|m| &m.g.notes) {
+    for n in part.picks().next().into_iter().flat_map(|g| &g.notes) {
         warn(&format!("fptool: {stem}: note: {n}"));
     }
-    let wanted = |m: &&Made| job.supplied.is_some() || picks.contains(&m.g.pick);
-    for (i, Made { g, .. }) in job.made.iter().filter(wanted).enumerate() {
+    let wanted = |g: &&Generated| job.supplied.is_some() || picks.contains(&g.pick);
+    for (i, g) in part.picks().filter(wanted).enumerate() {
         let pick = g.pick.name();
         let file = |ext: &str| out.join(format!("{stem}_{pick}.{ext}"));
         for f in formats {
@@ -1059,105 +1051,47 @@ fn read_spec(path: &Path) -> Result<Spec, String> {
     spec.map_err(|e| format!("{}: {e}", path.display()))
 }
 
-/// Puts the footprint into `DIR/LIB.pretty` and the min, nominal and max STEP and VRML models
-/// to `DIR/LIB.3dshapes`; the footprint points at the nominal STEP.
-fn kicad_library(
-    plan: &mut Plan,
-    job: &Job,
-    dir: &Path,
-    lib: &str,
-    embed: bool,
-) -> Result<(), String> {
-    let pretty = dir.join(format!("{lib}.pretty"));
-    let shapes = dir.join(format!("{lib}.3dshapes"));
-    let add_footprint = |plan: &mut Plan,
-                         footprint: &Footprint,
-                         model: Model3d,
-                         file: &str|
-     -> Result<(), String> {
-        let board = job.board(footprint, model);
-        let options = kicad_tools::write::FootprintOptions {
-            tags: Vec::new(),
-            model_paths: vec![format!("${{KIPRJMOD}}/{lib}.3dshapes/{file}")],
-            embed_models: embed,
-            ..kicad_tools::write::FootprintOptions::default()
-        };
-        let written = kicad_tools::write::footprint(&board, &options)
-            .map_err(|e| format!("{}: {e}", footprint.name))?;
-        for left in &written.diagnostics {
-            // Nearly every footprint has a height, so it is said once for all of them.
-            if left.code == HEIGHT && std::mem::replace(&mut plan.height_left_out, true) {
-                continue;
-            }
-            warn(&format!(
-                "fptool: KiCad: {}: {}",
-                footprint.name, left.message
-            ));
-        }
-        let p = pretty.join(format!("{}.kicad_mod", safe_name(&footprint.name)));
-        plan.lines.push(format!("KiCad library: {}", p.display()));
-        plan.file(p, written.text.into_bytes());
-        Ok(())
-    };
-    for made in &job.made {
-        let g = &made.g;
-        if let Some(own) = &job.supplied {
-            plan.file(shapes.join(&own.file), own.data.clone());
-            add_footprint(plan, &g.footprint, own.model.clone(), &own.file)?;
+/// Puts the files of a KiCad library into `dir`, and says what they do not hold.
+fn kicad_library(plan: &mut Plan, files: Files, dir: &Path) {
+    let mut height_left_out = false;
+    for left in &files.diagnostics {
+        // Nearly every footprint has a height, so it is said once for all of them.
+        if left.code == HEIGHT && std::mem::replace(&mut height_left_out, true) {
             continue;
         }
-        let file = made.library_step(plan, &shapes);
-        let wrl = shapes.join(&file).with_extension("wrl");
-        plan.file(wrl, export::wrl::write(&g.model).into_bytes());
-        if g.pick == Pick::Nom {
-            let data = if embed { made.step() } else { Arc::default() };
-            add_footprint(plan, &g.footprint, embedded(file.clone(), data), &file)?;
-        }
+        let file = left.file.as_deref().map(Path::new);
+        let name = file.and_then(Path::file_stem).unwrap_or_default();
+        let name = name.to_string_lossy();
+        warn(&format!("fptool: KiCad: {name}: {}", left.message));
     }
-    Ok(())
+    for (path, contents) in files.entries {
+        let path = dir.join(path);
+        if path.extension().is_some_and(|e| e == "kicad_mod") {
+            plan.lines
+                .push(format!("KiCad library: {}", path.display()));
+        }
+        plan.file(path, contents);
+    }
 }
 
-/// The footprint with its nominal STEP model for an Altium library, after putting the min,
-/// nominal and max STEP files into `DIR/LIB.3dshapes`.
-fn altium_board(plan: &mut Plan, job: &Job, dir: &Path, lib: &str) -> Result<Board, String> {
-    let shapes = dir.join(format!("{lib}.3dshapes"));
-    if let (Some(own), Some(made)) = (&job.supplied, job.made.first()) {
-        if own.model.format != ModelFormat::Step {
+/// Puts the files of an Altium library of so many footprints into `dir`, and says what they do not
+/// hold.
+fn altium_library(plan: &mut Plan, files: Files, dir: &Path, footprints: usize) {
+    for d in files.diagnostics {
+        if d.code == library::MODEL_CONVERTED {
+            plan.lines.push(d.message);
+        } else {
+            warn(&format!("fptool: Altium: {}", d.message));
+        }
+    }
+    for (path, contents) in files.entries {
+        let path = dir.join(path);
+        if path.extension().is_some_and(|e| e == "PcbLib") {
             plan.lines.push(format!(
-                "{}: written as STEP surfaces, the format of Altium libraries",
-                own.given
+                "Altium library: {} ({footprints} footprints)",
+                path.display()
             ));
         }
-        let model = supplied::to_step(&own.model).map_err(|e| format!("{}: {e}", own.given))?;
-        let models = vec![model];
-        return Ok(ecad::to_board(&made.g.footprint, models));
+        plan.file(path, contents);
     }
-    let mut board = None;
-    for made in &job.made {
-        let file = made.library_step(plan, &shapes);
-        if made.g.pick == Pick::Nom {
-            let model = embedded(file, made.step());
-            board = Some(ecad::to_board(&made.g.footprint, vec![model]));
-        }
-    }
-    board.ok_or_else(|| "no nominal model was made".to_owned())
-}
-
-/// The footprints in `DIR/LIB.PcbLib`.
-fn altium_library(plan: &mut Plan, boards: &[Board], dir: &Path, lib: &str) {
-    let file = format!("{lib}.PcbLib");
-    let p = dir.join(&file);
-    let written = altium_tools::write::pcblib(
-        boards,
-        &altium_tools::write::LibraryOptions { file_name: file },
-    );
-    for d in &written.diagnostics {
-        warn(&format!("fptool: Altium: {}", d.message));
-    }
-    plan.lines.push(format!(
-        "Altium library: {} ({} footprints)",
-        p.display(),
-        boards.len()
-    ));
-    plan.file(p, written.bytes);
 }
