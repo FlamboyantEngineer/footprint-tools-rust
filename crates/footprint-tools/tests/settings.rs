@@ -336,7 +336,7 @@ fn silk(f: &Footprint) -> Vec<[[f64; 2]; 2]> {
 #[test]
 fn the_silkscreen_has_three_places() {
     let pen = 0.12;
-    for o in footprint_tools::jedec::all() {
+    for o in footprint_tools::jedec::outlines() {
         let s = spec(&format!("jedec = \"{}\"", o.id));
         let [outer, edge, under] =
             [Silkscreen::Outer, Silkscreen::Edge, Silkscreen::Under].map(|silkscreen| {

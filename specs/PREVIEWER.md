@@ -9,7 +9,7 @@ Main tests: the tests of
 
 - **FP-VIEW-1.1** `fpview [spec.toml|spec.json|datasheet.pdf|EXAMPLE|PACKAGE]` opens a file, an example
   by its title, or a package by any [name](NAMES.md). Without an argument, or with an unknown one, it
-  opens an 0603 resistor, and says why the name is unknown.
+  opens an 0603 resistor, and says why the name is unknown. For a file that cannot be read it says why.
 - **FP-VIEW-1.2** `scripts/build-web.sh` builds the web version into `dist/web`: `index.html`,
   `footprint_viewer.js` and `footprint_viewer_bg.wasm`. It needs a web server and WebGL 2, and nothing
   from the network.
@@ -74,9 +74,10 @@ views between them. The docks and their widgets are those of rusty-components.
 - **FP-VIEW-3.6** The bottom left corner of the 3D view says how many triangles the package's model
   has. The board and the footprint are not counted, and hiding layers does not change it.
 - **FP-VIEW-3.7** Each view has "Layers" at its top right, which folds: a row for each layer with an eye
-  that shows or hides it, its color and its name, and "Show all" and "Hide all" above them. A right click
-  on a row offers "Show only this layer". A click on a name draws that layer over the others in 2D, and
-  shows or hides it in 3D. The next package keeps the choice.
+  that shows or hides it, its color and its name. A right click on a row offers "Show only this layer",
+  which Alt-click does too, "Show all" and "Hide all". A click on a name draws that layer over the others
+  in 2D, and shows or hides it in 3D. The next package keeps the choice. It is the layer list of
+  `ecad-egui`, with its names and keys.
 - **FP-VIEW-3.8** The pin under the pointer lights up in both views, with its pads, and a tooltip has its
   number. A click selects it, or no longer when it was the only one. With Shift, Ctrl or Cmd it is added
   or taken away. A click beside the pins selects none. The next package keeps the numbers it has.
@@ -104,7 +105,7 @@ views between them. The docks and their widgets are those of rusty-components.
 
 ## 5. The packages
 
-- **FP-VIEW-5.1** "Packages" in the dock on the left has every type of package that can be made, by
+- **FP-VIEW-5.1** "Packages" in the dock on the left has the [catalogue](OUTLINES.md#1-use), every type of package that can be made, by
   group: at least one for each family and each form of [name](NAMES.md). Parts with a look of their own
   (resistors, diodes, LEDs) are grouped by part and packages that hold anything (SOT, QFN, TO) by package,
   and what mounts on the surface comes first in a group. A type is a shape: its sizes, pin counts and

@@ -4,7 +4,7 @@ mod outlines;
 
 use std::collections::BTreeMap;
 
-use footprint_tools::lookup::{Candidate, Origin, find};
+use footprint_tools::lookup::{Candidate, Note, Origin, PartKind, find};
 use footprint_tools::spec::{Family, Naming};
 use footprint_tools::{Error, Pick, Settings, Spec, generate, generate_with};
 
@@ -189,7 +189,7 @@ fn other_ipc_forms() {
     assert_eq!(c.spec.dims.get("b").unwrap().nominal(), 0.43);
     let c = first("BGA91C80P9X15_800X1300X120N");
     assert!(
-        c.notes.iter().any(|n| n.contains("44 of 135")),
+        c.notes.iter().any(|n| n.to_string().contains("44 of 135")),
         "{:?}",
         c.notes
     );
@@ -396,9 +396,9 @@ fn unknown_names_say_why() {
 /// FP-NAME-1.6: rows are fit to be shown in a form as they are.
 #[test]
 fn rows_have_no_float_noise() {
-    let mut names: Vec<String> = footprint_tools::jedec::all()
-        .into_iter()
-        .map(|o| o.id)
+    let mut names: Vec<String> = footprint_tools::jedec::outlines()
+        .iter()
+        .map(|o| o.id.clone())
         .collect();
     names.extend(
         [
@@ -418,4 +418,221 @@ fn rows_have_no_float_noise() {
             }
         }
     });
+}
+
+fn nominal(c: &Candidate, row: &str) -> Option<f64> {
+    c.spec.dims.get(row).map(footprint_tools::Dim::nominal)
+}
+
+/// FP-NAME-3.5: the sizes may stand long side first.
+#[test]
+fn sizes_the_other_way_round_are_turned() {
+    let c = first("WSON-12-1EP_3x2mm_P0.5mm_EP1x2.65mm");
+    let rows = ["D", "E", "D2", "E2"].map(|r| nominal(&c, r));
+    assert_eq!(rows, [3.0, 2.0, 2.65, 1.0].map(Some));
+    let turned = c.notes.iter().any(
+        |n| matches!(n, Note::Turned { across, along, .. } if (*across, *along) == (2.0, 3.0)),
+    );
+    assert!(turned, "{:?}", c.notes);
+    // The pad is turned with the body where it does not fit otherwise.
+    let c = first("WSON-12-1EP_3x2mm_P0.5mm_EP2.65x1mm");
+    assert_eq!(["D2", "E2"].map(|r| nominal(&c, r)), [2.65, 1.0].map(Some));
+    let id = &first("TSOP-II-54_22.2x10.16mm_P0.8mm").name;
+    assert!(id.starts_with("TSOP-II-54"), "{id}");
+    for name in [
+        "USON-10_2.5x1.0mm_P0.5mm",
+        "VSON-14_4x3mm_P0.5mm",
+        "SON50P250X100X60-10N",
+    ] {
+        let c = first(name);
+        assert!(nominal(&c, "D") > nominal(&c, "E"), "{name}");
+        assert!(
+            c.notes.iter().any(|n| matches!(n, Note::Turned { .. })),
+            "{name}"
+        );
+        generate(&c.spec, Pick::Nom, &BTreeMap::new()).unwrap();
+    }
+    for name in [
+        "QFN-32_3x3mm_P0.5mm",
+        "QFN-48_4x4mm_P0.5mm",
+        "QFN50P400X400X90-48N",
+    ] {
+        let e = find(name).unwrap_err().to_string();
+        assert!(e.contains("contacts at 0.5 mm take"), "{name}: {e}");
+    }
+}
+
+/// FP-NAME-3.6: names of the KiCad libraries mention every exposed pad.
+#[test]
+fn an_exposed_pad_is_there_when_the_name_has_it() {
+    for (name, pads, assumed) in [
+        ("UQFN-12_2x2mm_P0.4mm", 12, false),
+        ("UQFN-12-1EP_2x2mm_P0.4mm_EP1x1mm", 13, false),
+        ("DFN-8_2x1mm_P0.5mm", 8, false),
+        ("QFN-32 5x5", 33, true),
+        ("QFN-32", 33, true),
+        ("QFN-33", 33, false),
+    ] {
+        let c = first(name);
+        let made = generate(&c.spec, Pick::Nom, &BTreeMap::new()).unwrap();
+        assert_eq!(made.footprint.lands.len(), pads, "{name}");
+        assert_eq!(
+            c.notes.contains(&Note::PadAssumed),
+            assumed,
+            "{name}: {:?}",
+            c.notes
+        );
+    }
+}
+
+/// FP-NAME-3.3: what a chip candidate is, and lands for hand soldering.
+#[test]
+fn a_chip_says_what_it_is() {
+    let found = find("0402").unwrap();
+    let is = |c: &Candidate| c.spec.family.as_ref().and_then(Family::part);
+    for (c, part, text) in [
+        (
+            &found[0],
+            PartKind::Resistor,
+            "Chip resistor 0402 (1005 metric), thick-film resistor height",
+        ),
+        (
+            &found[1],
+            PartKind::Capacitor,
+            "Chip capacitor 0402 (1005 metric)",
+        ),
+        (
+            &found[2],
+            PartKind::Inductor,
+            "Chip inductor 0402 (1005 metric)",
+        ),
+    ] {
+        assert_eq!((is(c), c.description.as_str()), (Some(part), text));
+    }
+    assert_eq!(is(&first("SOIC-8")), None);
+    for (name, part) in [
+        (
+            "R_0603_1608Metric_Pad0.98x0.95mm_HandSolder",
+            PartKind::Resistor,
+        ),
+        (
+            "C_0603_1608Metric_Pad1.08x0.95mm_HandSolder",
+            PartKind::Capacitor,
+        ),
+    ] {
+        let c = first(name);
+        assert_eq!((c.name.as_str(), is(&c)), ("0603", Some(part)));
+        assert!(c.notes.contains(&Note::HandSoldering), "{name}");
+    }
+    assert!(find("R_0603_1608Metric_Nonsense").is_err());
+}
+
+/// FP-NAME-3.7: words that are not understood are said, and a part of another kind is none.
+#[test]
+fn words_that_are_not_read_are_noted() {
+    let unread = |name: &str| {
+        let mut notes = first(name).notes.into_iter();
+        notes.find_map(|n| match n {
+            Note::NotRead { words } => Some(words),
+            _ => None,
+        })
+    };
+    for (name, words) in [
+        ("DIP-8_W7.62mm_LongPads", Some("LongPads")),
+        ("DIP-10_W7.62mm_Socket", Some("Socket")),
+        ("SOIC-8_3.9x4.9mm_P1.27mm", None),
+        ("TO-220-3_Vertical", None),
+        ("QFN-32-1EP_5x5mm_P0.5mm_EP3.45x3.45mm_ThermalVias", None),
+    ] {
+        assert_eq!(unread(name), words.map(|w| vec![w.to_owned()]), "{name}");
+    }
+    let e = find("DIP-16_W7.62mm_SMDSocket_SmallPads").unwrap_err();
+    assert!(e.to_string().contains("another part"), "{e}");
+}
+
+/// FP-NAME-3.8: names of datasheets and distributors.
+#[test]
+fn names_of_makers_and_distributors() {
+    for (name, id) in [
+        ("8-SOIC (0.154\", 3.90mm Width)", "MS-012-AA"),
+        ("16-SOIC (0.295\", 7.50mm Width)", "MS-013-AA"),
+        ("SOT-23-3 (TO-236)", "SOT-23"),
+        ("Small signal (TO-236)", "SOT-23"),
+        ("TDSON-8", "MO-240-AA"),
+        ("PG-TDSON-8", "MO-240-AA"),
+        ("SOD-106", "SMA"),
+    ] {
+        assert_eq!(first(name).name, id, "{name}");
+    }
+    assert!(ids("MO-187").contains(&"MSOP-8".to_owned()));
+    for (name, pads, body) in [
+        ("UFBGA-144_7x7mm_Layout12x12_P0.5mm", 144, ["E", "D"]),
+        ("ST_WLCSP-49_3.3x3.4mm_Layout7x7_P0.4mm", 49, ["E", "D"]),
+        ("UFQFPN48 7x7 0.5", 49, ["E", "D"]),
+        ("VFQFN-32-1EP_5x5mm_P0.5mm_EP3.45x3.45mm", 33, ["E", "D"]),
+        ("X2SON-8_1.4x1mm_P0.35mm", 8, ["E", "D"]),
+        ("LGA-14_3x2.5mm_P0.5mm_LayoutBorder3x4Y", 14, ["E", "D"]),
+        ("Bosch_LGA-64_8x8mm_Layout8x8_P0.8mm", 64, ["E", "D"]),
+    ] {
+        let c = first(name);
+        let made = generate(&c.spec, Pick::Nom, &BTreeMap::new()).unwrap();
+        assert_eq!(made.footprint.lands.len(), pads, "{name}");
+        for row in body {
+            assert_eq!(c.origins[row], Origin::Name, "{name} {row}");
+        }
+    }
+    for (name, why) in [
+        ("SOT-583-8", "SOT-583 is not built in"),
+        ("LGA-16_3x3mm_P0.5mm", "the layout of its lands"),
+    ] {
+        let e = find(name).unwrap_err().to_string();
+        assert!(e.contains(why), "{name}: {e}");
+    }
+}
+
+/// FP-NAME-1.7: a candidate and its notes are data.
+#[test]
+fn a_candidate_is_read_back() {
+    let c = first("BGA91C80P9X15_800X1300X120N");
+    assert!(
+        c.notes.contains(&Note::LeftOut { count: 44, of: 135 }),
+        "{:?}",
+        c.notes
+    );
+    let text = serde_json::to_string(&c).unwrap();
+    assert!(
+        text.contains(r#"{"kind":"left_out","count":44,"of":135}"#),
+        "{text}"
+    );
+    assert_eq!(serde_json::from_str::<Candidate>(&text).unwrap(), c);
+    let note = Note::LeftOut { count: 3, of: 64 };
+    assert_eq!(
+        note.to_string(),
+        "3 of 64 contacts are left out: list them in pins.missing"
+    );
+}
+
+/// FP-OUT-1.6
+#[test]
+fn an_outline_is_data() {
+    let all: &'static [footprint_tools::jedec::Outline] = footprint_tools::jedec::outlines();
+    let o = all.iter().find(|o| o.id == "SOT-23").unwrap();
+    let v = serde_json::to_value(o).unwrap();
+    let keys: Vec<&String> = v.as_object().unwrap().keys().collect();
+    let mut want = [
+        "jedec",
+        "standard",
+        "description",
+        "aliases",
+        "family",
+        "dims",
+    ];
+    want.sort_unstable();
+    assert_eq!(keys, want);
+    assert_eq!(
+        (&v["jedec"], &v["aliases"][0]),
+        (&"SOT-23".into(), &"SOT-23-3".into())
+    );
+    let spec: Spec = serde_json::from_value(serde_json::json!({"dims": v["dims"]})).unwrap();
+    assert_eq!(spec.dims.get("e").unwrap().nominal(), 0.95);
 }

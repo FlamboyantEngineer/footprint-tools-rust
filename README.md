@@ -76,6 +76,8 @@ feature; without `toml`, specs are read as JSON alone.
 | `models` | Supplied VRML and STL models | 31 |
 | `step` | `models`, and supplied STEP models with colours for their parts | 109 |
 | `serde` | Results as data for a host in another language, and stored [recommendations](specs/EXPLICIT.md) | Default set |
+| `kicad` | [`library::kicad`](specs/EXPORTS.md#5-library-folders): the files of a KiCad library | 31 |
+| `altium` | `models`, and `library::altium`: the files of an Altium library | 32 |
 | `symbols` | [Schematic symbols](specs/SYMBOLS.md) from electrical pins and optional drawings, and `part::draw` for a symbol with its footprint | Default set |
 
 ## Command line

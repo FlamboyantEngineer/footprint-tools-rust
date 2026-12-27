@@ -76,7 +76,7 @@ fn the_class_of_a_part_is_that_of_its_prefix() {
             format!("{class}_0603_1608Metric")
         );
     }
-    for o in jedec::all() {
+    for o in jedec::outlines() {
         let name = name(&format!("jedec = '{}'", o.id), Naming::Kicad);
         let family = o.family();
         let diode = family
@@ -89,7 +89,7 @@ fn the_class_of_a_part_is_that_of_its_prefix() {
 /// The names of both styles are read back as the outline they were made from.
 #[test]
 fn names_of_the_built_in_outlines_are_read_back() {
-    for o in jedec::all() {
+    for o in jedec::outlines() {
         for naming in [Naming::Ipc, Naming::Kicad] {
             let name = name(&format!("jedec = '{}'", o.id), naming);
             let found = lookup::find(&name).unwrap_or_else(|e| panic!("{}: {name}: {e}", o.id));

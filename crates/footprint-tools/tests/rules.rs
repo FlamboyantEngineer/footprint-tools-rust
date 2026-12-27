@@ -327,7 +327,7 @@ fn the_silkscreen_stays_inside_the_courtyard() {
         }
         lines
     };
-    for o in jedec::all() {
+    for o in jedec::outlines() {
         for density in ["A", "B", "C"] {
             let text = format!(
                 "jedec = \"{}\"\nfootprint.ipc.density = \"{density}\"",
@@ -432,7 +432,7 @@ fn notes_tell_what_the_spec_did_not_get() {
     let coded = |text: &str| make(text).unwrap_or_else(|e| panic!("{text}: {e}")).notes;
     let notes =
         |text: &str| -> Vec<String> { coded(text).into_iter().map(|n| n.message).collect() };
-    for o in jedec::all() {
+    for o in jedec::outlines() {
         let own = notes(&format!("jedec = \"{}\"", o.id));
         // Only a pad that is wide for its package or a fine pitch takes something off the lands,
         // and a tight one off the holes.
@@ -564,7 +564,7 @@ fn a_note_names_pads_that_overlap() {
 /// FP-LAND-4.4: no built-in outline has lands over each other at any density level.
 #[test]
 fn no_built_in_outline_has_pads_that_overlap() {
-    for outline in jedec::all() {
+    for outline in jedec::outlines() {
         for density in footprint_tools::ipc::Density::ALL {
             let spec = Spec {
                 jedec: Some(outline.id.clone()),

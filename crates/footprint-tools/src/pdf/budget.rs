@@ -10,9 +10,15 @@ use hayro_interpret::hayro_syntax::content::ops::TypedInstruction;
 use hayro_interpret::hayro_syntax::object::{Array, Dict, Name, Object, ObjectIdentifier, Stream};
 use hayro_interpret::hayro_syntax::page::{Page, Resources};
 
-/// What one call may ask for, over all the pages it reads.
-#[derive(Debug, Clone, Copy)]
-pub(super) struct Limits {
+/// What one call may ask for, over all the pages it reads. The defaults are for a program on the
+/// computer of the person who opens the file, and far above real documents: a manual of a thousand
+/// pages draws some thousand forms, and has a few million characters. A server lowers them.
+///
+/// Whatever they are, one page may unpack to 64 MB, have 1 MB of text and state images of 268
+/// million pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Limits {
     /// Bytes of the pages' own contents.
     pub page_bytes: usize,
     /// Forms (pieces of drawing with a name) drawn, those inside others included. For a picture
@@ -26,15 +32,17 @@ pub(super) struct Limits {
     pub samples: u64,
 }
 
-/// Far above real documents: a manual of a thousand pages draws some thousand forms, and has a few
-/// million characters.
-pub(super) const LIMITS: Limits = Limits {
-    page_bytes: 1 << 29,
-    forms: 100_000,
-    form_bytes: 200_000_000,
-    items: 20_000_000,
-    samples: 1 << 30,
-};
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            page_bytes: 1 << 29,
+            forms: 100_000,
+            form_bytes: 200_000_000,
+            items: 20_000_000,
+            samples: 1 << 30,
+        }
+    }
+}
 
 /// The most bytes that one page's own contents may unpack to. A page of a map has some million.
 const MAX_PAGE_BYTES: usize = 1 << 26;

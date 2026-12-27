@@ -12,11 +12,14 @@ keywords = ["pcb", "footprint", "land-pattern", "step", "cli"]
 categories = ["command-line-utilities", "science"]
 
 [dependencies]
-footprint-tools = { workspace = true, features = ["pdf", "step"] }
+footprint-tools = { workspace = true, features = ["pdf", "step", "kicad", "altium"] }
+serde = { workspace = true }
 serde_json = { workspace = true }
+ecad-model = { workspace = true }
+
+[dev-dependencies]
 kicad-tools = { workspace = true }
 altium-tools = { workspace = true }
-ecad-model = { workspace = true }
 
 [lints]
 workspace = true

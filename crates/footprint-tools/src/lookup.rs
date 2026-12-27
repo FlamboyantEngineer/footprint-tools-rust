@@ -12,11 +12,13 @@
 mod assume;
 mod common;
 mod ipc;
+mod note;
 mod parts;
 mod template;
 mod usual;
 
 use std::collections::BTreeMap;
+use std::fmt;
 use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
@@ -25,6 +27,8 @@ use crate::dim::{Dim, Table};
 use crate::jedec::{self, Outline};
 use crate::spec::{Family, Naming, PinMap, Settings, Spec};
 use crate::{Error, Pick, generate_with, ipc::Density};
+
+pub use note::Note;
 
 /// Longest name that is read, in bytes.
 pub const MAX_NAME: usize = 128;
@@ -43,21 +47,22 @@ pub enum Origin {
 }
 
 /// A package that a name can mean.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Candidate {
     /// The id of the built-in outline, or the name as it was given.
     pub name: String,
     /// The package in a few words.
     pub description: String,
     /// The standard and variation, when it is a built-in outline.
+    #[serde(default)]
     pub standard: Option<String>,
     /// The package, with its family and every row that the family needs. Change any row of
     /// [`Spec::dims`] and generate it.
     pub spec: Spec,
     /// Where each row of [`Spec::dims`] comes from, by symbol.
     pub origins: BTreeMap<String, Origin>,
-    /// What to check, in plain sentences.
-    pub notes: Vec<String>,
+    /// What to check. Each is a sentence as text.
+    pub notes: Vec<Note>,
 }
 
 /// The packages a name can mean, the likeliest first; never none.
@@ -94,26 +99,30 @@ pub fn find(name: &str) -> Result<Vec<Candidate>, Error> {
             "{name:?} has other characters than letters and digits"
         ));
     }
-    let named = common::outlines(&text);
-    if !named.is_empty() {
-        return Ok(titled(named, name));
-    }
-    if let Some(found) = by_own_pads(&text) {
-        return Ok(titled(found, name));
-    }
-    if let Some(found) = ipc::read(&text) {
-        return found.map(|c| titled(c, name));
-    }
-    common::read(&text).map(|c| titled(c, name))
+    common::with_aside(&text, |text| {
+        let text = common::without_maker(text);
+        let named = common::outlines(text)?;
+        if !named.is_empty() {
+            return Ok(named);
+        }
+        if let Some(found) = by_own_pads(text) {
+            return Ok(found);
+        }
+        if let Some(found) = ipc::read(text) {
+            return found;
+        }
+        common::read(text)
+    })
+    .map(|c| titled(c, name))
 }
 
 /// The built-in outlines with pads of their own that generate a footprint of this name: what their
 /// family makes of a name has none of those pads.
 fn by_own_pads(text: &str) -> Option<Vec<Candidate>> {
-    static NAMES: OnceLock<Vec<([String; 2], Outline)>> = OnceLock::new();
+    static NAMES: OnceLock<Vec<([String; 2], &'static Outline)>> = OnceLock::new();
     let names = NAMES.get_or_init(|| {
-        (jedec::all().into_iter())
-            .filter(Outline::has_own_pads)
+        (jedec::outlines().iter())
+            .filter(|o| o.has_own_pads())
             .filter_map(|o| {
                 let spec = Spec {
                     jedec: Some(o.id.clone()),
@@ -157,8 +166,10 @@ pub fn prefixes() -> impl Iterator<Item = &'static [&'static str]> {
 }
 
 /// Gives candidates that are no built-in outline the name they were asked for by, and all of them
-/// rows without the noise of the sums they come from.
+/// rows without the noise of the sums they come from. Words that were not read are written as in
+/// the name.
 fn titled(mut found: Vec<Candidate>, name: &str) -> Vec<Candidate> {
+    let words: Vec<&str> = name.split(common::is_separator).collect();
     for c in &mut found {
         if c.name.is_empty() {
             name.clone_into(&mut c.name);
@@ -166,6 +177,15 @@ fn titled(mut found: Vec<Candidate>, name: &str) -> Vec<Candidate> {
         for d in c.spec.dims.0.values_mut() {
             for v in [&mut d.min, &mut d.nom, &mut d.max].into_iter().flatten() {
                 *v = (*v * 1e6).round() / 1e6;
+            }
+        }
+        for note in &mut c.notes {
+            if let Note::NotRead { words: unread } = note {
+                for word in unread {
+                    if let Some(own) = words.iter().find(|w| w.eq_ignore_ascii_case(word)) {
+                        (*own).clone_into(word);
+                    }
+                }
             }
         }
     }
@@ -188,16 +208,18 @@ struct Named {
     height: Option<f64>,
     /// Whether it has an exposed pad.
     exposed: bool,
+    /// Whether that is a guess from its kind, which the name does not mention.
+    pad_guessed: bool,
     density: Option<Density>,
     /// Whether the terminals under it stop short of the edge of the body.
     set_in: bool,
     /// Positions without a lead.
     missing: Vec<String>,
     /// What to say of contacts that are left out, when no outline says which.
-    left_out: Option<String>,
+    left_out: Option<Note>,
     /// Whether the name says how many rows and columns its grid has.
     grid: bool,
-    notes: Vec<String>,
+    notes: Vec<Note>,
 }
 
 impl Named {
@@ -208,6 +230,7 @@ impl Named {
             given: Vec::new(),
             height: None,
             exposed: false,
+            pad_guessed: false,
             density: None,
             set_in: false,
             missing: Vec::new(),
@@ -219,6 +242,159 @@ impl Named {
 
     fn get(&self, symbol: &str) -> Option<f64> {
         self.given.iter().find(|g| g.0 == symbol).map(|g| g.1)
+    }
+
+    /// Gives two rows the values of each other.
+    fn swap(&mut self, a: &'static str, b: &'static str) {
+        for (symbol, _) in &mut self.given {
+            if *symbol == a {
+                *symbol = b;
+            } else if *symbol == b {
+                *symbol = a;
+            }
+        }
+    }
+
+    /// The rows of contacts along both sides of the body: how many contacts, their pitch, and the
+    /// symbol of the size along them. `None` when the name or its family does not say.
+    fn rows(&self) -> Option<[(usize, f64, &'static str); 2]> {
+        let pitch = |own: &str| self.get(own).or_else(|| self.get("e"));
+        let two = |pins: usize, across| Some([(pins / 2, pitch("e")?, "D"), (1, 0.0, across)]);
+        match &self.family {
+            Family::GullWingDual { pins } | Family::SmallOutline { pins, .. } => two(*pins, "E1"),
+            Family::NoLeadDual { pins } | Family::ChipArray { pins, .. } => two(*pins, "E"),
+            Family::NoLeadQuad { pins_x, pins_y } => {
+                Some([(*pins_x, pitch("e")?, "D"), (*pins_y, pitch("e")?, "E")])
+            }
+            Family::GullWingQuad { pins_x, pins_y }
+            | Family::ChipCarrier { pins_x, pins_y, .. } => {
+                let [d, e] = if self.get("D1").is_some() {
+                    ["D1", "E1"]
+                } else {
+                    ["D", "E"]
+                };
+                Some([(*pins_x, pitch("e")?, d), (*pins_y, pitch("e")?, e)])
+            }
+            Family::Bga { rows, cols }
+            | Family::GridArray {
+                rows,
+                cols,
+                staggered: false,
+                ..
+            } if self.grid => Some([(*rows, pitch("eD")?, "D"), (*cols, pitch("eE")?, "E")]),
+            _ => None,
+        }
+    }
+
+    /// Refuses contacts that do not fit the body. Where they do with its two sizes the other way
+    /// round, the name has the longer one first and is read so.
+    fn fitted(mut self) -> Result<Self, Error> {
+        let Some([first, second]) = self.rows() else {
+            return Ok(self);
+        };
+        let (Some(along), Some(across)) = (self.get(first.2), self.get(second.2)) else {
+            return Ok(self);
+        };
+        let row = |(count, pitch, _): (usize, f64, &str)| pitch * count.saturating_sub(1) as f64;
+        let fits = |a: f64, b: f64| row(first) + 1e-6 < a && row(second) + 1e-6 < b;
+        if fits(along, across) {
+            return Ok(self);
+        }
+        // How the pins share four sides was read from the sizes as they are.
+        let quad = matches!(
+            self.family,
+            Family::NoLeadQuad { .. } | Family::GullWingQuad { .. } | Family::ChipCarrier { .. }
+        );
+        if quad || !fits(across, along) {
+            let (longest, side) = if row(first) + 1e-6 < along {
+                (second, across)
+            } else {
+                (first, along)
+            };
+            return unknown(format!(
+                "{} contacts at {} mm take {:.2} mm, and the body is {side} mm long there",
+                longest.0,
+                longest.1,
+                row(longest)
+            ));
+        }
+        self.swap(first.2, second.2);
+        if let (Some(d2), Some(e2)) = (self.get("D2"), self.get("E2"))
+            && (d2 > across || e2 > along)
+        {
+            self.swap("D2", "E2");
+        }
+        self.notes.push(Note::Turned {
+            across: along,
+            along: across,
+            row: row(first),
+        });
+        Ok(self)
+    }
+}
+
+/// The kinds of part that the prefix of a family can tell.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum PartKind {
+    /// A resistor.
+    Resistor,
+    /// A capacitor.
+    Capacitor,
+    /// An inductor.
+    Inductor,
+    /// A ferrite bead.
+    Bead,
+    /// A fuse.
+    Fuse,
+    /// A diode.
+    Diode,
+    /// A light-emitting diode.
+    Led,
+    /// A thermistor.
+    Thermistor,
+    /// A varistor.
+    Varistor,
+    /// A quartz crystal.
+    Crystal,
+    /// An oscillator.
+    Oscillator,
+}
+
+impl PartKind {
+    /// What the prefixes of its packages start with, and its name in a sentence.
+    const ALL: [(&'static str, PartKind, &'static str); 12] = [
+        ("RES", Self::Resistor, "resistor"),
+        ("CAP", Self::Capacitor, "capacitor"),
+        ("IND", Self::Inductor, "inductor"),
+        ("BEAD", Self::Bead, "ferrite bead"),
+        ("FUS", Self::Fuse, "fuse"),
+        ("DIO", Self::Diode, "diode"),
+        ("SOD", Self::Diode, "diode"),
+        ("LED", Self::Led, "LED"),
+        ("THRM", Self::Thermistor, "thermistor"),
+        ("VAR", Self::Varistor, "varistor"),
+        ("XTAL", Self::Crystal, "crystal"),
+        ("OSC", Self::Oscillator, "oscillator"),
+    ];
+}
+
+impl fmt::Display for PartKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let name = Self::ALL.iter().find(|(_, kind, _)| kind == self);
+        f.write_str(name.map_or("", |(.., name)| name))
+    }
+}
+
+impl Family {
+    /// What kind of part it is, where the prefix of its name says so: a chip can be a resistor or a
+    /// capacitor of the same size, and an SOIC anything.
+    pub fn part(&self) -> Option<PartKind> {
+        let prefix = self.prefix()?;
+        let all = PartKind::ALL.iter();
+        all.copied()
+            .find_map(|(start, kind, _)| prefix.starts_with(start).then_some(kind))
     }
 }
 
@@ -234,9 +410,13 @@ fn slack(family: &Family) -> f64 {
 
 /// The packages that fit what a name says: the built-in outlines of `kind` with these pins and
 /// sizes, or one of usual dimensions.
-fn complete(n: &Named, fits: impl Fn(&Outline) -> bool) -> Vec<Candidate> {
+///
+/// # Errors
+/// When its contacts do not fit the body.
+fn complete(n: Named, fits: impl Fn(&Outline) -> bool) -> Result<Vec<Candidate>, Error> {
+    let n = &n.fitted()?;
     let slack = slack(&n.family);
-    let mut found: Vec<(f64, &Outline)> = jedec::built_in()
+    let mut found: Vec<(f64, &Outline)> = jedec::outlines()
         .iter()
         .filter(|o| {
             let any_grid = !n.grid && same_contacts(&o.family, &n.family);
@@ -274,9 +454,9 @@ fn complete(n: &Named, fits: impl Fn(&Outline) -> bool) -> Vec<Candidate> {
         found.retain(|f| f.0 < 0.011);
     }
     if found.is_empty() {
-        return vec![assumed(n)];
+        return Ok(vec![assumed(n)]);
     }
-    found.iter().map(|(_, o)| standard(o, n)).collect()
+    Ok(found.iter().map(|(_, o)| standard(o, n)).collect())
 }
 
 /// Whether both are grids of the same contacts, whatever their rows and columns.
@@ -362,15 +542,16 @@ fn standard(o: &Outline, n: &Named) -> Candidate {
         .collect();
     let mut notes = n.notes.clone();
     if n.left_out.is_some() {
-        notes.push(
-            "the empty positions are those of the outline: compare them with the part".into(),
-        );
+        notes.push(Note::OutlinePattern);
     }
     let pad = n.family.takes_exposed_pad();
     if pad && !n.exposed && n.given.iter().any(|g| g.0 == "e") && table.0.remove("D2").is_some() {
         table.0.remove("E2");
         origins.retain(|k, _| k != "D2" && k != "E2");
-        notes.push("the name has no exposed pad: give D2 and E2 if the part has one".into());
+        notes.push(Note::PadLeftOut);
+    }
+    if n.pad_guessed && table.get("D2").is_some() {
+        notes.push(Note::PadAssumed);
     }
     // Chip codes have one decimal only.
     let chip = matches!(n.family, Family::Chip { .. } | Family::Melf { .. });
@@ -418,18 +599,13 @@ fn standard(o: &Outline, n: &Named) -> Candidate {
         let width = table.get("W").map_or(0.5, Dim::nominal);
         table.set("T", assume::chip_height(width));
         origins.insert("T".into(), Origin::Assumed);
-        notes.push("the height T is a guess: chip sizes do not fix it".into());
+        notes.push(Note::ChipHeight);
     }
-    if origins.values().any(|o| *o == Origin::Assumed) {
-        let rows: Vec<&str> = (origins.iter())
-            .filter(|(_, o)| **o == Origin::Assumed)
-            .map(|(k, _)| k.as_str())
-            .collect();
-        notes.push(format!(
-            "usual values, to be checked against the datasheet: {}",
-            rows.join(", ")
-        ));
-    }
+    notes.extend(assumptions(&origins));
+    let description = match &family {
+        Family::Chip { .. } => chip_description(o, &family),
+        _ => o.description.clone(),
+    };
     let mut spec = Spec {
         jedec: Some(o.id.clone()),
         // The outline gives the numbers only to a family of its own.
@@ -447,11 +623,36 @@ fn standard(o: &Outline, n: &Named) -> Candidate {
     spec.footprint.ipc.density = n.density;
     Candidate {
         name: o.id.clone(),
-        description: o.description.clone(),
+        description,
         standard: Some(o.standard.to_owned()),
         spec,
         origins,
         notes,
+    }
+}
+
+/// The note on the rows that have usual values.
+fn assumptions(origins: &BTreeMap<String, Origin>) -> Option<Note> {
+    let symbols: Vec<String> = (origins.iter())
+        .filter(|(_, o)| **o == Origin::Assumed)
+        .map(|(k, _)| k.clone())
+        .collect();
+    (!symbols.is_empty()).then_some(Note::Assumed { symbols })
+}
+
+/// What a chip is, in a few words: the outlines of the sizes are those of resistors.
+fn chip_description(o: &Outline, family: &Family) -> String {
+    let own = o.description.as_str();
+    match (o.family().part(), family.part(), own.strip_prefix("Chip ")) {
+        (Some(PartKind::Resistor), Some(part), Some(size)) => {
+            let size = if part == PartKind::Resistor {
+                size
+            } else {
+                size.split(", ").next().unwrap_or(size)
+            };
+            format!("Chip {part} {size}")
+        }
+        _ => own.to_owned(),
     }
 }
 
@@ -471,20 +672,13 @@ fn assumed(n: &Named) -> Candidate {
     for k in table.0.keys() {
         origins.entry(k.clone()).or_insert(Origin::Assumed);
     }
-    let rows: Vec<&str> = (origins.iter())
-        .filter(|(_, o)| **o == Origin::Assumed)
-        .map(|(k, _)| k.as_str())
-        .collect();
     let mut notes = n.notes.clone();
     notes.extend(n.left_out.clone());
-    notes
-        .push("no built-in outline has these dimensions, and the tolerances are usual ones".into());
-    if !rows.is_empty() {
-        notes.push(format!(
-            "usual values, to be checked against the datasheet: {}",
-            rows.join(", ")
-        ));
+    if n.pad_guessed && table.get("D2").is_some() {
+        notes.push(Note::PadAssumed);
     }
+    notes.push(Note::NotBuiltIn);
+    notes.extend(assumptions(&origins));
     let mut spec = Spec {
         family: Some(n.family.clone()),
         dims: table,

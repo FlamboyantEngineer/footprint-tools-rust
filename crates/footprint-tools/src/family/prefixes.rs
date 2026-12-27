@@ -142,7 +142,7 @@ mod tests {
 
     #[test]
     fn every_built_in_prefix_is_known() {
-        for outline in jedec::all() {
+        for outline in jedec::outlines() {
             let family = outline.family();
             assert_eq!(family.check_prefix(), Ok(None), "{}", outline.id);
         }

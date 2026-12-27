@@ -38,7 +38,7 @@ fn courtyard(b: &Board) -> Option<[[f64; 2]; 2]> {
 
 #[test]
 fn every_package_has_a_courtyard_in_both_libraries() {
-    let mut texts: Vec<String> = (jedec::all().iter())
+    let mut texts: Vec<String> = (jedec::outlines().iter())
         .map(|o| format!("jedec = \"{}\"", o.id))
         .collect();
     texts.extend(MORE.map(str::to_owned));

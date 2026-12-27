@@ -35,7 +35,10 @@ fn balls_go_with_their_pitch() {
     };
     assert!((ball("BGA-48-6x8-0.75") - 0.45).abs() < 1e-9);
     assert!((ball("BGA-36-2.6x2.6-0.4") - 0.25).abs() < 1e-9);
-    for o in jedec::all().iter().filter(|o| o.id.starts_with("BGA-")) {
+    for o in jedec::outlines()
+        .iter()
+        .filter(|o| o.id.starts_with("BGA-"))
+    {
         let t = o.table();
         let of = |s: &str| t.get(s).map(footprint_tools::dim::Dim::nominal);
         let least = of("e").or(of("eD").zip(of("eE")).map(|(a, b)| a.min(b)));
@@ -110,7 +113,7 @@ fn lands(more: &str) -> Vec<String> {
 #[test]
 fn the_count_of_an_id_is_that_of_the_contacts() {
     let mut seen = 0;
-    for o in jedec::all() {
+    for o in jedec::outlines() {
         let kind = o.id.split('-').next().unwrap_or_default();
         if !["BGA", "CBGA", "CGA"].contains(&kind) {
             continue;
@@ -135,8 +138,9 @@ fn the_count_of_an_id_is_that_of_the_contacts() {
 /// FP-OUT-2.8: no grid is there twice.
 #[test]
 fn every_grid_is_another_package() {
-    let mut all = jedec::all();
-    all.retain(|o| matches!(o.family(), Family::Bga { .. } | Family::GridArray { .. }));
+    let grid =
+        |o: &&jedec::Outline| matches!(o.family(), Family::Bga { .. } | Family::GridArray { .. });
+    let all: Vec<_> = jedec::outlines().iter().filter(grid).collect();
     for (i, o) in all.iter().enumerate() {
         let copy = all[..i].iter().find(|other| o.is_same_package(other));
         assert!(copy.is_none(), "{} is {:?}", o.id, copy.map(|c| &c.id));
@@ -193,7 +197,7 @@ fn a_count_finds_grids_with_empty_positions() {
     assert!(found.iter().all(|c| c.name.starts_with("BGA-84-")));
     let found = lookup::find("BGA90C80P9X15_800X1300X120N").expect("90 balls");
     assert_eq!(found[0].name, "BGA-90-8x13-0.8");
-    assert!(found[0].notes.iter().any(|n| n.contains("empty positions")));
+    assert!(found[0].notes.contains(&lookup::Note::OutlinePattern));
     let found = lookup::find("BGA-200_10x14.5mm_P0.8x0.65mm").expect("two pitches");
     assert_eq!(found[0].name, "BGA-200-10x14.5-0.8x0.65");
     assert!(lookup::find("BGA-83").is_err());

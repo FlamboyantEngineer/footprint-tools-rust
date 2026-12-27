@@ -61,7 +61,7 @@ fn a_kind_serializes_by_id_name_and_group() {
 fn the_list_has_every_family() {
     let at = Positions::default();
     let listed: Vec<Family> = kinds::all().iter().map(|k| k.family(at)).collect();
-    for o in jedec::all() {
+    for o in jedec::outlines() {
         let family = o.family();
         let same = |f: &Family| discriminant(f) == discriminant(&family);
         assert!(listed.iter().any(same), "{}", o.id);

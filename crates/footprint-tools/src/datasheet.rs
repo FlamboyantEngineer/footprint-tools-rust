@@ -8,7 +8,8 @@
 use std::collections::BTreeSet;
 
 /// Labels in front of a document's number.
-const NUMBER_LABELS: [&str; 6] = [
+const NUMBER_LABELS: [&str; 7] = [
+    "PUBLICATION ORDER NUMBER",
     "DOCUMENT NUMBER",
     "DOCUMENT NO.",
     "DOCUMENT ID",
@@ -30,46 +31,89 @@ const ORDERING_HEADINGS: [&str; 6] = [
 /// Longest ordering code, characters.
 const MAX_CODE: usize = 100;
 
+/// Where `label` stands in a line as a word of its own or the start of one, whatever its case: the
+/// texts behind it.
+fn behind<'a>(line: &'a str, label: &str) -> impl Iterator<Item = &'a str> {
+    line.char_indices().filter_map(move |(i, _)| {
+        let start = line.get(i..i + label.len())?;
+        let is_new = !line[..i].ends_with(char::is_alphanumeric);
+        (is_new && start.eq_ignore_ascii_case(label)).then(|| &line[i + label.len()..])
+    })
+}
+
 /// The number that the maker gives the document, from the text of its cover: what stands behind a
-/// label such as `Document Number:`, or the code in front of a line of dates, such as
-/// `SLOS068AB – JUNE 1976 – REVISED OCTOBER 2024`.
+/// label such as `Document Number:`, the code in front of a line of dates, such as
+/// `SLOS068AB – JUNE 1976 – REVISED OCTOBER 2024`, or the one in front of a page number, such as
+/// `DS20005565C-page 1`.
 pub fn document_number(cover: &str) -> Option<String> {
     cover.lines().find_map(|line| {
         let line = line.trim();
         let labelled = NUMBER_LABELS.iter().find_map(|label| {
-            let start = line.get(..label.len())?;
-            (start.eq_ignore_ascii_case(label))
-                .then(|| line[label.len()..].trim_start_matches([' ', ':', '#']))
+            behind(line, label).find_map(|text| {
+                let text = text.trim_start_matches([' ', ':', '#']);
+                let code = first_code(text)?;
+                let is_code = |b: u8| b.is_ascii_alphanumeric() || b"._-/".contains(&b);
+                code.bytes().all(is_code).then_some(code)
+            })
         });
         let dated = || {
             let revised = line.to_ascii_uppercase().contains("REVISED");
-            (revised && line.contains(['\u{2013}', '\u{2014}', '-'])).then_some(line)
+            let code = first_code(line)?;
+            let letters = code.bytes().take_while(u8::is_ascii_alphabetic).count();
+            let is_code = |b: u8| b.is_ascii_alphanumeric() || b"._".contains(&b);
+            (revised
+                && line.contains(['\u{2013}', '\u{2014}', '-'])
+                && letters >= 3
+                && code.bytes().all(is_code))
+            .then_some(code)
         };
-        let word = labelled.or_else(dated)?.split_whitespace().next()?;
-        let code = word.trim_end_matches([',', ';', ':']);
-        let letters = code.bytes().take_while(u8::is_ascii_alphabetic).count();
-        let plausible = (3..=48).contains(&code.len())
-            && code.bytes().any(|b| b.is_ascii_digit())
-            && (code.bytes()).all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
-            && (labelled.is_some() || letters >= 3 && !code.contains('-'));
-        plausible.then(|| code.to_owned())
+        let code = (labelled.or_else(dated)).or_else(|| Some(paged(line)?.0));
+        code.map(str::to_owned)
+    })
+}
+
+/// The first word of a text, when it can be the number of a document.
+fn first_code(text: &str) -> Option<&str> {
+    let word = text.split_whitespace().next()?;
+    let code = word.trim_end_matches([',', ';', ':']);
+    let plausible = (3..=48).contains(&code.len()) && code.bytes().any(|b| b.is_ascii_digit());
+    plausible.then_some(code)
+}
+
+/// The number of a document of Microchip in front of a page number, and its last letter, which is
+/// the revision.
+fn paged(line: &str) -> Option<(&str, &str)> {
+    line.split_whitespace().find_map(|word| {
+        let (code, _) = word.split_once("-page")?;
+        let (digits, letter) = code.strip_prefix("DS")?.split_at_checked(8)?;
+        let is_mark = matches!(letter.as_bytes(), [b'A'..=b'Z']);
+        (is_mark && digits.bytes().all(|b| b.is_ascii_digit())).then_some((code, letter))
     })
 }
 
 /// The revision of a document, from the text of its cover: `Rev. B` as it is printed, the letters
-/// that end a document number of Texas Instruments, or else the whole line that says when it was
-/// revised. A heading such as `Revision History` is none.
+/// that end a document number of Texas Instruments or Microchip, or else the whole line that says
+/// when it was revised. A heading such as `Revision History` is none.
 pub fn revision(cover: &str) -> Option<String> {
     cover.lines().find_map(|line| {
-        let words: Vec<&str> = line.split_whitespace().collect();
-        let marked = words.windows(2).find_map(|pair| {
-            let label = pair[0].to_ascii_lowercase();
-            let mark = pair[1].trim_end_matches(|c: char| !c.is_ascii_alphanumeric());
-            (matches!(label.as_str(), "rev." | "rev" | "revision") && is_mark(mark))
-                .then(|| format!("{} {mark}", pair[0]))
+        let marked = behind(line, "rev").find_map(|text| {
+            let long = text.get(.."ision".len());
+            let long = long.is_some_and(|t| t.eq_ignore_ascii_case("ision"));
+            let from = if long { &text["ision".len()..] } else { text };
+            let mark = from.trim_start_matches(|c: char| c.is_whitespace() || ".:".contains(c));
+            // `REVIEW` is no label.
+            if mark.len() == from.len() && !mark.starts_with(|c: char| c.is_ascii_digit()) {
+                return None;
+            }
+            let word = mark.split_whitespace().next()?;
+            let word = word.trim_end_matches(|c: char| !c.is_ascii_alphanumeric());
+            let label = line.len() - text.len() - "rev".len();
+            let end = line.len() - mark.len() + word.len();
+            is_mark(word).then(|| line[label..end].to_owned())
         });
+        let marked = marked.or_else(|| Some(paged(line)?.1.to_owned()));
         marked.or_else(|| {
-            let code = words.first()?;
+            let code = line.split_whitespace().next()?;
             let dated = line.to_ascii_uppercase().contains("REVISED")
                 && code.bytes().any(|b| b.is_ascii_digit());
             dated.then(|| literature_suffix(code).unwrap_or(line.trim()).to_owned())
@@ -78,8 +122,12 @@ pub fn revision(cover: &str) -> Option<String> {
 }
 
 /// Whether a word marks a revision: a number, a number with dots, or one to three capitals, also
-/// joined, as in `B`, `6`, `1.2` and `A02`. Analog Devices has `PrA` for a preliminary sheet.
+/// joined, as in `B`, `6`, `1.2` and `A02`. Analog Devices has `PrA` for a preliminary sheet, and
+/// Infineon a star in front of one or two capitals, as in `*K`.
 fn is_mark(word: &str) -> bool {
+    if let Some(letters) = word.strip_prefix('*') {
+        return (1..=2).contains(&letters.len()) && letters.bytes().all(|b| b.is_ascii_uppercase());
+    }
     let word = word.strip_prefix("Pr").unwrap_or(word);
     let capitals = word.bytes().filter(u8::is_ascii_uppercase).count();
     (1..=8).contains(&word.len())
@@ -228,6 +276,40 @@ mod tests {
             assert_eq!(revision(cover).as_deref(), Some(mark), "{cover}");
         }
         assert_eq!(revision("Revision History\nREV HISTORY OF AX100"), None);
+    }
+
+    /// FP-SHEET-1.1, 1.2: lines from the covers and footers of several makers.
+    #[test]
+    fn makers_write_both_in_their_own_way() {
+        for (line, number, mark) in [
+            (
+                "S21-0867-Rev. C, 16-Aug-2021 1 Document Number: 91017",
+                Some("91017"),
+                Some("Rev. C"),
+            ),
+            ("R01DS0131EJ0100 Rev.1.00", None, Some("Rev.1.00")),
+            ("2012.04 - Rev.B", None, Some("Rev.B")),
+            ("Revision: 1.7", None, Some("Revision: 1.7")),
+            (
+                "Document Number: 002-14826 Rev. *K",
+                Some("002-14826"),
+                Some("Rev. *K"),
+            ),
+            ("DS20005565C-page 1", Some("DS20005565C"), Some("C")),
+            (
+                "(c) 2016 Publication Order Number: AX358/D",
+                Some("AX358/D"),
+                None,
+            ),
+            ("PREVIEW OF REVERSE AND REVIEW A", None, None),
+            ("Rev. of the data, reviewed 3 times", None, None),
+            ("mydocument number: 1234", None, None),
+        ] {
+            assert_eq!(document_number(line).as_deref(), number, "{line}");
+            assert_eq!(revision(line).as_deref(), mark, "{line}");
+        }
+        assert!(same_revision("Rev. *K", "*K"));
+        assert!(same_revision("Rev.1.00", "Revision: 1.00"));
     }
 
     /// FP-SHEET-1.2

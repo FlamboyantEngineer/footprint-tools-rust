@@ -61,6 +61,7 @@
 //! | Show it on its reel | [`carrier`] |
 //! | Change a footprint of a library | [`edit`] |
 //! | Write files | [`export`], and [`ecad`] for the KiCad and Altium writers and the viewers |
+//! | Make the files of a KiCad or Altium library | `library` |
 //!
 //! [`generate`] and [`generate_with`] do the middle steps; the modules behind them are public for
 //! callers that need one alone, such as [`ipc::Ipc::pair`]. [`Settings`] holds the house style.
@@ -81,6 +82,7 @@
 //! - `pdf-render`: `pdf`, and pictures of the pages.
 //! - `models`: `supplied::place`, for supplied VRML and STL models, and `supplied::to_step`.
 //! - `step`: `models`, and STEP files with the colours of their parts.
+//! - `kicad`, `altium`: the module `library`, with the files of such a library.
 //! - `symbols` with `models`: the module `part`, which draws a whole part with its checks.
 
 #![cfg_attr(
@@ -113,6 +115,8 @@ mod inside;
 pub mod ipc;
 pub mod jedec;
 pub mod kinds;
+#[cfg(any(feature = "kicad", feature = "altium"))]
+pub mod library;
 pub mod lookup;
 pub mod model;
 mod naming;
@@ -674,7 +678,7 @@ pub fn generate_with(
     }
     let mut tags = spec.footprint.tags.clone();
     if let Some(j) = &spec.jedec {
-        tags.push(jedec::find(j).map_or_else(|| j.clone(), |o| o.id));
+        tags.push(jedec::find(j).map_or_else(|| j.clone(), |o| o.id.clone()));
     }
     let smallest;
     let draw = footprint::DrawOptions {
@@ -775,7 +779,7 @@ pub fn generate_with(
         all_values.insert(k.clone(), v.clone());
     }
     let built_in = spec.jedec.as_ref().and_then(|id| jedec::find(id));
-    let palette = palette(spec, &family, built_in.as_ref());
+    let palette = palette(spec, &family, built_in);
     let marked = built_in.is_none_or(|o| o.pin1_mark);
     let pin1 = match &spec.pin1 {
         Some(mark) if !package.pins.is_empty() => mark.clone(),

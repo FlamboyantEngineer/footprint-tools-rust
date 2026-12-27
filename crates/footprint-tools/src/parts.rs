@@ -29,7 +29,7 @@ use crate::supplied::Turn;
 use crate::supplied::{Bore, ModelError, ModelReason, Site};
 
 /// A part of a 3D model.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct Part {
     /// What `colors` names it by: a solid's name (`body`, `pin_1`) in a generated model, a
     /// number in a supplied one (`1`, and `1.1`, `1.2` for what stands on it).

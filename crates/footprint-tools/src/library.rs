@@ -1,0 +1,378 @@
+//! The files of a KiCad or an Altium library with generated parts (features `kicad` and `altium`).
+//!
+//! Nothing is written: [`Files`] has every file with its path in the folder of the library, for a
+//! program that writes them, packs them or sends them.
+//!
+//! ```
+//! # #[cfg(feature = "kicad")] {
+//! use std::collections::BTreeMap;
+//! use footprint_tools::library::{self, KicadOptions, Part};
+//! use footprint_tools::{Pick, Spec, generate};
+//!
+//! let spec = Spec { jedec: Some("SOT-23".into()), ..Spec::default() };
+//! let made = generate(&spec, Pick::Nom, &BTreeMap::new())?;
+//! let mut options = KicadOptions::new("house");
+//! options.model_dir = "${HOUSE_LIBRARY}/house.3dshapes".into();
+//! let files = library::kicad(&[Part::new(vec![made])], &options).expect("a library");
+//! let paths: Vec<_> = files.entries.iter().map(|(path, _)| path.display().to_string()).collect();
+//! assert!(paths[2].starts_with("house.pretty/SOT95P237X112-3"), "{paths:?}");
+//! # }
+//! # Ok::<(), footprint_tools::Error>(())
+//! ```
+
+use std::collections::BTreeMap;
+use std::fmt;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
+
+use ecad_model::Diagnostic;
+use ecad_model::board::{Model3d, ModelFormat, ModelSource};
+
+use crate::export::{self, safe_name};
+use crate::{Generated, Pick, ecad};
+
+/// The code of the note that the models for analysis are not in an Altium library.
+pub const ANALYSIS_LEFT_OUT: &str = "footprint.library.analysis-left-out";
+/// The code of the note that a supplied model was turned into a STEP file.
+pub const MODEL_CONVERTED: &str = "footprint.library.model-converted";
+
+/// The files of a library.
+#[derive(Debug, Clone, Default)]
+#[non_exhaustive]
+pub struct Files {
+    /// The path of each file in the folder of the library, and its contents. No two paths are the
+    /// same, whatever their case.
+    pub entries: Vec<(PathBuf, Arc<[u8]>)>,
+    /// What the library does not hold or has in another form; `file` is the footprint's or the model's.
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+/// Why a library cannot be made.
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub enum Error {
+    /// Two parts need different files of one path, as with one name, whatever its case.
+    SameFile {
+        /// The path of the second one.
+        path: PathBuf,
+    },
+    /// A part has neither its nominal pick nor a supplied model.
+    NoNominal {
+        /// The name of its footprint; empty for a part of no picks.
+        footprint: String,
+    },
+    /// A supplied model is not in the part itself, but only named by its path.
+    NotEmbedded {
+        /// The name of its footprint.
+        footprint: String,
+    },
+    /// A supplied model cannot be turned into a STEP file.
+    #[cfg(feature = "altium")]
+    Model {
+        /// The name of its file.
+        file: String,
+        /// Why.
+        source: crate::supplied::ModelError,
+    },
+    /// KiCad has no form for something of the footprint.
+    #[cfg(feature = "kicad")]
+    Footprint {
+        /// Its name.
+        footprint: String,
+        /// Why.
+        source: kicad_tools::write::WriteError,
+    },
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::SameFile { path } => write!(
+                f,
+                "two different files would be written to {}: give one of the specs another \
+                 `name`, or its model another file name",
+                path.display()
+            ),
+            Self::NoNominal { footprint } => {
+                write!(f, "{footprint}: no nominal model was made")
+            }
+            Self::NotEmbedded { footprint } => {
+                write!(f, "{footprint}: the supplied model is not embedded")
+            }
+            #[cfg(feature = "altium")]
+            Self::Model { file, source } => write!(f, "{file}: {source}"),
+            #[cfg(feature = "kicad")]
+            Self::Footprint { footprint, source } => write!(f, "{footprint}: {source}"),
+        }
+    }
+}
+
+impl std::error::Error for Error {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::SameFile { .. } | Self::NoNominal { .. } | Self::NotEmbedded { .. } => None,
+            #[cfg(feature = "altium")]
+            Self::Model { source, .. } => Some(source),
+            #[cfg(feature = "kicad")]
+            Self::Footprint { source, .. } => Some(source),
+        }
+    }
+}
+
+/// A part of a library: a footprint with its 3D models.
+#[derive(Debug)]
+pub struct Part {
+    /// The picks, each with its STEP file, which is written when it is first asked for.
+    made: Vec<(Generated, OnceLock<Arc<[u8]>>)>,
+    supplied: Option<Model3d>,
+    analysis: Option<Model3d>,
+}
+
+impl Part {
+    /// A part from the picks of one spec. The footprint is that of the first and points at the
+    /// nominal model; the others become files beside it, with `_min` and `_max` at the end of
+    /// their names.
+    pub fn new(picks: Vec<Generated>) -> Self {
+        Self {
+            made: picks.into_iter().map(|g| (g, OnceLock::new())).collect(),
+            supplied: None,
+            analysis: None,
+        }
+    }
+
+    /// Takes a supplied model, as [`supplied::place`](crate::supplied) gives it, in place of the
+    /// generated ones.
+    #[must_use]
+    pub fn with_model(mut self, model: Model3d) -> Self {
+        self.supplied = Some(model);
+        self
+    }
+
+    /// Adds a detailed model for analysis, which only KiCad footprints hold.
+    #[must_use]
+    pub fn with_analysis(mut self, model: Model3d) -> Self {
+        self.analysis = Some(model);
+        self
+    }
+
+    /// The picks it was made from.
+    pub fn picks(&self) -> impl Iterator<Item = &Generated> {
+        self.made.iter().map(|(g, _)| g)
+    }
+
+    fn name(&self) -> &str {
+        self.picks().next().map_or("", |g| &g.footprint.name)
+    }
+
+    /// Adds the STEP file of every pick, and gives those files with their names.
+    fn steps(&self, files: &mut Builder, shapes: &Path) -> Result<Vec<Step<'_>>, Error> {
+        let each = self.made.iter().map(|(g, step)| {
+            let end = match g.pick {
+                Pick::Nom => String::new(),
+                pick => format!("_{}", pick.name()),
+            };
+            let write = || {
+                let info = export::step::StepInfo {
+                    name: format!("{}{end}", g.footprint.name),
+                    description: g.footprint.description.clone(),
+                    timestamp: String::new(),
+                };
+                export::step::write(&g.model, &info).into_bytes().into()
+            };
+            let data = step.get_or_init(write).clone();
+            let file = format!("{}{end}.step", safe_name(&g.footprint.name));
+            files.add(shapes.join(&file), data.clone())?;
+            Ok(Step { of: g, file, data })
+        });
+        each.collect()
+    }
+}
+
+/// The STEP file of a pick.
+struct Step<'a> {
+    of: &'a Generated,
+    file: String,
+    data: Arc<[u8]>,
+}
+
+/// Collects files, each path once.
+#[derive(Default)]
+struct Builder {
+    files: Files,
+    /// The places of the files by their path in lower case.
+    places: BTreeMap<String, usize>,
+}
+
+impl Builder {
+    fn add(&mut self, path: PathBuf, data: impl Into<Arc<[u8]>>) -> Result<(), Error> {
+        let data = data.into();
+        let key = path.to_string_lossy().to_lowercase();
+        let place = *self.places.entry(key).or_insert(self.files.entries.len());
+        match self.files.entries.get(place) {
+            Some((_, before)) if *before == data => Ok(()),
+            Some(_) => Err(Error::SameFile { path }),
+            None => {
+                self.files.entries.push((path, data));
+                Ok(())
+            }
+        }
+    }
+}
+
+/// A STEP file inside the board it goes with.
+fn embedded(name: String, data: Arc<[u8]>) -> Model3d {
+    Model3d {
+        source: ModelSource::Embedded { name, data },
+        format: ModelFormat::Step,
+        ..Model3d::from_path("x.step")
+    }
+}
+
+/// How a KiCad library is made.
+#[cfg(feature = "kicad")]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct KicadOptions {
+    /// The name of the library: `<name>.pretty` and `<name>.3dshapes` are its folders.
+    pub name: String,
+    /// Where the footprints look for their models, without a slash at the end. The usual place
+    /// is `${KIPRJMOD}/<name>.3dshapes`, in the folder of the project. A library that several
+    /// projects share has a path variable of its own.
+    pub model_dir: String,
+    /// Whether the nominal model is stored inside the footprint as well.
+    pub embed: bool,
+}
+
+#[cfg(feature = "kicad")]
+impl KicadOptions {
+    /// A library in the folder of a project, with its models in files only.
+    pub fn new(name: impl Into<String>) -> Self {
+        let name = name.into();
+        Self {
+            model_dir: format!("${{KIPRJMOD}}/{name}.3dshapes"),
+            name,
+            embed: false,
+        }
+    }
+}
+
+/// The files of a KiCad library: a footprint for each part, and for each of its picks a STEP and a
+/// VRML model. A supplied model is there as it was given. A part with a model for analysis has both
+/// of its models inside the footprint.
+///
+/// # Errors
+/// When two parts need one path, or a footprint cannot be written.
+#[cfg(feature = "kicad")]
+pub fn kicad(parts: &[Part], options: &KicadOptions) -> Result<Files, Error> {
+    let mut files = Builder::default();
+    let pretty = PathBuf::from(format!("{}.pretty", options.name));
+    let shapes = PathBuf::from(format!("{}.3dshapes", options.name));
+    for part in parts {
+        let no_nominal = || Error::NoNominal {
+            footprint: part.name().to_owned(),
+        };
+        // A detailed model can only be inside the footprint, and the other goes with it.
+        let embed = options.embed || part.analysis.is_some();
+        let (footprint, model, file) = if let Some(own) = &part.supplied {
+            let first = part.picks().next().ok_or_else(no_nominal)?;
+            let ModelSource::Embedded { name, data } = &own.source else {
+                return Err(Error::NotEmbedded {
+                    footprint: part.name().to_owned(),
+                });
+            };
+            files.add(shapes.join(name), data.clone())?;
+            (&first.footprint, own.clone(), name.clone())
+        } else {
+            let steps = part.steps(&mut files, &shapes)?;
+            for step in &steps {
+                let path = shapes.join(&step.file).with_extension("wrl");
+                files.add(path, export::wrl::write(&step.of.model).into_bytes())?;
+            }
+            let nominal = steps.into_iter().find(|s| s.of.pick == Pick::Nom);
+            let Step { of, file, data } = nominal.ok_or_else(no_nominal)?;
+            let data = if embed { data } else { Arc::default() };
+            (&of.footprint, embedded(file.clone(), data), file)
+        };
+        let mut board = ecad::to_board(footprint, vec![model]);
+        if let (Some(analysis), Some(component)) = (&part.analysis, board.components.first_mut()) {
+            component.analysis_models.push(analysis.clone());
+        }
+        let form = kicad_tools::write::FootprintOptions {
+            model_paths: vec![format!("{}/{file}", options.model_dir)],
+            embed_models: embed,
+            ..kicad_tools::write::FootprintOptions::default()
+        };
+        let written = kicad_tools::write::footprint(&board, &form);
+        let written = written.map_err(|source| Error::Footprint {
+            footprint: footprint.name.clone(),
+            source,
+        })?;
+        let path = pretty.join(format!("{}.kicad_mod", safe_name(&footprint.name)));
+        let said = written.diagnostics.into_iter();
+        let said = said.map(|d| d.in_file(path.to_string_lossy()));
+        files.files.diagnostics.extend(said);
+        files.add(path, written.text.into_bytes())?;
+    }
+    Ok(files.files)
+}
+
+/// The files of an Altium library `<name>.PcbLib`: every footprint with its nominal STEP model
+/// inside, and the STEP files of all picks in `<name>.3dshapes`. A supplied model of another format is
+/// written as STEP surfaces. Models for analysis are left out.
+///
+/// # Errors
+/// When two parts need one path, or a supplied model does not become a STEP file.
+#[cfg(feature = "altium")]
+pub fn altium(parts: &[Part], name: &str) -> Result<Files, Error> {
+    let mut files = Builder::default();
+    let shapes = PathBuf::from(format!("{name}.3dshapes"));
+    let mut boards: Vec<ecad_model::Board> = Vec::new();
+    let detailed = parts.iter().filter(|p| p.analysis.is_some());
+    let detailed: Vec<&str> = detailed.map(Part::name).collect();
+    if !detailed.is_empty() {
+        let message = "left out: the models for analysis";
+        let mut said = Diagnostic::warning(ANALYSIS_LEFT_OUT, message);
+        for footprint in detailed {
+            said = said.about(footprint);
+        }
+        files.files.diagnostics.push(said);
+    }
+    for part in parts {
+        let no_nominal = || Error::NoNominal {
+            footprint: part.name().to_owned(),
+        };
+        let (footprint, model) = if let Some(own) = &part.supplied {
+            let first = part.picks().next().ok_or_else(no_nominal)?;
+            let ModelSource::Embedded { name: file, .. } = &own.source else {
+                return Err(Error::NotEmbedded {
+                    footprint: part.name().to_owned(),
+                });
+            };
+            if own.format != ModelFormat::Step {
+                let message =
+                    format!("{file}: written as STEP surfaces, the format of Altium libraries");
+                let said = Diagnostic::info(MODEL_CONVERTED, message).in_file(file);
+                files.files.diagnostics.push(said);
+            }
+            let step = crate::supplied::to_step(own).map_err(|source| Error::Model {
+                file: file.clone(),
+                source,
+            })?;
+            (&first.footprint, step)
+        } else {
+            let steps = part.steps(&mut files, &shapes)?;
+            let nominal = steps.into_iter().find(|s| s.of.pick == Pick::Nom);
+            let Step { of, file, data } = nominal.ok_or_else(no_nominal)?;
+            (&of.footprint, embedded(file, data))
+        };
+        boards.push(ecad::to_board(footprint, vec![model]));
+    }
+    let file = format!("{name}.PcbLib");
+    let options = altium_tools::write::LibraryOptions {
+        file_name: file.clone(),
+    };
+    let written = altium_tools::write::pcblib(&boards, &options);
+    files.files.diagnostics.extend(written.diagnostics);
+    files.add(PathBuf::from(file), written.bytes)?;
+    Ok(files.files)
+}

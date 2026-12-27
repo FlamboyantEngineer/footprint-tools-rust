@@ -2,7 +2,7 @@
 //! fields behind it, as a pattern.
 
 use super::ipc::{Cursor, share};
-use super::{Named, unknown};
+use super::{Named, Note, unknown};
 use crate::Error;
 use crate::ipc::Density;
 use crate::spec::Family;
@@ -342,11 +342,10 @@ fn family(kind: Kind, prefix: &str, read: &Read) -> Result<Named, Error> {
             // Three and five leads stand on six positions.
             let few = matches!(pins, 3 | 5);
             if few {
-                notes.push(
-                    "three or five leads: check which of the six positions are empty in \
-                     pins.missing"
-                        .into(),
-                );
+                notes.push(Note::EmptyLeads {
+                    leads: pins,
+                    positions: 6,
+                });
             }
             Family::SmallOutline {
                 prefix: own,
@@ -357,10 +356,10 @@ fn family(kind: Kind, prefix: &str, read: &Read) -> Result<Named, Error> {
             let (x, y) = (read.get("E").unwrap_or(1.0), read.get("D").unwrap_or(1.0));
             let [pins_x, pins_y] = share(even(pins)?.max(4), x, y);
             if pins_x != pins_y {
-                notes.push(format!(
-                    "{pins_x} pins on the left and right and {pins_y} at the top and bottom are \
-                     a guess from the body"
-                ));
+                notes.push(Note::SidesGuessed {
+                    left_right: pins_x,
+                    top_bottom: pins_y,
+                });
             }
             Family::ChipCarrier {
                 prefix: own,
@@ -373,10 +372,7 @@ fn family(kind: Kind, prefix: &str, read: &Read) -> Result<Named, Error> {
             if pins < 2 {
                 return unknown("a tabbed package has a lead and its tab");
             }
-            notes.push(
-                "the name counts the tab as a pin: check which leads are cut off in pins.missing"
-                    .into(),
-            );
+            notes.push(Note::TabCounted);
             // Three pins are two leads beside a third that is cut off, and the tab.
             let positions = if pins == 3 { 3 } else { pins - 1 };
             if pins == 3 {
@@ -406,10 +402,10 @@ fn family(kind: Kind, prefix: &str, read: &Read) -> Result<Named, Error> {
                 return unknown(format!("{pins} contacts do not fit on {cols} x {rows}"));
             }
             if pins < all {
-                left_out = Some(format!(
-                    "{} of {all} contacts are left out: list them in pins.missing",
-                    all - pins
-                ));
+                left_out = Some(Note::LeftOut {
+                    count: all - pins,
+                    of: all,
+                });
             }
             family
         }
@@ -470,26 +466,10 @@ fn family(kind: Kind, prefix: &str, read: &Read) -> Result<Named, Error> {
         }
         Kind::Test => Family::TestPoint { prefix: own },
     };
-    let mut turned = false;
-    if let (Kind::Array, Some(x), Some(y), Some(e)) =
-        (kind, read.get("E"), read.get("D"), read.get("e"))
-    {
-        // Some give the length of the body first, along which the terminals stand.
-        let row = e * (pins as f64 / 2.0 - 1.0);
-        turned = row >= y && row < x;
-        if turned {
-            notes.push(format!(
-                "read as {y} mm across the terminals and {x} mm along them: a row of {row:.2} mm \
-                 does not fit the other way"
-            ));
-        }
-    }
     let mut n = Named::new(family);
     n.given = (read.given.iter())
         .map(|(symbol, v)| {
             let symbol = match (*symbol, kind) {
-                ("E", Kind::Array) if turned => "D",
-                ("D", Kind::Array) if turned => "E",
                 ("x", Kind::Melf) => "L",
                 ("y", _) => "D",
                 ("x", _) => "E",

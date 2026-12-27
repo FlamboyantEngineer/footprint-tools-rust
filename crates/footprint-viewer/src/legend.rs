@@ -1,38 +1,15 @@
-//! The list of layers over the top right corner of a view: each has an eye that shows or hides
-//! it, its color and its name.
+//! The list of layers over the top right corner of a view.
 
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use ecad_draw::LayerKind;
-use ecad_egui::{DrawingView, Scene3dData, Scene3dView};
+use ecad_egui::legend::{LayerAction, LayerList, LegendOptions, ListedLayer, layer_legend_with};
+use ecad_egui::{DrawingView, Scene3dView};
+use ecad_model::Board;
 use eframe::egui;
-use egui::{Color32, RichText};
-use rusty_components::{
-    Button, Disclosure, Glyph, IndicatorPosition, Menu, MenuItem, Size, Theme, Variant,
-};
-
-/// One layer of a view.
-struct Row {
-    name: String,
-    color: Color32,
-    shown: bool,
-    /// Whether it is drawn over the others.
-    active: bool,
-}
-
-/// What was asked of the list.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Asked {
-    /// Every layer shown, or none.
-    All(bool),
-    /// A layer shown or hidden.
-    Turn(usize),
-    /// A click on the name.
-    Name(usize),
-    /// Only this layer.
-    Only(usize),
-}
+use egui::Color32;
+use pcb_scene3d::SceneLayer;
+use rusty_components::{Disclosure, IndicatorPosition, Theme};
 
 /// How wide the list is over a view.
 fn width(view: egui::Rect) -> f32 {
@@ -48,10 +25,9 @@ pub(crate) fn beside(view: egui::Rect) -> egui::Rect {
     )
 }
 
-/// Draws the list over `view`.
-fn show(ui: &egui::Ui, view: egui::Rect, id: &str, rows: &[Row]) -> Option<Asked> {
+/// Draws a list over `view`. `list` is given how high its rows can be.
+fn over(ui: &egui::Ui, view: egui::Rect, id: &str, list: impl FnOnce(&mut egui::Ui, f32)) {
     let theme = Theme::of(ui);
-    let mut asked = None;
     egui::Area::new(ui.scope_id().with(id))
         .order(egui::Order::Middle)
         .movable(false)
@@ -69,63 +45,9 @@ fn show(ui: &egui::Ui, view: egui::Rect, id: &str, rows: &[Row]) -> Option<Asked
                     Disclosure::new("Layers", "Layers")
                         .indicator_position(IndicatorPosition::End)
                         .default_expanded(true)
-                        .show(ui, |ui| asked = list(ui, view.height() - 132.0, rows));
+                        .show(ui, |ui| list(ui, (view.height() - 100.0).max(32.0)));
                 });
         });
-    asked
-}
-
-fn list(ui: &mut egui::Ui, height: f32, rows: &[Row]) -> Option<Asked> {
-    let mut asked = None;
-    ui.horizontal(|ui| {
-        for (label, on) in [("Show all", true), ("Hide all", false)] {
-            let button = Button::new(label).variant(Variant::Ghost).size(Size::Xs);
-            let of_use = rows.iter().any(|r| r.shown != on);
-            if ui.add_enabled(of_use, button).clicked() {
-                asked = Some(Asked::All(on));
-            }
-        }
-    });
-    let count = rows.iter().filter(|r| r.shown).count();
-    egui::ScrollArea::vertical()
-        .max_height(height.max(32.0))
-        .show(ui, |ui| {
-            ui.spacing_mut().item_spacing.y = 0.0;
-            for (i, row) in rows.iter().enumerate() {
-                ui.horizontal(|ui| {
-                    let glyph = if row.shown {
-                        Glyph::Eye
-                    } else {
-                        Glyph::EyeSlash
-                    };
-                    let eye = Button::icon(glyph, format!("{} visibility", row.name));
-                    let eye = ui.add(eye.variant(Variant::Ghost).size(Size::Xs));
-                    if eye.clicked() {
-                        asked = Some(Asked::Turn(i));
-                    }
-                    let (swatch, color) =
-                        ui.allocate_exact_size(egui::Vec2::splat(12.0), egui::Sense::click());
-                    ui.painter().rect_filled(swatch, 2.0, row.color);
-                    let name = RichText::new(&row.name).size(12.0);
-                    let name = ui.selectable_label(row.active, name);
-                    if name.clicked() {
-                        asked = Some(Asked::Name(i));
-                    }
-                    let whole = name.union(eye).union(color);
-                    egui::Popup::context_menu(&whole)
-                        .frame(egui::Frame::NONE)
-                        .show(|ui| {
-                            Menu::show_inline(ui, Size::Md, |menu| {
-                                let only = MenuItem::new("Show only this layer");
-                                if menu.add(only.enabled(!row.shown || count > 1)).clicked() {
-                                    asked = Some(Asked::Only(i));
-                                }
-                            });
-                        });
-                });
-            }
-        });
-    asked
 }
 
 /// Shows the courtyard of a new view, and not what only the makers of the board need.
@@ -142,146 +64,69 @@ pub(crate) fn first_layers(view: &mut DrawingView) {
     view.visible.extend(own);
 }
 
-/// The layers of the footprint. A click on a name draws that layer over the others.
+/// The layers of the footprint.
 pub(crate) fn drawing(ui: &egui::Ui, rect: egui::Rect, view: &mut DrawingView) {
-    let keys: Vec<String> = (view.drawing().layers.iter())
-        .map(|l| l.key.clone())
-        .collect();
-    let rows: Vec<Row> = (view.drawing().layers.iter())
-        .map(|l| {
-            let [r, g, b, _] = l.color.0;
-            Row {
-                name: l.name.clone(),
-                color: Color32::from_rgb(r, g, b),
-                shown: view.is_visible(&l.key),
-                active: view.active_layer.as_ref() == Some(&l.key),
+    over(ui, rect, "layers-2d", |ui, height| {
+        let options = LegendOptions {
+            max_height: Some(height),
+            plain: true,
+            ..LegendOptions::default()
+        };
+        layer_legend_with(ui, view, options);
+    });
+}
+
+/// Hides the paste of a new view, which covers the finish of the pads.
+pub(crate) fn first_scene_layers(view: &mut Scene3dView) {
+    for paste in [SceneLayer::TopPaste, SceneLayer::BottomPaste] {
+        view.layers.set(paste, false);
+    }
+}
+
+/// Draws the meshes of the package in other colors, given in their order. Nothing is loaded again.
+pub(crate) fn color(view: &mut Scene3dView, colors: impl IntoIterator<Item = [f32; 4]>) {
+    let mut data = view.data().clone();
+    let package = Arc::make_mut(&mut data)
+        .meshes
+        .iter_mut()
+        .filter(|m| m.component.is_some());
+    for (mesh, color) in package.zip(colors) {
+        mesh.color = color;
+    }
+    view.set_data(data);
+}
+
+/// The layers of the scene. `package` is the color of the package in the list, where it is not that of
+/// its first mesh.
+pub(crate) fn scene(
+    ui: &egui::Ui,
+    rect: egui::Rect,
+    view: &mut Scene3dView,
+    board: &Board,
+    package: Option<[f32; 4]>,
+) {
+    let layers = view.layer_rows();
+    let rows = layers.iter().map(|row| {
+        let own = package.filter(|_| row.layer == SceneLayer::Models);
+        let own = own.map(|c| c.map(|v| (v * 255.0).round() as u8));
+        ListedLayer {
+            key: row.layer.id().to_owned(),
+            name: row.layer.label(board),
+            color: own.map_or(row.color, |[r, g, b, _]| Color32::from_rgb(r, g, b)),
+            shown: row.visible,
+            active: false,
+        }
+    });
+    let rows: Vec<ListedLayer> = rows.collect();
+    over(ui, rect, "layers-3d", |ui, height| {
+        match LayerList::new(&rows).max_height(height).show(ui) {
+            Some(LayerAction::ShowAll) => view.layers.set_all(true),
+            Some(LayerAction::HideAll) => view.layers.set_all(false),
+            Some(LayerAction::Only(i)) => view.layers.isolate(layers[i].layer),
+            Some(LayerAction::Toggle(i) | LayerAction::Activate(i)) => {
+                view.layers.set(layers[i].layer, !layers[i].visible);
             }
-        })
-        .collect();
-    match show(ui, rect, "layers-2d", &rows) {
-        Some(Asked::All(on)) => view.visible = keys.into_iter().map(|k| (k, on)).collect(),
-        Some(Asked::Turn(i)) => {
-            view.visible.insert(keys[i].clone(), !rows[i].shown);
+            _ => {}
         }
-        Some(Asked::Name(i)) => view.active_layer = Some(keys[i].clone()),
-        Some(Asked::Only(i)) => {
-            view.active_layer = Some(keys[i].clone());
-            let each = keys.into_iter().enumerate();
-            view.visible = each.map(|(k, key)| (key, k == i)).collect();
-        }
-        None => {}
-    }
-}
-
-/// The layers of a 3D scene from the package down to the back of the board, by the names that
-/// the scene has for them.
-const SCENE: [(&str, &str); 11] = [
-    (PACKAGE, "Package"),
-    ("board", "Board"),
-    ("top_paste", "Top solder paste"),
-    ("top_silkscreen", "Top silkscreen"),
-    ("top_soldermask", "Top solder mask"),
-    ("top_copper", "Top copper"),
-    ("bottom_copper", "Bottom copper"),
-    ("bottom_soldermask", "Bottom solder mask"),
-    ("bottom_silkscreen", "Bottom silkscreen"),
-    ("bottom_paste", "Bottom solder paste"),
-    ("vias", "Vias & holes"),
-];
-const PACKAGE: &str = "package";
-
-/// The scene of the 3D view with the layers that are shown of it.
-pub(crate) struct Layers {
-    whole: Arc<Scene3dData>,
-    /// For each mesh its layer, and one that has to be shown as well: the relief of the solder
-    /// mask lies on copper.
-    meshes: Vec<(&'static str, Option<&'static str>)>,
-    /// Kept from one package to the next.
-    shown: BTreeMap<&'static str, bool>,
-    /// The color of the package in the list, where it is not that of its first mesh.
-    pub package: Option<[f32; 4]>,
-}
-
-impl Layers {
-    /// Paste covers the finish of the pads, so it is off at first.
-    pub(crate) fn new() -> Self {
-        let shown = SCENE.map(|(layer, _)| (layer, !layer.ends_with("_paste")));
-        Self {
-            whole: Arc::default(),
-            meshes: Vec::new(),
-            shown: shown.into_iter().collect(),
-            package: None,
-        }
-    }
-
-    /// Takes another scene, and gives what is shown of it.
-    pub(crate) fn follow(&mut self, whole: Scene3dData) -> Arc<Scene3dData> {
-        let known = |id: &str| {
-            let layer = SCENE.iter().find(|(layer, _)| *layer == id);
-            layer.map_or("board", |(layer, _)| layer)
-        };
-        let layers = whole.meshes.iter().map(|m| {
-            let layer = m.layer_id().map_or(PACKAGE, known);
-            (layer, m.requires_layer())
-        });
-        self.meshes = layers.collect();
-        self.whole = Arc::new(whole);
-        self.visible()
-    }
-
-    /// The whole scene, hidden layers included.
-    pub(crate) fn whole(&self) -> &Scene3dData {
-        &self.whole
-    }
-
-    /// Draws the meshes of the package in other colors, given in their order, and gives what is shown.
-    /// Nothing is loaded again.
-    pub(crate) fn color(&mut self, colors: impl Iterator<Item = [f32; 4]>) -> Arc<Scene3dData> {
-        let whole = Arc::make_mut(&mut self.whole);
-        let package = whole.meshes.iter_mut().filter(|m| m.component.is_some());
-        for (mesh, color) in package.zip(colors) {
-            mesh.color = color;
-        }
-        self.visible()
-    }
-
-    fn visible(&self) -> Arc<Scene3dData> {
-        let on = |layer: &str| self.shown.get(layer).copied().unwrap_or(true);
-        let mut keep = (self.meshes.iter()).map(|(layer, on_it)| on(layer) && on_it.is_none_or(on));
-        Arc::new(self.whole.filtered(|_| keep.next().unwrap_or(true)))
-    }
-
-    /// The layers that the scene has. A click on a name does the same as one on the eye.
-    pub(crate) fn show(&mut self, ui: &egui::Ui, rect: egui::Rect, view: &mut Scene3dView) {
-        let (mut keys, mut rows) = (Vec::new(), Vec::new());
-        for (layer, name) in SCENE {
-            let first = self.meshes.iter().position(|(own, _)| *own == layer);
-            let Some(mesh) = first.and_then(|i| self.whole.meshes.get(i)) else {
-                continue;
-            };
-            let color = (self.package.filter(|_| layer == PACKAGE)).unwrap_or(mesh.color);
-            let [r, g, b, _] = color.map(|v| (v * 255.0).round() as u8);
-            keys.push(layer);
-            rows.push(Row {
-                name: name.to_owned(),
-                color: Color32::from_rgb(r, g, b),
-                shown: self.shown.get(layer).copied().unwrap_or(true),
-                active: false,
-            });
-        }
-        let Some(asked) = show(ui, rect, "layers-3d", &rows) else {
-            return;
-        };
-        for (i, key) in keys.into_iter().enumerate() {
-            let on = match asked {
-                Asked::All(on) => on,
-                Asked::Only(k) => k == i,
-                Asked::Turn(k) | Asked::Name(k) if k == i => !rows[i].shown,
-                Asked::Turn(_) | Asked::Name(_) => rows[i].shown,
-            };
-            self.shown.insert(key, on);
-        }
-        view.set_data(self.visible());
-        ui.ctx().request_repaint();
-    }
+    });
 }

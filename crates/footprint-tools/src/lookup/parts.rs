@@ -2,7 +2,7 @@
 //! `C_Rect_L7.2mm_W2.5mm_P5.00mm`, `CP_Elec_6.3x5.8`, `PinHeader_2x05_P2.54mm_Vertical`.
 
 use super::common::sizes;
-use super::{Candidate, Named, complete, unknown};
+use super::{Candidate, Named, Note, complete, unknown};
 use crate::Error;
 use crate::spec::Family;
 
@@ -90,7 +90,7 @@ pub(super) fn read(text: &str) -> Option<Result<Vec<Candidate>, Error>> {
         }
         _ => return None,
     };
-    Some(named.map(|n| complete(&n, |_| true)))
+    Some(named.and_then(|n| complete(n, |_| true)))
 }
 
 /// How far four leads in a square are apart, along the part and across it: `P37.50x10.20mm`.
@@ -178,8 +178,7 @@ fn can(size: &str) -> Result<Named, Error> {
         vec![("D1", d), ("A", h)],
         None,
     );
-    n.notes
-        .push("the base E and D is a guess from the diameter of the can".into());
+    n.notes.push(Note::CanBase);
     Ok(n)
 }
 
@@ -216,8 +215,7 @@ fn header(kind: &str, count: &str, s: &Sizes, words: &[&str]) -> Result<Named, E
     let family = Family::Header { prefix, rows, pins };
     let mut n = named(family, vec![("e", pitch)], None);
     if words.iter().any(|w| w.starts_with("LATCH")) {
-        n.notes
-            .push("the latches at its ends are not part of the model".into());
+        n.notes.push(Note::Latches);
     }
     Ok(n)
 }

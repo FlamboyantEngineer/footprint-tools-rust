@@ -38,7 +38,7 @@ fn holds(land: &Land, corner: [f64; 2]) -> bool {
 #[test]
 fn flat_leads_stand_in_their_slots() {
     let mut seen = 0;
-    for outline in jedec::all() {
+    for outline in jedec::outlines() {
         let text = format!(
             "jedec = '{}'\nfootprint = {{ through = {{ slots = true }} }}",
             outline.id

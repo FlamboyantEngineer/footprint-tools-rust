@@ -159,7 +159,7 @@ pub fn kicad(spec: &Spec, family: &Family, d: &Dims, pkg: &Package, pins: usize)
     let outline = spec
         .jedec
         .as_ref()
-        .map(|id| jedec::find(id).map_or_else(|| id.clone(), |o| o.id));
+        .map(|id| jedec::find(id).map_or_else(|| id.clone(), |o| o.id.clone()));
     match family {
         Family::Chip { prefix } => {
             let class = class_of(prefix);

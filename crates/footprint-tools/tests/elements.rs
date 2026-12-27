@@ -77,7 +77,7 @@ fn a_package_comes_apart_into_its_elements() {
 /// and what is within the encapsulant comes before it.
 #[test]
 fn every_element_can_be_meshed() {
-    let outlines = jedec::all();
+    let outlines = jedec::outlines();
     let threads = std::thread::available_parallelism().map_or(4, usize::from);
     std::thread::scope(|scope| {
         for k in 0..threads {
