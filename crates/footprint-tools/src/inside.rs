@@ -547,14 +547,28 @@ fn thickness(asked: &Inside, most: f64) -> Result<f64, Error> {
 /// are notes for the author of the spec.
 ///
 /// # Errors
-/// When the die, or what a passive part has instead, does not fit.
+/// When a die, or what a passive part has instead, of which `asked` gives a size or the place does
+/// not fit. One of the usual size is left out then.
 pub(crate) fn add(
     asked: &Inside,
     family: &Family,
     pkg: &Package,
     all: &mut Vec<Solid>,
 ) -> Result<Vec<String>, Error> {
-    let mut notes = parts(asked, family, pkg, all)?;
+    // The usual sizes are an estimate, which does not fit into every package. That is no error of
+    // the author, who gave none of them.
+    let given = asked.die.is_some() || asked.die_at.is_some() || asked.die_thickness.is_some();
+    let whole = (!given).then(|| all.clone());
+    let mut notes = match (parts(asked, family, pkg, all), whole) {
+        (Err(Error::Invalid(_)), Some(whole)) => {
+            *all = whole;
+            vec![
+                "inside: the package has no room for the usual die, so nothing is drawn in it"
+                    .into(),
+            ]
+        }
+        (made, _) => made?,
+    };
     let socket = matches!(family, Family::Header { .. }) && contacts::is_socket(&pkg.body);
     if asked.contact != Contact::default() && !socket {
         notes.push("inside: only a socket for a pin header has a contact to simplify".into());
