@@ -8,6 +8,7 @@ use serde::Serialize;
 
 use super::corner_ratio;
 use crate::shape::Primitive;
+use crate::spec::is_zero;
 
 /// A footprint as [`FootprintEdit`](super::FootprintEdit) can change it: lengths in millimetres,
 /// x to the right and y up.
@@ -117,14 +118,6 @@ pub struct ModelDescription {
     pub rotation: [f64; 3],
     /// Offset after the turn.
     pub offset: [f64; 3],
-}
-
-#[allow(
-    clippy::trivially_copy_pass_by_ref,
-    reason = "serde passes a reference; the lint fires on 64-bit targets only"
-)]
-fn is_zero(v: &f64) -> bool {
-    *v == 0.0
 }
 
 #[expect(

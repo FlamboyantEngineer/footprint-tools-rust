@@ -215,11 +215,11 @@ pub struct MountingHole {
 }
 
 /// Whether a field has its usual value and need not be written.
-#[expect(
+#[allow(
     clippy::trivially_copy_pass_by_ref,
-    reason = "serde passes the field by reference"
+    reason = "serde passes a reference; the lint fires on 64-bit targets only"
 )]
-fn is_zero(v: &f64) -> bool {
+pub(crate) fn is_zero(v: &f64) -> bool {
     *v == 0.0
 }
 
