@@ -7,17 +7,21 @@
 //! scale follows from the body size printed beside it. The printed `max/min` pairs give the
 //! tolerances: a measured size takes the pair whose middle it is.
 
+use std::fmt;
+
+use ecad_model::Diagnostic;
 use i_overlay::core::fill_rule::FillRule;
 use i_overlay::core::overlay_rule::OverlayRule;
 use i_overlay::float::single::SingleFloatOverlay;
 use i_overlay::float::slice::FloatSlice;
 
+use crate::codes;
 use crate::dim::{Dim, Qualifier, Table};
 use crate::package::Side;
 use crate::plan::{self, Ring, contains};
 use crate::solid::signed_area;
-use crate::spec::{CustomPad, Family, Marking, Source, Spec, Terminal, ViaGrid};
-use crate::table::{Page, Stroke, Word};
+use crate::spec::{CustomPad, Family, Source, Spec, Terminal, ViaGrid};
+use crate::table::{Extracted, Page, Stroke, Word};
 
 type P2 = [f64; 2];
 
@@ -33,30 +37,58 @@ const MAX_PAGE: f64 = 288_000.0;
 /// Lines meet within this distance, mm.
 const TOUCH: f64 = 0.02;
 
-/// A draft spec from a datasheet's pages, with notes on what to check: from a drawing that is
-/// to scale if there is one, else from a dimension table.
+/// A draft spec, and notes on what to check ([`codes`]).
+pub type Draft = (Spec, Vec<Diagnostic>);
+
+/// Why pages of a datasheet gave no draft.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum DraftError {
+    /// The PDF, or a page of it, does not read.
+    #[cfg(feature = "pdf")]
+    Pdf(crate::pdf::PdfError),
+    /// The pages have neither a drawing nor a dimension table.
+    Nothing,
+    /// There is a drawing, and why it was not made out.
+    Unreadable(String),
+}
+
+impl fmt::Display for DraftError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            #[cfg(feature = "pdf")]
+            Self::Pdf(e) => e.fmt(f),
+            Self::Nothing => f.write_str(
+                "no dimension table (a MIN/NOM/MAX header with symbol rows) and no example board \
+                 layout found",
+            ),
+            Self::Unreadable(why) => write!(f, "the package drawing could not be read: {why}"),
+        }
+    }
+}
+
+impl std::error::Error for DraftError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            #[cfg(feature = "pdf")]
+            Self::Pdf(e) => Some(e),
+            Self::Nothing | Self::Unreadable(_) => None,
+        }
+    }
+}
+
+/// A draft spec from a datasheet's pages: from a drawing that is to scale if there is one, else from
+/// a dimension table.
 ///
 /// # Errors
-/// When the pages hold neither, or the drawing cannot be made out.
-pub fn draft(pages: &[Page], document: &str) -> Result<(Spec, Vec<String>), String> {
-    let drawing = read(pages, document);
-    if let Some(Ok(found)) = drawing {
-        return Ok(found);
-    }
-    if let Some(table) = crate::table::extract(pages) {
-        return Ok(crate::table::draft_spec(&table, document));
-    }
-    Err(match drawing {
-        Some(Err(e)) => format!("the package drawing could not be read: {e}"),
-        _ => "no dimension table (a MIN/NOM/MAX header with symbol rows) and no example board \
-              layout found"
-            .into(),
-    })
+/// When the pages hold neither, or the drawing cannot be made out and there is no table.
+pub fn draft(pages: &[Page], document: &str) -> Result<Draft, DraftError> {
+    either(pages, document, crate::table::extract)
 }
 
 /// Like [`draft`], from the page of a PDF that has the package outline, by its number from 1.
 /// Makers put the example board layout and the stencil on the two pages behind it: they are read
-/// too, and no others.
+/// too, and no others. A table on the page itself comes before those on them.
 ///
 /// # Errors
 /// As [`draft`], and when there is no such page or it does not read.
@@ -65,17 +97,47 @@ pub fn draft_at(
     pdf: &crate::pdf::Document,
     page: usize,
     document: &str,
-) -> Result<(Spec, Vec<String>), String> {
+) -> Result<Draft, DraftError> {
     let pages = pdf.pages(page..=page.saturating_add(2));
-    draft(&pages.map_err(|e| e.to_string())?, document)
+    let pages = pages.map_err(DraftError::Pdf)?;
+    either(&pages, document, crate::table::extract_from_first)
 }
 
-/// Reads the first drawing with a board layout and a package outline on `pages`. Returns a
-/// draft spec and notes on what to check, or `None` when there is no such drawing.
+/// A draft from a drawing, else from the table that `extract` finds.
+fn either(
+    pages: &[Page],
+    document: &str,
+    extract: fn(&[Page]) -> Option<Extracted>,
+) -> Result<Draft, DraftError> {
+    let unread = match read(pages, document) {
+        Some(Ok(found)) => return Ok(found),
+        Some(Err(e)) => Some(e),
+        None => None,
+    };
+    let Some(table) = extract(pages) else {
+        return Err(unread.unwrap_or(DraftError::Nothing));
+    };
+    let (spec, mut notes) = crate::table::draft_spec(&table, document);
+    if let Some(e) = unread {
+        let why = match e {
+            DraftError::Unreadable(why) => why,
+            other => other.to_string(),
+        };
+        let text = format!(
+            "a package drawing was found but could not be read ({why}): the lands are calculated \
+             from the table"
+        );
+        notes.push(Diagnostic::warning(codes::DRAWING_UNREAD, text));
+    }
+    Ok((spec, notes))
+}
+
+/// Reads the first drawing with a board layout and a package outline on `pages`, or gives `None`
+/// when there is no such drawing.
 ///
 /// # Errors
-/// When there is one but its shapes cannot be made out.
-pub fn read(pages: &[Page], document: &str) -> Option<Result<(Spec, Vec<String>), String>> {
+/// [`DraftError::Unreadable`] when there is one but its shapes cannot be made out.
+pub fn read(pages: &[Page], document: &str) -> Option<Result<Draft, DraftError>> {
     let (at, land_page) = pages
         .iter()
         .enumerate()
@@ -92,7 +154,16 @@ pub fn read(pages: &[Page], document: &str) -> Option<Result<(Spec, Vec<String>)
         .iter()
         .filter(same)
         .find(|p| find(p, "SOLDER PASTE EXAMPLE").is_some());
-    Some(assemble(land_page, outline, stencil, document))
+    let made = assemble(land_page, outline, stencil, document);
+    let checked = |notes: Vec<String>| {
+        (notes.into_iter())
+            .map(|n| Diagnostic::warning(codes::DRAWING_GUESS, n))
+            .collect()
+    };
+    Some(
+        made.map(|(spec, notes)| (spec, checked(notes)))
+            .map_err(DraftError::Unreadable),
+    )
 }
 
 fn assemble(
@@ -256,19 +327,8 @@ fn assemble(
                 a.len() == 7 && a.bytes().all(|c| c.is_ascii_digit()) && b.len() == 1
             })
             .cloned(),
-        outline: code.clone(),
+        outline: code,
     });
-    for (name, value) in [
-        ("part", code.as_deref().unwrap_or("PART")),
-        ("date_code", "YYWW"),
-    ] {
-        spec.values.insert(name.into(), value.into());
-        spec.markings.push(Marking {
-            name: name.into(),
-            text: format!("{{{name}}}"),
-            ..Marking::default()
-        });
-    }
     Ok((spec, notes))
 }
 
@@ -1457,6 +1517,9 @@ mod tests {
         assert_eq!(exposed.paste_grid, Some([2, 1]));
         assert_eq!(exposed.paste_size, Some([0.7, 1.0]));
 
+        // FP-PDF-4.10: what is printed on the part is not in the drawing.
+        assert_eq!((&spec.markings[..], spec.values.len()), (&[][..], 0));
+
         // The draft builds as it is.
         let made = crate::generate(&spec, crate::Pick::Nom, &std::collections::BTreeMap::new());
         assert!(made.is_ok(), "{:?}", made.err());
@@ -1488,11 +1551,35 @@ mod tests {
         assert_eq!(notes.len(), 1, "{notes:?}");
     }
 
+    const TABLE: &str = "\
+8-LEAD SOIC
+         MILLIMETERS
+SYMBOL   MIN    NOM    MAX
+A        1.35          1.75
+E        5.80   6.00   6.20
+e               1.27
+";
+
+    /// FP-PDF-4.8
+    #[test]
+    fn a_table_in_place_of_a_drawing_that_is_not_read_says_so() {
+        let mut pages = part()[1..].to_vec();
+        pages.push(Page::from_text(9, TABLE));
+        let (spec, notes) = draft(&pages, "xyz.pdf").expect("a table");
+        assert_eq!(spec.source.and_then(|s| s.page), Some(9));
+        let said = notes.iter().find(|n| n.code == codes::DRAWING_UNREAD);
+        let said = said.expect("a note about the drawing");
+        assert!(said.message.contains("no package outline page"), "{said:?}");
+        let (_, notes) = draft(&[Page::from_text(9, TABLE)], "xyz.pdf").expect("a table");
+        assert!(notes.iter().all(|n| n.code != codes::DRAWING_UNREAD));
+    }
+
     #[test]
     fn says_what_is_missing() {
         let e = draft(&part()[1..], "xyz.pdf").expect_err("no outline page");
-        assert!(e.contains("package outline"), "{e}");
+        assert!(matches!(&e, DraftError::Unreadable(why) if why.contains("package outline")));
         let e = draft(&[Page::default()], "xyz.pdf").expect_err("nothing");
-        assert!(e.contains("no dimension table"), "{e}");
+        assert_eq!(e, DraftError::Nothing);
+        assert!(e.to_string().contains("no dimension table"), "{e}");
     }
 }

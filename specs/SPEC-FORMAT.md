@@ -16,6 +16,9 @@ the reference. The Rust types are in the module `spec`.
 - **FP-SPEC-1.3** Either `jedec` or `family` is required. Everything else is optional.
 - **FP-SPEC-1.4** `spec::GUIDE` holds the text of the guide, so that a program can hand it to a model
   that writes specs. Its examples are tested.
+- **FP-SPEC-1.6** `spec::schema` is the JSON Schema of a spec: every key, the types of the families with
+  their counts, prefixes and rows, the words that a field takes and the forms of a dimension. It is for
+  forms, editors with completion and models that answer in a given structure.
 - **FP-SPEC-1.5** Lengths are millimetres, except in `dims`, which has `units`.
 
 ```toml
@@ -53,7 +56,7 @@ text = "{part}"
 | `body` | table | below | [FAMILIES.md](FAMILIES.md#2-bodies), [MODELS.md](MODELS.md) |
 | `pin1` | table: `kind` = `dot` (`diameter`, `at`) or `none` | a dot | [MODELS.md](MODELS.md#3-pin-1-mark) |
 | `polarized` | true, false | by family and prefix | [FAMILIES.md](FAMILIES.md#3-lead-types) |
-| `markings` | list | none, or a resistance code | [MODELS.md](MODELS.md#4-markings) |
+| `markings` | list | none, or the code of a resistance that is given | [MODELS.md](MODELS.md#4-markings) |
 | `values` | table of texts | none | [MODELS.md](MODELS.md#4-markings) |
 | `footprint` | table | below | [LANDS.md](LANDS.md), [FOOTPRINT.md](FOOTPRINT.md) |
 | `inside` | table: `leadframe`, `die`, `die_at`, `die_thickness`, `contact` = `fork` or `simplified` | nothing inside | [MODELS.md](MODELS.md#7-inside-the-package) |
@@ -88,7 +91,7 @@ text = "{part}"
 | `footprint.ipc` | by terminal type | `density`, `heels`, `toe`, `heel`, `side`, `courtyard`, `fabrication`, `placement`, `round_off`, `non_collapsible_balls`, `ball_land_ratio` |
 | `footprint.drawn` | none | The datasheet's lands: `outer`, `inner`, `width`, `outer_y`, `inner_y` |
 | `footprint.shape` | the setting | `rect`, `roundrect`, `oval` or `circle` for lead lands |
-| `footprint.silk_width` | 0.12 | Silkscreen line |
+| `footprint.silk_width` | the setting `silk_width`, 0.12 | Silkscreen line |
 | `footprint.silk_clearance` | 0.2 | Silkscreen to lands |
 | `footprint.paste_margin` | 0 | Paste of lead lands, negative for less |
 | `footprint.holes` | none | List of `at`, `diameter`, `slot_length` and `slot_rotation`: unplated holes and slots |

@@ -87,7 +87,7 @@ fn two_columns_of_units_keep_their_own() {
 
 #[test]
 fn an_unlikely_pitch_is_noted() {
-    let noted = |f: &Extracted| f.notes.iter().any(|n| n.contains("check the unit"));
+    let noted = |f: &Extracted| f.notes.iter().any(|n| n.message.contains("check the unit"));
     assert!(noted(&read(&format!("(INCHES)\n{TABLE}"))));
     assert!(!noted(&read(&format!("(MM)\n{TABLE}"))));
 }
@@ -98,6 +98,7 @@ fn footnotes_tolerances_and_unreadable_cells_keep_the_rest_of_a_row() {
         let found = read(&format!("QFN-32 mm\n{TABLE} b    {cells}\n"));
         let b = found.table().get("b").copied();
         let notes: Vec<String> = (found.notes.into_iter())
+            .map(|n| n.message)
             .filter(|n| n.starts_with("row b"))
             .collect();
         (b, notes)
@@ -220,7 +221,10 @@ fn a_family_keyword_is_a_word_of_its_own() {
         let (spec, notes) = draft_spec(&found, "x");
         assert_eq!(&spec.family, family, "{title}: {notes:?}");
         if let Some(k) = &found.family_hint {
-            assert!(notes.iter().any(|n| n.contains(k.as_str())), "{notes:?}");
+            assert!(
+                notes.iter().any(|n| n.message.contains(k.as_str())),
+                "{notes:?}"
+            );
         }
     }
 }
@@ -244,7 +248,9 @@ fn drafts_with_an_odd_pin_count() {
             generate(&spec, Pick::Nom, &BTreeMap::new()).unwrap();
         } else {
             assert!(
-                notes.iter().any(|n| n.contains("family not decided")),
+                notes
+                    .iter()
+                    .any(|n| n.message.contains("family not decided")),
                 "{notes:?}"
             );
         }

@@ -305,7 +305,8 @@ fn run_extract(args: &[String]) -> Result<(), String> {
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let (spec, notes) = footprint_tools::drawing::draft(&pages, &document)?;
+    let (spec, notes) =
+        footprint_tools::drawing::draft(&pages, &document).map_err(|e| e.to_string())?;
     tell(spec.description.clone())?;
     // The rows a table gave, to compare with the datasheet; a drawing gives none.
     if spec.pins.extra.is_empty()
@@ -329,11 +330,11 @@ fn run_extract(args: &[String]) -> Result<(), String> {
         }
     }
     for n in &notes {
-        tell(format!("note: {n}"))?;
+        tell(format!("note: {}", n.message))?;
     }
     let mut text = String::new();
     for n in &notes {
-        let _ = writeln!(text, "# CHECK: {n}");
+        let _ = writeln!(text, "# CHECK: {}", n.message);
     }
     text.push_str(&spec.to_toml().map_err(|e| e.to_string())?);
     match &out {
@@ -968,7 +969,7 @@ fn outputs(
         return Ok(());
     };
     for n in job.made.first().into_iter().flat_map(|m| &m.g.notes) {
-        warn(&format!("fptool: {stem}: note: {n}"));
+        warn(&format!("fptool: {stem}: note: {}", n.message));
     }
     let wanted = |m: &&Made| job.supplied.is_some() || picks.contains(&m.g.pick);
     for (i, Made { g, .. }) in job.made.iter().filter(wanted).enumerate() {
@@ -1024,7 +1025,7 @@ fn outputs(
                 "face": m.face, "at": m.at, "height": m.height, "rotation": m.rotation })).collect::<Vec<_>>(),
             "solids": g.model.solids.iter().map(|s| s.name.clone()).collect::<Vec<_>>(),
             "values": g.values,
-            "notes": g.notes,
+            "notes": g.notes.iter().map(|n| &n.message).collect::<Vec<_>>(),
         }));
         plan.lines.push(format!(
             "{} ({pick}): {} pads, {} solids",

@@ -166,14 +166,19 @@ fn checked(id: &str) -> bool {
         let with = with.unwrap_or_else(|e| panic!("{id} {pick:?}: {e}"));
         let solids = inner(&with, id, pick);
         if with.model.solids.iter().all(|s| s.name != "die") {
-            let said = with.notes.iter().any(|n| n.starts_with("inside"));
+            let said = with.notes.iter().any(|n| n.message.starts_with("inside"));
             let film = with
                 .model
                 .solids
                 .iter()
                 .any(|s| ["resistive", "pellet", "quartz"].contains(&s.name.as_str()));
             assert!(said != film, "{id}: {:?}", with.notes);
-            if film || with.notes.iter().any(|n| n.ends_with("is one block")) {
+            if film
+                || with
+                    .notes
+                    .iter()
+                    .any(|n| n.message.ends_with("is one block"))
+            {
                 fills(&with, id, pick, true);
                 for s in with.model.solids.iter().filter(|s| !s.sheet) {
                     assert!(s.is_closed(), "{id} {pick:?} {}", s.name);
@@ -190,7 +195,7 @@ fn checked(id: &str) -> bool {
         fills(&with, id, pick, true);
         let bare = format!("jedec = \"{id}\"\n[inside]\nleadframe = false");
         fills(&made(&bare, pick).expect("generates"), id, pick, false);
-        let note = with.notes.iter().find(|n| n.contains("overlap"));
+        let note = with.notes.iter().find(|n| n.message.contains("overlap"));
         assert_eq!(note, None, "{id} {pick:?}");
         for s in with.model.solids.iter().filter(|s| !s.sheet) {
             assert!(s.is_closed(), "{id} {pick:?} {}", s.name);
@@ -280,7 +285,10 @@ fn a_die_too_large_is_refused() {
     ] {
         let text = format!("jedec = \"MS-012-AA\"\n[inside]\n{inside}");
         let got = made(&text, Pick::Nom);
-        assert!(matches!(got, Err(Error::Invalid(_))), "{inside}: {got:?}");
+        let at = got.as_ref().err().and_then(Error::at);
+        let refused = matches!(got, Err(Error::Invalid(_)));
+        let named = at.is_some_and(|at| at.starts_with("inside."));
+        assert!(refused || named, "{inside}: {got:?}");
     }
 }
 
@@ -333,7 +341,7 @@ fn the_lead_frame_is_optional() {
     let bridge = part("WOB", "");
     assert_eq!(names(&bridge, "WOB"), Vec::<String>::new());
     let note = bridge.notes.first().expect("a note");
-    assert!(note.starts_with("inside is not used"), "{note}");
+    assert!(note.message.starts_with("inside is not used"), "{note:?}");
     let bga = made(
         include_str!("../../../examples/specs/bga-depop.toml"),
         Pick::Nom,
@@ -486,7 +494,10 @@ fn a_passive_part_is_one_block() {
         let own = solids.filter(|s| s.material != Material::Marking && !s.name.starts_with("pin_"));
         let names: Vec<_> = own.map(|s| (s.name.as_str(), s.material)).collect();
         assert_eq!(names, [("body", Material::Body)], "{id}");
-        assert!(g.notes.iter().any(|n| n.contains("one block")), "{id}");
+        assert!(
+            g.notes.iter().any(|n| n.message.contains("one block")),
+            "{id}"
+        );
     }
 }
 
@@ -565,7 +576,7 @@ fn a_bridge_has_four_dies() {
     };
     assert_eq!(["1", "2", "3", "4"].map(on), [2, 1, 1, 0]);
     let moved = part("GBU", "die_at = [1.0, 1.0]");
-    assert!(moved.notes.iter().any(|n| n.contains("four dies")));
+    assert!(moved.notes.iter().any(|n| n.message.contains("four dies")));
 }
 
 /// FP-BODY-7.15: the chip that a lamp or a glass diode shows is its die, and the metal under it is one
@@ -592,7 +603,12 @@ fn what_shows_through_the_body_is_put_together() {
         }
     }
     let sized = part("LED-5MM", "die = [0.2, 0.2]");
-    assert!(sized.notes.iter().any(|n| n.contains("of its drawing")));
+    assert!(
+        sized
+            .notes
+            .iter()
+            .any(|n| n.message.contains("of its drawing"))
+    );
 }
 
 /// FP-BODY-7.15: the metal in a lamp goes on from the lead on its own side, short of the others.

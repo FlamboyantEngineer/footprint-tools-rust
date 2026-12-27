@@ -56,7 +56,9 @@ fn read(scale: &str, extra: &[Stroke]) -> String {
             with(pads),
         ),
     ];
-    drawing::draft(&pages, "a.pdf").expect_err("not a whole drawing")
+    drawing::draft(&pages, "a.pdf")
+        .expect_err("not a whole drawing")
+        .to_string()
 }
 
 /// FP-PDF-4.1: such a scale is none, and nothing panics on it.

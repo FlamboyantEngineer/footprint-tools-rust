@@ -320,12 +320,13 @@ pub(crate) fn contacts(made: &Generated) -> Vec<Seated<'_>> {
     out
 }
 
-/// How the contacts are mounted: through the board when any of them is. Vias do not count.
+/// How the contacts are mounted. Vias do not count.
 pub(crate) fn mounting(made: &Generated) -> Mounting {
     let through = |p: &crate::package::Pin| p.lands.first().is_some_and(|l| l.drill.is_some());
-    if made.package.pins.iter().any(through) {
-        Mounting::Through
-    } else {
-        Mounting::Surface
+    let pins = &made.package.pins;
+    match (pins.iter().any(through), pins.iter().all(through)) {
+        (false, _) => Mounting::Surface,
+        (true, true) => Mounting::Through,
+        (true, false) => Mounting::Mixed,
     }
 }

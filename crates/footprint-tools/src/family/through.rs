@@ -1,10 +1,13 @@
 //! Through-hole families.
 
+use ecad_model::Diagnostic;
+
 use super::forms::{PARTS, bar, bent, block, body, part, rod, tipped};
 use super::lamps;
 use super::rounds::{self, Axis, Foot};
 use super::{Dims, Options, Raw, Slot, along_positions, corners, hundredths, land_shape};
 use crate::Error;
+use crate::codes;
 use crate::dim::{Dim, Pick};
 use crate::ipc::{self, Density};
 use crate::model::colors;
@@ -101,7 +104,12 @@ pub(super) struct Plated {
 /// The hole and pad for a lead whose neighbours are `pitch` away along X and along Y; infinite
 /// for none. Where the pitch leaves no ring around the usual hole, that for a fixed amount of
 /// solder is used.
-pub(super) fn plated(o: &Options, pin: Pin, pitch: [f64; 2], notes: &mut Vec<String>) -> Plated {
+pub(super) fn plated(
+    o: &Options,
+    pin: Pin,
+    pitch: [f64; 2],
+    notes: &mut Vec<Diagnostic>,
+) -> Plated {
     plated_within(o, (pin, 0), pitch, f64::INFINITY, notes)
 }
 
@@ -112,7 +120,7 @@ pub(super) fn plated_within(
     (pin, axis): (Pin, usize),
     pitch: [f64; 2],
     most: f64,
-    notes: &mut Vec<String>,
+    notes: &mut Vec<Diagnostic>,
 ) -> Plated {
     let flat = matches!(pin, Pin::Flat(..));
     let t = o.through;
@@ -152,8 +160,8 @@ pub(super) fn plated_within(
     });
     let note = "the pitch leaves no room for the usual holes: they are those for a fixed amount of \
                 solder";
-    if tight && !notes.iter().any(|n| n == note) {
-        notes.push(note.into());
+    if tight && !notes.iter().any(|n| n.message == note) {
+        notes.push(Diagnostic::warning(codes::HOLES_TIGHT, note));
     }
     let pad = t.pad.unwrap_or_else(|| ipc::pad_for_hole(drill));
     let more = more(drill);
@@ -231,7 +239,7 @@ fn two(
     pin: Pin,
     spacing: f64,
     leads: [Lead; 2],
-    notes: &mut Vec<String>,
+    notes: &mut Vec<Diagnostic>,
 ) -> Vec<Slot> {
     let hole = plated(o, pin, [spacing, f64::INFINITY], notes);
     let at = [-spacing / 2.0, spacing / 2.0];
@@ -1124,7 +1132,7 @@ pub(super) fn row_of_pins(
     pick: Pick,
     pin: Pin,
     (pins, pitch, stagger): (usize, f64, [f64; 2]),
-    notes: &mut Vec<String>,
+    notes: &mut Vec<Diagnostic>,
     shapes: impl Fn(usize, [f64; 2]) -> Vec<Shape>,
 ) -> Vec<Slot> {
     // Staggered neighbours are further away.
@@ -1419,7 +1427,8 @@ fn rhombic(d: &Dims, pick: Pick, o: &Options, prefix: &str, e: Dim) -> Result<Ra
     let spacing = d.need("e")?.nominal();
     let off = d.or("F", Dim::basic(0.0)).nominal();
     let pin = Pin::Round(b);
-    let mut notes = vec!["the case is the third contact, through its screws".to_owned()];
+    let case = "the case is the third contact, through its screws";
+    let mut notes = vec![Diagnostic::info(codes::CONTACT, case)];
     let plated = plated(o, pin, [spacing; 2], &mut notes);
     let z0 = d.or("A1", Dim::basic(0.0)).pick(pick).max(0.0);
     let top = a.pick(pick);

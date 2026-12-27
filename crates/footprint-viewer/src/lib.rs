@@ -94,6 +94,9 @@ pub const EXAMPLES: &[(&str, &str)] = &[
     ),
 ];
 
+/// The resistance that a resistor shows until it is given one, `10k` with its usual tolerance.
+const EXAMPLE_RESISTANCE: &str = "10k";
+
 /// What the previewer opens with.
 const FIRST: &str = "0603";
 
@@ -339,7 +342,13 @@ impl ViewerApp {
         if let (Some(own), Some((name, _))) = (&mut spec.model, &self.supplied) {
             own.file.clone_from(name);
         }
-        let g = match generate_with(&spec, self.pick, &self.edited, &self.settings) {
+        let mut given = self.edited.clone();
+        let resistor = (spec.resolved())
+            .is_ok_and(|(family, ..)| family.prefix().is_some_and(|p| p.starts_with("RES")));
+        if resistor && !values.contains_key("resistance") {
+            given.insert("resistance".into(), EXAMPLE_RESISTANCE.into());
+        }
+        let g = match generate_with(&spec, self.pick, &given, &self.settings) {
             Ok(g) => g,
             Err(e) => {
                 // Every field stays, to correct the one that is wrong.
@@ -355,7 +364,7 @@ impl ViewerApp {
             }
         }
         self.values = values;
-        self.made_notes.clone_from(&g.notes);
+        self.made_notes = g.notes.iter().map(|n| n.message.clone()).collect();
         self.placed.clear();
         let supplied = match self.place_supplied(&spec, &g.footprint) {
             Ok(m) => m,
@@ -366,12 +375,7 @@ impl ViewerApp {
         };
         // Those of the detailed model, which is made for them alone.
         let detailed = if self.wetting.shown && supplied.is_none() {
-            match generate_with(
-                &spec.for_analysis(),
-                self.pick,
-                &self.edited,
-                &self.settings,
-            ) {
+            match generate_with(&spec.for_analysis(), self.pick, &given, &self.settings) {
                 Ok(detailed) => Some(detailed),
                 Err(e) => {
                     self.status = Err(e.to_string());
@@ -627,10 +631,11 @@ impl ViewerApp {
         }
         if bytes.starts_with(b"%PDF") {
             let pages = footprint_tools::pdf::pages(bytes).map_err(|e| e.to_string())?;
-            let (spec, notes) = footprint_tools::drawing::draft(&pages, name)?;
+            let (spec, notes) =
+                footprint_tools::drawing::draft(&pages, name).map_err(|e| e.to_string())?;
             let text = spec.to_toml().map_err(|e| e.to_string())?;
             self.load(name, text);
-            self.notes = notes;
+            self.notes = notes.into_iter().map(|n| n.message).collect();
             self.show_text = true;
             return Ok(());
         }
@@ -1636,7 +1641,7 @@ mod tests {
     /// The model of the spec as it stands.
     fn made(h: &Harness<'_, ViewerApp>) -> footprint_tools::model::Model {
         let spec = Spec::from_toml(&h.state().spec_text).expect("a spec");
-        let made = generate_with(&spec, Pick::Nom, &BTreeMap::new(), &Settings::default());
+        let made = generate_with(&spec, Pick::Nom, &h.state().values, &Settings::default());
         made.expect("generates").model
     }
 
@@ -1798,7 +1803,8 @@ mod tests {
         let mut h = window([1500.0, 950.0], "0603");
         let made = |package: &str| {
             let spec = Spec::from_toml(&format!("jedec = \"{package}\"")).expect("a spec");
-            let made = generate_with(&spec, Pick::Nom, &BTreeMap::new(), &Settings::default());
+            let example = [("resistance".to_owned(), EXAMPLE_RESISTANCE.to_owned())].into();
+            let made = generate_with(&spec, Pick::Nom, &example, &Settings::default());
             let wrl = export::wrl::write(&made.expect("generates").model);
             let read = read_bytes(wrl.as_bytes(), ModelFormat::Wrl).expect("a model");
             read.meshes.iter().map(|m| m.indices.len() / 3).sum()

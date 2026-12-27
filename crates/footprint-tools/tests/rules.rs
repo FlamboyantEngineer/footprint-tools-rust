@@ -6,7 +6,7 @@ use ecad_model::board::PadShape;
 use footprint_tools::package::{Land, LandShape, Side};
 use footprint_tools::spec::{Corners, Naming};
 use footprint_tools::{
-    Error, Generated, Pick, Settings, Spec, ecad, export, generate, generate_with, jedec,
+    Error, Generated, Pick, Settings, Spec, codes, ecad, export, generate, generate_with, jedec,
 };
 
 fn make(text: &str) -> Result<Generated, Error> {
@@ -16,7 +16,7 @@ fn make(text: &str) -> Result<Generated, Error> {
 /// The message of a spec that must not generate.
 fn refused(text: &str) -> String {
     match make(text) {
-        Err(Error::Invalid(m) | Error::Parse(m)) => m,
+        Err(Error::Invalid(m) | Error::Field { message: m, .. } | Error::Parse(m)) => m,
         Err(e) => panic!("{text}: {e}"),
         Ok(g) => panic!("{text}: made {}", g.footprint.name),
     }
@@ -429,7 +429,9 @@ fn the_drawing_rounds_the_other_corners_of_an_angled_land() {
 
 #[test]
 fn notes_tell_what_the_spec_did_not_get() {
-    let notes = |text: &str| make(text).unwrap_or_else(|e| panic!("{text}: {e}")).notes;
+    let coded = |text: &str| make(text).unwrap_or_else(|e| panic!("{text}: {e}")).notes;
+    let notes =
+        |text: &str| -> Vec<String> { coded(text).into_iter().map(|n| n.message).collect() };
     for o in jedec::all() {
         let own = notes(&format!("jedec = \"{}\"", o.id));
         // Only a pad that is wide for its package or a fine pitch takes something off the lands,
@@ -450,6 +452,19 @@ fn notes_tell_what_the_spec_did_not_get() {
             o.id
         );
     }
+    // FP-CONV-3.6: a code tells the kinds apart, and the items what a note is about.
+    let codes = |text: &str| -> Vec<(String, Vec<String>)> {
+        coded(text).into_iter().map(|n| (n.code, n.items)).collect()
+    };
+    let text = "jedec = \"LQFP-48-7x7-0.5\"\nfootprint.drawn = { outer = 9.0, inner = 6.0, width = 0.3 }\n\
+        dims = { H = 1.0, J = 2.0 }";
+    let unused = ["H", "J"].map(str::to_owned).to_vec();
+    assert_eq!(codes(text), [(codes::UNUSED_ROW.to_owned(), unused)]);
+    let text = "jedec = \"LQFP-48-7x7-0.5\"\ndims = { D2 = 7.0, E2 = 7.0 }";
+    assert_eq!(codes(text), [(codes::LANDS_SHORTENED.to_owned(), vec![])]);
+    let text = "jedec = \"0603\"\npins.exposed.number = \"3\"";
+    let key = vec!["pins.exposed".to_owned()];
+    assert_eq!(codes(text), [(codes::UNUSED_KEY.to_owned(), key)]);
     // FP-LAND-4.1
     let lqfp = notes("jedec = \"LQFP-48-7x7-0.5\"\ndims = { D2 = 7.0, E2 = 7.0 }");
     assert!(lqfp.len() == 1 && lqfp[0].contains("0.2 mm"), "{lqfp:?}");

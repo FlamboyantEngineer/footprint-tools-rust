@@ -58,14 +58,19 @@ use std::fmt;
 use ecad_model::board::{Board, Drill, Hole, PadShape};
 use ecad_model::geometry::{Coord, Point, Point3, Polygon, Size};
 use ecad_model::layer::Side;
+#[cfg(feature = "serde")]
+use serde::{Deserialize, Serialize};
 
 pub use generated::from_generated;
 
 /// The version of the recommendation layout this module reads, see [`Revision::schema`].
 pub const SCHEMA: u16 = 1;
 
-/// A complete land recommendation for one package.
+/// A complete land recommendation for one package. The feature `serde` stores it, and
+/// [`Revision::schema`] is the version of that form too: a key that is not known is an error.
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
 pub struct Spec {
     /// Which recommendation this is. Only its schema is read; the rest is the caller's.
     pub revision: Revision,
@@ -77,7 +82,7 @@ pub struct Spec {
     pub body: Size,
     /// Body height.
     pub height: Coord,
-    /// How the contacts are mounted: all of them the same way.
+    /// How the contacts are mounted.
     pub mounting: Mounting,
     /// The physical contacts, as the drawing dimensions them.
     pub contacts: Vec<Contact>,
@@ -86,18 +91,25 @@ pub struct Spec {
     /// The recommended lands, one for each contact, in board order.
     pub lands: Vec<Land>,
     /// Free unplated holes and slots.
+    #[cfg_attr(feature = "serde", serde(default))]
     pub holes: Vec<Hole>,
     /// Regions, possibly with voids, that keep every feature out.
+    #[cfg_attr(feature = "serde", serde(default))]
     pub keepouts: Vec<Polygon>,
     /// Separations the pattern must keep.
+    #[cfg_attr(feature = "serde", serde(default))]
     pub minima: Minima,
     /// Fabrication, silkscreen and courtyard drawing.
+    #[cfg_attr(feature = "serde", serde(default))]
     pub artwork: Artwork,
     /// Where the package sits on the board.
+    #[cfg_attr(feature = "serde", serde(default))]
     pub placement: Placement,
     /// Pickup centroid, on the body.
+    #[cfg_attr(feature = "serde", serde(default))]
     pub pickup: Point,
     /// Placement of the 3D model on the package.
+    #[cfg_attr(feature = "serde", serde(default))]
     pub model: ModelFrame,
 }
 
@@ -128,6 +140,8 @@ impl Spec {
 
 /// Identity of a recommendation, carried for the caller.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
 pub struct Revision {
     /// Layout version; [`SCHEMA`].
     pub schema: u16,
@@ -144,17 +158,25 @@ impl Default for Revision {
     }
 }
 
-/// How the contacts are mounted. A drawing that mixes both is not supported.
+/// How the contacts are mounted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+#[non_exhaustive]
 pub enum Mounting {
     /// Every land is on the component face, without a drill.
     Surface,
     /// Every land has a plated drill through the board.
     Through,
+    /// Some lands have a plated drill, as the shell of a connector whose contacts lie on the board.
+    /// Each follows the rules of its own kind.
+    Mixed,
 }
 
 /// A physical contact of the package.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
 pub struct Contact {
     /// Exact id, such as `A1` or `01`.
     pub id: String,
@@ -192,6 +214,8 @@ impl Contact {
 
 /// Outline of a contact.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub enum Envelope {
     /// The full rectangle.
     Rect,
@@ -201,6 +225,8 @@ pub enum Envelope {
 
 /// A recommended copper land with its mask and stencil openings.
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
 pub struct Land {
     /// Id of its contact.
     pub contact: String,
@@ -214,6 +240,7 @@ pub struct Land {
     /// about the land centre, whose bounds are `size`.
     pub shape: PadShape,
     /// The plated drill of a through land. Its offset and slot angle are in the land's frame.
+    #[cfg_attr(feature = "serde", serde(default))]
     pub drill: Option<Drill>,
     /// Whether the mask is open on the component face and on the opposite face.
     pub mask: [bool; 2],
@@ -251,6 +278,8 @@ impl Land {
 
 /// The stencil opening of a land.
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub enum Paste {
     /// No paste.
     None,
@@ -263,6 +292,8 @@ pub enum Paste {
 
 /// One stencil opening of a land.
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
 pub struct Window {
     /// Centre from the land's centre, before the land's rotation.
     pub offset: Point,
@@ -274,6 +305,8 @@ pub struct Window {
 
 /// Separations, each measured edge to edge. The defaults are the smallest the checks accept.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
 pub struct Minima {
     /// Between lands, and from holes and keep-outs to anything they must clear.
     pub copper_clearance: Coord,
@@ -303,6 +336,8 @@ impl Default for Minima {
 /// openings, holes and keep-outs, [`Minima::copper_clearance`] plus one silkscreen stroke
 /// away. The courtyard is a rectangle ([`Artwork::COURTYARD_STROKE`]) around the silkscreen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
 pub struct Artwork {
     /// Whether to mark the first contact with a dot on the silkscreen rectangle. Turn it off
     /// for a part without polarity.
@@ -333,6 +368,8 @@ impl Default for Artwork {
 
 /// Where the package sits on the board. A bottom part is first mirrored in its own Y.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
 pub struct Placement {
     /// Package origin on the board.
     pub origin: Point,
@@ -344,6 +381,8 @@ pub struct Placement {
 
 /// Placement of a 3D model on the package: rotated about X, then Y, then Z, then moved.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
 pub struct ModelFrame {
     /// Offset after rotation; Z from the mounting face.
     pub offset: Point3,
@@ -353,6 +392,8 @@ pub struct ModelFrame {
 
 /// Whether the part is fitted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub enum Population {
     /// Fitted: the board has every stencil opening.
     #[default]

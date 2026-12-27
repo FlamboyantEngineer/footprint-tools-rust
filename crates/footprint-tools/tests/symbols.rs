@@ -4,7 +4,7 @@
 
 use footprint_tools::shape::Primitive;
 use footprint_tools::symbol::{SymbolEdit, SymbolSpec, apply, build, describe_shapes, edit_schema};
-use footprint_tools::{Error, Spec, part};
+use footprint_tools::{Error, Settings, Spec, part};
 use schematic_tools::shape::Primitive as Shape;
 use schematic_tools::symbol::{SymbolSpec as Original, build as original};
 use serde_json::{Value, json};
@@ -66,7 +66,13 @@ fn a_part_is_drawn_with_the_generated_model() {
     let symbol: SymbolSpec = serde_json::from_value(capacitor()).unwrap();
     let draw = |footprint: Value| {
         let footprint: Spec = serde_json::from_value(footprint).unwrap();
-        part::draw(Some(&symbol), Some(&footprint), part::Files::default())
+        let house = Settings::default();
+        part::draw(
+            Some(&symbol),
+            Some(&footprint),
+            part::Files::default(),
+            &house,
+        )
     };
     let drawn = draw(json!({"jedec": "MS-012-AA"})).unwrap();
     assert_eq!(drawn.library_board().unwrap().pads.len(), 8);

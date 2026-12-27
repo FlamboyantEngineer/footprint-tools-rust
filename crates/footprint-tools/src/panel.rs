@@ -5,6 +5,9 @@ use i_overlay::core::fill_rule::FillRule;
 use i_overlay::core::overlay_rule::OverlayRule;
 use i_overlay::float::single::SingleFloatOverlay;
 
+#[cfg(feature = "serde")]
+use serde::Serialize;
+
 use crate::model::{MARK_LIFT, colors};
 use crate::plan;
 use crate::solid::{Material, Rgba, Solid};
@@ -12,6 +15,7 @@ use crate::spec::Face;
 
 /// A place for markings.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct Panel {
     /// The side of the body it is on.
     pub face: Face,
@@ -27,6 +31,7 @@ pub struct Panel {
 
 /// The curve of a round body.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct Round {
     /// Its radius.
     pub radius: f64,

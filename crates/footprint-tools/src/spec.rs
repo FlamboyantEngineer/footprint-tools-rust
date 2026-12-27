@@ -26,8 +26,11 @@
 //! text = "{date_code}"
 //! ```
 
+mod schema;
+
 use std::collections::{BTreeMap, BTreeSet};
 
+pub use schema::schema;
 use serde::{Deserialize, Serialize};
 
 use crate::dim::{Dim, Table, Unit, unique_keys};
@@ -43,8 +46,8 @@ pub const GUIDE: &str = include_str!("spec.md");
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Spec {
-    /// Footprint and model name. Empty: the IPC name. Characters that are not safe in a file name
-    /// become `_`.
+    /// Footprint and model name. Empty: the IPC name. A character that a file name cannot have, such
+    /// as `/` or `:`, becomes `_`.
     pub name: String,
     /// One-line description.
     pub description: String,
@@ -79,8 +82,8 @@ pub struct Spec {
     pub polarized: Option<bool>,
     /// Markings printed or lasered on the body top. A chip resistor of 0603 or larger
     /// without any carries its resistance code, `{resistance_code}`, made from the values
-    /// `resistance` (`4.7k`, default `10k`) and `tolerance` (percent, default `1`); an empty
-    /// `resistance` leaves it blank.
+    /// `resistance` (`4.7k`) and `tolerance` (percent, default `1`). Without a `resistance` it is
+    /// blank.
     pub markings: Vec<Marking>,
     /// Values of the marking parameters (`part`, `date_code`, `lot`, …), overridable when
     /// generating.
@@ -687,7 +690,7 @@ impl Family {
 
     /// Whether `D2` and `E2` are an exposed pad in this family. In others they are the metal of a
     /// tab or a contact span.
-    pub(crate) fn takes_exposed_pad(&self) -> bool {
+    pub fn takes_exposed_pad(&self) -> bool {
         match self {
             Family::GullWingDual { .. }
             | Family::GullWingQuad { .. }
@@ -1312,7 +1315,7 @@ pub struct FootprintOptions {
     pub drawn: Option<DrawnLands>,
     /// Land shape for leads; the pad corner setting decides when absent.
     pub shape: Option<LandShapeSpec>,
-    /// Silkscreen line width (default 0.12 mm).
+    /// Silkscreen line width; that of the [`Settings`] when absent, 0.12 mm.
     pub silk_width: Option<f64>,
     /// Silkscreen clearance to lands (default 0.2 mm).
     pub silk_clearance: Option<f64>,
@@ -1498,6 +1501,15 @@ pub struct Settings {
     /// Via pad diameter instead of the spec's; when only the drill is given, the ring around
     /// it stays as wide.
     pub via_diameter: Option<f64>,
+    /// Line width of the silkscreen where the spec gives none: 0.12 mm when absent.
+    pub silk_width: Option<f64>,
+    /// Line width of the body on the fabrication layer: 0.1 mm when absent.
+    pub fab_width: Option<f64>,
+    /// Line width of the courtyard: 0.05 mm when absent.
+    pub courtyard_width: Option<f64>,
+    /// Height of the designator on the silkscreen and of the name on the fabrication layer, with
+    /// lines of 15 % of it: 0.7 mm with lines of 0.1 mm, and 1 mm, when absent.
+    pub text_height: Option<f64>,
 }
 
 impl Default for Settings {
@@ -1517,6 +1529,10 @@ impl Default for Settings {
             vias: Vias::Package,
             via_drill: None,
             via_diameter: None,
+            silk_width: None,
+            fab_width: None,
+            courtyard_width: None,
+            text_height: None,
         }
     }
 }

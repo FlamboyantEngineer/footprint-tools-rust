@@ -8,6 +8,9 @@
 
 use std::collections::{HashMap, HashSet};
 
+#[cfg(feature = "serde")]
+use serde::Serialize;
+
 /// A point or vector in millimetres.
 pub type P3 = [f64; 3];
 
@@ -74,6 +77,8 @@ pub enum CurveShape {
 
 /// The next piece of the outline of [`Solid::turned`]: distance along the axis and from it.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub enum Turn {
     /// Straight to here, along the axis or square to it.
     Line([f64; 2]),
@@ -323,6 +328,8 @@ pub enum Exact {
 
 /// The shape of an end of a lead.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "serde", derive(Serialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub enum Tip {
     /// Cut off square.
     #[default]
@@ -335,6 +342,8 @@ pub enum Tip {
 
 /// Surface kind of a solid.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "serde", derive(Serialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub enum Material {
     /// Plastic or ceramic body.
     #[default]

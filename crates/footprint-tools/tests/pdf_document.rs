@@ -292,9 +292,9 @@ fn a_drawing_is_read_from_its_page() {
         "{notes:?}"
     );
     let e = drawing::draft_at(&doc, 1, "ax100.pdf").expect_err("too much");
-    assert!(e.contains("page 1 draws too much"), "{e}");
+    assert!(e.to_string().contains("page 1 draws too much"), "{e}");
     let e = drawing::draft_at(&doc, 3, "ax100.pdf").expect_err("no such page");
-    assert!(e.contains("no page 3"), "{e}");
+    assert!(e.to_string().contains("no page 3"), "{e}");
 }
 
 #[cfg(feature = "pdf-render")]

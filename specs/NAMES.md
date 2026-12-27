@@ -66,6 +66,11 @@ where the datasheet differs and generated. It needs no feature.
 
 - **FP-NAME-4.1** `Family::rows` lists the rows a family reads, each with its symbol, a short label and
   whether it is required, for a form. The two pitches of a grid stand in for `e`, so none is required.
+- **FP-NAME-4.2** `kinds::all` lists the kinds of packages for a form or a model to choose from: an id that
+  does not change, a name and a group each, which serialize. `Kind::family` with the count of positions
+  is the `family` of a spec. `Family::label` names the family of any spec.
+- **FP-NAME-4.3** `Family::takes_exposed_pad` tells whether `D2` and `E2` are an exposed pad. In other
+  families they measure a tab or the span of the contacts.
 
 ## Known gaps
 

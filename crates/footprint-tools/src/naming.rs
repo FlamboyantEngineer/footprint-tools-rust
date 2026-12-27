@@ -26,22 +26,29 @@ const CHIPS: &[(&str, &str, [f64; 2])] = &[
 /// datasheets of one size round it differently (6.30 and 6.35 mm).
 const CHIP_TOLERANCE: f64 = 0.06;
 
-/// What a KiCad name starts with, by the IPC prefix.
-fn class_of(prefix: &str) -> &'static str {
-    const CLASSES: [(&str, &str); 9] = [
+/// What a KiCad name starts with, by the IPC prefix: that itself for a kind that is not known.
+fn class_of(prefix: &str) -> &str {
+    const CLASSES: [(&str, &str); 16] = [
         ("RES", "R"),
         ("CAPP", "CP"),
         ("CAPAE", "CP"),
+        ("CAPMP", "CP"),
         ("CAP", "C"),
         ("IND", "L"),
         ("LED", "LED"),
         ("XTAL", "Crystal"),
         ("OSC", "Oscillator"),
         ("JUMP", "Jumper"),
+        ("DIO", "D"),
+        ("SOD", "D"),
+        ("FUS", "Fuse"),
+        ("VAR", "RV"),
+        ("THRM", "TH"),
+        ("BEAD", "L"),
     ];
     (CLASSES.iter())
         .find(|(start, _)| prefix.starts_with(start))
-        .map_or("D", |(_, class)| class)
+        .map_or(prefix, |(_, class)| class)
 }
 
 /// The names of cylindrical, electrolytic, axial and radial parts.
@@ -155,16 +162,7 @@ pub fn kicad(spec: &Spec, family: &Family, d: &Dims, pkg: &Package, pins: usize)
         .map(|id| jedec::find(id).map_or_else(|| id.clone(), |o| o.id));
     match family {
         Family::Chip { prefix } => {
-            let class = match prefix.as_str() {
-                "RESC" => "R",
-                "CAPC" => "C",
-                "INDC" => "L",
-                "FUSC" => "Fuse",
-                "CAPPC" => "CP",
-                "DIOC" => "D",
-                "LEDC" => "LED",
-                other => other,
-            };
+            let class = class_of(prefix);
             // The codes have two digits for each side: 10 mm and more is written in millimetres.
             let code = |v: f64| match (v * 10.0).round() as i64 {
                 v if v > 99 => format!("{:02}", v / 10),
@@ -209,8 +207,10 @@ pub fn kicad(spec: &Spec, family: &Family, d: &Dims, pkg: &Package, pins: usize)
             }
         }
         Family::MoldedFlat { prefix } => match &outline {
-            Some(id) if prefix.starts_with("IND") => format!("L_{id}"),
-            Some(id) => format!("D_{id}"),
+            Some(id) => {
+                let class = class_of(prefix);
+                format!("{class}_{}", id.trim_start_matches("FUSE-"))
+            }
             None => format!("{prefix}_{}x{}mm", num(nom("D")), num(nom("E"))),
         },
         Family::GullWingDual { .. } => {
@@ -300,7 +300,7 @@ pub fn kicad(spec: &Spec, family: &Family, d: &Dims, pkg: &Package, pins: usize)
                 if id.starts_with(|c: char| c.is_ascii_alphabetic()) {
                     return match id.strip_prefix("LED-") {
                         Some(size) => format!("LED_{size}"),
-                        None => format!("{}_{id}", class_of(prefix)),
+                        None => format!("{}_{}", class_of(prefix), id.trim_start_matches("FUSE-")),
                     };
                 }
                 let size = id.split_once('-').map_or(id.as_str(), |(size, _)| size);

@@ -128,7 +128,8 @@ Main tests: the tests of [`src/model.rs`](../crates/footprint-tools/src/model.rs
 ## 5. Resistance codes
 
 - **FP-BODY-5.1** A `chip` whose prefix starts with `RES` and is longer than 1.45 mm, and that has no
-  `markings`, carries the code of `resistance` (default `10k`) at `tolerance` percent (default `1`).
+  `markings`, carries the code of the value `resistance` at `tolerance` percent (default `1`). Without a
+  `resistance` it is blank, and `tolerance` alone says nothing.
   `{resistance_code}` gives it to a marking of the spec. A marking with an empty text, or an empty
   `resistance`, leaves the part blank.
 - **FP-BODY-5.2** A resistance is a number with an optional `m`, `R`, `k`, `M` or `G`, which may stand
@@ -163,10 +164,10 @@ files have the true surfaces: cylinders, balls and tori.
   | `metal_case` | TO-254 to TO-267 | A gold case on a gold flange as wide, with four round edges and round leads |
   | `window`, `lens` | none | Glass flush in the top of a round can, or a dome of it |
 
-- **FP-BODY-6.2** A round resistor has the colour bands of IEC 60062 for the values `resistance`
-  (default `10k`), `tolerance` (default `1`) and, for a sixth band, `tempco` in ppm/K. Looser than 2
-  % there are two digits where they are enough, else three. Zero is one black band, and an empty
-  `resistance` gives none. A value without a code is an error. `body.bands` lists up to 6 colours
+- **FP-BODY-6.2** A round resistor has the colour bands of IEC 60062 for the values `resistance`,
+  `tolerance` (default `1`) and, for a sixth band, `tempco` in ppm/K. Looser than 2
+  % there are two digits where they are enough, else three. Zero is one black band, and no
+  `resistance` or an empty one gives none. A value without a code is an error. `body.bands` lists up to 6 colours
   instead, or none with `[]`. An inductor can have such a list too, and has no bands without it. The
   lacquer is blue with five bands and more, beige with fewer. The solids are `band_1` to `band_6`
   from pin 1.

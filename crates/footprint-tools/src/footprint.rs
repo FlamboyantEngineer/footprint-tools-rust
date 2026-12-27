@@ -2,6 +2,8 @@
 
 use ecad_model::board::Graphic;
 use ecad_model::geometry::{BBox, to_mm};
+#[cfg(feature = "serde")]
+use serde::Serialize;
 
 use crate::package::{Body, BodyKind, Key, Land, LandShape, Outline, Package};
 use crate::shape::DrawingLayer;
@@ -9,6 +11,8 @@ use crate::spec::{Automatic, MountingHole};
 
 /// A layer of footprint artwork.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(Serialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub enum Layer {
     /// Top silkscreen.
     Silk,
@@ -20,6 +24,8 @@ pub enum Layer {
 
 /// A drawn item.
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub enum Draw {
     /// A line.
     Line {
@@ -56,11 +62,17 @@ pub enum Draw {
     },
 }
 
-/// Height of the designator on the silkscreen.
-const DESIGNATOR_HEIGHT: f64 = 0.7;
+/// Height and line of the designator on the silkscreen, unless the house style has another height.
+const DESIGNATOR: [f64; 2] = [0.7, 0.1];
+/// Height of the name on the fabrication layer, unless the house style has another, and the most of
+/// the designator there.
+const NAME_HEIGHT: f64 = 1.0;
+/// Line of a text for its height.
+const LINE: f64 = 0.15;
 
 /// A text field.
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct Field {
     /// Layer.
     pub layer: Layer,
@@ -78,6 +90,8 @@ pub struct Field {
 
 /// Role of a text field.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(Serialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub enum FieldRole {
     /// The reference designator.
     Reference,
@@ -89,6 +103,7 @@ pub enum FieldRole {
 
 /// A generated footprint.
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct Footprint {
     /// Name.
     pub name: String,
@@ -194,6 +209,12 @@ pub struct DrawOptions<'a> {
     pub polarized: bool,
     /// What marks it on the silkscreen besides the corner.
     pub mark: Pin1Silk,
+    /// Line of the body on the fabrication layer.
+    pub fab_width: f64,
+    /// Line of the courtyard.
+    pub courtyard_width: f64,
+    /// Height of the designator and the name, instead of 0.7 and 1 mm.
+    pub text_height: Option<f64>,
 }
 
 /// What marks pin 1 on the silkscreen, besides the angled corner of the outline.
@@ -215,17 +236,21 @@ impl Default for DrawOptions<'_> {
     fn default() -> Self {
         DrawOptions {
             silk: SilkOutline::Edge,
-            silk_width: 0.12,
+            silk_width: SILK_WIDTH,
             silk_clearance: 0.2,
             pin1_corner: true,
             polarized: true,
             mark: Pin1Silk::Dot,
+            fab_width: FAB_WIDTH,
+            courtyard_width: COURTYARD_WIDTH,
+            text_height: None,
         }
     }
 }
 
-const FAB_WIDTH: f64 = 0.1;
-const COURTYARD_WIDTH: f64 = 0.05;
+pub(crate) const SILK_WIDTH: f64 = 0.12;
+pub(crate) const FAB_WIDTH: f64 = 0.1;
+pub(crate) const COURTYARD_WIDTH: f64 = 0.05;
 
 fn round_out(v: f64, grid: f64) -> f64 {
     (v.abs() / grid - 1e-9).ceil() * grid * v.signum()
@@ -272,13 +297,13 @@ pub fn build(
         Outline::Rect => Draw::Polygon {
             layer: Layer::Fab,
             points: outline.into_iter().map(place).collect(),
-            width: FAB_WIDTH,
+            width: opt.fab_width,
         },
         Outline::Circle => Draw::Circle {
             layer: Layer::Fab,
             center: mid,
             radius: bx,
-            width: FAB_WIDTH,
+            width: opt.fab_width,
             filled: false,
         },
         Outline::Ring(ring) => Draw::Polygon {
@@ -286,7 +311,7 @@ pub fn build(
             points: (ring.iter())
                 .map(|p| [mid[0] + p[0], mid[1] + p[1]])
                 .collect(),
-            width: FAB_WIDTH,
+            width: opt.fab_width,
         },
     });
 
@@ -483,28 +508,35 @@ pub fn build(
             [cy[1][0], cy[1][1]],
             [cy[0][0], cy[1][1]],
         ],
-        width: COURTYARD_WIDTH,
+        width: opt.courtyard_width,
     });
 
-    let fab_h = (0.25 * body_max.x.min(body_max.y)).clamp(0.2, 1.0);
+    let [designator, designator_line] = opt.text_height.map_or(DESIGNATOR, |h| [h, LINE * h]);
+    let name_height = opt.text_height.unwrap_or(NAME_HEIGHT);
+    let fab_h = (0.25 * body_max.x.min(body_max.y))
+        .max(0.2)
+        .min(name_height);
     let fields = vec![
         Field {
             layer: Layer::Silk,
             text: "REF**".into(),
             at: [
                 f64::midpoint(cy[0][0], cy[1][0]),
-                cy[1][1] + DESIGNATOR_HEIGHT / 2.0 + 0.1,
+                cy[1][1] + designator / 2.0 + 0.1,
             ],
-            height: DESIGNATOR_HEIGHT,
-            line: 0.1,
+            height: designator,
+            line: designator_line,
             role: FieldRole::Reference,
         },
         Field {
             layer: Layer::Fab,
             text: name.into(),
-            at: [f64::midpoint(cy[0][0], cy[1][0]), cy[0][1] - 0.6],
-            height: 1.0,
-            line: 0.15,
+            at: [
+                f64::midpoint(cy[0][0], cy[1][0]),
+                cy[0][1] - (name_height / 2.0 + 0.1),
+            ],
+            height: name_height,
+            line: LINE * name_height,
             role: FieldRole::Value,
         },
         Field {
@@ -512,7 +544,7 @@ pub fn build(
             text: "${REFERENCE}".into(),
             at: body_max.at,
             height: fab_h,
-            line: 0.15 * fab_h,
+            line: LINE * fab_h,
             role: FieldRole::FabReference,
         },
     ];

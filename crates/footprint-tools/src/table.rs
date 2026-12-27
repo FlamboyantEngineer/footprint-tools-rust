@@ -12,12 +12,17 @@
 //! 3. Each following line whose cells are numbers (or dashes, `BSC`, `REF`, `MAX`, …) becomes a
 //!    row of the symbol just before its first cell. Cells go to the header column nearest in x,
 //!    so blank cells need not be printed.
-//! 4. The page with the most known symbols wins; the millimetre group is preferred.
+//! 4. The page with the most known symbols wins, the first of equal ones; the millimetre group is preferred.
 //!
 //! The package family and pin count are guessed from the page text (`SOIC`, `QFN`, `32-PIN`,
 //! an `N` row, …). Everything guessed is listed in [`Extracted::notes`], to be checked before
 //! the spec is used.
 
+use ecad_model::Diagnostic;
+#[cfg(feature = "serde")]
+use serde::Serialize;
+
+use crate::codes;
 use crate::dim::{Dim, Qualifier, Table, Unit};
 use crate::spec::{Family, Source, Spec};
 use crate::validate::{MAX_PINS, MAX_ROWS};
@@ -137,6 +142,7 @@ impl Page {
 
 /// One table row as found.
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct Row {
     /// The datasheet's symbol.
     pub symbol: String,
@@ -148,6 +154,7 @@ pub struct Row {
 
 /// What [`extract`] found.
 #[derive(Debug, Clone, Default, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct Extracted {
     /// Page of the table.
     pub page: u32,
@@ -160,10 +167,14 @@ pub struct Extracted {
     /// Pin, lead or ball count found on the page.
     pub pins_hint: Option<usize>,
     /// What was guessed and should be checked.
-    pub notes: Vec<String>,
+    pub notes: Vec<Diagnostic>,
 }
 
 impl Extracted {
+    fn note(&mut self, code: &str, text: impl Into<String>) {
+        self.notes.push(Diagnostic::warning(code, text));
+    }
+
     /// The rows as a table in millimetres.
     pub fn table(&self) -> Table {
         Table::from_rows(self.rows.iter().map(|r| (r.symbol.as_str(), r.dim)))
@@ -678,9 +689,9 @@ fn choose(page: &Page, groups: &[Group], raw: Vec<RawRow>) -> Extracted {
     if let (Some(u), Some(p)) = (unit, pitch) {
         let mm = p * u.to_mm();
         if !USUAL_PITCH.contains(&mm) {
-            out.notes.push(format!(
-                "the pitch e is {mm:.3} mm in the unit the table names: check the unit"
-            ));
+            let text =
+                format!("the pitch e is {mm:.3} mm in the unit the table names: check the unit");
+            out.note(codes::TABLE_UNIT, text);
         }
     }
     if unit.is_none() {
@@ -689,38 +700,36 @@ fn choose(page: &Page, groups: &[Group], raw: Vec<RawRow>) -> Extracted {
         unit = Some(if words.contains("MILLIMET") || words.contains("IN MM") {
             Unit::Mm
         } else if let Some(p) = pitch.filter(|p| *p > 0.0 && *p < 0.15) {
-            out.notes
-                .push(format!("unit guessed as inches from the pitch e = {p}"));
+            let text = format!("unit guessed as inches from the pitch e = {p}");
+            out.note(codes::TABLE_UNIT, text);
             Unit::In
         } else if pitch.is_some_and(|p| p > 3.0) {
-            out.notes
-                .push("unit guessed as mils from the pitch".to_owned());
+            out.note(codes::TABLE_UNIT, "unit guessed as mils from the pitch");
             Unit::Mil
         } else {
-            out.notes
-                .push("unit not named: millimetres assumed".to_owned());
+            out.note(codes::TABLE_UNIT, "unit not named: millimetres assumed");
             Unit::Mm
         });
     }
     let unit = unit.unwrap_or_default();
     out.unit = unit;
     if n > 1 {
-        out.notes.push(format!(
-            "the table has {n} unit groups; the {} group was read",
-            match unit {
-                Unit::Mm => "millimetre",
-                Unit::In => "inch",
-                Unit::Mil => "mil",
-            }
-        ));
+        let read = match unit {
+            Unit::Mm => "millimetre",
+            Unit::In => "inch",
+            Unit::Mil => "mil",
+        };
+        let text = format!("the table has {n} unit groups; the {read} group was read");
+        out.note(codes::TABLE_UNIT, text);
     }
     for r in raw {
         if r.angle {
             continue;
         }
         for word in &r.unread {
-            out.notes
-                .push(format!("row {}: could not read {word:?}", r.symbol));
+            let text = format!("row {}: could not read {word:?}", r.symbol);
+            let note = Diagnostic::warning(codes::TABLE_ROW, text);
+            out.notes.push(note.about(&r.symbol));
         }
         let Some(dim) = r.groups.get(gi).copied().filter(|d| !d.is_empty()) else {
             continue;
@@ -732,10 +741,9 @@ fn choose(page: &Page, groups: &[Group], raw: Vec<RawRow>) -> Extracted {
             continue;
         }
         if out.rows.iter().any(|x| x.symbol == r.symbol) {
-            out.notes.push(format!(
-                "symbol {} appears twice; the first row was kept",
-                r.symbol
-            ));
+            let text = format!("symbol {} appears twice; the first row was kept", r.symbol);
+            let note = Diagnostic::warning(codes::TABLE_ROW, text);
+            out.notes.push(note.about(r.symbol));
             continue;
         }
         out.rows.push(Row {
@@ -864,7 +872,8 @@ fn pins_from_text(text: &str, keyword: Option<&str>) -> Option<usize> {
     None
 }
 
-/// Finds the dimension table in `pages`: the page with the most known symbols.
+/// Finds the dimension table in `pages`: the page with the most known symbols, the first of equal
+/// ones. A note names the other pages with a table at least half as good.
 ///
 /// ```
 /// use footprint_tools::table::{Page, draft_spec, extract};
@@ -884,26 +893,54 @@ fn pins_from_text(text: &str, keyword: Option<&str>) -> Option<usize> {
 /// assert!(!notes.is_empty()); // what to check
 /// ```
 pub fn extract(pages: &[Page]) -> Option<Extracted> {
-    let (mut best, _) = pages
-        .iter()
-        .filter_map(page_table)
-        .max_by_key(|(_, score)| *score)
-        .filter(|(_, score)| *score > 0)?;
+    best_table(pages, false)
+}
+
+/// Like [`extract`], but a table on the first of `pages` comes before all others.
+#[cfg(feature = "pdf")]
+pub(crate) fn extract_from_first(pages: &[Page]) -> Option<Extracted> {
+    best_table(pages, true)
+}
+
+fn best_table(pages: &[Page], first_comes_first: bool) -> Option<Extracted> {
+    let mut tables: Vec<(usize, Extracted, usize)> = (pages.iter().enumerate())
+        .filter_map(|(at, page)| page_table(page).map(|(found, score)| (at, found, score)))
+        .filter(|(_, _, score)| *score > 0)
+        .collect();
+    // The last of equal ones is the greatest.
+    let best = (tables.iter().enumerate().rev())
+        .max_by_key(|(_, (at, _, score))| (first_comes_first && *at == 0, *score))
+        .map(|(k, _)| k)?;
+    let (_, mut best, most) = tables.remove(best);
+    let others: Vec<String> = (tables.iter())
+        .filter(|(_, _, score)| 2 * score >= most)
+        .map(|(_, found, _)| found.page.to_string())
+        .collect();
+    if !others.is_empty() {
+        let page = if others.len() == 1 { "page" } else { "pages" };
+        let text = format!(
+            "the table is that of page {}: tables also on {page} {}",
+            best.page,
+            others.join(", ")
+        );
+        let note = Diagnostic::warning(codes::TABLE_ELSEWHERE, text);
+        (best.notes).push(others.into_iter().fold(note, Diagnostic::about));
+    }
     let page = pages.iter().find(|p| p.number == best.page)?;
     let text = page.text();
     let all: String = pages.iter().map(Page::text).collect::<Vec<_>>().join("\n");
     let hint = family_hint(&text).or_else(|| family_hint(&all));
     best.family_hint = hint.map(|(k, _)| k.to_owned());
     if let Some((k, _)) = hint {
-        best.notes
-            .push(format!("package family {k} read from the page text"));
+        let text = format!("package family {k} read from the page text");
+        best.note(codes::TABLE_GUESS, text);
     }
     if best.pins_hint.is_none() {
         best.pins_hint = pins_from_text(&text, hint.map(|h| h.0))
             .or_else(|| pins_from_text(&all, hint.map(|h| h.0)));
         if let Some(n) = best.pins_hint {
-            best.notes
-                .push(format!("pin count {n} read from the page text"));
+            let text = format!("pin count {n} read from the page text");
+            best.note(codes::TABLE_GUESS, text);
         }
     }
     Some(best)
@@ -911,8 +948,9 @@ pub fn extract(pages: &[Page]) -> Option<Extracted> {
 
 /// A draft spec from what [`extract`] found. The family comes from the family keyword and pin
 /// count; when either is missing, `family` is left empty and a note says so.
-pub fn draft_spec(found: &Extracted, document: &str) -> (Spec, Vec<String>) {
+pub fn draft_spec(found: &Extracted, document: &str) -> (Spec, Vec<Diagnostic>) {
     let mut notes = found.notes.clone();
+    let mut note = |code: &str, text: String| notes.push(Diagnostic::warning(code, text));
     let table = found.table();
     let pins = found.pins_hint;
     let kind = found.family_hint.as_deref().and_then(|k| {
@@ -982,9 +1020,9 @@ pub fn draft_spec(found: &Extracted, document: &str) -> (Spec, Vec<String>) {
             };
             match (balls("D1", "D"), balls("E1", "E")) {
                 (Some(rows), Some(cols)) => {
-                    notes.push(format!(
-                        "ball matrix {rows} x {cols} derived from the pitch and body"
-                    ));
+                    let text =
+                        format!("ball matrix {rows} x {cols} derived from the pitch and body");
+                    note(codes::TABLE_GUESS, text);
                     Some(Family::Bga { rows, cols })
                 }
                 _ => None,
@@ -993,22 +1031,22 @@ pub fn draft_spec(found: &Extracted, document: &str) -> (Spec, Vec<String>) {
         _ => None,
     };
     if spec.family.is_none() && spec.jedec.is_none() {
-        notes.push(format!(
+        let text = format!(
             "family not decided (keyword {:?}, pins {:?}): set `family` before generating",
             found.family_hint, pins
-        ));
+        );
+        note(codes::TABLE_NO_FAMILY, text);
     } else if let Some(j) = &spec.jedec {
-        notes.push(format!(
-            "outline {j} used for the layout; the table's rows override its dimensions"
-        ));
+        let text =
+            format!("outline {j} used for the layout; the table's rows override its dimensions");
+        note(codes::TABLE_GUESS, text);
     }
     if matches!(spec.family, Some(Family::GullWingDual { .. }))
         && table.get("E").is_some()
         && table.get("E1").is_none()
     {
-        notes.push(
-            "the table has E but no E1: check which is the lead span and which the body".into(),
-        );
+        let text = "the table has E but no E1: check which is the lead span and which the body";
+        note(codes::TABLE_ROW, text.into());
     }
     spec.description = format!(
         "Drafted from {document}, page {}{}",
@@ -1070,6 +1108,33 @@ Lead Width               b      0.31        -       0.51
         assert_eq!(spec.family, Some(Family::GullWingDual { pins: 8 }));
         let g = crate::generate(&spec, crate::Pick::Nom, &BTreeMap::new()).unwrap();
         assert_eq!(g.footprint.lands.len(), 8);
+    }
+
+    /// FP-PDF-2.8, FP-PDF-4.9
+    #[test]
+    fn the_first_of_equal_tables_and_the_named_page_win() {
+        let tssop = MICROCHIP.replace("SOIC", "TSSOP");
+        let more = format!("{tssop}Heat slug     D2    3.0   3.1   3.2\n");
+        let pages = |second: &str| [Page::from_text(1, MICROCHIP), Page::from_text(2, second)];
+        let found = extract(&pages(&tssop)).unwrap();
+        assert_eq!(
+            (found.page, found.family_hint.as_deref()),
+            (1, Some("SOIC"))
+        );
+        let said = |found: &Extracted| {
+            let at = |n: &&Diagnostic| n.code == codes::TABLE_ELSEWHERE;
+            found.notes.iter().find(at).map(|n| n.items.clone())
+        };
+        assert_eq!(said(&found), Some(vec!["2".to_owned()]));
+        // One symbol more on the page behind it.
+        let found = extract(&pages(&more)).unwrap();
+        assert_eq!((found.page, said(&found)), (2, Some(vec!["1".to_owned()])));
+        let named = best_table(&pages(&more), true).unwrap();
+        assert_eq!((named.page, said(&named)), (1, Some(vec!["2".to_owned()])));
+        // A page without a table leaves it to the others, and then there is nothing more to say.
+        let behind = [Page::from_text(1, "ordering"), Page::from_text(2, &tssop)];
+        let behind = best_table(&behind, true).unwrap();
+        assert_eq!((behind.page, said(&behind)), (2, None));
     }
 
     const DUAL_UNIT: &str = "\
