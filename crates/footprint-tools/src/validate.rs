@@ -6,7 +6,7 @@ mod numbers;
 
 use crate::Error;
 use crate::dim::{Dim, Pick, Table};
-use crate::family::Dims;
+use crate::family::{Dims, Slot};
 use crate::package::{Body, BodyKind, LandShape, Pin};
 use crate::spec::{Family, Pin1Mark, PinMap, Settings, Spec};
 
@@ -387,6 +387,73 @@ pub(crate) fn windows(
     Ok(())
 }
 
+/// The outer contacts of every row and grid that `slots` has are beside or under the body, not past its
+/// corners: sizes that were taken the wrong way round do not make a part.
+pub(crate) fn contacts_on_body<'a>(
+    family: &Family,
+    body: &Body,
+    slots: impl Iterator<Item = &'a Slot>,
+) -> Result<(), Error> {
+    let grid = match family {
+        Family::Bga { .. } | Family::GridArray { .. } => true,
+        Family::GullWingDual { .. }
+        | Family::GullWingQuad { .. }
+        | Family::NoLeadDual { .. }
+        | Family::NoLeadQuad { .. }
+        | Family::SmallOutline { .. }
+        | Family::ChipCarrier { .. }
+        | Family::ChipArray { .. }
+        | Family::DualInLine { .. }
+        | Family::Tab { .. } => false,
+        // One contact at each side, wires that may be bent apart, or a connector, whose contacts may
+        // stand out of its housing.
+        Family::Chip { .. }
+        | Family::MoldedFlat { .. }
+        | Family::Melf { .. }
+        | Family::Can { .. }
+        | Family::Dfn { .. }
+        | Family::CornerConcave { .. }
+        | Family::Axial { .. }
+        | Family::Radial { .. }
+        | Family::SingleInLine { .. }
+        | Family::Flange { .. }
+        | Family::RoundCan { .. }
+        | Family::Header { .. }
+        | Family::TestPoint { .. }
+        | Family::Custom { .. } => return Ok(()),
+    };
+    let half = [body.x / 2.0, body.y / 2.0];
+    // The least and the greatest place along X and along Y.
+    let mut reach = [[f64::INFINITY, f64::NEG_INFINITY]; 2];
+    for slot in slots {
+        let along_y = (slot.land.side).is_none_or(|side| side.out()[0] != 0.0);
+        for (k, [least, most]) in reach.iter_mut().enumerate() {
+            if grid || along_y == (k == 1) {
+                *least = least.min(slot.land.center[k]);
+                *most = most.max(slot.land.center[k]);
+            }
+        }
+    }
+    for (k, [least, most]) in reach.into_iter().enumerate() {
+        let past = (body.at[k] - half[k] - least).max(most - body.at[k] - half[k]);
+        if past > 1e-6 {
+            return invalid(format!(
+                "the outer contacts are {} mm apart along {}, and the body is only {} mm long there: \
+                 is its other size meant?",
+                short(most - least),
+                ["X", "Y"][k],
+                short(2.0 * half[k])
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// A length without the noise of its calculation.
+fn short(v: f64) -> f64 {
+    (v * 1e6).round() / 1e6
+}
+
 /// Checks the body and the lands made for one pick.
 pub(crate) fn made(body: &Body, pins: &[Pin]) -> Result<(), Error> {
     if body.z1 <= body.z0 {
@@ -427,7 +494,7 @@ pub(crate) fn made(body: &Body, pins: &[Pin]) -> Result<(), Error> {
             && !matches!(land.shape, LandShape::Polygon(_))
             && hole > land.size[0].min(land.size[1]) - 1e-6
         {
-            let [hole, x, y] = [hole, land.size[0], land.size[1]].map(|v| (v * 1e6).round() / 1e6);
+            let [hole, x, y] = [hole, land.size[0], land.size[1]].map(short);
             return invalid(format!(
                 "the hole of pad {} ({hole} mm) leaves no copper of its {x} x {y} mm pad",
                 land.number

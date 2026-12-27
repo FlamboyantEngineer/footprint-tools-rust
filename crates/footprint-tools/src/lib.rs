@@ -599,6 +599,10 @@ pub fn generate_with(
     // A mechanical body has no first contact to distinguish on the silk or the model.
     let polarized = polarized && !pins.is_empty();
     validate::made(&raw.body, &pins)?;
+    if !drawn {
+        let kept = pinmap::present(&raw, &pinmap).map(|(_, slot)| slot);
+        validate::contacts_on_body(&family, &raw.body, kept)?;
+    }
     // The exposed pad is one of them, and so is an extra pad called `EP`.
     let numbered = pins.len();
     // `T345` or `T345X200`: the exposed pad's size, last before the density level.
@@ -694,7 +698,7 @@ pub fn generate_with(
         },
         silk_width: (spec.footprint.silk_width)
             .or(settings.silk_width)
-            .unwrap_or(footprint::SILK_WIDTH),
+            .unwrap_or(Settings::SILK_WIDTH),
         silk_clearance: spec.footprint.silk_clearance.unwrap_or(0.2),
         pin1_corner: settings.silk_pin1_corner && largest.body.cathode.is_none(),
         polarized,
@@ -715,8 +719,8 @@ pub fn generate_with(
             }
             _ => footprint::Pin1Silk::Dot,
         },
-        fab_width: settings.fab_width.unwrap_or(footprint::FAB_WIDTH),
-        courtyard_width: (settings.courtyard_width).unwrap_or(footprint::COURTYARD_WIDTH),
+        fab_width: settings.fab_width.unwrap_or(Settings::FAB_WIDTH),
+        courtyard_width: (settings.courtyard_width).unwrap_or(Settings::COURTYARD_WIDTH),
         text_height: settings.text_height,
     };
     let holes = &[spec.footprint.holes.as_slice(), &largest.holes].concat();

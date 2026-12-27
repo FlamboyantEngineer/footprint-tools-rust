@@ -7,7 +7,7 @@ use serde::Serialize;
 
 use crate::package::{Body, BodyKind, Key, Land, LandShape, Outline, Package};
 use crate::shape::DrawingLayer;
-use crate::spec::{Automatic, MountingHole};
+use crate::spec::{Automatic, MountingHole, Settings};
 
 /// A layer of footprint artwork.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -236,21 +236,17 @@ impl Default for DrawOptions<'_> {
     fn default() -> Self {
         DrawOptions {
             silk: SilkOutline::Edge,
-            silk_width: SILK_WIDTH,
+            silk_width: Settings::SILK_WIDTH,
             silk_clearance: 0.2,
             pin1_corner: true,
             polarized: true,
             mark: Pin1Silk::Dot,
-            fab_width: FAB_WIDTH,
-            courtyard_width: COURTYARD_WIDTH,
+            fab_width: Settings::FAB_WIDTH,
+            courtyard_width: Settings::COURTYARD_WIDTH,
             text_height: None,
         }
     }
 }
-
-pub(crate) const SILK_WIDTH: f64 = 0.12;
-pub(crate) const FAB_WIDTH: f64 = 0.1;
-pub(crate) const COURTYARD_WIDTH: f64 = 0.05;
 
 fn round_out(v: f64, grid: f64) -> f64 {
     (v.abs() / grid - 1e-9).ceil() * grid * v.signum()

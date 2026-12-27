@@ -392,3 +392,60 @@ fn a_prefix_that_chooses_no_form_is_refused() {
     let made = make(&chip("CAPC")).expect("generates");
     assert_eq!(made.notes, []);
 }
+
+/// FP-VAL-4.9: a row or a grid of contacts is not longer than its side of the body.
+#[test]
+fn contacts_past_the_corner_of_the_body_are_refused() {
+    let sized =
+        |family: &str, dims: &str| make(&format!("family = {{ {family} }}\ndims = {{ {dims} }}"));
+    let son = "type = 'no_lead_dual', pins = 12";
+    let turned = "A = 0.8, D = 2.0, E = 3.0, b = 0.25, L = 0.4, e = 0.5";
+    match sized(son, turned) {
+        Err(Error::Invalid(m)) => {
+            assert!(
+                m.contains("2.5 mm apart along Y") && m.contains("2 mm long"),
+                "{m}"
+            );
+        }
+        other => panic!("{:?}", other.map(|g| g.footprint.name)),
+    }
+    assert!(sized(son, &turned.replace("2.0, E = 3.0", "3.0, E = 2.0")).is_ok());
+    for (family, dims) in [
+        (
+            "type = 'no_lead_quad', pins_x = 4, pins_y = 12",
+            "A = 0.8, D = 7.0, E = 4.0, b = 0.25, L = 0.4, e = 0.5",
+        ),
+        (
+            "type = 'gull_wing_dual', pins = 28",
+            "A = 1.2, D = 4.4, E = 11.4, E1 = 9.7, b = 0.25, L = 0.6, e = 0.65",
+        ),
+        (
+            "type = 'bga', rows = 10, cols = 4",
+            "A = 1.2, A1 = 0.3, b = 0.4, D = 4.0, E = 8.0, e = 0.8",
+        ),
+        (
+            "type = 'grid_array', prefix = 'LGA', rows = 4, cols = 10",
+            "A = 1.2, b = 0.4, D = 8.0, E = 4.0, e = 0.8",
+        ),
+    ] {
+        match sized(family, dims) {
+            Err(Error::Invalid(m)) => assert!(m.contains("the outer contacts"), "{m}"),
+            other => panic!("{family}: {:?}", other.map(|g| g.footprint.name)),
+        }
+    }
+    // The contacts that a package lacks do not count, and lands of a drawing stand as they are.
+    let few = "[pins]\nmissing = ['1', '6', '7', '12']";
+    assert!(
+        make(&format!(
+            "family = {{ {son} }}\ndims = {{ {turned} }}\n{few}"
+        ))
+        .is_ok()
+    );
+    let drawn = "footprint.drawn = { outer = 3.4, inner = 1.8, width = 0.3 }";
+    assert!(
+        make(&format!(
+            "{drawn}\nfamily = {{ {son} }}\ndims = {{ {turned} }}"
+        ))
+        .is_ok()
+    );
+}

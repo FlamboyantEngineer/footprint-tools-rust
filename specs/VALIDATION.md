@@ -11,7 +11,8 @@ anything is made from it, and what is made before it is drawn. For `explicit`, s
 
 | `Error` | When |
 | --- | --- |
-| `Parse` | The TOML or JSON does not read, a key is unknown, a value has the wrong form, or a file (PDF, 3D model) does not read |
+| `Parse` | The TOML or JSON does not read, a key is unknown, a value has the wrong form, or a PDF does not read |
+| `Model` | A [supplied 3D model](SUPPLIED-MODELS.md) does not read, does not fit or cannot be changed as asked |
 | `UnknownOutline` | `jedec` names no built-in outline |
 | `MissingDimension` | A row the family needs is missing; it carries the datasheet's symbol |
 | `NoFamily` | Neither `jedec` nor `family` is given |
@@ -61,6 +62,10 @@ anything is made from it, and what is made before it is drawn. For `explicit`, s
   metal at every pick.
 - **FP-VAL-4.8** Every gull-wing lead reaches at least 0.001 mm out of the body at the pick. A foot
   longer than that room is [cut](MODELS.md#2-leads), not refused.
+- **FP-VAL-4.9** The outer contacts of a row or a grid are beside or under the body: from the first to the
+  last centre a row is no longer than its side at the pick, without the positions that are missing. This does
+  not hold for lands that the spec [draws](LANDS.md#5-drawn-lands), headers, wires that may be bent apart
+  (`single_in_line`, `radial` and round cans) and `custom`.
 
 ## Known gaps
 

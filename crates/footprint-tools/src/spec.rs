@@ -1502,11 +1502,11 @@ pub struct Settings {
     /// Via pad diameter instead of the spec's; when only the drill is given, the ring around
     /// it stays as wide.
     pub via_diameter: Option<f64>,
-    /// Line width of the silkscreen where the spec gives none: 0.12 mm when absent.
+    /// Line width of the silkscreen where the spec gives none, mm; [`Settings::SILK_WIDTH`] when absent.
     pub silk_width: Option<f64>,
-    /// Line width of the body on the fabrication layer: 0.1 mm when absent.
+    /// Line width of the body on the fabrication layer, mm; [`Settings::FAB_WIDTH`] when absent.
     pub fab_width: Option<f64>,
-    /// Line width of the courtyard: 0.05 mm when absent.
+    /// Line width of the courtyard, mm; [`Settings::COURTYARD_WIDTH`] when absent.
     pub courtyard_width: Option<f64>,
     /// Height of the designator on the silkscreen and of the name on the fabrication layer, with
     /// lines of 15 % of it: 0.7 mm with lines of 0.1 mm, and 1 mm, when absent.
@@ -1523,6 +1523,12 @@ pub struct Settings {
 }
 
 impl Settings {
+    /// The usual [`silk_width`](field@Self::silk_width), mm.
+    pub const SILK_WIDTH: f64 = 0.12;
+    /// The usual [`fab_width`](field@Self::fab_width), mm.
+    pub const FAB_WIDTH: f64 = 0.1;
+    /// The usual [`courtyard_width`](field@Self::courtyard_width), mm.
+    pub const COURTYARD_WIDTH: f64 = 0.05;
     /// The usual [`drill_step`](field@Self::drill_step), mm.
     pub const DRILL_STEP: f64 = 0.05;
     /// The usual gap where [`least_gap`](field@Self::least_gap) is not enough for a good joint.
