@@ -878,12 +878,12 @@ pub fn apply_with_warnings(
         return refuse(EditReason::NothingLeft, "the footprint is empty");
     };
     if let Some(name) = &edit.name {
-        let name = export::safe_name(name.trim());
+        let name = name.trim();
         if name.is_empty() {
             let blank = EditError::new(EditReason::Blank, "the footprint needs a name");
             return Err(blank.about("name", None));
         }
-        component.footprint = name;
+        component.footprint = export::safe_name(name);
     }
     if let Some(text) = &edit.description {
         // Altium's reader gives the description under both spellings.
