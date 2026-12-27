@@ -37,21 +37,23 @@ use footprint_tools::ecad;
 use footprint_tools::export::{self, safe_name};
 use footprint_tools::footprint::Footprint;
 use footprint_tools::ipc::{Density, Heels};
+use footprint_tools::kinds::{self, Positions};
 use footprint_tools::library::{self, Files, KicadOptions, Part};
 use footprint_tools::lookup::{self, Candidate, Origin};
 use footprint_tools::pdf::Document;
 use footprint_tools::spec::{
-    Corners, MarkingDirection, Naming, SilkPolarity, Silkscreen, SuppliedModel, Vias,
+    Corners, MarkingDirection, Naming, Row, SilkPolarity, Silkscreen, SuppliedModel, Vias,
 };
 use footprint_tools::supplied::{Fit, ModelFile};
 use footprint_tools::{Generated, Pick, Settings, Spec, generate_with, jedec};
 
 const USAGE: &str = "usage:
   fptool list [--json]
+  fptool kinds [--json]
   fptool find NAME [--out FILE] [--json]
   fptool parts <spec.toml|spec.json> | --jedec ID [--model FILE] [--json]
   fptool survey <model.step|model.wrl>
-  fptool generate <spec.toml|spec.json>... [--jedec ID]... [--out DIR] [--pick min|nom|max|all] [--format step,wrl,glb,stl,svg,json] [--set KEY=VALUE]... [--kicad DIR] [--model-dir PATH] [--embed] [--altium DIR] [--model FILE] [--analysis] [--analysis-model FILE] [--lib NAME] [--density A|B|C|all] [--heels goals|equation] [--naming ipc|kicad] [--pads rounded|square] [--exposed-pads rounded|square] [--paste rounded|square] [--exposed-pin1-corner yes|no] [--silkscreen outer|edge|under] [--silk-pin1-corner yes|no] [--silk-polarity plus|half] [--markings along|across] [--vias package|always|never] [--via-drill MM] [--via-diameter MM]
+  fptool generate <spec.toml|spec.json>... [--jedec ID]... [--out DIR] [--pick min|nom|max|all] [--format step,wrl,glb,stl,svg,json] [--set KEY=VALUE]... [--kicad DIR] [--model-dir PATH] [--embed] [--altium DIR] [--model FILE] [--analysis] [--analysis-model FILE] [--lib NAME] [--density A|B|C|all] [--heels goals|equation] [--naming ipc|kicad] [--pads rounded|square] [--exposed-pads rounded|square] [--paste rounded|square] [--exposed-pin1-corner yes|no] [--silkscreen outer|edge|under] [--silk-pin1-corner yes|no] [--silk-polarity plus|half] [--markings along|across] [--vias package|always|never] [--via-drill MM] [--via-diameter MM] [--least-gap MM] [--exposed-clearance MM] [--drill-step MM] [--silk-width MM] [--fab-width MM] [--courtyard-width MM] [--text-height MM]
   fptool extract <datasheet.pdf|table.txt> [--out spec.toml] [--page N] [--dump]";
 
 fn main() -> ExitCode {
@@ -74,6 +76,7 @@ fn run() -> Result<ExitCode, String> {
     let rest = args.get(1..).unwrap_or_default();
     match args.first().map(String::as_str) {
         Some("list") => run_list(rest)?,
+        Some("kinds") => run_kinds(rest)?,
         Some("find") => run_find(rest)?,
         Some("generate") => run_generate(rest)?,
         Some("parts") => run_parts(rest)?,
@@ -132,6 +135,44 @@ fn run_list(args: &[String]) -> Result<(), String> {
         say(&format!(
             "{:<26} {:<34} {}",
             o.id, o.standard, o.description
+        ))?;
+    }
+    Ok(())
+}
+
+/// A kind of package with the rows of the dimension table that it reads.
+#[derive(serde::Serialize)]
+struct KindRows {
+    #[serde(flatten)]
+    kind: kinds::Kind,
+    rows: &'static [Row],
+}
+
+/// Lists the kinds of packages, each with the dimensions it needs.
+fn run_kinds(args: &[String]) -> Result<(), String> {
+    let (json, others) = take_json(args);
+    if let Some(other) = others.first() {
+        return Err(format!("kinds takes only --json, not {other}"));
+    }
+    let all = kinds::all().iter().map(|kind| KindRows {
+        kind: *kind,
+        rows: kind.family(Positions::default()).rows(),
+    });
+    if json {
+        return print_json(&all.collect::<Vec<_>>());
+    }
+    let mut group = "";
+    for KindRows { kind, rows } in all {
+        if kind.group != group {
+            group = kind.group;
+            say(group)?;
+        }
+        let needed = rows.iter().filter(|r| r.required).map(|r| r.symbol);
+        say(&format!(
+            "  {:<28} {} ({})",
+            kind.id,
+            kind.name,
+            needed.collect::<Vec<_>>().join(", ")
         ))?;
     }
     Ok(())
@@ -488,6 +529,13 @@ fn run_generate(args: &[String]) -> Result<(), String> {
             }
             "--via-drill" => settings.via_drill = Some(millimetres(a, &next()?)?),
             "--via-diameter" => settings.via_diameter = Some(millimetres(a, &next()?)?),
+            "--least-gap" => settings.least_gap = Some(gap(a, &next()?)?),
+            "--exposed-clearance" => settings.exposed_clearance = Some(gap(a, &next()?)?),
+            "--drill-step" => settings.drill_step = Some(millimetres(a, &next()?)?),
+            "--silk-width" => settings.silk_width = Some(millimetres(a, &next()?)?),
+            "--fab-width" => settings.fab_width = Some(millimetres(a, &next()?)?),
+            "--courtyard-width" => settings.courtyard_width = Some(millimetres(a, &next()?)?),
+            "--text-height" => settings.text_height = Some(millimetres(a, &next()?)?),
             "--markings" => {
                 settings.markings = match next()?.as_str() {
                     "along" => MarkingDirection::Along,
@@ -928,6 +976,14 @@ fn corners(option: &str, v: &str) -> Result<Corners, String> {
         "square" => Ok(Corners::Square),
         _ => Err(format!("{option} takes rounded or square, not {v:?}")),
     }
+}
+
+/// A size, or none.
+fn gap(option: &str, v: &str) -> Result<f64, String> {
+    if v.parse() == Ok(0.0) {
+        return Ok(0.0);
+    }
+    millimetres(option, v)
 }
 
 fn millimetres(option: &str, v: &str) -> Result<f64, String> {

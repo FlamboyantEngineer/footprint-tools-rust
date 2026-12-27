@@ -1,13 +1,15 @@
 //! The parameters of the package shown, to change without writing the spec by hand.
 
 use std::collections::BTreeMap;
+use std::mem::discriminant;
 
 use eframe::egui;
 use footprint_tools::dim::{Dim, Qualifier};
 use footprint_tools::jedec::catalog::{self, Mount};
+use footprint_tools::kinds::{self, Positions};
 use footprint_tools::spec::{Color, Contact, Face, Family, Finish, Form, Inside, Marking};
 use footprint_tools::{Spec, Table};
-use rusty_components::{Button, Input, PropertyRow, PropertySection, Size, ToggleButton};
+use rusty_components::{Button, Input, PropertyRow, PropertySection, Select, Size, ToggleButton};
 
 use crate::fields::{choice, color, count, length, number};
 
@@ -94,6 +96,33 @@ fn mounting(
     if next != now {
         *changed = Some(mounted(spec, next));
     }
+}
+
+/// A choice of the kinds of packages that the family makes from the same dimensions, where there are
+/// several; the prefix of another one that was picked.
+fn kind(ui: &mut egui::Ui, family: &Family) -> Option<String> {
+    let own = family.prefix()?;
+    let alike: Vec<(String, &str)> = (kinds::all().iter())
+        .filter_map(|k| {
+            let other = k.family(Positions::default());
+            let same =
+                discriminant(&other) == discriminant(family) && other.rows() == family.rows();
+            Some((other.prefix().filter(|_| same)?.to_owned(), k.name))
+        })
+        .collect();
+    if alike.len() < 2 {
+        return None;
+    }
+    let mut now = own.to_owned();
+    PropertyRow::new("Kind").show(ui, |ui| {
+        let select = Select::new(&mut now, alike)
+            .label("Kind")
+            .placeholder("Another")
+            .size(Size::Sm)
+            .width(ui.available_width());
+        ui.add(select);
+    });
+    (now != own).then_some(now)
 }
 
 /// The spec of the same package, mounted like this.
@@ -430,7 +459,8 @@ impl Params {
         }
     }
 
-    /// The counts, switches and prefix of the family, whichever it has.
+    /// The kind of package, among those with the same dimensions, and the counts, switches and prefix of
+    /// the family, whichever it has.
     fn family(
         &mut self,
         ui: &mut egui::Ui,
@@ -443,8 +473,11 @@ impl Params {
         };
         let name = fields.remove("type").unwrap_or_default();
         let mut next = fields.clone();
-        let section = PropertySection::new("Type").meta(name.as_str().unwrap_or_default());
+        let section = PropertySection::new("Type").meta(family.label());
         section.show(ui, |ui| {
+            if let Some(prefix) = kind(ui, family) {
+                next.insert("prefix".to_owned(), prefix.into());
+            }
             if let Family::Flange {
                 lying, face_down, ..
             } = family

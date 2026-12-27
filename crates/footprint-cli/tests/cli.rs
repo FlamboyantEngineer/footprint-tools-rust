@@ -157,6 +157,80 @@ fn a_name_becomes_a_spec() {
     assert!(text(&unknown.stderr).contains("not a kind of package"));
 }
 
+/// FP-CLI-1.6: the kinds of packages stand under their headings, with what each needs.
+#[test]
+fn the_kinds_of_packages_are_listed() {
+    let out = fptool(&folder("kinds"), &["kinds"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let out = text(&out.stdout);
+    let at = |s: &str| out.find(s).unwrap_or_else(|| panic!("no {s:?} in {out}"));
+    assert!(at("Resistors\n") < at("chip_resistor") && at("chip_resistor") < at("Capacitors\n"));
+    assert!(
+        out.lines()
+            .any(|l| l.contains("no_leads_four_sides") && l.ends_with("(e, b, L, E, D)"))
+    );
+}
+
+/// FP-CLI-2: the lengths of a house style.
+#[test]
+fn the_lengths_of_a_house_style_are_options() {
+    let dir = folder("house");
+    let made = |options: &[&str]| {
+        let args = [
+            &[
+                "generate",
+                "--jedec",
+                "LQFP-48-7x7-0.5",
+                "--format",
+                "svg",
+                "--kicad",
+                "lib",
+            ],
+            options,
+        ]
+        .concat();
+        let out = fptool(&dir, &args);
+        assert!(out.status.success(), "{}", text(&out.stderr));
+        let pretty = dir.join("lib/footprint-tools.pretty");
+        let file = std::fs::read_dir(pretty).expect("a library").next();
+        std::fs::read_to_string(file.expect("a footprint").expect("a file").path()).expect("text")
+    };
+    let usual = made(&[]);
+    assert!(usual.contains("(width 0.12)") && usual.contains("(width 0.05)"));
+    let house = made(&[
+        "--least-gap",
+        "0.2",
+        "--exposed-clearance",
+        "0.25",
+        "--drill-step",
+        "0.1",
+        "--silk-width",
+        "0.15",
+        "--fab-width",
+        "0.08",
+        "--courtyard-width",
+        "0.03",
+        "--text-height",
+        "0.9",
+    ]);
+    for width in ["0.15", "0.08", "0.03"] {
+        assert!(
+            house.contains(&format!("(width {width})")),
+            "{width}: {house}"
+        );
+    }
+    assert!(!house.contains("(width 0.12)") && house.contains("(size 0.9 0.9)"));
+    let pad = |s: &str| {
+        s.lines()
+            .find(|l| l.contains("(pad \"1\""))
+            .map(str::to_owned)
+    };
+    assert_ne!(pad(&usual), pad(&house));
+    let bad = fptool(&dir, &["generate", "--jedec", "0603", "--least-gap", "-1"]);
+    assert_eq!(bad.status.code(), Some(1));
+    assert!(text(&bad.stderr).contains("--least-gap takes a size"));
+}
+
 /// FP-CLI-1.5: what the lists say is data for another program.
 #[test]
 fn lists_are_printed_as_json() {
@@ -178,6 +252,13 @@ fn lists_are_printed_as_json() {
         (&all[0]["jedec"], &all[0]["dims"]["L"]["nom"]),
         (&"01005".into(), &0.4.into())
     );
+    let kinds = read(&["kinds", "--json"]);
+    let qfn = (kinds.as_array().expect("a list").iter())
+        .find(|k| k["id"] == "no_leads_four_sides")
+        .expect("a QFN");
+    assert_eq!(qfn["group"], "Without leads");
+    let pitch = |r: &serde_json::Value| r["symbol"] == "e" && r["required"] == true;
+    assert!(qfn["rows"].as_array().is_some_and(|r| r.iter().any(pitch)));
     let parts = read(&["parts", "--jedec", "0603", "--json"]);
     let ids: Vec<_> = (parts.as_array().expect("a list").iter())
         .map(|p| p["id"].clone())

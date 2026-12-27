@@ -39,7 +39,8 @@ views between them. The docks and their widgets are those of rusty-components.
   properties, and their number is on the tab.
 - **FP-VIEW-2.8** Every dimension that the family reads has fields for its least, nominal and greatest
   value in millimetres, filled with the values used. An emptied row takes the outline's values again.
-  The counts, switches and prefix of the family and the form, lens, colors and bands of the body are
+  The kind of package, where the family makes several from the same dimensions, its counts, switches and
+  prefix, and the form, lens, colors and bands of the body are
   rows as well. A change is written to the spec, whose comments are then gone, and the views follow
   as in 2.6. The third button of the bar opens the package again with the usual values and settings.
 - **FP-VIEW-2.9** "Pins" of a header or socket has a button for each pin, in the rows and columns that the

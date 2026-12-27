@@ -134,8 +134,7 @@ Main tests: [`tests/settings.rs`](../crates/footprint-tools/tests/settings.rs),
 
 ## 4. House style
 
-`Settings`, the options of `fptool` and the previewer's panel are the same choices, but for the last
-three, which only the library has.
+`Settings`, the options of `fptool` and the previewer's panel are the same choices.
 
 | Setting | Values | Default |
 | --- | --- | --- |

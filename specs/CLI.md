@@ -6,6 +6,7 @@ The command line. Its source is one file,
 
 ```sh
 fptool list [--json]
+fptool kinds [--json]
 fptool generate <spec.toml|spec.json>... [--jedec ID]... [options]
 fptool find NAME [--out spec.toml] [--json]
 fptool parts <spec> | --jedec ID [--model FILE] [--json]
@@ -23,8 +24,10 @@ fptool extract <datasheet.pdf|table.txt> [--out spec.toml] [--page N] [--dump]
   byte order mark.
 - **FP-CLI-1.3** `list` prints the id, standard and description of every built-in outline.
 - **FP-CLI-1.4** There is no `--help` or `--version`.
-- **FP-CLI-1.5** With `--json`, `list`, `find` and `parts` print one JSON array instead of text: the
-  [outlines](OUTLINES.md#1-use), the [candidates](NAMES.md#1-results) and the parts of the model.
+- **FP-CLI-1.5** With `--json`, `list`, `kinds`, `find` and `parts` print one JSON array instead of text: the
+  [outlines](OUTLINES.md#1-use), the kinds with every row they read, the [candidates](NAMES.md#1-results) and the parts of the model.
+- **FP-CLI-1.6** `kinds` prints the kinds of packages under their headings: the id, the name and the rows of the
+  [dimension table](DIMENSIONS.md#3-the-table) that each needs. They are those of the module `kinds`.
 
 ## 2. `generate`
 
@@ -54,6 +57,10 @@ fptool extract <datasheet.pdf|table.txt> [--out spec.toml] [--page N] [--dump]
 | `--markings along\|across` | Reading direction on two-row packages | `along` |
 | `--vias package\|always\|never` | Thermal vias | `package` |
 | `--via-drill MM`, `--via-diameter MM` | Via size | the spec's |
+| `--least-gap MM`, `--exposed-clearance MM` | [Least gap](LANDS.md#4-clearances) between lands, and to an exposed pad; 0 or more | 0.125, 0.2 |
+| `--drill-step MM` | Calculated drills are rounded up to it | 0.05 |
+| `--silk-width MM`, `--fab-width MM`, `--courtyard-width MM` | Width of the lines | 0.12, 0.1, 0.05 |
+| `--text-height MM` | Height of the designator and the name | 0.7 and 1 |
 
 - **FP-CLI-2.1** Models are `<name>_<pick>.<format>`. The drawing is `<name>.svg`, because the footprint
   is the same for every pick, and the report `<name>.json`.

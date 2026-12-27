@@ -1283,6 +1283,46 @@ mod tests {
         assert_eq!(body(&h), before);
     }
 
+    /// FP-VIEW-2.3 and FP-VIEW-2.8: a length of the house style changes the footprint, and another kind
+    /// of part keeps the dimensions.
+    #[test]
+    fn the_house_style_has_lengths_and_a_package_a_kind() {
+        let mut h = window([1500.0, 3400.0], "0603");
+        let settings = |h: &Harness<'_, ViewerApp>| h.state().settings;
+        assert_eq!(settings(&h), Settings::default());
+        let type_in = |h: &mut Harness<'_, ViewerApp>, label: &str, value: &str| {
+            h.get_by_role_and_label(egui::accesskit::Role::SpinButton, label)
+                .click();
+            h.run_steps(2);
+            h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+            h.event(egui::Event::Text(value.into()));
+            h.run_steps(2);
+            h.key_press(egui::Key::Enter);
+            h.run_steps(4);
+        };
+        type_in(&mut h, "Silkscreen line", "0.15");
+        assert_eq!(settings(&h).silk_width, Some(0.15));
+        // The usual length again is no choice.
+        type_in(&mut h, "Silkscreen line", "0.12");
+        assert_eq!(settings(&h).silk_width, None);
+        type_in(&mut h, "Pad gap", "0.2");
+        assert_eq!(settings(&h).least_gap, Some(0.2));
+
+        let family = |h: &Harness<'_, ViewerApp>| {
+            let spec = Spec::from_toml(&h.state().spec_text).expect("a spec");
+            let (family, table, _) = spec.resolved().expect("resolves");
+            (family.prefix().map(str::to_owned), table)
+        };
+        let (prefix, table) = family(&h);
+        assert_eq!(prefix.as_deref(), Some("RESC"));
+        h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Kind")
+            .click();
+        h.run_steps(4);
+        click(&mut h, "Chip capacitor with two end terminals");
+        assert_eq!(family(&h), (Some("CAPC".to_owned()), table));
+        assert!(h.state().status.is_ok());
+    }
+
     /// FP-VIEW-3.2: the wireframe is switched on for the view and kept for the next package.
     #[test]
     fn the_package_is_shown_as_a_wireframe() {

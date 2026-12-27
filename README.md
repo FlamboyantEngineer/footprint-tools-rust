@@ -65,6 +65,9 @@ As a library:
 footprint-tools = { path = "../footprint-tools-rust/crates/footprint-tools" }
 ```
 
+The crates are not on crates.io. Pin the commits of all six repositories in your CI, and read the
+[changes](CHANGELOG.md) before you take newer ones.
+
 Only `toml` is on by default. Package specs, footprints, generated models and their exports need no
 feature; without `toml`, specs are read as JSON alone.
 
@@ -84,6 +87,7 @@ feature; without `toml`, specs are read as JSON alone.
 
 ```sh
 fptool list                                                        # the built-in outlines
+fptool kinds                                                       # the kinds of packages, and the dimensions each needs
 fptool find QFN50P500X500X90-33N --out qfn.toml                     # a spec from a package name
 fptool generate --jedec MS-012-AA --out out                        # every format, min, nom and max
 fptool generate examples/specs/qfn-odd.toml --set date_code=2451 --out out
@@ -407,6 +411,7 @@ Other files in `dist/web` stay in place.
 
 - [specs/](specs/README.md): what everything does, with units, defaults, limits and known gaps.
 - API: `python ../pcb-dev.py footprint doc -p footprint-tools --all-features --no-deps --open`
+- [Changes](CHANGELOG.md): what a program has to change for a new version.
 - [docs/ipc-sources.md](docs/ipc-sources.md): which IPC table or section each land pattern value comes from.
 
 ## Build and test
