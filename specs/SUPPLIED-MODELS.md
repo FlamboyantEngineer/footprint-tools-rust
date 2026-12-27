@@ -86,7 +86,8 @@ What the finishes and marks are, how they are recommended and what changes in th
 - **FP-SUP-4.2** `model.finishes` maps colours to finishes, `model.remove_marks` names the marks that go. Without them
   the model stays as it is: nothing is reshaded or removed that the spec does not name.
   `SuppliedModel::recommend` fills in the recommended ones where the spec has neither; an empty map or list
-  is a decision, and stays.
+  is a decision, and stays. A colour from `model.colors` was chosen on purpose, so it becomes a recommended
+  metal but keeps its own shade where a plastic is recommended.
 - **FP-SUP-4.3** The colours of the parts come first. The finishes then go by the colours that the model has with
   them, which are those of the survey.
 - **FP-SUP-4.4** A colour, finish or mark that is not there is an error that lists those there are. An STL model has

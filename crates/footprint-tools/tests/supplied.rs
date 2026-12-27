@@ -700,6 +700,29 @@ mod refined {
         }
     }
 
+    /// FP-SUP-4.2
+    #[test]
+    fn a_plastic_colour_of_the_spec_stays() {
+        let made = part();
+        let [mut file, _] = files(&made);
+        let hex = |s: &str| footprint_tools::spec::Color::Hex(s.into());
+        let mut spec = SuppliedModel {
+            colors: BTreeMap::from([
+                ("1".to_owned(), hex("#A0A4A8")),
+                ("2".to_owned(), hex("#803010")),
+            ]),
+            ..SuppliedModel::default()
+        };
+        let survey = file.survey(&spec).expect("a survey");
+        let all = survey.recommended().finishes;
+        assert!(all.contains_key("#803010"), "{all:?}");
+        spec.recommend(&survey);
+        let mut left = all;
+        left.remove("#803010");
+        assert_eq!(left["#a0a4a8"], "metal");
+        assert_eq!(spec.finishes, Some(left));
+    }
+
     /// FP-SUP-4.3
     #[test]
     fn finishes_go_by_the_colours_of_the_spec() {

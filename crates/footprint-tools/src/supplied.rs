@@ -1002,7 +1002,7 @@ pub use file::{ModelFile, place, place_on_board, triangles};
 
 #[cfg(feature = "models")]
 mod file {
-    use std::collections::BTreeMap;
+    use std::collections::{BTreeMap, BTreeSet};
     use std::sync::Arc;
 
     use ecad_model::board::{Board, Model3d, ModelFormat, ModelSource};
@@ -1010,7 +1010,7 @@ mod file {
     use pcb_scene3d::gzip::{MAX_INFLATED, gunzip};
     use pcb_scene3d::loaders::{load_bytes, model_format};
     use pcb_scene3d::mesh::Mesh;
-    use pcb_scene3d::refine::{self, Choices, RefineError, Survey};
+    use pcb_scene3d::refine::{self, Choices, FinishKind, RefineError, Survey};
 
     use super::{Fit, Footprint, MAX_WORK, Site, Triangle, Work, possible, search};
     use crate::Error;
@@ -1035,9 +1035,27 @@ mod file {
             }
         }
 
-        /// Takes over what a survey recommends, where the spec says nothing itself.
+        /// What a survey recommends for this model. A colour from [`Self::colors`] was chosen on
+        /// purpose, so it becomes a metal but not another plastic.
+        pub fn recommended(&self, survey: &Survey) -> Choices {
+            let mut all = survey.recommended();
+            let chosen = self.colors.values().filter_map(Color::rgba);
+            let chosen: BTreeSet<String> = chosen
+                .map(|[r, g, b, _]| {
+                    let [r, g, b] = [r, g, b].map(|v| (v * 255.0).round() as u8);
+                    format!("#{r:02x}{g:02x}{b:02x}")
+                })
+                .collect();
+            all.finishes.retain(|key, id| {
+                let is_metal = refine::finish(id).is_some_and(|f| f.kind == FinishKind::Metal);
+                is_metal || !chosen.contains(key)
+            });
+            all
+        }
+
+        /// Takes over what [`Self::recommended`] gives, where the spec says nothing itself.
         pub fn recommend(&mut self, survey: &Survey) {
-            let Choices { finishes, remove } = survey.recommended();
+            let Choices { finishes, remove } = self.recommended(survey);
             self.finishes.get_or_insert(finishes);
             self.remove_marks.get_or_insert(remove);
         }
