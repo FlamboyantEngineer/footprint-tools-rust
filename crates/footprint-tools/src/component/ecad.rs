@@ -430,7 +430,7 @@ fn footprint(pinout: &Pinout) -> Footprint {
                 Envelope::Circle => LandShape::Circle,
             },
             // Wide enough for the corners of a square post.
-            drill: (pinout.mounting == Mounting::Through).then_some(match c.envelope {
+            drill: (pinout.mounting != Mounting::Surface).then_some(match c.envelope {
                 Envelope::Rect => size[0].hypot(size[1]),
                 Envelope::Circle => size[0],
             }),
@@ -985,7 +985,7 @@ fn finish(
     footprint: &Footprint,
     (pose, orientation, alternatives): (Pose, Orientation, Vec<Pose>),
 ) -> Supplied {
-    let through = pinout.mounting == Mounting::Through;
+    let through = pinout.mounting != Mounting::Surface;
     let bounds = around(triangles.iter().flatten().copied());
     let lowest = if pinout.holes.is_empty() {
         bounds[0][2]

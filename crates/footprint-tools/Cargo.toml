@@ -31,6 +31,8 @@ pcb-scene3d = { workspace = true, optional = true }
 default = ["toml"]
 # Specs as TOML text (`Spec::from_toml`, `Spec::to_toml`). JSON always works.
 toml = ["dep:toml", "schematic-tools/toml"]
+# What is generated as data, and stored land recommendations. Specs always read and write.
+serde = ["ecad-model/serde"]
 # Schematic symbol artwork and pin placement.
 symbols = []
 # Reading dimension tables from datasheet PDFs.

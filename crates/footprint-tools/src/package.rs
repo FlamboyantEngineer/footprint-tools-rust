@@ -41,6 +41,8 @@ impl Side {
 
 /// Land shape.
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub enum LandShape {
     /// Rectangle.
     Rect,
@@ -95,6 +97,7 @@ impl LandShape {
 
 /// What makes a hole a slot: a hole as wide as its drill and longer.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct HoleSlot {
     /// Length from end to end.
     pub length: f64,
@@ -114,6 +117,7 @@ impl HoleSlot {
 
 /// A solder paste or mask opening, turned with its land.
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct Aperture {
     /// Centre, relative to the land centre.
     pub center: [f64; 2],
@@ -125,6 +129,7 @@ pub struct Aperture {
 
 /// A footprint land.
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct Land {
     /// Pad number or name.
     pub number: String,
@@ -238,6 +243,8 @@ impl Land {
 
 /// An abstract lead, meshed by [`crate::model`].
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub enum Lead {
     /// A gull-wing lead.
     GullWing {
@@ -343,6 +350,7 @@ pub enum Lead {
 
 /// Where a lead stands on the board, or its cross section where it goes through.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct Seat {
     /// Centre.
     pub center: [f64; 2],
@@ -354,6 +362,8 @@ pub struct Seat {
 
 /// The cross section of a [`Shape::Rod`].
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub enum Section {
     /// Round, of this diameter.
     Round(f64),
@@ -368,6 +378,8 @@ pub enum Section {
 
 /// The axis that a [`Shape::Plate`] faces along.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(Serialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub enum PlateAxis {
     /// Z: it lies.
     Up,
@@ -379,6 +391,8 @@ pub enum PlateAxis {
 
 /// A piece of a lead or a body.
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub enum Shape {
     /// A plan polygon extruded between two heights.
     Prism {
@@ -492,6 +506,7 @@ pub enum Shape {
 
 /// The pins that go into a [`Shape::Socket`].
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct Mating {
     /// Side of a square pin.
     pub pin: f64,
@@ -501,6 +516,7 @@ pub struct Mating {
 
 /// A piece of the surface of a [`Shape::Turned`], such as a stripe along a can.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct Skin {
     /// Unit vector square to the axis that the angles count from.
     pub zero: [f64; 3],
@@ -512,6 +528,7 @@ pub struct Skin {
 
 /// A named piece of a body.
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct Part {
     /// Name of its solid.
     pub name: &'static str,
@@ -525,6 +542,8 @@ pub struct Part {
 
 /// The outline of a body in plan.
 #[derive(Debug, Clone, PartialEq, Default)]
+#[cfg_attr(feature = "serde", derive(Serialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub enum Outline {
     /// The rectangle of its size.
     #[default]
@@ -706,6 +725,8 @@ impl Shape {
 
 /// Kind of body.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub enum BodyKind {
     /// A molded body with draft above and below the parting line.
     Molded {
@@ -752,6 +773,7 @@ pub enum BodyKind {
 
 /// The package body.
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct Body {
     /// Size across X.
     pub x: f64,
@@ -803,6 +825,7 @@ pub struct Body {
 
 /// An opening in the middle of one side of a body, as seen from above.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct Key {
     /// The side it is open to, left or right.
     pub side: Side,
@@ -918,6 +941,17 @@ impl Body {
         self.kind != BodyKind::Parts || self.mark.is_some() || self.front_mark.is_some()
     }
 
+    /// The bounds in plan of the part without its leads: [`Self::envelope`] with the end terminals of
+    /// a chip, which belong to its stated size.
+    pub fn outline(&self) -> [[f64; 2]; 2] {
+        let [mut lo, mut hi] = self.envelope();
+        if let BodyKind::Chip { cap, .. } = self.kind {
+            lo[0] -= cap;
+            hi[0] += cap;
+        }
+        [lo, hi]
+    }
+
     /// The bounds in plan of the body and what sticks out of it.
     pub fn envelope(&self) -> [[f64; 2]; 2] {
         let half = [self.x / 2.0, self.y / 2.0];
@@ -936,6 +970,7 @@ impl Body {
 
 /// One lead position after the pin map.
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct Pin {
     /// Position id (the default number).
     pub id: String,
@@ -947,6 +982,7 @@ pub struct Pin {
 
 /// A package resolved for one pick.
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct Package {
     /// Pins in pad order.
     pub pins: Vec<Pin>,

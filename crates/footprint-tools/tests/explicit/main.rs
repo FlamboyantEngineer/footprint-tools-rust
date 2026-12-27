@@ -638,6 +638,46 @@ fn mounting_must_be_consistent() {
     }
 }
 
+/// FP-EXP-2.2: a connector whose shell goes through the board.
+#[test]
+fn surface_and_through_lands_can_mix() {
+    let mut s = spec("mini4");
+    s.contacts[2].size = Size::new(60_000, 60_000);
+    s.contacts[2].tolerance = 0;
+    s.lands[2].drill = Some(Drill {
+        diameter: 100_000,
+        plated: true,
+        ..Drill::default()
+    });
+    s.lands[2].paste = Paste::None;
+    s.lands[2].mask = [true, true];
+    assert_eq!(refused(&s).rule, Rule::Mounting);
+    s.mounting = Mounting::Mixed;
+    let board = build(&s);
+    assert_eq!(board.pads.iter().filter(|p| p.drill.is_some()).count(), 1);
+    // Each land keeps the rules of its kind.
+    let mut paste = s.clone();
+    paste.lands[2].paste = Paste::Inset(0);
+    assert_eq!(refused(&paste).rule, Rule::Mounting);
+    s.lands[1].mask = [true, true];
+    assert_eq!(refused(&s).rule, Rule::Mounting);
+}
+
+/// FP-EXP-1.6
+#[cfg(feature = "serde")]
+#[test]
+fn a_recommendation_is_stored_whole() {
+    for case in ["mini4", "header", "slots"] {
+        let s = spec(case);
+        let mut json = serde_json::to_value(&s).expect("serializes");
+        let read: Spec = serde_json::from_value(json.clone()).expect("reads");
+        assert_eq!(read, s, "{case}");
+        json["lands"][0]["solder"] = true.into();
+        let error = serde_json::from_value::<Spec>(json).expect_err("an unknown key");
+        assert!(error.to_string().contains("solder"), "{error}");
+    }
+}
+
 #[test]
 fn shapes_must_be_supported_and_connected() {
     assert_eq!(

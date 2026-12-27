@@ -75,6 +75,7 @@ feature; without `toml`, specs are read as JSON alone.
 | `pdf` | Reading the pages of a datasheet PDF | 74 |
 | `models` | Supplied VRML and STL models | 31 |
 | `step` | `models`, and supplied STEP models with colours for their parts | 109 |
+| `serde` | Results as data for a host in another language, and stored [recommendations](specs/EXPLICIT.md) | Default set |
 | `symbols` | [Schematic symbols](specs/SYMBOLS.md) from electrical pins and optional drawings, and `part::draw` for a symbol with its footprint | Default set |
 
 ## Command line
