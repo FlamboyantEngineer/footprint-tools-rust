@@ -342,13 +342,29 @@ fn one_input_where_one_is_meant() {
     refused(&dir, &["extract", "t.txt", "--out", "t.txt"], "t.txt");
 }
 
+/// FP-CLI-7.1
+#[test]
+fn a_survey_says_what_a_model_can_become() {
+    let dir = folder("survey");
+    let model = "#VRML V2.0 utf8\nShape { appearance Appearance { material Material {\n\
+                 diffuseColor 0.75 0.75 0.75 } } geometry IndexedFaceSet {\n\
+                 coord Coordinate { point [0 0 0, 1 0 0, 0 1 0] } coordIndex [0 1 2 -1] } }\n";
+    std::fs::write(dir.join("a.wrl"), model).expect("writes");
+    let out = fptool(&dir, &["survey", "a.wrl"]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(text, "#bfbfbf  100.0 %  metal\n");
+    refused(&dir, &["survey"], "one STEP or VRML model");
+    refused(&dir, &["survey", "b.wrl"], "b.wrl");
+}
+
 /// FP-CLI-1.1
 #[test]
 fn the_usage_names_every_command() {
     let out = fptool(&folder("usage"), &[]);
     assert_eq!(out.status.code(), Some(2));
     let said = said(&out);
-    for command in ["list", "find", "parts", "generate", "extract"] {
+    for command in ["list", "find", "parts", "survey", "generate", "extract"] {
         assert!(
             said.contains(&format!("fptool {command}")),
             "{command}: {said}"

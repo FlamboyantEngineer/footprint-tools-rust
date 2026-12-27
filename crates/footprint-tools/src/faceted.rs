@@ -38,12 +38,14 @@ pub fn to_step(model: &Model3d) -> Result<Model3d, Error> {
     };
     let read = load_bytes(data, model.format)
         .ok_or_else(|| Error::Parse(format!("{name} is not a VRML or STL model")))?;
+    let shown = |m: &pcb_scene3d::Material| -> Rgba {
+        let [r, g, b, a] = m.color;
+        [srgb(r), srgb(g), srgb(b), a]
+    };
     let solids: Vec<Solid> = (read.meshes.iter().enumerate())
         .map(|(i, mesh)| {
-            let color = (read.materials.get(mesh.material)).map_or([0.7, 0.7, 0.7, 1.0], |m| {
-                let [r, g, b, a] = m.color;
-                [srgb(r), srgb(g), srgb(b), a]
-            });
+            let material = read.materials.get(mesh.material);
+            let color = material.map_or([0.7, 0.7, 0.7, 1.0], shown);
             let name = if mesh.name.is_empty() {
                 format!("part_{}", i + 1)
             } else {
@@ -63,12 +65,23 @@ pub fn to_step(model: &Model3d) -> Result<Model3d, Error> {
         name: stem.to_owned(),
         ..StepInfo::default()
     };
-    let text = step::write(
+    // A finish stays with its colour.
+    let finish_of = |color: Rgba| {
+        let key = color.map(f32::to_bits);
+        let same = read
+            .materials
+            .iter()
+            .filter(|m| shown(m).map(f32::to_bits) == key);
+        let mut finishes = same.filter_map(|m| pcb_scene3d::refine::finish(&m.name));
+        finishes.next().map_or("", |f| f.id)
+    };
+    let text = step::write_named(
         &Model {
             solids,
             markings: Vec::new(),
         },
         &info,
+        finish_of,
     );
     Ok(Model3d {
         source: ModelSource::Embedded {

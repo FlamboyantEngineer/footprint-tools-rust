@@ -1010,6 +1010,7 @@ mod file {
     use pcb_scene3d::gzip::{MAX_INFLATED, gunzip};
     use pcb_scene3d::loaders::{load_bytes, model_format};
     use pcb_scene3d::mesh::Mesh;
+    use pcb_scene3d::refine::{self, Choices, RefineError, Survey};
 
     use super::{Fit, Footprint, MAX_WORK, Site, Triangle, Work, possible, search};
     use crate::Error;
@@ -1025,10 +1026,28 @@ mod file {
         ))
     }
 
-    /// What a file looks like in the colours of a spec.
+    impl SuppliedModel {
+        /// What it does to the file besides [`Self::colors`].
+        pub fn choices(&self) -> Choices {
+            Choices {
+                finishes: self.finishes.clone().unwrap_or_default(),
+                remove: self.remove_marks.clone().unwrap_or_default(),
+            }
+        }
+
+        /// Takes over what a survey recommends, where the spec says nothing itself.
+        pub fn recommend(&mut self, survey: &Survey) {
+            let Choices { finishes, remove } = survey.recommended();
+            self.finishes.get_or_insert(finishes);
+            self.remove_marks.get_or_insert(remove);
+        }
+    }
+
+    /// What a file looks like in the colours and finishes of a spec.
     #[derive(Debug, Clone)]
     struct Colored {
         colors: Colors,
+        choices: Choices,
         data: Arc<[u8]>,
         /// The colour of each part, when it got one.
         #[cfg(feature = "step")]
@@ -1063,7 +1082,8 @@ mod file {
     /// Places a supplied model file on a footprint: as the spec says, and by
     /// [`fit`](super::fit) for what it leaves out. Without lands, missing rotations and offsets
     /// default to zero. The file is embedded as it is, inflated when it was compressed
-    /// (`.stpz`, `.wrz`), with the spec's colours written into it. [`ModelFile::place`] does the
+    /// (`.stpz`, `.wrz`), with the spec's colours and finishes written into it and without the marks
+    /// that it removes. [`ModelFile::place`] does the
     /// same several times without reading the file again.
     ///
     /// # Errors
@@ -1173,9 +1193,104 @@ mod file {
             let (data, parts) = crate::parts::color_text(&name, &bytes, self.solids()?, colors)?;
             Ok(Colored {
                 colors: colors.clone(),
+                choices: Choices::default(),
                 data: data.into(),
                 parts,
             })
+        }
+
+        /// The file with the colours, finishes and removals of a spec.
+        fn look(&mut self, colors: &Colors, choices: &Choices) -> Result<Colored, Error> {
+            let mut out = if colors.is_empty() {
+                Colored {
+                    colors: Colors::new(),
+                    choices: Choices::default(),
+                    data: self.bytes.clone(),
+                    #[cfg(feature = "step")]
+                    parts: Vec::new(),
+                }
+            } else {
+                self.color(colors)?
+            };
+            if choices.is_empty() {
+                return Ok(out);
+            }
+            #[cfg(not(feature = "step"))]
+            if self.format == ModelFormat::Step {
+                return Err(no_step(&self.name));
+            }
+            let refined = refine::refine(&out.data, self.format, choices);
+            out.data = refined.map_err(|e| self.refused(&e, &out.data))?.into();
+            out.choices = choices.clone();
+            #[cfg(feature = "step")]
+            if self.format == ModelFormat::Step {
+                let own = self.solids()?;
+                out.parts.resize(own.len(), None);
+                for (color, part) in out.parts.iter_mut().zip(own) {
+                    let key = color.or(part.color).map_or_else(
+                        || refine::NO_COLOR.to_owned(),
+                        |[r, g, b, _]| {
+                            let [r, g, b] =
+                                [r, g, b].map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8);
+                            format!("#{r:02x}{g:02x}{b:02x}")
+                        },
+                    );
+                    let chosen =
+                        (choices.finishes.iter()).find(|(k, _)| k.eq_ignore_ascii_case(&key));
+                    if let Some(finish) = chosen.and_then(|(_, id)| refine::finish(id)) {
+                        let alpha = color.or(part.color).map_or(1.0, |c| c[3]);
+                        let c = finish.color;
+                        let [r, g, b] = [c.r, c.g, c.b].map(|v| f32::from(v) / 255.0);
+                        *color = Some([r, g, b, alpha]);
+                    }
+                }
+            }
+            Ok(out)
+        }
+
+        /// Says what the file has instead of what a spec names.
+        fn refused(&self, e: &RefineError, data: &[u8]) -> Error {
+            let survey = || refine::survey(data, self.format).ok();
+            let has = match e {
+                RefineError::NoColor(_) => survey().map(|s| {
+                    let keys = s.colors.iter().map(refine::ColorUse::key);
+                    keys.collect::<Vec<_>>()
+                }),
+                RefineError::NoMark(_) => {
+                    survey().map(|s| s.marks.into_iter().map(|m| m.id).collect())
+                }
+                RefineError::NoFinish(_) => {
+                    Some((refine::FINISHES.iter()).map(|f| f.id.to_owned()).collect())
+                }
+                _ => None,
+            };
+            let has = has.map_or_else(String::new, |has| {
+                if has.is_empty() {
+                    "; it has none".to_owned()
+                } else {
+                    format!("; there are {}", has.join(", "))
+                }
+            });
+            Error::Invalid(format!("{}: {e}{has}", self.name))
+        }
+
+        /// Which colours and which writing the model has once the spec's `colors` are in it, with
+        /// what it recommends for each: what [`SuppliedModel::finishes`] and
+        /// [`SuppliedModel::remove_marks`] can name. Sizes and places are in the frame of the file.
+        ///
+        /// # Errors
+        /// When the file does not read, or lacks the parts the spec colours.
+        pub fn survey(&mut self, spec: &SuppliedModel) -> Result<Survey, Error> {
+            #[cfg(not(feature = "step"))]
+            if self.format == ModelFormat::Step {
+                return Err(no_step(&self.name));
+            }
+            let own = self.look(&spec.colors, &Choices::default())?;
+            #[cfg(test)]
+            {
+                self.reads += 1;
+            }
+            refine::survey(&own.data, self.format).map_err(|e| self.refused(&e, &own.data))
         }
 
         #[cfg(not(feature = "step"))]
@@ -1218,8 +1333,8 @@ mod file {
             }
         }
 
-        /// Like [`place`], for this file whatever `spec.file` says. With the same colours as the
-        /// last time, the model holds the same allocation of the file's contents.
+        /// Like [`place`], for this file whatever `spec.file` says. With the same colours and
+        /// finishes as the last time, the model holds the same allocation of the file's contents.
         ///
         /// # Errors
         /// As [`place`].
@@ -1273,12 +1388,13 @@ mod file {
                     }
                 }
             };
-            let data = if spec.colors.is_empty() {
+            let choices = spec.choices();
+            let data = if spec.colors.is_empty() && choices.is_empty() {
                 self.bytes.clone()
             } else {
                 let colored = match self.colored.take() {
-                    Some(last) if last.colors == spec.colors => last,
-                    _ => self.color(&spec.colors)?,
+                    Some(last) if last.colors == spec.colors && last.choices == choices => last,
+                    _ => self.look(&spec.colors, &choices)?,
                 };
                 self.colored.insert(colored).data.clone()
             };

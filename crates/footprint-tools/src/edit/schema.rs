@@ -87,6 +87,8 @@ pub fn schema() -> Value {
             "rotation":said(list(&number, 3), "Degrees about X, then Y, then Z. For a new file, found when left out."),
             "offset":said(list(&number, 3), "Offset after the turn."),
             "colors":{"type":"object","additionalProperties":color,"description":"Colors by part id; an id ending in * is for every part that starts so."},
+            "finishes":{"type":"object","additionalProperties":{"type":"string"},"description":"The metal or plastic, such as metal, gold or plastic-jet-black, that each color of a STEP or VRML model becomes, by the color as #rrggbb."},
+            "remove_marks":{"type":"array","items":text,"description":"Ids of writing and signs to take off a STEP or VRML model."},
             "remove":{"type":"boolean","description":"Takes the model out; no other key beside it."}
         }),
         &[],
