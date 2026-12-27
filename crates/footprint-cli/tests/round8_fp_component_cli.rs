@@ -5,6 +5,8 @@ mod fixture;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
+use ecad_model::board::ModelFormat;
+
 /// A new empty folder of one test.
 fn folder(name: &str) -> fixture::Folder {
     fixture::folder(&format!("round8-{name}"))
@@ -264,7 +266,7 @@ fn a_found_spec_is_not_replaced_by_its_report() {
 
 /// FP-CLI-2.8, FP-CLI-3.4
 #[test]
-fn a_model_altium_does_not_take_leaves_no_files() {
+fn a_vrml_model_goes_into_an_altium_library_as_step() {
     let dir = folder("altium");
     let args = [
         "generate",
@@ -288,10 +290,13 @@ fn a_model_altium_does_not_take_leaves_no_files() {
         "--kicad",
         "k",
     ];
-    refused(&dir, &[&args[..], &["--altium", "a"]].concat(), "STEP");
-    assert!(!dir.join("out").exists() && !dir.join("k").exists());
-    let out = fptool(&dir, &args);
+    let out = fptool(&dir, &[&args[..], &["--altium", "a"]].concat());
     assert!(out.status.success(), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stdout).contains("written as STEP surfaces"));
+    let bytes = std::fs::read(dir.join("a/footprint-tools.PcbLib")).expect("a library");
+    let read = altium_tools::read_any("a.PcbLib", &bytes).expect("reads");
+    let model = &read.footprints[0].components[0].models[0];
+    assert_eq!(model.format, ModelFormat::Step);
 }
 
 /// FP-CLI-3.5

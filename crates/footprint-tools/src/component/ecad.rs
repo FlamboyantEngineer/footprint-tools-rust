@@ -756,7 +756,7 @@ fn file(index: usize, name: &str, entry: &Model3d, bytes: &[u8]) -> Result<Vec<S
 
 /// The display value of a linear one.
 #[cfg(feature = "models")]
-fn srgb(v: f32) -> f32 {
+pub(crate) fn srgb(v: f32) -> f32 {
     if v <= 0.003_130_8 {
         v * 12.92
     } else {

@@ -8,7 +8,7 @@
 //!
 //! With the `models` feature, `place` reads VRML and STL files and gives the
 //! [`Model3d`](ecad_model::board::Model3d) to attach to the board; the `step` feature adds STEP
-//! files. A `ModelFile` keeps what it read, to place one file several times.
+//! files. `to_step` makes a STEP file of the others, for Altium libraries. A `ModelFile` keeps what it read, to place one file several times.
 
 use std::collections::HashMap;
 
@@ -280,6 +280,12 @@ impl Bore {
         (self.ends[1][k] - self.ends[0][k]).abs() + 2.0 * self.radius
     }
 
+    /// From the middle of a moved piece to the centre.
+    fn gap(&self, piece: &Piece, shift: [f64; 2]) -> [f64; 2] {
+        let (at, c) = (self.center(), piece.center());
+        [0, 1].map(|k| at[k] - c[k] - shift[k])
+    }
+
     /// Whether a point is inside, or at most `slack` outside.
     pub(crate) fn holds(&self, p: [f64; 2], slack: f64) -> bool {
         let [a, b] = self.ends;
@@ -491,7 +497,7 @@ impl Holes {
         let c = [c[0] + shift[0], c[1] + shift[1]];
         self.about(c).any(|i| {
             let hole = &self.all[i];
-            let fits = |k: usize| piece.0[1][k] - piece.0[0][k] <= hole.extent(k);
+            let fits = |k: usize| piece.extent(k) <= hole.extent(k);
             hole.holds(c, 0.0) && fits(0) && fits(1)
         })
     }
@@ -506,6 +512,12 @@ struct Match {
     error: f64,
 }
 
+impl Match {
+    fn beats(&self, other: &Self) -> bool {
+        self.filled > other.filled || self.filled == other.filled && self.error < other.error
+    }
+}
+
 /// Bounds of one closed piece of a cut.
 #[derive(Debug, Clone, Copy)]
 struct Piece([[f64; 2]; 2]);
@@ -514,6 +526,11 @@ impl Piece {
     fn center(&self) -> [f64; 2] {
         let [lo, hi] = self.0;
         [f64::midpoint(lo[0], hi[0]), f64::midpoint(lo[1], hi[1])]
+    }
+
+    /// Its size along X or Y.
+    fn extent(&self, k: usize) -> f64 {
+        self.0[1][k] - self.0[0][k]
     }
 
     fn meets(&self, other: &Piece) -> bool {
@@ -747,25 +764,56 @@ fn distance(a: [f64; 2], b: [f64; 2]) -> f64 {
     (a[0] - b[0]).hypot(a[1] - b[1])
 }
 
-/// The shift that puts every piece into a hole of its own: the one that fills the most plated
-/// holes, and of those the one that leaves the smallest distance.
+/// The shift that puts every piece into a hole: into one of its own, or where that fails with the
+/// prongs of a forked leg together in one. The shift that fills the most plated holes counts, and of
+/// those the one that leaves the smallest distance.
 fn align(pieces: &[Piece], holes: &Holes, work: &mut Work) -> Result<Option<Match>, Error> {
-    let Some(first) = pieces.first().map(Piece::center) else {
+    let Some(first) = pieces.first() else {
         return Ok(None);
     };
-    if pieces.len() > holes.all.len() {
-        return Ok(None);
+    if pieces.len() <= holes.all.len()
+        && let Some(found) = align_from(first, pieces, holes, false, work)?
+    {
+        return Ok(Some(found));
     }
+    // What stands in the hole of the first piece is that piece alone, or as wide as it is with
+    // the prong farthest from it.
+    let mut best = align_from(first, pieces, holes, true, work)?;
+    work.spend(pieces.len())?;
+    for other in pieces.iter().skip(1) {
+        let mut both = *first;
+        both.join(other);
+        if both.extent(0).max(both.extent(1)) > 1.2 * holes.side {
+            continue;
+        }
+        if let Some(found) = align_from(&both, pieces, holes, true, work)?
+            && best.as_ref().is_none_or(|b| found.beats(b))
+        {
+            best = Some(found);
+        }
+    }
+    Ok(best)
+}
+
+/// The best shift with `first` about the middle of a hole. With `forked`, several pieces go into
+/// one hole as long as they fit into it together.
+fn align_from(
+    first: &Piece,
+    pieces: &[Piece],
+    holes: &Holes,
+    forked: bool,
+    work: &mut Work,
+) -> Result<Option<Match>, Error> {
+    let first = first.center();
     let mut best: Option<Match> = None;
-    // The start that took a hole last.
-    let mut taken = vec![usize::MAX; holes.all.len()];
-    let mut gaps = Vec::with_capacity(pieces.len());
+    // The start that took a hole last, and what it put there.
+    let mut taken = vec![(usize::MAX, 0); holes.all.len()];
+    let mut legs: Vec<(usize, Piece)> = Vec::with_capacity(pieces.len());
     for (turn, start) in holes.all.iter().enumerate() {
         let at = start.center();
         let shift = [at[0] - first[0], at[1] - first[1]];
-        let mut sum = [0.0; 2];
-        let mut filled = 0;
-        gaps.clear();
+        legs.clear();
+        let mut all = true;
         for p in pieces {
             let c = p.center();
             let c = [c[0] + shift[0], c[1] + shift[1]];
@@ -775,48 +823,54 @@ fn align(pieces: &[Piece], holes: &Holes, work: &mut Work) -> Result<Option<Matc
             for i in holes.about(c) {
                 steps += 1;
                 let d = distance(holes.all[i].center(), c);
-                if taken[i] != turn && near.is_none_or(|n| (d, i) < n) {
+                if (forked || taken[i].0 != turn) && near.is_none_or(|n| (d, i) < n) {
                     near = Some((d, i));
                 }
             }
             work.spend(steps)?;
-            let Some((_, i)) = near else { break };
-            let hole = holes.all[i];
-            let at = hole.center();
-            let gap = [at[0] - c[0], at[1] - c[1]];
+            let Some((_, i)) = near else {
+                all = false;
+                break;
+            };
+            let hole = &holes.all[i];
+            if taken[i].0 == turn {
+                legs[taken[i].1].1.join(p);
+            } else {
+                taken[i] = (turn, legs.len());
+                legs.push((i, *p));
+            }
+            let leg = &legs[taken[i].1].1;
+            // The prongs of a fork spring together in their hole, so they may be a bit too wide.
+            all = (0..2).all(|k| leg.extent(k) <= 1.2 * hole.extent(k));
             // Twice the reach: the first piece may itself sit off its hole's centre.
-            if !hole.holds([at[0] - gap[0] / 2.0, at[1] - gap[1] / 2.0], 0.0)
-                || (0..2).any(|k| p.0[1][k] - p.0[0][k] > 1.2 * hole.extent(k))
-            {
+            let (at, gap) = (hole.center(), hole.gap(leg, shift));
+            all &= hole.holds([at[0] - gap[0] / 2.0, at[1] - gap[1] / 2.0], 0.0);
+            if !all {
                 break;
             }
-            taken[i] = turn;
-            filled += usize::from(i < holes.needed);
-            sum = [sum[0] + gap[0], sum[1] + gap[1]];
-            gaps.push((gap, hole));
         }
-        if gaps.len() < pieces.len() {
+        if !all {
             continue;
         }
-        let mean = sum.map(|s| s / gaps.len() as f64);
-        let held = |(gap, hole): &([f64; 2], Bore)| {
+        let gaps = || (legs.iter()).map(|(i, leg)| (holes.all[*i].gap(leg, shift), &holes.all[*i]));
+        let sum = gaps().fold([0.0; 2], |s, (g, _)| [s[0] + g[0], s[1] + g[1]]);
+        let mean = sum.map(|s| s / legs.len() as f64);
+        let held = |(gap, hole): ([f64; 2], &Bore)| {
             let at = hole.center();
             hole.holds([0, 1].map(|k| at[k] - gap[k] + mean[k]), 0.0)
         };
-        if !gaps.iter().all(held) {
+        if !gaps().all(held) {
             continue;
         }
-        let error = (gaps.iter().map(|(g, _)| distance(*g, mean))).fold(0.0, f64::max);
-        if (best.as_ref())
-            .is_none_or(|b| filled > b.filled || filled == b.filled && error < b.error)
-        {
-            best = Some(Match {
-                shift: [shift[0] + mean[0], shift[1] + mean[1]],
-                seat: 0.0,
-                count: pieces.len(),
-                filled,
-                error,
-            });
+        let found = Match {
+            shift: [shift[0] + mean[0], shift[1] + mean[1]],
+            seat: 0.0,
+            count: legs.len(),
+            filled: legs.iter().filter(|(i, _)| *i < holes.needed).count(),
+            error: gaps().map(|(g, _)| distance(g, mean)).fold(0.0, f64::max),
+        };
+        if best.as_ref().is_none_or(|b| found.beats(b)) {
+            best = Some(found);
         }
     }
     Ok(best)
@@ -941,6 +995,8 @@ fn merged(mut pieces: Vec<Piece>, work: &mut Work) -> Result<Vec<Piece>, Error> 
     }
 }
 
+#[cfg(feature = "models")]
+pub use crate::faceted::to_step;
 #[cfg(feature = "models")]
 pub use file::{ModelFile, place, place_on_board, triangles};
 

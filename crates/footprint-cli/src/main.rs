@@ -35,7 +35,7 @@ use footprint_tools::lookup::{self, Origin};
 use footprint_tools::spec::{
     Corners, MarkingDirection, Naming, SilkPolarity, Silkscreen, SuppliedModel, Vias,
 };
-use footprint_tools::supplied::{Fit, ModelFile};
+use footprint_tools::supplied::{self, Fit, ModelFile};
 use footprint_tools::{Generated, Pick, Settings, Spec, generate_with, jedec};
 
 const USAGE: &str = "usage:
@@ -1081,12 +1081,13 @@ fn altium_board(plan: &mut Plan, job: &Job, dir: &Path, lib: &str) -> Result<Boa
     let shapes = dir.join(format!("{lib}.3dshapes"));
     if let (Some(own), Some(made)) = (&job.supplied, job.made.first()) {
         if own.model.format != ModelFormat::Step {
-            return Err(format!(
-                "{}: an Altium library takes STEP models only",
+            plan.lines.push(format!(
+                "{}: written as STEP surfaces, the format of Altium libraries",
                 own.given
             ));
         }
-        let models = vec![own.model.clone()];
+        let model = supplied::to_step(&own.model).map_err(|e| format!("{}: {e}", own.given))?;
+        let models = vec![model];
         return Ok(ecad::to_board(&made.g.footprint, models));
     }
     let mut board = None;

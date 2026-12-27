@@ -77,7 +77,7 @@
 //! - `symbols`: draw schematic symbols with named electrical pins and custom artwork.
 //! - `pdf`: the module `pdf`, which reads the pages of a datasheet.
 //! - `pdf-render`: `pdf`, and pictures of the pages.
-//! - `models`: `supplied::place`, for supplied VRML and STL models.
+//! - `models`: `supplied::place`, for supplied VRML and STL models, and `supplied::to_step`.
 //! - `step`: `models`, and STEP files with the colours of their parts.
 //! - `symbols` with `models`: the module `part`, which draws a whole part with its checks.
 
@@ -102,6 +102,8 @@ pub mod edit;
 pub mod elements;
 pub mod explicit;
 pub mod export;
+#[cfg(feature = "models")]
+mod faceted;
 pub mod family;
 pub mod footprint;
 mod inside;

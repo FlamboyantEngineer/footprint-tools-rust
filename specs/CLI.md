@@ -88,7 +88,8 @@ fptool extract <datasheet.pdf|table.txt> [--out spec.toml] [--page N] [--dump]
   a file.
 - **FP-CLI-3.3** `--altium DIR` writes `DIR/<lib>.PcbLib` with every footprint and its nominal STEP
   model inside, and the three STEP files into `DIR/<lib>.3dshapes/`.
-- **FP-CLI-3.4** An Altium library takes STEP models only. A supplied VRML or STL model is an error.
+- **FP-CLI-3.4** An Altium library takes STEP models only. A supplied VRML or STL model is turned into one
+  ([FP-SUP-1.5](SUPPLIED-MODELS.md#1-files)), and the output says so.
 - **FP-CLI-3.5** What the KiCad and the Altium writer leave out is printed to standard error. That a
   `.kicad_mod` does not hold the height is said once, for the first footprint that has one.
 

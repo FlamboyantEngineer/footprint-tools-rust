@@ -306,6 +306,126 @@ fn pin1_marks_follow_pin1() {
     }
 }
 
+/// A connector on two pins and two shield legs in slots: one leg is solid, the other has two prongs
+/// that bulge out below the board, `gap` apart in the middle.
+fn forked(gap: f64) -> (String, Vec<Triangle>) {
+    let mut spec = String::from(
+        "family = { type = \"custom\" }\ndims = { A = 6.0, D = 8.0, E = 10.0 }\n[[pins.extra]]\nnumber = \"1\"\nat = [-1.0, 1.0]\nsize = [1.1, 1.1]\ndrill = 0.7\n[[pins.extra]]\nnumber = \"2\"\nat = [1.5, 1.0]\nsize = [1.1, 1.1]\ndrill = 0.7\n",
+    );
+    for (number, x, length) in [(3, -3.0, 2.1), (4, 3.0, 1.4)] {
+        let _ = write!(
+            spec,
+            "[[pins.extra]]\nnumber = \"{number}\"\nat = [{x:?}, -2.0]\nsize = [{:?}, 1.4]\nshape = \"oval\"\ndrill = 0.8\nslot_length = {length:?}\n",
+            length + 0.6
+        );
+    }
+    let mut t = Vec::new();
+    let mut post = |x: [f64; 2], y: f64, z: [f64; 2]| {
+        t.extend(block([x[0], y - 0.15, z[0]], [x[1], y + 0.15, z[1]], 0.0));
+    };
+    post([-1.2, -0.8], 1.0, [-2.4, 0.0]);
+    post([1.3, 1.7], 1.0, [-2.4, 0.0]);
+    post([2.5, 3.5], -2.0, [-2.4, 0.0]);
+    for side in [-1.0, 1.0] {
+        let mut prong = |from: f64, to: f64, z: [f64; 2]| {
+            let ends = [-3.0 + side * from, -3.0 + side * to];
+            post([ends[0].min(ends[1]), ends[0].max(ends[1])], -2.0, z);
+        };
+        prong(gap / 2.0, 1.15, [-3.5, -1.5]);
+        prong(gap / 2.0, 1.0, [-1.5, 0.0]);
+    }
+    t.extend(block([-5.0, -4.0, 0.0], [5.0, 4.0, 6.0], 0.0));
+    (spec, t)
+}
+
+/// FP-SUP-2.4
+#[test]
+fn the_prongs_of_a_forked_leg_share_a_slot() {
+    let (spec, model) = forked(0.7);
+    let fp = generate(&spec).footprint;
+    let frames: [fn([f64; 3]) -> [f64; 3]; 3] = [
+        |[x, y, z]| [x, y, z],
+        |[x, y, z]| [y + 1.0, -x, z - 3.0],
+        |[x, y, z]| [x, z, -y],
+    ];
+    for frame in frames {
+        let f = fit(&moved(&model, frame), &fp, None).expect("fits");
+        assert_eq!((f.matched, f.alternatives), (4, 0), "{f:?}");
+        assert!(f.error < 1e-6, "{f:?}");
+        for p in [[-3.0, -2.0, 0.0], [1.5, 1.0, -2.4]] {
+            let at = put(&f, frame(p));
+            assert!((0..3).all(|k| (at[k] - p[k]).abs() < 1e-6), "{f:?}: {at:?}");
+        }
+    }
+    // Both prongs have to go into the slot.
+    let short = spec.replace("slot_length = 2.1", "slot_length = 1.2");
+    let e = fit(&model, &generate(&short).footprint, None).expect_err("does not fit");
+    assert!(e.to_string().contains("holes"), "{e}");
+}
+
+/// FP-SUP-1.5: a plate with a hole in it, both of its sides drawn twice, becomes flat faces.
+#[cfg(feature = "models")]
+#[test]
+fn a_vrml_model_becomes_a_step_file() {
+    use ecad_model::board::{Model3d, ModelFormat, ModelSource};
+    use footprint_tools::supplied;
+
+    let text = "#VRML V2.0 utf8
+Shape{ appearance Appearance { material Material { diffuseColor 0.25 0.36 1.0 } }
+geometry IndexedFaceSet { solid FALSE coord DEF co Coordinate { point [
+0 0 0, 4 0 0, 4 4 0, 0 4 0, 1 1 0, 3 1 0, 3 3 0, 1 3 0, 0 0 2, 4 0 2 ] }
+coordIndex [ 0,1,5,-1, 0,5,4,-1, 1,2,6,-1, 1,6,5,-1, 2,3,7,-1, 2,7,6,-1, 3,0,4,-1, 3,4,7,-1,
+5,1,0,-1, 1,0,8,-1, 1,8,9,-1 ] } }";
+    let model = Model3d {
+        source: ModelSource::Embedded {
+            name: "plate.wrl".into(),
+            data: text.as_bytes().into(),
+        },
+        format: ModelFormat::Wrl,
+        rotation: [0.0, 0.0, 90.0],
+        ..Model3d::from_path("plate.wrl")
+    };
+    let step = supplied::to_step(&model).expect("a STEP file");
+    assert_eq!(
+        (step.format, step.rotation),
+        (ModelFormat::Step, model.rotation)
+    );
+    let ModelSource::Embedded { name, data } = &step.source else {
+        panic!("not embedded");
+    };
+    assert_eq!(name, "plate.step");
+    let written = String::from_utf8_lossy(data);
+    // The plate with its hole, and the wall.
+    assert_eq!(written.matches("ADVANCED_FACE(").count(), 2);
+    assert_eq!(written.matches("FACE_BOUND(").count(), 1);
+    assert_eq!(written.matches("OPEN_SHELL(").count(), 1);
+    assert!(written.contains("COLOUR_RGB('',0.25,0.36,1.)"), "{written}");
+    #[cfg(feature = "step")]
+    {
+        let area = |t: &Triangle| {
+            let [a, b] = [1, 2].map(|i| [0, 1, 2].map(|k| t[i][k] - t[0][k]));
+            let n = [0, 1, 2].map(|k| {
+                let (i, j) = ((k + 1) % 3, (k + 2) % 3);
+                a[i] * b[j] - a[j] * b[i]
+            });
+            n.iter().map(|v| v * v).sum::<f64>().sqrt() / 2.0
+        };
+        let read = supplied::triangles(name, data).expect("reads");
+        let total: f64 = read.iter().map(area).sum();
+        // One unit of VRML is 2.54 mm.
+        assert!((total - (12.0 + 8.0) * 2.54 * 2.54).abs() < 1e-3, "{total}");
+    }
+    assert_eq!(supplied::to_step(&step).expect("as it is"), step);
+    let broken = Model3d {
+        source: ModelSource::Embedded {
+            name: "x.wrl".into(),
+            data: b"nonsense".as_slice().into(),
+        },
+        ..model
+    };
+    assert!(supplied::to_step(&broken).is_err());
+}
+
 #[test]
 fn unplated_holes_reach_the_board() {
     use ecad_model::board::PadKind;
