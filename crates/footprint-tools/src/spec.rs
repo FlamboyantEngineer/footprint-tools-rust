@@ -26,8 +26,11 @@
 //! text = "{date_code}"
 //! ```
 
+mod schema;
+
 use std::collections::{BTreeMap, BTreeSet};
 
+pub use schema::schema;
 use serde::{Deserialize, Serialize};
 
 use crate::dim::{Dim, Table, Unit, unique_keys};

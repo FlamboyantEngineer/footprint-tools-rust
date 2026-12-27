@@ -16,6 +16,9 @@ the reference. The Rust types are in the module `spec`.
 - **FP-SPEC-1.3** Either `jedec` or `family` is required. Everything else is optional.
 - **FP-SPEC-1.4** `spec::GUIDE` holds the text of the guide, so that a program can hand it to a model
   that writes specs. Its examples are tested.
+- **FP-SPEC-1.6** `spec::schema` is the JSON Schema of a spec: every key, the types of the families with
+  their counts, prefixes and rows, the words that a field takes and the forms of a dimension. It is for
+  forms, editors with completion and models that answer in a given structure.
 - **FP-SPEC-1.5** Lengths are millimetres, except in `dims`, which has `units`.
 
 ```toml
