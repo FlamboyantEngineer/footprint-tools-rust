@@ -109,6 +109,7 @@ pub mod footprint;
 mod inside;
 pub mod ipc;
 pub mod jedec;
+pub mod kinds;
 pub mod lookup;
 pub mod model;
 mod naming;

@@ -687,7 +687,7 @@ impl Family {
 
     /// Whether `D2` and `E2` are an exposed pad in this family. In others they are the metal of a
     /// tab or a contact span.
-    pub(crate) fn takes_exposed_pad(&self) -> bool {
+    pub fn takes_exposed_pad(&self) -> bool {
         match self {
             Family::GullWingDual { .. }
             | Family::GullWingQuad { .. }
