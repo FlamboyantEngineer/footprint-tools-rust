@@ -51,7 +51,8 @@ Main tests: the tests of [`src/model.rs`](../crates/footprint-tools/src/model.rs
   higher than that.
 - **FP-BODY-2.4** A ball is a sphere that touches the board and is cut flat where it meets the body, at
   `A1`. One with `A1` above 0.985 `b` is wider so that it reaches the body, and one with `A1` above
-  1.15 `b` is a column of the diameter `b`.
+  1.15 `b` is a column of the diameter `b`. In the mesh it has 8 sides and 3 bands, for packages with many
+  balls to stay light; STEP files have the true sphere.
 - **FP-BODY-2.5** End caps and the ceramic between them have rounded edges: 12 % of the shorter of width
   and height, at most 0.1 mm.
 - **FP-BODY-2.6** An exposed pad is a box, or a prism with a cut corner when it has a `chamfer`. On a

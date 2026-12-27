@@ -1076,6 +1076,10 @@ fn overlap(body: &Body) -> f64 {
 /// there a ball that is higher than wide is drawn larger.
 const MOST_BALL: f64 = 1.15;
 
+/// How balls are faceted: around, and in bands from the board to the body. A package can have
+/// thousands of them, and they shade smoothly.
+const BALL: (usize, usize) = (8, 3);
+
 fn lead_solid(name: &str, color: Rgba, lead: &Lead, body: &Body) -> Option<Solid> {
     let m = Material::Metal;
     Some(match lead {
@@ -1180,13 +1184,13 @@ fn lead_solid(name: &str, color: Rgba, lead: &Lead, body: &Body) -> Option<Solid
                     foot,
                     diameter / 2.0,
                     *height,
-                    16,
+                    BALL.0,
                 ));
             }
             // One that is hardly flattened is a little larger, so that it reaches the body.
             let r = (diameter / 2.0).max(height / 1.97);
             let center = [at[0], at[1], 0.999 * r];
-            Solid::truncated_sphere(name, color, m, center, r, (0.0, *height), 16, 6)
+            Solid::truncated_sphere(name, color, m, center, r, (0.0, *height), BALL.0, BALL.1)
         }
         Lead::Box { min, max } => {
             if (0..3).any(|k| max[k] - min[k] <= 0.0) {

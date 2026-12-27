@@ -67,7 +67,8 @@ and a mesh. `footprint_tools::elements`.
   has those, and the thickness and the alloy of the plating.
 - The limits of FP-ELEM-3.7 are where a joint ends at most. How high one gets is for the simulation, as is
   the fillet of a pin on the upper side of the board.
-- Round leads have up to 5 % less volume and area than true ones, by their facets, and so has the area of a ball.
+- Round leads have up to 5 % less volume and area than true ones, by their facets. The area of a
+  ball is up to 15 % less, and its volume is exact.
 - Steps and dimples of wettable flanks are not drawn, only their finish differs.
 - The metal of a tab or a flange that has no pin number is in no surface, even if a part is soldered by it.
 - The surfaces of the contacts of a connector have the ends for the other half too: tell them by height.

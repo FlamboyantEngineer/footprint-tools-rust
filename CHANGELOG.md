@@ -15,6 +15,11 @@ built-in outlines `FCBGA-…` are such packages. `Form::rows` lists the rows of 
 besides those of its family, and `Spec::form` gives the form with that of the built-in outline. `spec::Form` and
 `package::BodyKind` have new variants: a `match` over them needs these too.
 
+### Balls
+
+Balls have half as many sides: 8 on a generated package and 16 on a component of a ball grid drawing. Volumes and
+STEP files are exact as before; the area that `elements::wettable` gives for a ball is up to 15 % small.
+
 ### Errors
 
 | Before | Now |

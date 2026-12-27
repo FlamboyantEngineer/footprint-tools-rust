@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use footprint_tools::component::{self, Faces, PinStyles, Style};
 use footprint_tools::elements::{self, Kind};
 use footprint_tools::solid::Solid;
 use footprint_tools::spec::Form;
@@ -186,6 +187,14 @@ fn the_die_is_under_the_cover() {
     assert!(generate(&spec, Pick::Nom, &BTreeMap::new()).is_err());
 }
 
+/// FP-BODY-2.4: a ball has 8 sides and 3 bands.
+#[test]
+fn balls_are_light() {
+    let ball = made(&small("raised_cover", ""));
+    let ball = solid(&ball, "pin_A1").mesh();
+    assert_eq!(ball.indices.len() / 3, 3 * 8 * 2 + 2 * 6);
+}
+
 /// FP-ELEM-1.1: the laminate and its solder mask are one element.
 #[test]
 fn the_substrate_is_one_element() {
@@ -237,4 +246,25 @@ fn the_built_in_outlines_have_a_cover() {
         seen += 1;
     }
     assert_eq!(seen, 6);
+}
+
+/// FP-VIEW-3.9: a see-through body has a see-through cover, over a die that stays as it is.
+#[test]
+fn the_cover_fades_with_the_body() {
+    for form in ["raised_cover", "flat_cover"] {
+        let view = component::drawn(&made(&small(form, "[inside]")), Faces::All);
+        let styles = PinStyles {
+            body: Style::faded(0.3),
+            ..PinStyles::default()
+        };
+        let finishes = view.finishes(&styles).expect("finishes");
+        let alpha = |name: &str| {
+            let at = view.meshes.iter().position(|m| m.name == name);
+            finishes[at.unwrap_or_else(|| panic!("no {name}"))].color[3]
+        };
+        for name in ["cover", "substrate", "mask_1", "mask_2"] {
+            assert!(alpha(name) < 0.5, "{form}: {name}");
+        }
+        assert!(alpha("die") > 0.99, "{form}");
+    }
 }

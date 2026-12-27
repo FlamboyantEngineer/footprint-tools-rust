@@ -4,13 +4,14 @@
 
 use std::collections::BTreeMap;
 
+use footprint_tools::elements::{self, Kind};
 use footprint_tools::export::step;
 use footprint_tools::solid::{Material, Solid};
 use footprint_tools::{Model, Pick, Spec, generate, supplied};
 
-/// Reads the STEP file of one solid and compares it with the solid's facets: its
-/// volume is at most that part off.
-fn reads_back(what: &str, s: &Solid, most: f64) {
+/// Reads the STEP file of one solid and compares it with the solid's facets, and with its volume: the
+/// file is at most that part off.
+fn reads_back(what: &str, s: &Solid, full: f64, most: f64) {
     let model = Model {
         solids: vec![s.clone()],
         markings: Vec::new(),
@@ -32,9 +33,9 @@ fn reads_back(what: &str, s: &Solid, most: f64) {
             }
         }
     }
-    let what = format!("{what}, {}: {volume} for {}", s.name, s.volume());
-    // The reader makes facets of its own of every curve, coarser ones on a ball.
-    assert!((volume / s.volume() - 1.0).abs() < most, "{what}");
+    let what = format!("{what}, {}: {volume} for {full}", s.name);
+    // The reader makes facets of its own of every curve.
+    assert!((volume / full - 1.0).abs() < most, "{what}");
     let bounds = s.bounds();
     for k in 0..3 {
         assert!(
@@ -72,7 +73,13 @@ fn shapes_at_the_limits_read_back_from_step() {
             let g = generate(&spec, pick, &BTreeMap::new()).expect("generates");
             for name in ["body", "pin_2", "pin_A1"] {
                 if let Some(s) = g.model.solids.iter().find(|s| s.name == name) {
-                    reads_back(&text, s, 0.08);
+                    // The file has the true ball, of which the model and the reader each have
+                    // some coarse facets.
+                    let ball = (elements::of(&g).into_iter()).find(|e| {
+                        e.kind == Kind::Ball && e.pin.as_deref() == name.strip_prefix("pin_")
+                    });
+                    let (full, most) = ball.map_or((s.volume(), 0.08), |b| (b.volume(), 0.14));
+                    reads_back(&text, s, full, most);
                 }
             }
         }
@@ -90,7 +97,7 @@ fn shapes_at_the_limits_read_back_from_step() {
             // facets, and the solid here 16.
             let full = 2.0 * radius >= size[1].min(size[2]) - 1e-9;
             let most = if full { 0.13 } else { 0.08 };
-            reads_back(&format!("{size:?} {radius} {ends:?}"), &s, most);
+            reads_back(&format!("{size:?} {radius} {ends:?}"), &s, s.volume(), most);
         }
     }
 }
