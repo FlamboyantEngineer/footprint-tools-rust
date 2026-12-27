@@ -45,7 +45,7 @@ Main tests: [`tests/settings.rs`](../crates/footprint-tools/tests/settings.rs),
 - **FP-ART-1.8** `footprint.holes` adds unplated holes for pegs and screws, open to the mask. They are round,
   or slots with a `slot_length` above the `diameter`, turned by `slot_rotation`.
 - **FP-ART-1.17** `footprint.drawings` adds lines and shapes, up to 1024, at any place within 500 mm of the
-  origin: `kind` and geometry as in [SYMBOLS.md](SYMBOLS.md#3-graphics), and a `layer`, which is
+  origin: `kind` and geometry as in [SYMBOLS.md](SYMBOLS.md#2-artwork), and a `layer`, which is
   `top_` or `bottom_` with `silkscreen`, `fabrication`, `courtyard`, `solder_mask` or `solder_paste`.
   The first five names also stand without `top_`. `width` is 0.001 to 5 mm; without it silkscreen lines are 0.12 mm,
   courtyard lines 0.05 mm and others 0.1 mm wide. With `filled` the inside of a polygon, rectangle or

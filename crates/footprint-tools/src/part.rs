@@ -6,11 +6,10 @@
 
 use ecad_model::board::{Board, Model3d};
 use ecad_model::schematic::SchSymbol;
-use schematic_tools::symbol::compare_pads;
 
 use crate::parts::Part;
 use crate::supplied::ModelFile;
-use crate::symbol::SymbolSpec;
+use crate::symbol::{SymbolSpec, build, compare_pads};
 use crate::{Error, Generated, Pick, Settings, Spec, ecad, generate_with, parts};
 
 /// A part as [`draw`] made it.
@@ -53,7 +52,7 @@ pub fn draw(
     let mut warnings = Vec::new();
     let mut drawn = None;
     if let Some(spec) = symbol {
-        let made = spec.build().map_err(|e| within("symbol", e))?;
+        let made = build(spec).map_err(|e| within("symbol", e.into()))?;
         warnings.extend(made.warnings);
         drawn = Some(made.symbol);
     }

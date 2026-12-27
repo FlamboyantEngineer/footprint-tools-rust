@@ -177,6 +177,16 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
+/// Of the shapes and symbols of `schematic-tools`, without its words for the kind of error.
+impl From<schematic_tools::Error> for Error {
+    fn from(e: schematic_tools::Error) -> Self {
+        match e {
+            schematic_tools::Error::Parse(why) => Self::Parse(why),
+            schematic_tools::Error::Invalid(why) => Self::Invalid(why),
+        }
+    }
+}
+
 impl Spec {
     /// Reads a TOML spec. The keys are in the [`spec`] module and in [`spec::GUIDE`].
     ///
