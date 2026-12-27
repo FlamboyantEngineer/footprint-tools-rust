@@ -6,5 +6,7 @@ mod exchange;
 mod fixture;
 mod marking;
 mod measure;
+#[cfg(feature = "serde")]
+mod stored;
 mod style;
 mod view;

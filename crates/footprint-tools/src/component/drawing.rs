@@ -3,6 +3,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use ecad_model::geometry::Coord;
+#[cfg(feature = "serde")]
+use serde::{Deserialize, Serialize};
 
 use super::template::{COPLANARITY, EXPOSED_SIDE, EXPOSED_SIDES};
 use super::{Error, MAX_ID, Rule, Subject, Template};
@@ -17,6 +19,8 @@ const MAX_DEPENDENCIES: usize = 16;
 ///
 /// Physical ids and centres come only from [`Drawing::contacts`]; lands play no part.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
 pub struct Drawing {
     /// The caller's name of the drawing or package.
     pub name: String,
@@ -30,6 +34,7 @@ pub struct Drawing {
     /// Id of the first contact.
     pub first_contact: String,
     /// Id of the exposed pad, for [`Template::NoLead`].
+    #[cfg_attr(feature = "serde", serde(default))]
     pub exposed_contact: Option<String>,
     /// The dimensions that [`Template::dimensions`] lists, each once, in any order. `coplanarity` may
     /// be left out, and an exposed pad that is not square has `exposed_width` (X) and `exposed_depth`
@@ -65,6 +70,8 @@ impl Drawing {
 
 /// What a dimension measures.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub enum Feature {
     /// The body.
     Body,
@@ -86,6 +93,8 @@ pub enum Feature {
 
 /// What a dimension is measured from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub enum Datum {
     /// The centre of the body.
     PackageCenter,
@@ -99,6 +108,8 @@ pub enum Datum {
 
 /// How the limits of a dimension are given.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub enum Tolerance {
     /// An exact value without tolerance: the three readings are equal.
     Basic,
@@ -108,6 +119,8 @@ pub enum Tolerance {
 
 /// A dimension of a drawing.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
 pub struct Dimension {
     /// Its id, from [`Template::dimensions`].
     pub id: String,
@@ -116,11 +129,14 @@ pub struct Dimension {
     /// Minimum, nominal and maximum, nanometres.
     pub readings: [Coord; 3],
     /// Bounds on its difference to other dimensions.
+    #[cfg_attr(feature = "serde", serde(default))]
     pub dependencies: Vec<Dependency>,
 }
 
 /// Bounds on a difference: the dimension that holds this, minus the named one.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
 pub struct Dependency {
     /// Id of the dimension to subtract.
     pub id: String,
@@ -218,6 +234,8 @@ impl Dimension {
 
 /// Which value to take of every dimension.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub enum Selection {
     /// All at their minimum, nominal or maximum.
     Pick(Pick),

@@ -70,6 +70,8 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use ecad_model::geometry::Coord;
+#[cfg(feature = "serde")]
+use serde::{Deserialize, Serialize};
 
 use crate::explicit::Contact;
 
@@ -104,6 +106,8 @@ pub const MAX_ID: usize = 64;
 
 /// What a solid is to the package.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub enum Role {
     /// The body or housing.
     Body,
@@ -117,6 +121,8 @@ pub enum Role {
 
 /// Which piece of a contact, or of the package, a solid of [`build`] is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 #[non_exhaustive]
 pub enum Piece {
     /// The body, or any block of a housing.
@@ -175,6 +181,8 @@ impl Piece {
 
 /// An exact shape.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub enum Shape {
     /// A box along the axes.
     Block {
@@ -207,6 +215,8 @@ impl Shape {
 
 /// A named exact solid.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
 pub struct Primitive {
     /// Unique name, such as `body` or `pin-A1-ball`.
     pub name: String,
@@ -228,6 +238,8 @@ impl Primitive {
 
 /// The exact geometry of a drawing, for one selection of its dimensions.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
 pub struct Geometry {
     /// Name of the drawing.
     pub name: String,
@@ -359,6 +371,7 @@ pub fn validate(
 
 /// Why an input was refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct Error {
     /// The rule that failed.
     pub rule: Rule,
@@ -402,6 +415,8 @@ impl std::error::Error for Error {}
 
 /// A rule of this module.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(Serialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 #[non_exhaustive]
 pub enum Rule {
     /// Too few or too many of something, or too much data.
@@ -456,6 +471,8 @@ pub enum Rule {
 
 /// What an [`Error`] is about.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(Serialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 #[non_exhaustive]
 pub enum Subject {
     /// The drawing as a whole.

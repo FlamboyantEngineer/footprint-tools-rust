@@ -26,6 +26,8 @@ mod surface;
 
 use ecad_model::Side;
 use ecad_model::geometry::{Coord, Point, to_mm as mm};
+#[cfg(feature = "serde")]
+use serde::{Deserialize, Serialize};
 
 use crate::component::{
     Appearance, Component, Error, Finish, Marking, NamedMesh, Nm3, Pose, Rule, Subject, View,
@@ -47,6 +49,8 @@ pub const PACKAGE: usize = 4;
 
 /// A reel, by its drawing. Diameters and lengths in nanometres.
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
 pub struct Reel {
     /// Diameter of the flanges.
     pub flange: Coord,
@@ -66,6 +70,8 @@ pub struct Reel {
 
 /// How far the wound tape reaches.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub enum Winding {
     /// As far as the area of the remaining tape asks, wound without gaps or compression.
     Estimated,
@@ -75,6 +81,8 @@ pub enum Winding {
 
 /// Where the molded details of a reel come from.
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub enum Details {
     /// [`Molding::illustration`]: what such a reel looks like, not what this one measures.
     Illustration,
@@ -84,6 +92,8 @@ pub enum Details {
 
 /// The molded details of a reel. Lengths in nanometres.
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
 pub struct Molding {
     /// Diameter of the spindle bore.
     pub bore: Coord,
@@ -123,6 +133,8 @@ impl Molding {
 
 /// An embossed carrier tape, by its drawing. Lengths in nanometres.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
 pub struct Tape {
     /// Width.
     pub width: Coord,
@@ -141,11 +153,14 @@ pub struct Tape {
     /// Which way the pockets count.
     pub feed: Feed,
     /// A cover film to draw over the pockets.
+    #[cfg_attr(feature = "serde", serde(default))]
     pub film: Option<Film>,
 }
 
 /// The row of sprocket holes. Lengths in nanometres.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
 pub struct Holes {
     /// Which edge they are along.
     pub row: Row,
@@ -161,6 +176,8 @@ pub struct Holes {
 
 /// An edge of the tape.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub enum Row {
     /// Y = 0.
     Lower,
@@ -171,6 +188,8 @@ pub enum Row {
 /// The direction in which the pockets count. The tape itself travels the other way past a
 /// pickup position.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub enum Feed {
     /// Pocket 1 is right of pocket 0.
     PositiveX,
@@ -198,6 +217,8 @@ impl Feed {
 
 /// A cover film, centred on the pockets. Lengths in nanometres.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
 pub struct Film {
     /// Width.
     pub width: Coord,
@@ -226,6 +247,8 @@ pub struct Package<'a> {
 
 /// How the parts lie in the pockets, seen from above the open tape, as a drawing or an inspection says.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
 pub struct Presentation {
     /// The side of the package that is up. A package with its bottom up is turned 180° about X first.
     pub up: Side,
@@ -235,6 +258,8 @@ pub struct Presentation {
 
 /// How much tape to draw.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
 pub struct Sample {
     /// Loaded pockets outside the roll.
     pub pockets: u32,
@@ -285,6 +310,8 @@ impl Sample {
 
 /// The two colours of the packaging, and that of the first contacts. sRGB, 8 bits a channel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(default, deny_unknown_fields))]
 pub struct Colors {
     /// All plastic of the reel.
     pub reel: [u8; 3],
@@ -327,6 +354,8 @@ impl Colors {
 
 /// What a group of meshes is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(Serialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub enum Group {
     /// The molded reel.
     Reel,
@@ -342,6 +371,7 @@ pub enum Group {
 
 /// A pocket that is drawn and the package in it.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct Pocket {
     /// Its centre on the tape.
     pub center: Point,

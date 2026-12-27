@@ -3,12 +3,16 @@
 use std::f64::consts::PI;
 
 use ecad_model::geometry::to_mm;
+#[cfg(feature = "serde")]
+use serde::{Deserialize, Serialize};
 
 use super::check::{Touch, primitives, strangers, touches};
 use super::{Error, Piece, Primitive, Role, Rule, Shape, Subject};
 
 /// A face of a solid.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub enum Face {
     /// Towards −X.
     XMinus,
@@ -38,6 +42,7 @@ const FACES: [Face; 6] = [
 
 /// Areas of one face, mm².
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct FaceReport {
     /// Which face.
     pub face: Face,
@@ -53,6 +58,7 @@ pub struct FaceReport {
 
 /// Measurements of one solid.
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct SolidReport {
     /// Name of the solid.
     pub name: String,

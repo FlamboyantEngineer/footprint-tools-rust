@@ -3,6 +3,8 @@
 use std::collections::BTreeSet;
 
 use ecad_model::board::Model3d;
+#[cfg(feature = "serde")]
+use serde::{Deserialize, Serialize};
 
 use super::{
     Binding, Component, Conflict, EcadModel, Error, Finish, ModelData, NamedMesh, Pinout,
@@ -128,6 +130,8 @@ fn role(made: &Generated, solid: &Solid, contact: Option<&str>, exposed: Option<
 
 /// Which faces [`drawn`] gives.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub enum Faces {
     /// Every face, so that a body can be seen through, but for the walls of the body around what is
     /// inside it: that shows its own surface there.

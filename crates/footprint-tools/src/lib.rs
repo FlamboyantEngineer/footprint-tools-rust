@@ -74,6 +74,8 @@
 //!
 //! None is on by default.
 //!
+//! - `serde`: write what is made as data, and store an [`explicit`] recommendation. A [`Spec`] is
+//!   JSON or TOML without it.
 //! - `symbols`: draw schematic symbols with named electrical pins and custom artwork.
 //! - `pdf`: the module `pdf`, which reads the pages of a datasheet.
 //! - `pdf-render`: `pdf`, and pictures of the pages.

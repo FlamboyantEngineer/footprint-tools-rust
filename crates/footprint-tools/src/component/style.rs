@@ -1,5 +1,7 @@
 //! Styles for single pins, laid over a drawn component without drawing it again.
 
+#[cfg(feature = "serde")]
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 use super::{Error, Finish, NamedMesh, Role, Rule, Subject, View};
@@ -7,6 +9,8 @@ use crate::solid::{P3, Rgba, cross, dot, sub};
 
 /// How a pin, or another part of a component, differs from its own look.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(default, deny_unknown_fields))]
 pub struct Style {
     /// sRGB colour laid over the part's own.
     pub color: [f32; 3],
@@ -95,6 +99,8 @@ impl Style {
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 #[derive(Debug, Clone, PartialEq, Default)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(default, deny_unknown_fields))]
 pub struct PinStyles {
     /// Styles by contact id. One that the component does not have changes nothing.
     pub pins: BTreeMap<String, Style>,

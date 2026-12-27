@@ -58,6 +58,8 @@ use std::fmt;
 use ecad_model::board::{Board, Drill, Hole, PadShape};
 use ecad_model::geometry::{Coord, Point, Point3, Polygon, Size};
 use ecad_model::layer::Side;
+#[cfg(feature = "serde")]
+use serde::{Deserialize, Serialize};
 
 pub use generated::from_generated;
 
@@ -155,6 +157,8 @@ pub enum Mounting {
 
 /// A physical contact of the package.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
 pub struct Contact {
     /// Exact id, such as `A1` or `01`.
     pub id: String,
@@ -192,6 +196,8 @@ impl Contact {
 
 /// Outline of a contact.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub enum Envelope {
     /// The full rectangle.
     Rect,

@@ -1,6 +1,8 @@
 //! The meshes of a component from either source.
 
 use ecad_model::geometry::to_mm as mm;
+#[cfg(feature = "serde")]
+use serde::{Deserialize, Serialize};
 
 use super::{Component, Error, Marking, Primitive, Role, Rule, Shape, Subject, to_mm};
 use crate::model::colors;
@@ -11,6 +13,8 @@ const BALL: (usize, usize) = (32, 16);
 
 /// Colour of a solid and the caller's number for its material.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
 pub struct Finish {
     /// Material slot, passed through.
     pub slot: usize,
@@ -32,6 +36,8 @@ impl Finish {
 
 /// How a component looks. It has no part in geometry or measurements.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(default, deny_unknown_fields))]
 pub struct Appearance {
     /// The body or housing.
     pub body: Finish,
@@ -81,6 +87,8 @@ impl Appearance {
 
 /// Which solids to show.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(default, deny_unknown_fields))]
 pub struct Visibility {
     /// The body or housing.
     pub body: bool,

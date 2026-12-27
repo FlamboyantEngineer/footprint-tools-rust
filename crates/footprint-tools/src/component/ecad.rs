@@ -4,6 +4,8 @@ use std::collections::{BTreeSet, HashMap};
 
 use ecad_model::board::{Board, Model3d, ModelSource};
 use ecad_model::geometry::{Color, Contour, Coord, Point, Size, to_mm};
+#[cfg(feature = "serde")]
+use serde::{Deserialize, Serialize};
 
 use super::{Error, MAX_NAME, Role, Rule, Subject};
 use crate::explicit::limits::{MAX_HOLES, MAX_POSITION};
@@ -71,16 +73,21 @@ pub struct SourceMesh {
 
 /// The physical contacts that models must meet.
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
 pub struct Pinout {
     /// The contacts, in the package frame.
     pub contacts: Vec<Contact>,
     /// Id of the first contact.
     pub first_contact: String,
     /// Ids of the contacts that go through the board. The others stand on it.
+    #[cfg_attr(feature = "serde", serde(default))]
     pub through: BTreeSet<String>,
     /// Unplated holes for pegs, which would otherwise be taken to stand on the board.
+    #[cfg_attr(feature = "serde", serde(default))]
     pub holes: Vec<MountingHole>,
     /// What the caller knows about parts of the models.
+    #[cfg_attr(feature = "serde", serde(default))]
     pub bindings: Vec<Binding>,
 }
 
@@ -129,6 +136,8 @@ pub(super) fn first_of(contacts: &[Contact]) -> String {
 
 /// What a part of a model is.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
 pub struct Binding {
     /// Which model, counted from 0.
     pub model: usize,
@@ -138,11 +147,14 @@ pub struct Binding {
     /// Its role.
     pub role: Role,
     /// Its contact; `None` for the body.
+    #[cfg_attr(feature = "serde", serde(default))]
     pub contact: Option<String>,
 }
 
 /// Where models go.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub enum Placement {
     /// Where their entries put them. The fit is only reported.
     Given,
@@ -160,6 +172,8 @@ pub enum Placement {
 
 /// A turn about X, then Y, then Z, in degrees, then a move in millimetres.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
 pub struct Pose {
     /// Degrees about X, Y and Z.
     pub rotation: [f64; 3],
@@ -214,6 +228,8 @@ pub struct Part {
 
 /// How the role or contact of a part is known.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(Serialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub enum Bound {
     /// A [`Binding`] says so.
     Caller,
@@ -223,6 +239,8 @@ pub enum Bound {
 
 /// Which way the surface of a part faces.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(Serialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub enum Facing {
     /// Closed and facing outwards.
     Outward,
@@ -234,6 +252,7 @@ pub enum Facing {
 
 /// How placed models fit their contacts.
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct Diagnostics {
     /// Where the way around comes from.
     pub orientation: Orientation,
@@ -253,6 +272,8 @@ pub struct Diagnostics {
 
 /// Where the way around of placed models comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(Serialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub enum Orientation {
     /// The caller gave it: the entries' placement, or the turn.
     Given,
@@ -266,6 +287,7 @@ pub enum Orientation {
 
 /// A contact with something on it.
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct Match {
     /// Id of the contact.
     pub contact: String,
@@ -275,6 +297,8 @@ pub struct Match {
 
 /// A contradiction between a placement and the contacts.
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub enum Conflict {
     /// The seating plane of the model is this far above the board, or below it when negative.
     Seating {

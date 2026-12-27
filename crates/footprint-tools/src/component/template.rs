@@ -3,6 +3,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use ecad_model::geometry::Coord;
+#[cfg(feature = "serde")]
+use serde::{Deserialize, Serialize};
 
 use super::{Datum, Drawing, Error, Feature, Geometry, Primitive, Role, Rule, Shape, Subject};
 use crate::explicit::{Contact, Envelope};
@@ -13,6 +15,8 @@ use crate::explicit::{Contact, Envelope};
 /// Contacts leave the body on the side where they reach out farthest. `E` is the edge of the
 /// body on that side, `heel` and `toe` the inner and outer end of the seated contact.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub enum Template {
     /// Formed leads on two or four sides (SOIC, QFP, SOT). Each is a `foot` on the seat, a
     /// `riser` above its heel and a `shoulder` into the middle of the body.
