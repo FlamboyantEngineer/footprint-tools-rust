@@ -75,7 +75,7 @@ views between them. The docks and their widgets are those of rusty-components.
 - **FP-VIEW-3.6** The bottom left corner of the 3D view says how many triangles the package's model
   has. The board and the footprint are not counted, and hiding layers does not change it.
 - **FP-VIEW-3.7** Each view has "Layers" at its top right, which folds: a row for each layer with an eye
-  that shows or hides it, its color and its name. A right click on a row offers "Show only this layer",
+  that shows or hides it, its color and its name. The model of the package has no color there. A right click on a row offers "Show only this layer",
   which Alt-click does too, "Show all" and "Hide all". A click on a name draws that layer over the others
   in 2D, and shows or hides it in 3D. The next package keeps the choice. It is the layer list of
   `ecad-egui`, with its names and keys.
