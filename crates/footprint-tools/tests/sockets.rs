@@ -293,7 +293,7 @@ fn other_packages_have_no_contact_to_simplify() {
             asked
                 .notes
                 .iter()
-                .any(|n| n.contains("contact to simplify")),
+                .any(|n| n.message.contains("contact to simplify")),
             "{:?}",
             asked.notes
         );
@@ -321,7 +321,7 @@ fn a_socket_without_room_for_contacts_gets_a_note() {
     assert!(
         with.notes
             .iter()
-            .any(|n| n.contains("no room for its contacts")),
+            .any(|n| n.message.contains("no room for its contacts")),
         "{:?}",
         with.notes
     );
@@ -334,7 +334,9 @@ fn a_socket_without_room_for_contacts_gets_a_note() {
     }
     let with = make(&none, Pick::Nom);
     assert!(
-        with.notes.iter().any(|n| n.contains("only its contacts")),
+        with.notes
+            .iter()
+            .any(|n| n.message.contains("only its contacts")),
         "{:?}",
         with.notes
     );

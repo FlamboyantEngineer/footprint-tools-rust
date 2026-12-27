@@ -14,10 +14,16 @@ anything is made from it, and what is made before it is drawn. For `explicit`, s
 | `Parse` | The TOML or JSON does not read, a key is unknown, a value has the wrong form, or a file (PDF, 3D model) does not read |
 | `UnknownOutline` | `jedec` names no built-in outline |
 | `MissingDimension` | A row the family needs is missing; it carries the datasheet's symbol |
-| `Invalid` | Everything else, with a sentence that names the field |
+| `NoFamily` | Neither `jedec` nor `family` is given |
+| `UnknownName` | A [package name](NAMES.md) does not say which package it is |
+| `Field` | One field is wrong: its path, and a sentence that names it |
+| `Invalid` | The spec makes something impossible as a whole, with a sentence |
 
 - **FP-VAL-1.1** Generating never panics, whatever numbers a spec holds.
 - **FP-VAL-1.2** The first problem found is returned, not a list.
+- **FP-VAL-1.3** `Error::at` is the path of the wrong field, such as `dims.E`, `markings[0].color` or
+  `settings.fab_width`, for a form to show the message beside it. A row stands under the symbol that the
+  table has for it. An error about the whole has no path.
 
 ## 2. Numbers
 

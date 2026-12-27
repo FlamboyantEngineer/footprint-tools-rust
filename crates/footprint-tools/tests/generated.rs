@@ -131,3 +131,27 @@ fn thermal_vias_are_refused() {
         33
     );
 }
+
+/// FP-EXP-5.1: the body is that of the package with the caps at its ends, as large as it can be.
+#[test]
+fn a_chip_is_as_long_as_its_caps() {
+    let mut spec = outline("0603");
+    spec.dims = Spec::from_toml("dims = { L = [1.5, 1.6, 1.7] }")
+        .unwrap()
+        .dims;
+    let made = made(&spec, Pick::Nom, Density::B);
+    let recommendation = explicit::from_generated(&made).unwrap();
+    assert_eq!(recommendation.body.width, 1_700_000);
+}
+
+/// FP-CONV-3.7: a host in another language takes the result as data.
+#[cfg(feature = "serde")]
+#[test]
+fn a_result_is_data() {
+    let made = made(&outline("MS-012-AA"), Pick::Nom, Density::B);
+    let footprint = serde_json::to_value(&made.footprint).unwrap();
+    assert_eq!(footprint["lands"].as_array().unwrap().len(), 8);
+    let whole = serde_json::to_value(&made).unwrap();
+    assert_eq!(whole["footprint"], footprint);
+    assert!(whole.get("model").is_none());
+}

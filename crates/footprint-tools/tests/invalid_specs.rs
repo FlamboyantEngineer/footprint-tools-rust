@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use footprint_tools::dim::Dim;
 use footprint_tools::{Error, Generated, Pick, Spec, ecad, export, generate, jedec};
 
 fn make(text: &str) -> Result<Generated, Error> {
@@ -11,7 +12,7 @@ fn make(text: &str) -> Result<Generated, Error> {
 /// The message of a spec that must not generate.
 fn refused(text: &str) -> String {
     match make(text) {
-        Err(Error::Invalid(m) | Error::Parse(m)) => m,
+        Err(Error::Invalid(m) | Error::Field { message: m, .. } | Error::Parse(m)) => m,
         Err(e) => panic!("{text}: {e}"),
         Ok(g) => panic!("{text}: made {}", g.footprint.name),
     }
@@ -49,6 +50,50 @@ fn impossible_dimensions_are_refused_by_name() {
     // A symbol the datasheet names otherwise is checked under that name.
     let m = refused("jedec = \"MS-012-AA\"\naliases = { L = \"Lp\" }\n[dims]\nLp = 0.0");
     assert!(m.contains("dims.Lp"), "{m}");
+}
+
+/// FP-VAL-1.3: a form shows the message beside the field.
+#[test]
+fn an_error_says_where_it_is() {
+    let soic = |more: &str| format!("jedec = 'MS-012-AA'\n{more}");
+    let custom = |more: &str| format!("{CUSTOM}{more}");
+    for (text, at) in [
+        (soic("dims = { E = 1e300 }"), "dims.E"),
+        (soic("dims = { b = [0.5, 0.3] }"), "dims.b"),
+        (
+            soic("aliases = { L = 'Lp' }\ndims = { Lp = 0.0 }"),
+            "dims.Lp",
+        ),
+        (
+            soic("[[markings]]\ntext = 'A'\ncolor = 'mauve-ish'"),
+            "markings[0].color",
+        ),
+        (
+            custom(&(pad("1", "") + &pad("2", "drill = -2.0"))),
+            "pins.extra[1].drill",
+        ),
+        (
+            "jedec = '0805'\nvalues = { resistance = 'lots' }".into(),
+            "values.resistance",
+        ),
+        ("family = { type = 'chip' }".into(), "dims.L"),
+        ("jedec = 'nothing'".into(), "jedec"),
+        ("name = 'x'".into(), "family"),
+    ] {
+        let e = make(&text).expect_err(&text);
+        assert_eq!(e.at().as_deref(), Some(at), "{text}: {e}");
+    }
+    let mut spec = Spec::from_toml(&soic("")).expect("a spec");
+    spec.dims.0.insert(
+        "b".into(),
+        Dim {
+            nom: Some(f64::NAN),
+            ..Dim::default()
+        },
+    );
+    let e = generate(&spec, Pick::Nom, &BTreeMap::new()).expect_err("not a number");
+    let at = e.at().expect("a place").into_owned();
+    assert!(at.starts_with("dims.b"), "{at}: {e}");
 }
 
 #[test]

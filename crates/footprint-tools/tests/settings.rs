@@ -173,8 +173,11 @@ fn resistors_carry_their_resistance() {
     };
     let ohms = |r: &str, t: &str| format!("[values]\nresistance = \"{r}\"\ntolerance = \"{t}\"");
     assert_eq!(mark("0402", ""), None);
-    assert_eq!(mark("0603", "").as_deref(), Some("01C"));
-    assert_eq!(mark("0805", "").as_deref(), Some("1002"));
+    assert_eq!(mark("0603", &ohms("10k", "1")).as_deref(), Some("01C"));
+    let usual = "values = { resistance = \"10k\" }";
+    assert_eq!(mark("0805", usual).as_deref(), Some("1002"));
+    // Its value is not known.
+    assert_eq!(mark("0805", ""), None);
     assert_eq!(mark("1206", &ohms("4k7", "5%")).as_deref(), Some("472"));
     assert_eq!(mark("2512", &ohms("5m", "1")).as_deref(), Some("R005"));
     assert_eq!(mark("0805", &ohms("", "1")), None);
@@ -399,4 +402,48 @@ fn the_silkscreen_has_three_places() {
             }
         }
     }
+}
+
+/// FP-ART-1.1, FP-ART-1.2, FP-ART-1.6 and FP-ART-1.7: the lines and texts of the house style.
+#[test]
+fn lines_and_texts_have_the_width_of_the_house_style() {
+    let soic = spec("jedec = \"MS-012-AA\"");
+    let widths = |g: &Generated| {
+        [Layer::Silk, Layer::Fab, Layer::Courtyard].map(|on| {
+            let of = |d: &Draw| match d {
+                Draw::Line { layer, width, .. } | Draw::Polygon { layer, width, .. }
+                    if *layer == on =>
+                {
+                    Some(*width)
+                }
+                _ => None,
+            };
+            g.footprint.draws.iter().find_map(of).expect("a line")
+        })
+    };
+    let usual = make(&soic, Settings::default());
+    assert_eq!(widths(&usual), [0.12, 0.1, 0.05]);
+    let house = Settings {
+        silk_width: Some(0.15),
+        fab_width: Some(0.08),
+        courtyard_width: Some(0.02),
+        text_height: Some(0.8),
+        ..Settings::default()
+    };
+    let g = make(&soic, house);
+    assert_eq!(widths(&g), [0.15, 0.08, 0.02]);
+    let texts = &g.footprint.fields;
+    assert_eq!(
+        texts[..2].iter().map(|t| t.height).collect::<Vec<_>>(),
+        [0.8; 2]
+    );
+    // A spec that gives a width of its own keeps it.
+    let own = spec("jedec = \"MS-012-AA\"\nfootprint.silk_width = 0.2");
+    assert_eq!(widths(&make(&own, house))[0], 0.2);
+    let bad = Settings {
+        fab_width: Some(-1.0),
+        ..Settings::default()
+    };
+    let e = generate_with(&soic, Pick::Nom, &BTreeMap::new(), &bad).expect_err("a width");
+    assert_eq!(e.at().as_deref(), Some("settings.fab_width"), "{e}");
 }

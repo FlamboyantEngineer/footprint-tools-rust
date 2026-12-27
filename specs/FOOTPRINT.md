@@ -6,12 +6,12 @@ Main tests: [`tests/settings.rs`](../crates/footprint-tools/tests/settings.rs),
 
 ## 1. Drawing
 
-- **FP-ART-1.1** The fabrication layer has the body at its maximum, 0.1 mm wide, with an angled pin 1
+- **FP-ART-1.1** The fabrication layer has the body at its maximum, 0.1 mm wide or as the setting `fab_width` has it, with an angled pin 1
   corner of a quarter of the shorter side, at most 1 mm. A chip's outline includes its end caps. A
   round or half-round body, the flange of a TO-3 and a power inductor, with its rounded or cut corners,
   have their own outline.
 - **FP-ART-1.2** The silkscreen, by default, is the body outline moved out by half the pen, `footprint.silk_width`
-  wide (0.12 mm). It is cut wherever it would come within `footprint.silk_clearance` (0.2 mm) of the
+  wide (else the setting `silk_width`, 0.12 mm). It is cut wherever it would come within `footprint.silk_clearance` (0.2 mm) of the
   bounds of a land or a hole. Pieces up to 0.4 mm, or twice the pen, are left out.
 - **FP-ART-1.3** The silkscreen's pin 1 corner is angled, as large as the fabrication outline's or as
   the lands leave room for, down to 0.2 mm. The setting `silk_pin1_corner` turns it off.
@@ -37,11 +37,12 @@ Main tests: [`tests/settings.rs`](../crates/footprint-tools/tests/settings.rs),
   Altium libraries too. It is a rectangle around the lands, holes and the part at its largest, with
   all that sticks out of its body. The marks of pin 1 can lie outside it. It is larger by the
   [courtyard excess](LANDS.md#2-fillet-goals) on every side and rounded outward to 0.01 mm. Its line
-  is 0.05 mm wide.
+  is 0.05 mm wide, or as the setting `courtyard_width` has it.
 - **FP-ART-1.7** Three texts are placed: `REF**` on the silkscreen, 0.7 x 0.7 mm with lines of 0.1 mm,
   0.1 mm above the courtyard; the footprint's name on the fabrication layer, 1 mm high, its middle
   0.6 mm below the courtyard; and `${REFERENCE}` at the centre of the fabrication layer, a quarter of
   the body's shorter side high, 0.2 to 1 mm. The lines of the last two are 15 % of their height.
+  With the setting `text_height` the first two are that high, with lines of 15 % of it, and the third at most.
 - **FP-ART-1.8** `footprint.holes` adds unplated holes for pegs and screws, open to the mask. They are round,
   or slots with a `slot_length` above the `diameter`, turned by `slot_rotation`.
 - **FP-ART-1.17** `footprint.drawings` adds lines and shapes, up to 1024, at any place within 500 mm of the
@@ -150,6 +151,8 @@ Main tests: [`tests/settings.rs`](../crates/footprint-tools/tests/settings.rs),
 | `markings` | `along`, `across` | `along` |
 | `vias` | `package`, `always`, `never` | `package` |
 | `via_drill`, `via_diameter` | millimetres | the spec's |
+| `silk_width`, `fab_width`, `courtyard_width` | millimetres | 0.12, 0.1 and 0.05 |
+| `text_height` | millimetres | 0.7 on the silkscreen, 1 on the fabrication layer |
 
 - **FP-ART-4.1** Rounded pads have a radius of a quarter of their shorter side, at most 0.25 mm. A
   radius that the spec states is not limited to that.
@@ -158,5 +161,4 @@ Main tests: [`tests/settings.rs`](../crates/footprint-tools/tests/settings.rs),
 
 - The IPC names add the pad count to chips and molded two-pin parts, which IPC-7352 does not.
 - A BGA's name has `C` for collapsing balls also with `non_collapsible_balls`.
-- Text sizes and the widths of the fabrication and courtyard lines cannot be set.
 - The silkscreen is cut by the bounds of a land, not by its outline.

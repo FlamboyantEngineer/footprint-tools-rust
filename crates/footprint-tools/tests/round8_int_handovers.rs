@@ -20,7 +20,7 @@ fn make(text: &str) -> Generated {
 
 fn refused(text: &str, pick: Pick) -> String {
     match try_make(text, pick) {
-        Err(Error::Invalid(m)) => m,
+        Err(Error::Invalid(m) | Error::Field { message: m, .. }) => m,
         Err(e) => panic!("{text}: {e}"),
         Ok(g) => panic!("{text}: made {} solids", g.model.solids.len()),
     }

@@ -7,7 +7,7 @@ use super::rounds::{self, Axis};
 use super::through::GLASS_BELOW;
 use super::{
     Dims, Options, Raw, Slot, along_positions, clear_corners, hundredths, land_shape, molded_body,
-    row_land,
+    row_land, shorter,
 };
 use crate::Error;
 use crate::dim::{Dim, Pick};
@@ -594,10 +594,10 @@ pub(super) fn dfn(
     }
     let mut notes = Vec::new();
     if o.drawn.is_none() && part_terminals(&mut slots) {
-        notes.push(format!(
+        notes.push(shorter(format!(
             "the lands are smaller than their fillets ask for, to keep {} mm between them",
             LandPair::LEAST_GAP
-        ));
+        )));
     }
     let mut body = molded_body(d, pick, o, bx.pick(pick), by.pick(pick), z);
     body.kind = BodyKind::Molded {
@@ -914,16 +914,16 @@ pub(super) fn chip_array(
         lead_width: Some(b.nominal()),
         notes: [
             narrow.then(|| {
-                format!(
+                shorter(format!(
                     "the lands are narrower than their fillets ask for, to keep {} mm between them",
                     LandPair::EXPOSED_CLEARANCE
-                )
+                ))
             }),
             parted.then(|| {
-                format!(
+                shorter(format!(
                     "the lands end {} mm apart under the body",
                     LandPair::LEAST_GAP
-                )
+                ))
             }),
         ]
         .into_iter()
@@ -1341,11 +1341,11 @@ pub(super) fn chip_carrier(
         let [x, y] = &mut both;
         if clear_corners(reach, x, y) {
             inner = both.map(|p| p.g);
-            notes.push(format!(
+            notes.push(shorter(format!(
                 "the lands next to the corners are shortened under the package, to keep {} mm \
                  between them",
                 LandPair::LEAST_GAP
-            ));
+            )));
         }
     }
     let c = d.or("c", Dim::range(0.18, 0.28)).pick(pick);

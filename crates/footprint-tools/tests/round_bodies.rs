@@ -18,7 +18,7 @@ fn make(text: &str) -> Generated {
 
 fn refused(text: &str) -> String {
     match try_make(text) {
-        Err(Error::Invalid(m)) => m,
+        Err(Error::Invalid(m) | Error::Field { message: m, .. }) => m,
         Err(e) => panic!("{text}: {e}"),
         Ok(_) => panic!("{text}: made"),
     }
@@ -191,7 +191,11 @@ fn resistors_have_a_waist() {
 #[test]
 fn bands_follow_the_values() {
     let of = |values: &str| bands(&make(&format!("jedec = 'DIN0207'\n[values]\n{values}")));
-    assert_eq!(of(""), ["brown", "black", "black", "red", "brown"]);
+    assert_eq!(of(""), Vec::<&str>::new());
+    assert_eq!(
+        of("resistance = '10k'"),
+        ["brown", "black", "black", "red", "brown"]
+    );
     assert_eq!(
         of("resistance = '4k7'\ntolerance = '5'"),
         ["yellow", "violet", "red", "gold"]
@@ -215,9 +219,9 @@ fn bands_follow_the_values() {
         bands(&make("jedec = 'DIN0207'\nbody.bands = []")),
         Vec::<&str>::new()
     );
-    // The values show with their usual texts, for a form.
-    let g = make("jedec = 'DIN0207'");
-    assert_eq!(g.values["resistance"], "10k");
+    // The tolerance shows with its usual text, for a form.
+    let g = make("jedec = 'DIN0207'\nvalues = { resistance = '10k' }");
+    assert_eq!(g.values["tolerance"], "1");
     // No other axial part has bands.
     assert_eq!(
         bands(&make("jedec = 'DO-41'\nvalues = { resistance = '10k' }")),
@@ -226,11 +230,11 @@ fn bands_follow_the_values() {
 
     for (values, says) in [
         ("resistance = '12345'", "no color bands"),
-        ("tolerance = '3'", "no color bands"),
-        ("tolerance = 'x'", "not a tolerance"),
+        ("resistance = '1k'\ntolerance = '3'", "no color bands"),
+        ("resistance = '1k'\ntolerance = 'x'", "not a tolerance"),
         ("resistance = 'x'", "not a resistance"),
-        ("tempco = 'x'", "temperature coefficient"),
-        ("tempco = '30'", "no color bands"),
+        ("resistance = '1k'\ntempco = 'x'", "temperature coefficient"),
+        ("resistance = '1k'\ntempco = '30'", "no color bands"),
     ] {
         let m = refused(&format!("jedec = 'DIN0207'\n[values]\n{values}"));
         assert!(m.contains(says), "{values}: {m}");

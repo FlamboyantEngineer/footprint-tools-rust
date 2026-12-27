@@ -143,7 +143,7 @@ fn the_pin_1_dot_keeps_clear_of_other_copper_and_holes() {
 
 fn refused(text: &str) -> String {
     match with(text, Settings::default()) {
-        Err(Error::Invalid(m)) => m,
+        Err(Error::Invalid(m) | Error::Field { message: m, .. }) => m,
         Err(e) => panic!("{text}: {e}"),
         Ok(g) => panic!("{text}: made {}", g.footprint.name),
     }

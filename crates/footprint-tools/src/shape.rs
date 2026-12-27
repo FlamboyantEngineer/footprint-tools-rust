@@ -112,7 +112,10 @@ pub struct FootprintDrawing {
 /// The graphics of `drawings`; `name` is where they stand, for an error.
 pub(crate) fn graphics(drawings: &[FootprintDrawing], name: &str) -> Result<Vec<Graphic>, Error> {
     if drawings.len() > MAX_SHAPES {
-        return Err(invalid(format!("{name}: at most {MAX_SHAPES} drawings")));
+        return Err(Error::field(
+            name,
+            format!("{name}: at most {MAX_SHAPES} drawings"),
+        ));
     }
     let mut remaining = MAX_VERTICES;
     let one = |(i, d): (usize, &FootprintDrawing)| {
@@ -121,7 +124,8 @@ pub(crate) fn graphics(drawings: &[FootprintDrawing], name: &str) -> Result<Vec<
                 Error::Invalid(why) => why,
                 other => other.to_string(),
             };
-            invalid(format!("{name}[{i}]: {why}"))
+            let at = format!("{name}[{i}]");
+            Error::field(&at, format!("{at}: {why}"))
         })
     };
     drawings.iter().enumerate().map(one).collect()

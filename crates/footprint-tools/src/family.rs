@@ -19,7 +19,10 @@ mod through;
 
 pub(crate) use headers::{Kind as HeaderKind, MOST_SPACERS, usual as usual_header};
 
+use ecad_model::Diagnostic;
+
 use crate::Error;
+use crate::codes;
 use crate::dim::{Dim, Pick, Table};
 use crate::ipc::{Ipc, IpcOverrides, LandPair, LeadFamily};
 use crate::package::{Aperture, Body, BodyKind, Land, LandShape, Lead, Side};
@@ -41,6 +44,11 @@ pub struct Slot {
     pub land: Land,
     /// Lead.
     pub lead: Option<Lead>,
+}
+
+/// A note that lands are smaller than usual.
+fn shorter(message: impl Into<String>) -> Diagnostic {
+    Diagnostic::warning(codes::LANDS_SHORTENED, message)
 }
 
 /// What a family produces.
@@ -69,7 +77,7 @@ pub struct Raw {
     /// Unplated holes that belong to the package, such as that for the screw of a tab.
     pub holes: Vec<MountingHole>,
     /// What the author of the spec should know.
-    pub notes: Vec<String>,
+    pub notes: Vec<Diagnostic>,
 }
 
 impl Raw {
@@ -207,10 +215,10 @@ fn part_neighbours(raw: &mut Raw) {
         }
     }
     if noted {
-        raw.notes.push(format!(
+        raw.notes.push(shorter(format!(
             "the lands are narrower than their fillets ask for, to keep {} mm between neighbours",
             LandPair::LEAST_GAP
-        ));
+        )));
     }
 }
 
@@ -713,21 +721,21 @@ fn no_lead(d: &Dims, pick: Pick, o: &Options, sides: &[(Side, usize)]) -> Result
     if let (true, None, [(_, left), (_, top), ..]) = (quad, &o.drawn, sides) {
         let reach = |n: usize| (n as f64 - 1.0) / 2.0 * pitch;
         if clear_corners([reach(*top), reach(*left)], &mut pair_x, &mut pair_y) {
-            notes.push(format!(
+            notes.push(shorter(format!(
                 "the lands at the corners meet at less than {} mm: all are shortened under the \
                  package to keep it",
                 LandPair::LEAST_GAP
-            ));
+            )));
         }
     }
     let small = [(&mut pair_x, true), (&mut pair_y, quad)];
     for (pair, _) in small.into_iter().filter(|(_, used)| *used) {
         if o.drawn.is_none() && pair.g < LandPair::LEAST_GAP - 1e-9 {
             pair.g = LandPair::LEAST_GAP;
-            notes.push(format!(
+            notes.push(shorter(format!(
                 "the lands across the package are shortened under it, to keep {} mm between them",
                 LandPair::LEAST_GAP
-            ));
+            )));
         }
     }
     let mut body = molded_body(
@@ -1261,10 +1269,10 @@ fn chip(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Raw, Error> {
     let mut notes = Vec::new();
     if o.drawn.is_none() && pair.g < LandPair::LEAST_GAP {
         pair.g = LandPair::LEAST_GAP;
-        notes.push(format!(
+        notes.push(shorter(format!(
             "the lands are shorter than their fillets ask for, to keep {} mm between them",
             LandPair::LEAST_GAP
-        ));
+        )));
     }
     let shape = land_shape(o);
     let (lp, wp, tp, bp) = (l.pick(pick), w.pick(pick), t.pick(pick), band.pick(pick));
@@ -1369,10 +1377,10 @@ fn molded_flat(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Raw, E
     let mut notes = Vec::new();
     if o.drawn.is_none() && pair.g < LandPair::EXPOSED_CLEARANCE {
         pair.g = LandPair::EXPOSED_CLEARANCE;
-        notes.push(format!(
+        notes.push(shorter(format!(
             "the lands are shorter than their fillets ask for, to keep {} mm between them",
             LandPair::EXPOSED_CLEARANCE
-        ));
+        )));
     }
     let shape = land_shape(o);
     let low = d.or("A1", Dim::basic(0.05)).pick(pick);

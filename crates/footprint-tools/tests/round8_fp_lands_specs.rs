@@ -22,7 +22,7 @@ fn make(text: &str) -> Generated {
 
 fn refused(text: &str) -> String {
     match with(text, Settings::default()) {
-        Err(Error::Invalid(m)) => m,
+        Err(Error::Invalid(m) | Error::Field { message: m, .. }) => m,
         Err(e) => panic!("{text}: {e}"),
         Ok(g) => panic!("{text}: made {}", g.footprint.name),
     }
@@ -52,7 +52,8 @@ fn an_exposed_pad_needs_both_rows() {
     assert_eq!(g.footprint.lands.len(), 16);
     for id in ["BGA-64-5x5-0.5", "0603"] {
         let g = make(&format!("jedec = '{id}'\n[pins.exposed]\nsize = [1, 1]"));
-        assert_eq!(g.notes, ["pins.exposed is not used by this family"], "{id}");
+        let notes: Vec<&str> = g.notes.iter().map(|n| n.message.as_str()).collect();
+        assert_eq!(notes, ["pins.exposed is not used by this family"], "{id}");
     }
 }
 
@@ -100,7 +101,7 @@ fn a_paste_margin_leaves_paste() {
             )
         };
         assert!(spec(-0.05).is_ok());
-        let Err(Error::Invalid(m)) = spec(-0.2) else {
+        let Err(Error::Field { message: m, .. }) = spec(-0.2) else {
             panic!("a paste opening of negative size");
         };
         assert!(m.contains("footprint.paste_margin"), "{m}");
@@ -177,7 +178,7 @@ fn terminals_are_as_thick_as_the_aliased_row_and_stay_in_the_body() {
         let Lead::Prism { z1, .. } = g.package.pins[0].leads[0] else {
             panic!("{:?}", g.package.pins[0].leads);
         };
-        assert_eq!(g.notes, Vec::<String>::new());
+        assert_eq!(g.notes, []);
         z1
     };
     assert_eq!(thick("dims = { A = 1.0, D = 5.0, E = 5.0 }"), 0.2);

@@ -76,8 +76,11 @@ fn a_contact_moves_with_its_land() {
 fn an_extra_pad_without_a_ball_is_noted() {
     let extra = "[pins]\nextra = [{ number = 'X1', at = [3, 0], size = [0.5, 0.5] }]";
     let notes = array("type = 'bga'", extra).notes;
-    assert!(notes.iter().any(|n| n.ends_with("model: X1")), "{notes:?}");
-    assert_eq!(array("type = 'bga'", "").notes, Vec::<String>::new());
+    assert!(
+        notes.iter().any(|n| n.message.ends_with("model: X1")),
+        "{notes:?}"
+    );
+    assert_eq!(array("type = 'bga'", "").notes, []);
 }
 
 /// FP-FAM-2.6, FP-FAM-7.10: ceramic is one piece under a lid, for columns always.
