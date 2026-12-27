@@ -154,9 +154,12 @@ fn describe_at(
     }
     let lands = site.lands.iter().zip(&site.bores);
     for (land, bore) in lands.filter(|(l, _)| !l.number.is_empty()) {
+        // The triangles are looked at only where the box of the part says that they can matter: a grid
+        // has thousands of balls, and each land one of them.
         let owners: Vec<usize> = if let Some(bore) = bore {
+            let goes_through = |i: usize| out[i].min[2] < -CONTACT && in_bore(&shapes[i], bore);
             (0..shapes.len())
-                .filter(|&i| in_bore(&shapes[i], bore) || above(&shapes[i], land))
+                .filter(|&i| within(&out[i], land) || goes_through(i))
                 .collect()
         } else {
             // The body may reach as low as the contacts: the smallest part there is the contact.
@@ -166,6 +169,7 @@ fn describe_at(
                     .product::<f64>()
             };
             (0..shapes.len())
+                .filter(|&i| out[i].min[2] <= CONTACT && over(&out[i], land))
                 .filter(|&i| touches(&shapes[i], land))
                 .min_by(|&a, &b| volume(a).total_cmp(&volume(b)))
                 .into_iter()
@@ -190,9 +194,15 @@ fn in_bore(part: &[Triangle], bore: &Bore) -> bool {
 }
 
 /// Whether a part lies within a land's outline, seen from above.
-fn above(part: &[Triangle], land: &Land) -> bool {
+fn within(part: &Part, land: &Land) -> bool {
     let [lo, hi] = land.bounds();
-    (part.iter().flatten()).all(|p| (0..2).all(|k| lo[k] - 1e-6 <= p[k] && p[k] <= hi[k] + 1e-6))
+    (0..2).all(|k| lo[k] - 1e-6 <= part.min[k] && part.max[k] <= hi[k] + 1e-6)
+}
+
+/// Whether the box of a part meets that of a land, seen from above.
+fn over(part: &Part, land: &Land) -> bool {
+    let [lo, hi] = land.bounds();
+    (0..2).all(|k| part.min[k] <= hi[k] + 1e-6 && lo[k] - 1e-6 <= part.max[k])
 }
 
 /// Whether a part comes down onto a land.

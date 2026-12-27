@@ -171,7 +171,7 @@ pub(crate) fn reaches_into(a: &Solid, b: &Solid) -> bool {
 }
 
 /// Whether two boxes touch.
-fn meet((a0, a1): (P3, P3), (b0, b1): (P3, P3)) -> bool {
+pub(crate) fn meet((a0, a1): (P3, P3), (b0, b1): (P3, P3)) -> bool {
     (0..3).all(|k| a0[k] <= b1[k] + SAME && b0[k] <= a1[k] + SAME)
 }
 
