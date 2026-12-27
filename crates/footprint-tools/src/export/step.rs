@@ -891,4 +891,55 @@ mod tests {
         assert_eq!(s.matches("SPHERICAL_SURFACE(").count(), 4);
         assert_eq!(s.matches("ADVANCED_FACE(").count(), 18);
     }
+
+    /// FP-FILE-1.1: a turned or moved solid keeps the exact surfaces it had.
+    #[test]
+    fn turned_and_moved_solids_keep_their_curves() {
+        let kinds = |s: Solid| {
+            let model = Model {
+                solids: vec![s],
+                markings: Vec::new(),
+            };
+            let text = write(&model, &StepInfo::default());
+            [
+                "PLANE(",
+                "CYLINDRICAL_SURFACE(",
+                "SPHERICAL_SURFACE(",
+                "TOROIDAL_SURFACE(",
+                "ADVANCED_FACE(",
+            ]
+            .map(|kind| text.matches(kind).count())
+        };
+        // A rounded rectangle with corners of 0.8 mm and edges of 0.5 mm.
+        let ring: Vec<[f64; 2]> = [
+            (1.2, 0.7, 0),
+            (-1.2, 0.7, 1),
+            (-1.2, -0.7, 2),
+            (1.2, -0.7, 3),
+        ]
+        .into_iter()
+        .flat_map(|(x, y, quarter)| {
+            (0..=6).map(move |k| {
+                let turn = f64::from(quarter * 6 + k) * std::f64::consts::FRAC_PI_2 / 6.0;
+                [x + 0.8 * turn.cos(), y + 0.8 * turn.sin()]
+            })
+        })
+        .collect();
+        let body = Material::Body;
+        let cushion = Solid::cushion("a", [0.5; 4], body, &ring, [0.0, 2.0], 0.5, false);
+        let own = kinds(cushion.clone());
+        assert_eq!(own[3], 8, "{own:?}");
+        assert_eq!(kinds(cushion.clone().upright()), own);
+        assert_eq!(kinds(cushion.clone().sideways()), own);
+        assert_eq!(kinds(cushion.moved([1.0, -2.0, 0.3])), own);
+
+        let post = Solid::cylinder("a", [0.5; 4], body, [1.0, 0.0, 0.0], 0.5, 2.0, 24);
+        // A cylinder that lies down is written where it is.
+        let model = Model {
+            solids: vec![post.upright()],
+            markings: Vec::new(),
+        };
+        let text = write(&model, &StepInfo::default());
+        assert!(text.contains("(1.,-2.,0.)"), "{text}");
+    }
 }
