@@ -81,6 +81,9 @@ jobs:
           clippy --locked -p footprint-tools --all-targets --features pdf-render -- -D warnings :::
           clippy --locked -p footprint-tools --all-targets --features models -- -D warnings :::
           clippy --locked -p footprint-tools --all-targets --features step -- -D warnings :::
+          clippy --locked -p footprint-tools --all-targets --features serde -- -D warnings :::
+          clippy --locked -p footprint-tools --all-targets --features kicad -- -D warnings :::
+          clippy --locked -p footprint-tools --all-targets --features altium -- -D warnings :::
           clippy --locked -p footprint-tools --all-targets --features symbols -- -D warnings :::
           clippy --locked -p footprint-tools --no-default-features --features symbols -- -D warnings :::
           clippy --locked -p footprint-tools --all-targets --features symbols,models -- -D warnings :::

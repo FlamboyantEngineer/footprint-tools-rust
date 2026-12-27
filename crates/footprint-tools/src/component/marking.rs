@@ -36,7 +36,7 @@ pub struct Marking {
     pub surface: String,
     /// Middle of the top of that solid.
     pub anchor: Nm3,
-    /// Distance between pixels; `None` for a marking of [`text`] or [`print`].
+    /// Distance between pixels; `None` for a marking of [`text`] or [`print()`].
     pub pitch: Option<Coord>,
     /// Centre of the pin 1 dot; `None` for a marking without it.
     pub dot: Option<[Coord; 2]>,
@@ -82,7 +82,7 @@ pub fn mark_text(
 /// along X. Without a cap `height`, in millimetres, it is as large as fits, up to 1.2 mm.
 ///
 /// # Errors
-/// As [`print`], and when the height is not more than 0.
+/// As [`print()`], and when the height is not more than 0.
 pub fn text(
     geometry: &Geometry,
     text: &str,
