@@ -150,21 +150,19 @@ pub(super) fn grid_array(d: &Dims, pick: Pick, o: &Options, g: Grid) -> Result<R
             });
         }
     }
+    let plan = [bx.pick(pick), by.pick(pick)];
+    let kind = if ceramic {
+        ceramic_kind(plan, z1 - z0)
+    } else {
+        BodyKind::Bga {
+            substrate: (0.35 * (z1 - z0)).min(0.6),
+            ledge: 0.0,
+        }
+    };
+    let covered = super::cover::body(d, pick, o, plan, [z0, z1])?;
     let body = Body {
         pin1_chamfer: o.body.pin1_chamfer.unwrap_or(0.0),
-        ..Body::new(
-            [bx.pick(pick), by.pick(pick)],
-            z0,
-            z1,
-            if ceramic {
-                ceramic_kind([bx.pick(pick), by.pick(pick)], z1 - z0)
-            } else {
-                BodyKind::Bga {
-                    substrate: (0.35 * (z1 - z0)).min(0.6),
-                    ledge: 0.0,
-                }
-            },
-        )
+        ..covered.unwrap_or_else(|| Body::new(plan, z0, z1, kind))
     };
     let pitch = if (px - py).abs() < 0.005 {
         hundredths(px)

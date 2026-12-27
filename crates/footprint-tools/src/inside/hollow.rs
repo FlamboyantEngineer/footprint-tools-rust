@@ -5,8 +5,9 @@ use super::flange::{End, Space};
 use super::{Area, DIE, IN_BODY, INSULATOR, WALL, thickness, unfit};
 use crate::Error;
 use crate::boolean::cut;
+use crate::cover::COVER;
 use crate::model::{colors, shape_solid};
-use crate::package::{Body, BodyKind, Lead, Package, Part, Section, Shape};
+use crate::package::{Body, BodyKind, Cover, Lead, Package, Part, Section, Shape};
 use crate::solid::{Material, Solid, Tip};
 use crate::spec::Inside;
 
@@ -220,5 +221,44 @@ pub(super) fn board(
     }
     cavity(all, inner, [top, under]);
     let z = [top, top + thick];
+    Ok(vec![die.solid(DIE, colors::SILICON, Material::Body, z)])
+}
+
+/// Puts the die on the laminate under a metal cover, which is hollow there. Unless its thickness is
+/// given it reaches up to the cover, which takes the heat from it.
+///
+/// # Errors
+/// When the die does not fit under the cover.
+pub(super) fn under_cover(
+    asked: &Inside,
+    body: &Body,
+    substrate: f64,
+    cover: &Cover,
+    all: &mut [Solid],
+) -> Result<Vec<Solid>, Error> {
+    let under = body.z0 + substrate;
+    let Some((space, size, ceiling)) = cover.hollow([under, body.z1]) else {
+        return Err(Error::Invalid(
+            "the metal cover leaves no room for a die under it".into(),
+        ));
+    };
+    let room = Area::about(body.at, size).grown(-WALL);
+    let at = asked.die_at.unwrap_or(body.at);
+    let usual = || room.usual(at, [body.x, body.y].map(|v| IN_BODY * v));
+    let die = Area::about(at, asked.die.unwrap_or_else(usual));
+    if !room.holds(die) || die.size().iter().any(|v| *v <= 0.0) {
+        return Err(unfit(DIE, die, room));
+    }
+    let most = ceiling - under;
+    let thick = match asked.die_thickness {
+        Some(_) => thickness(asked, most)?,
+        None => most,
+    };
+    for s in all.iter_mut().filter(|s| s.name == COVER) {
+        if let Some(left) = cut(s, &[&space]) {
+            *s = left;
+        }
+    }
+    let z = [under, under + thick];
     Ok(vec![die.solid(DIE, colors::SILICON, Material::Body, z)])
 }

@@ -18,7 +18,7 @@ rows with a label for a form.
 | `gull_wing_quad` | `pins_x`, `pins_y` | the same, and `D1` |
 | `no_lead_dual` | `pins` | `e` `b` `L` `E` `D` [`L1` `A` `A1` `A2` `A3` `E1` `D1` `D2` `E2`] |
 | `no_lead_quad` | `pins_x`, `pins_y` | the same |
-| `bga` | `rows`, `cols` | `A` `A1` `b` `D` `E` and `e`, or `eD` and `eE` |
+| `bga` | `rows`, `cols` | `A` `A1` `b` `D` `E` and `e`, or `eD` and `eE` [with a metal cover `c` `E4` `D4`, and `c2` `E3` `D3` `S` for a raised one] |
 | `melf` | `prefix` (`RESMELF`) | `L` `D` `t` |
 | `can` | `prefix` (`CAPAE`) | `E` `D` `A` `L` `Lp` `b` [`D1` `A1` `c`] |
 | `dfn` | `prefix` (`DIODFN`), `pins` 2 to 4 | `E` `D` `L` `b` `e`, with 3 or 4 terminals `e1`, with 3 `b1` [`L1` `e2` `b3` `T` `A` `A1` `A2`] |
@@ -27,7 +27,7 @@ rows with a label for a form.
 | `small_outline` | `prefix`, `pins` | `e` `b` `E` `E1` `D`, and `L` unless J-leads or butt leads [`E2` `D2` `L1` `A` `A1` `A2` `c`, for J-leads `b2` `A3`, and for `LED…` `L1` `D1` or `D3` `E3`] |
 | `chip_carrier` | `prefix` (`PLCC`), `pins_x`, `pins_y` | J-leads: `e` `b` `E` `E1` `D` `D1` [`E2` `D2` `b1` `A` `A1` `A2` `A3` `c`]; `LCC`: `e` `b` `L` `E` `D` [`L1` `R` `h` `h1` `A` `A1` `A2`]; `CQFP`: as `gull_wing_quad` |
 | `tab` | `prefix` (`TO`), `pins` | `e` `b` `L` `E` `E1` `D` `E2` `D2` [`L3` `A` `A1` `A2` `c` `b3` `c2` `D4` `b4` `b2` `L2` `b5` `L4`] |
-| `grid_array` | `prefix`, `rows`, `cols`, `staggered`, `square` | `A` `b` `D` `E` and `e`, or `eD` and `eE` [`A1`, and `L` for `PGA`] |
+| `grid_array` | `prefix`, `rows`, `cols`, `staggered`, `square` | `A` `b` `D` `E` and `e`, or `eD` and `eE` [`A1`, `L` for `PGA`, and with a metal cover those of `bga`] |
 | `axial` | `prefix` (`RESAD`), `vertical` | `b` `L`, `D` or `W` and `T` [`e` `A1` `L2`] |
 | `radial` | `prefix` (`CAPRD`), `pins` 2 to 4 | `b` `e` `A`, `D` or `L` and `W` [`c` `A1` `e1` `b1` `L2`], and for a round lamp [`D1` `A2` `L` `W`] |
 | `dual_in_line` | `prefix` (`DIP`), `pins` | `e` `eA` `b` `E1` `D` `A` [`A1` `A2` `b1` `c` `L`] |
@@ -94,6 +94,15 @@ rows with a label for a form.
   part: `Error::Invalid`. The land stays `E2` by `D2`. `D5` is the length over ends that stand out of
   the body, not less than the body's. Without `E4`, metal below that is longer than the body stands
   out of it as wide as it is and `A4` thick.
+- **FP-FAM-2.11** With `body.form = "raised_cover"` or `"flat_cover"` a `bga` or a `grid_array` is a flip
+  chip under a metal cover: a laminate `c` thick, green with a tan edge, and a cover of `E4` by `D4` with round
+  corners on it, up to `A`. A flat cover is level on top. A raised one is `c2` thick at its brim and goes up over
+  the slope `S`, a width in plan that is the same on every side, to the flat of `E3` by `D3`. Text is on that flat
+  and the mark of ball A1 in the corner of the brim, or of the flat where the brim is too narrow.
+  Rows that are not given are typical of the drawings of such parts: `c` 0.33 and `c2` 0.25 of the height of the
+  body, a cover 0.2 mm smaller than the body on every side, a flat of 0.75 of the cover, and a slope 1.2 times as
+  wide as it is high, or what there is room for. Pieces that do not fit on each other are an error that names the row.
+  Without such a form these rows are not read, and a note says so.
 
 ## 3. Lead types
 

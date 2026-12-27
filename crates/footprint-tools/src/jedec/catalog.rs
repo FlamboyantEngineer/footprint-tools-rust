@@ -709,6 +709,11 @@ const KINDS: &[(&str, &[Row])] = &[
                     &[("BGA-50, staggered", "BGAS50C80P10X10_900X900X120N")],
                 ),
             ),
+            (
+                "BGA, metal cover",
+                "ball grid FCBGA flip chip lid heat spreader",
+                Outlines(&["FCBGA-*"]),
+            ),
             ("BGA, ceramic", "ball CBGA", Outlines(&["CBGA-*"])),
             (
                 "LGA",

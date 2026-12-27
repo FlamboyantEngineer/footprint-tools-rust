@@ -747,7 +747,7 @@ fn curved_silk(
 fn pin1_land(pkg: &Package) -> Option<&Land> {
     if matches!(
         pkg.body.kind,
-        BodyKind::Bga { .. } | BodyKind::Ceramic { .. }
+        BodyKind::Bga { .. } | BodyKind::Ceramic { .. } | BodyKind::Covered { .. }
     ) {
         return None;
     }

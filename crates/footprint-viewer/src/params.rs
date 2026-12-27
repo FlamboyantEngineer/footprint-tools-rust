@@ -420,7 +420,8 @@ impl Params {
         table: &Table,
         changed: &mut Option<Spec>,
     ) {
-        for row in family.rows() {
+        let own = spec.form().map_or(&[][..], Form::rows);
+        for row in family.rows().iter().chain(own) {
             // The spec may have it under the datasheet's symbol.
             let symbol = (spec.aliases.get(row.symbol)).map_or(row.symbol, String::as_str);
             let given = table.get(symbol).copied();
@@ -893,6 +894,8 @@ fn form(f: Form) -> &'static str {
         Form::Corner => "Corner",
         Form::Base => "Base",
         Form::Ceramic => "Ceramic",
+        Form::RaisedCover => "Metal cover, raised",
+        Form::FlatCover => "Metal cover, flat",
     }
 }
 

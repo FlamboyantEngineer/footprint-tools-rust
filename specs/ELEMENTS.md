@@ -9,7 +9,8 @@ and a mesh. `footprint_tools::elements`.
   lies on; `Pad`, the exposed one; `Lead`; `Ball`;
   `Metal`, any other metal of the body; `Substrate`, of laminate or ceramic; `Insulator`, the ceramic
   or glass around a lead in a metal case; `Encapsulant`, the mold compound of a package that
-  has a die; and `Housing`, any other body, such as the block that a passive part is.
+  has a die; and `Housing`, any other body, such as the block that a passive part is. The solder mask of a
+  substrate under a metal cover is part of the `Substrate`.
 - **FP-ELEM-1.2** An element of a pin has its number. A lead and what continues it inside the package are
   one element. Elements with the same number are one conductor.
 - **FP-ELEM-1.3** The id of an element is its own in the package, `die`, `encapsulant`, `lead_3`, then

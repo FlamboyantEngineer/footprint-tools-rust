@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use serde_json::{Map, Value, json};
 
-use super::Family;
+use super::{Family, Form};
 use crate::kinds::{Positions, all};
 use crate::shape::drawings_schema;
 use crate::validate::MAX_VALUE;
@@ -136,6 +136,12 @@ fn families() -> Value {
                 rows.push(symbol);
             }
         }
+        let forms = of_type().flat_map(Form::of).flat_map(|f| f.rows());
+        for row in forms {
+            if !rows.contains(&row.symbol) {
+                rows.push(row.symbol);
+            }
+        }
         let mut props = Map::from_iter([("type".to_owned(), json!({ "const": name }))]);
         for &field in needed.iter().chain(optional) {
             let of = match field {
@@ -261,7 +267,7 @@ fn body() -> Value {
             "form": one_of(&[
                 "dog_bone", "cylinder", "glass", "can", "dome", "flat_top", "side_view", "open_tab",
                 "metal_back", "full_pack", "metal_case", "window", "lens", "shielded", "tower",
-                "corner", "base", "ceramic"
+                "corner", "base", "ceramic", "raised_cover", "flat_cover"
             ]),
             "finish": said(one_of(&["clear", "diffused", "opaque"]), "Of the lens of a lamp."),
             "bands": { "type": "array", "items": color(), "maxItems": 6, "description": "Color bands of a resistor instead of those of its resistance." },

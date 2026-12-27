@@ -1,0 +1,45 @@
+# 0.65 mm pitch flip-chip BGA under a stamped metal cover: 594 balls in 27 x 27, with free channels
+# between them. The heights of the substrate and the brim are measured on the drawing.
+family = { type = "bga", rows = 27, cols = 27 }
+
+[dims]
+A = [2.245, 2.473]
+A1 = [0.257, 0.357]
+b = [0.35, 0.45]
+c = "0.66 REF"            # substrate
+c2 = "0.59 REF"           # cover at its brim
+D = [17.9, 18.1]
+E = [17.9, 18.1]
+D4 = "17.6 REF"           # cover
+E4 = "17.6 REF"
+D3 = "11.6 REF"           # raised flat of the cover
+E3 = "11.6 REF"
+S = "1.0 REF"             # slope around it: 13.6 at its foot
+e = "0.65 BSC"
+
+[body]
+form = "raised_cover"
+
+[pins]
+missing = [
+  "A12", "A15", "B11", "B14", "B17", "B26", "C7", "C10", "C13", "C16", "C18:C19", "C21", "C25",
+  "D4:D5", "D7", "D9", "D12", "D15", "D18:D19", "D21", "D24", "E3:E5", "E7", "E10", "E14",
+  "E16", "E21", "E23:E24", "F4:F5", "F7", "F13", "F22", "G21:G25", "J24:J25", "K3:K6", "K21",
+  "K24:K25", "M21:M25", "N3:N6", "P24:P25", "R21", "R24:R25", "T3:T6", "U21:U25", "W6", "Y3:Y6",
+  "Y22:Y25", "AA7", "AA9", "AA11", "AA13", "AA17", "AB6", "AB9", "AB11", "AB17", "AB22", "AC4",
+  "AC8", "AC11", "AC14", "AC17", "AC20", "AC22:AC23", "AD4", "AD7", "AD10", "AD13", "AD16",
+  "AD19", "AD22", "AD24", "AE3", "AE6", "AE9", "AE12", "AE15", "AE18", "AE21:AE22", "AE25",
+  "AF2", "AF5", "AF8", "AF11", "AF14", "AF17", "AF20", "AF22", "AF26", "AG4", "AG7", "AG10",
+  "AG13", "AG16", "AG19",
+]
+
+[values]
+part = "AB1234CDE"
+date_code = "2451"
+
+[[markings]]
+name = "part"
+text = "{part}"
+[[markings]]
+name = "date_code"
+text = "{date_code}"

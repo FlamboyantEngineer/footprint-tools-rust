@@ -9,13 +9,13 @@ Main tests: the tests of [`src/model.rs`](../crates/footprint-tools/src/model.rs
 
 - **FP-BODY-1.1** A model is a list of named, coloured solids. Every one is closed and faces outward,
   except the marking ink, which is a sheet: flat, or around a body for the bands of an axial or MELF part.
-- **FP-BODY-1.2** The names are `body`, `substrate` (BGA), `base`, `top`, `lid`, `flange`, `back`, `tab` and
+- **FP-BODY-1.2** The names are `body`, `substrate` (BGA), `cover`, `mask_1` and `mask_2` (metal-covered BGA), `base`, `top`, `lid`, `flange`, `back`, `tab` and
   `heatsink`, `seam`, `side_1`, `side_2`, `glaze`, `stub`, `rail_2`, `bar_1` onwards and `corner_1` onwards for other pieces of a body, those of section 6, `polarity_band`, `polarity_stripe` and `polarity_mark`, `pin_<number>` for every lead with its pad's
   number, `pin1_mark`, `marking_<name>`, and `paddle`, `tie_bar`, `die`, `resistive` and `pellet` inside (section 7). Several leads of one pad share a name.
 - **FP-BODY-1.3** Each solid has a material: body, metal, substrate or marking.
 - **FP-BODY-1.4** Default colours: black mold compound; tan for chips with a `CAP` prefix; near black
   for other chips; the warm gray `#66615E` for chip and molded inductors and beads; white ceramic for resistor arrays and tan for `CAP` ones; dark ceramic for bodies with
-  a metal lid, for ceramic grid arrays and for `CDIP`, whose seam is grey; metal for cans, lids and flanges; red for
+  a metal lid, for ceramic grid arrays and for `CDIP`, whose seam is grey; metal for cans, lids, covers and flanges; red for
   `LED` lenses; matte tin for leads, gold for those of headers, of ceramic bodies with a lid and of metal cases on a flange, which are gold too; solder for balls. `body.color`, `body.lead_color` and
   `body.marking_color` replace them, given as `#rrggbb`, `[r, g, b]`, `[r, g, b, a]` or a name: the
   colours of the resistor code, `amber`, and `clear`. A colour that
@@ -259,6 +259,10 @@ frames, and their sizes are estimates from the package around them, but for what
 - **FP-BODY-7.20** The ceramic of a `bga` or a `grid_array` is a `substrate`, the interconnect board, up to
   half of its height, and a frame on it that the lid closes. The die is on the board in the hollow under
   the lid.
+  Under a metal cover (FP-FAM-2.11) the die is on the laminate, and the cover is hollow around it. A raised cover
+  is as thick everywhere as its brim. A flat one stands on a foot 12 % of its shorter side wide, with a roof half as
+  thick as it is high. Without a `die_thickness` the die reaches up to the cover, which takes its heat; the paste
+  between them is not drawn.
 - **FP-BODY-7.21** A crystal (`XTAL`) has a `quartz` in place of the die, which `die`, `die_at` and
   `die_thickness` are for. In ceramic it lies on two `mount` pieces at one end of the hollow under the lid.
   In a can its two leads go through the base in an `insulator` of glass each and hold it as clips: a disc
