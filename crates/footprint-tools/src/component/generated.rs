@@ -15,12 +15,13 @@ use crate::solid::{Material, Solid};
 use crate::spec::MountingHole;
 use crate::visible::{visible, without_walls};
 
-/// The 3D model that [`crate::generate`] made of any family, as a component in the package
-/// frame: every solid bound to its contact, with the bounds of the picked dimensions.
+/// The 3D model that [`crate::generate`] made of any family, as a component about
+/// [`Generated::body_origin`]: every solid bound to its contact, with the bounds of the picked dimensions.
 ///
 /// It is a [`Component::Supplied`]: rounded leads have no exact blocks to report. Draw it with
-/// [`super::meshes`] and write it with [`super::glb`]; its STEP file comes from
-/// [`crate::export::step::write`] of [`Generated::model`]. Its markings are parts of the body.
+/// [`super::meshes`] and write it with [`super::glb`]; its STEP file, with the same
+/// origin, comes from [`crate::export::step::write`] of [`Generated::model_about_body`]. Its
+/// markings are parts of the body.
 ///
 /// ```
 /// use std::collections::BTreeMap;

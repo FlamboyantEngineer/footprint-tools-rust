@@ -310,6 +310,21 @@ pub struct Generated {
 }
 
 impl Generated {
+    /// The origin of a component of this package, in the frame of its footprint and
+    /// [`model`](Self::model): the middle of the largest body with what sticks out of it. A tab or
+    /// a row of pins at one side leaves it off the origin of the footprint. The lands of
+    /// [`explicit::from_generated`] and the parts of [`component::from_generated`] are about it.
+    pub fn body_origin(&self) -> [f64; 2] {
+        seat::origin(self)
+    }
+
+    /// The model about [`body_origin`](Self::body_origin): what the STEP file of a component of
+    /// this package is written from.
+    pub fn model_about_body(&self) -> Model {
+        let [x, y] = self.body_origin();
+        self.model.clone().moved([-x, -y, 0.0])
+    }
+
     /// Whether the solid `name` of the model is a solder ball.
     pub(crate) fn is_ball(&self, name: &str) -> bool {
         let number = name.strip_prefix("pin_").unwrap_or_default();

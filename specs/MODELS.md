@@ -23,6 +23,8 @@ Main tests: the tests of [`src/model.rs`](../crates/footprint-tools/src/model.rs
   neither a name nor six hexadecimal digits after one `#` or none.
 - **FP-BODY-1.5** `model.colors` colours single solids of a generated model by name. See
   [SUPPLIED-MODELS.md](SUPPLIED-MODELS.md#3-parts-and-colours).
+- **FP-BODY-1.8** `Model::moved` moves a model with the surfaces that its facets stand for. A marking on the top
+  moves with it; one on another side counts from the middle of that side and stays.
 
 ## 2. Leads
 

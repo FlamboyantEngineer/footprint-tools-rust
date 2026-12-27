@@ -11,7 +11,8 @@ conventions.
 
 - **FP-CONV-1.1** Lengths are millimetres as 64-bit floats, angles degrees counter-clockwise.
 - **FP-CONV-1.2** Plan coordinates are seen from the top: X right, Y up, the package centre at the
-  origin.
+  origin. This is the frame of the footprint and of its model. The one of a component, its STEP file and
+  its recommendation is about the middle of the body, see [COMPONENT.md](COMPONENT.md#7-from-a-generated-package).
 - **FP-CONV-1.3** Height is Z, up. The board's surface is at Z = 0, and model contacts stand on it.
 - **FP-CONV-1.4** Pin 1 is at the top left. Pins are numbered counter-clockwise: down the left side,
   right along the bottom, up the right side, left along the top.
