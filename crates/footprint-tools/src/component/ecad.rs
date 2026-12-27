@@ -684,9 +684,14 @@ fn file(index: usize, _: &str, _: &Model3d, _: &[u8]) -> Result<Vec<SourceMesh>,
 fn file(index: usize, name: &str, entry: &Model3d, bytes: &[u8]) -> Result<Vec<SourceMesh>, Error> {
     use ecad_model::board::ModelFormat;
     use pcb_scene3d::gzip::{gunzip, is_gzip};
-    use pcb_scene3d::loaders::{load_bytes, model_format};
+    use pcb_scene3d::loaders::{ModelError, model_format, read_bytes};
 
     let fail = |rule, detail: &str| Err(Error::new(rule, Subject::Model(index), detail));
+    let unread = |why: ModelError, corrupt: &str| match why {
+        ModelError::TooLarge(_) => fail(Rule::Count, &why.to_string()),
+        ModelError::Unsupported => fail(Rule::Format, &why.to_string()),
+        _ => fail(Rule::Corrupt, corrupt),
+    };
     if bytes.len() > MAX_BYTES {
         return fail(Rule::Count, "a model file has at most 256 MiB");
     }
@@ -697,8 +702,8 @@ fn file(index: usize, name: &str, entry: &Model3d, bytes: &[u8]) -> Result<Vec<S
     let inflated;
     let bytes = if is_gzip(bytes) {
         match gunzip(bytes, MAX_BYTES) {
-            Some(b) => inflated = b,
-            None => return fail(Rule::Corrupt, "the compressed file is damaged or too large"),
+            Ok(b) => inflated = b,
+            Err(why) => return unread(why, "the compressed file is damaged"),
         }
         &inflated
     } else {
@@ -715,9 +720,9 @@ fn file(index: usize, name: &str, entry: &Model3d, bytes: &[u8]) -> Result<Vec<S
     match format {
         #[cfg(feature = "step")]
         ModelFormat::Step => {
-            let parts = pcb_scene3d::step::parts(&String::from_utf8_lossy(bytes));
-            let Some(parts) = parts else {
-                return fail(Rule::Corrupt, "the file does not read as a STEP model");
+            let parts = match pcb_scene3d::step::parts(bytes) {
+                Ok(parts) => parts,
+                Err(why) => return unread(why, "the file does not read as a STEP model"),
             };
             Ok((parts.into_iter())
                 .map(|p| mesh(p.id, p.name, p.color, p.mesh))
@@ -729,11 +734,9 @@ fn file(index: usize, name: &str, entry: &Model3d, bytes: &[u8]) -> Result<Vec<S
             "this build reads no STEP models (feature `step`)",
         ),
         ModelFormat::Wrl | ModelFormat::Stl => {
-            let Some(model) = load_bytes(bytes, format) else {
-                return fail(
-                    Rule::Corrupt,
-                    "the file does not read as a VRML or STL model",
-                );
+            let model = match read_bytes(bytes, format) {
+                Ok(model) => model,
+                Err(why) => return unread(why, "the file does not read as a VRML or STL model"),
             };
             // An STL file has no colours.
             let color = |i: usize| {

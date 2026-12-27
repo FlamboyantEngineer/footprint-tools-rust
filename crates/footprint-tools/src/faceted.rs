@@ -7,7 +7,7 @@
 use std::collections::{HashMap, HashSet};
 
 use ecad_model::board::{Model3d, ModelFormat, ModelSource};
-use pcb_scene3d::loaders::load_bytes;
+use pcb_scene3d::loaders::read_bytes;
 use pcb_scene3d::mesh::Mesh;
 
 use crate::Error;
@@ -36,8 +36,8 @@ pub fn to_step(model: &Model3d) -> Result<Model3d, Error> {
     let ModelSource::Embedded { name, data } = &model.source else {
         return Err(Error::Invalid("the 3D model is not embedded".into()));
     };
-    let read = load_bytes(data, model.format)
-        .ok_or_else(|| Error::Parse(format!("{name} is not a VRML or STL model")))?;
+    let read = read_bytes(data, model.format)
+        .map_err(|why| Error::Parse(format!("{name} is not a VRML or STL model: {why}")))?;
     let shown = |m: &pcb_scene3d::Material| -> Rgba {
         let [r, g, b, a] = m.color;
         [srgb(r), srgb(g), srgb(b), a]

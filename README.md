@@ -70,12 +70,12 @@ feature; without `toml`, specs are read as JSON alone.
 
 | Feature | Adds | Other crates built |
 | --- | --- | --- |
-| none | | 22 |
+| none | | 23 |
 | `toml` (default) | Specs as TOML text | 28 |
 | `pdf` | Reading the pages of a datasheet PDF | 74 |
 | `models` | Supplied VRML and STL models | 31 |
 | `step` | `models`, and supplied STEP models with colours for their parts | 109 |
-| `symbols` | [Schematic symbols](specs/SYMBOLS.md) from electrical pins and optional drawings | Default set plus `schematic-tools` |
+| `symbols` | [Schematic symbols](specs/SYMBOLS.md) from electrical pins and optional drawings, and `part::draw` for a symbol with its footprint | Default set |
 
 ## Command line
 
@@ -229,7 +229,7 @@ A matching mechanical symbol uses `"pins":[]`. For a custom drawing, also give a
 
 Enable `features = ["symbols"]` on the `footprint-tools` dependency. Give
 `footprint_tools::symbol::SymbolSpec` a symbol name and electrical pins. By default
-`build()` lays them out around a rectangle. Supply `drawing` to choose the artwork
+`build` lays them out around a rectangle. Supply `drawing` to choose the artwork
 and position every pin, for example to draw a capacitor with two vertical plates.
 
 This example uses `serde_json = "1"`. The `#[cfg]` guard runs it when this library tests
@@ -240,7 +240,7 @@ on its dependency.
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(feature = "symbols")]
     {
-        use footprint_tools::symbol::SymbolSpec;
+        use footprint_tools::symbol::{SymbolSpec, build};
         use serde_json::json;
 
         let spec: SymbolSpec = serde_json::from_value(json!({
@@ -260,7 +260,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 ]
             }
         }))?;
-        let drawn = spec.build()?;
+        let drawn = build(&spec)?;
         assert_eq!(drawn.symbol.graphics.len(), 2);
         assert_eq!(drawn.symbol.pins.len(), 2);
     }

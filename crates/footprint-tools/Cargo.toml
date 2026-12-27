@@ -10,9 +10,11 @@ documentation = "https://github.com/FlamboyantEngineer/footprint-tools-rust/tree
 readme = "../../README.md"
 keywords = ["pcb", "footprint", "land-pattern", "step", "jedec"]
 categories = ["science", "graphics"]
+# The test data has material of others, see THIRD-PARTY.md.
+exclude = ["/tests"]
 
 [dependencies]
-schematic-tools = { workspace = true, optional = true }
+schematic-tools = { workspace = true }
 ecad-model = { workspace = true }
 ecad-draw = { workspace = true }
 serde = { workspace = true }
@@ -28,9 +30,9 @@ pcb-scene3d = { workspace = true, optional = true }
 [features]
 default = ["toml"]
 # Specs as TOML text (`Spec::from_toml`, `Spec::to_toml`). JSON always works.
-toml = ["dep:toml"]
+toml = ["dep:toml", "schematic-tools/toml"]
 # Schematic symbol artwork and pin placement.
-symbols = ["dep:schematic-tools"]
+symbols = []
 # Reading dimension tables from datasheet PDFs.
 pdf = ["dep:hayro-interpret"]
 # Pictures of their pages.

@@ -31,7 +31,7 @@ use std::fmt::Write as _;
 use std::sync::Arc;
 
 use ecad_draw::board::{BoardOptions, board_drawing};
-use ecad_egui::{DrawingView, Projection, Scene3dData, Scene3dView};
+use ecad_egui::{DrawingView, Projection, Scene3dData, Scene3dView, triangles_text};
 use ecad_model::board::{Model3d, ModelFormat, ModelSource};
 use ecad_model::geometry::to_mm;
 use eframe::egui;
@@ -43,7 +43,7 @@ use footprint_tools::spec::{Family, Marking, SuppliedModel};
 use footprint_tools::supplied::ModelFile;
 use footprint_tools::{Generated, Pick, Settings, Spec, generate_with};
 use list::{Asked, List};
-use pcb_scene3d::loaders::{LoadedModel, ModelLoader, load_bytes};
+use pcb_scene3d::loaders::{LoadedModel, ModelError, ModelLoader, read_bytes};
 use rusty_components::{
     Banner, Button, Checkbox, DockPane, DockPaneUi, DockPanel, DockPosition, Glyph, Input,
     Orientation, Pane, PropertyPanel, PropertyRow, PropertySection, SegmentedChoice, Size,
@@ -134,21 +134,21 @@ struct LastModel {
 }
 
 impl ModelLoader for LastModel {
-    fn load(&mut self, model: &Model3d) -> Option<LoadedModel> {
+    fn try_load(&mut self, model: &Model3d) -> Result<LoadedModel, ModelError> {
         let ModelSource::Embedded { name, data } = &model.source else {
-            return None;
+            return Err(ModelError::NotFound);
         };
         if name == GENERATED {
-            return Some(std::mem::take(&mut self.generated));
+            return Ok(std::mem::take(&mut self.generated));
         }
         if let Some((last, read)) = &self.read
             && Arc::ptr_eq(last, data)
         {
-            return Some(read.clone());
+            return Ok(read.clone());
         }
-        let read = load_bytes(data, model.format)?;
+        let read = read_bytes(data, model.format)?;
         self.read = Some((data.clone(), read.clone()));
-        Some(read)
+        Ok(read)
     }
 }
 
@@ -434,7 +434,7 @@ impl ViewerApp {
             // Its die is not what is looked at.
             self.pins.through = through;
         }
-        let data = self.layers.follow(&scene, whole);
+        let data = self.layers.follow(whole);
         if let Some(v) = &mut self.view3d {
             v.set_data(data);
         } else {
@@ -995,23 +995,6 @@ fn isometric(v: &mut Scene3dView) {
 fn model_triangles(scene: &Scene3dData) -> usize {
     let model = scene.meshes.iter().filter(|m| m.component.is_some());
     model.map(|m| m.indices.len() / 3).sum()
-}
-
-/// A number of triangles in words, with its thousands grouped.
-fn triangles_text(count: usize) -> String {
-    let digits = count.to_string();
-    let mut text = String::new();
-    for (i, digit) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i).is_multiple_of(3) {
-            text.push(',');
-        }
-        text.push(digit);
-    }
-    text + if count == 1 {
-        " triangle"
-    } else {
-        " triangles"
-    }
 }
 
 /// Controls over the top corner of a view. Added after the view, they take the clicks.
@@ -1817,7 +1800,7 @@ mod tests {
             let spec = Spec::from_toml(&format!("jedec = \"{package}\"")).expect("a spec");
             let made = generate_with(&spec, Pick::Nom, &BTreeMap::new(), &Settings::default());
             let wrl = export::wrl::write(&made.expect("generates").model);
-            let read = load_bytes(wrl.as_bytes(), ModelFormat::Wrl).expect("a model");
+            let read = read_bytes(wrl.as_bytes(), ModelFormat::Wrl).expect("a model");
             read.meshes.iter().map(|m| m.indices.len() / 3).sum()
         };
         let small = triangles_text(made("0603"));
@@ -1832,18 +1815,6 @@ mod tests {
         assert_ne!(small, large);
         assert!(h.query_by_label(&large).is_some(), "{large}");
         assert!(h.query_by_label(&small).is_none());
-    }
-
-    #[test]
-    fn thousands_are_grouped() {
-        for (count, text) in [
-            (1, "1 triangle"),
-            (999, "999 triangles"),
-            (1_000, "1,000 triangles"),
-            (1_234_567, "1,234,567 triangles"),
-        ] {
-            assert_eq!(triangles_text(count), text);
-        }
     }
 
     /// FP-VIEW-4.5: the user's text has no other copy.

@@ -296,9 +296,9 @@ mod file {
         let chosen: Vec<_> = (found.iter().zip(&wanted))
             .filter_map(|(p, c)| Some((p, (*c)?)))
             .collect();
-        let text = recolor(&String::from_utf8_lossy(bytes), &chosen)
-            .ok_or_else(|| Error::Invalid(format!("{name} takes no colours")))?;
-        Ok((text.into_bytes(), wanted))
+        let text = recolor(bytes, &chosen)
+            .map_err(|why| Error::Invalid(format!("{name} takes no colours: {why}")))?;
+        Ok((text, wanted))
     }
 
     /// Reads the parts of a STEP file, which for a manufacturer's can take seconds.
@@ -312,8 +312,8 @@ mod file {
                 "{name} is not a STEP file: only those have parts to colour"
             )));
         }
-        parts(&String::from_utf8_lossy(bytes))
-            .ok_or_else(|| Error::Parse(format!("{name} does not read as a STEP model")))
+        parts(bytes)
+            .map_err(|why| Error::Parse(format!("{name} does not read as a STEP model: {why}")))
     }
 }
 

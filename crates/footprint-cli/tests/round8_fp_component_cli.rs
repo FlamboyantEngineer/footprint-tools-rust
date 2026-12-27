@@ -309,7 +309,7 @@ fn both_libraries_say_what_they_leave_out() {
     let out = fptool(&dir, &args);
     assert!(out.status.success(), "{out:?}");
     let said = said(&out);
-    assert_eq!(said.matches("the component height").count(), 1, "{said}");
+    assert_eq!(said.matches("component height").count(), 1, "{said}");
     assert!(said.contains("fptool: KiCad: RESC1608"), "{said}");
 }
 

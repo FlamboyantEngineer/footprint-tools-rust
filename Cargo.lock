@@ -2598,6 +2598,7 @@ dependencies = [
  "ecad-model",
  "serde",
  "serde_json",
+ "toml",
 ]
 
 [[package]]

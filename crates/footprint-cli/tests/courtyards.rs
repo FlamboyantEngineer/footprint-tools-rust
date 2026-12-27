@@ -60,7 +60,7 @@ fn every_package_has_a_courtyard_in_both_libraries() {
 
         let board = ecad::to_board(&g.footprint, vec![]);
         let options = kicad_tools::write::FootprintOptions::default();
-        let file = kicad_tools::write::footprint_with_report(&board, &options).expect("KiCad");
+        let file = kicad_tools::write::footprint(&board, &options).expect("KiCad");
         let kicad = kicad_tools::pcb::read_footprint("a.kicad_mod", &file.text).expect("reads");
         let options = altium_tools::write::LibraryOptions {
             file_name: "a.PcbLib".into(),

@@ -642,7 +642,7 @@ mod refined {
     use footprint_tools::spec::{ModelArea, SuppliedModel};
     use footprint_tools::supplied::{ModelFile, to_step};
     use footprint_tools::{Generated, export, parts};
-    use pcb_scene3d::loaders::load_bytes;
+    use pcb_scene3d::loaders::read_bytes;
 
     fn part() -> Generated {
         super::generate("jedec = \"SOT-23\"")
@@ -662,7 +662,7 @@ mod refined {
         let ModelSource::Embedded { data, .. } = &model.source else {
             panic!("not embedded");
         };
-        let read = load_bytes(data, model.format).expect("reads");
+        let read = read_bytes(data, model.format).expect("reads");
         let look = read.materials.into_iter();
         look.map(|m| (m.name, m.metallic > 0.5)).collect()
     }

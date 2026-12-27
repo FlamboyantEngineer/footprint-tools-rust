@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 
+use footprint_tools::part::Files;
 use footprint_tools::supplied::ModelFile;
 use footprint_tools::symbol::SymbolSpec;
 use footprint_tools::{Pick, Spec, ecad, edit, export, generate, part, parts};
@@ -22,6 +23,11 @@ fn step(spec: &str) -> Vec<u8> {
     export::step::write(&made.model, &export::step::StepInfo::default()).into_bytes()
 }
 
+/// The manufacturer's file of a part.
+fn with(model: &mut ModelFile) -> Files<'_> {
+    Files { model: Some(model) }
+}
+
 const SOIC: &str = "jedec = 'MS-012-AA'\n";
 
 /// FP-PART-1.1, FP-PART-1.2
@@ -30,14 +36,27 @@ fn everything_to_check_is_in_one_list() {
     let text = format!("{SOIC}dims = {{ Q = 1.0 }}\n[model]\nfile = 'models/a.step'\n");
     let spec = Spec::from_toml(&text).expect("a spec");
     let mut file = ModelFile::new("models/a.step", &step(SOIC));
-    let drawn = part::draw(Some(&symbol(9)), Some(&spec), Some(&mut file)).expect("draws");
+    let drawn = part::draw(Some(&symbol(9)), Some(&spec), with(&mut file)).expect("draws");
     for what in [
         "no pad for pin 9",
         "rows not used by this family: Q",
         "more than one way around",
     ] {
-        let found = drawn.warnings.iter().filter(|w| w.contains(what)).count();
+        let found = drawn
+            .warnings
+            .iter()
+            .filter(|w| w.message.contains(what))
+            .count();
         assert_eq!(found, 1, "{what}: {:?}", drawn.warnings);
+    }
+
+    let codes: Vec<&str> = drawn.warnings.iter().map(|w| w.code.as_str()).collect();
+    for code in [
+        schematic_tools::codes::PIN_WITHOUT_PAD,
+        part::GENERATOR_NOTE,
+        part::MODEL_FIT,
+    ] {
+        assert!(codes.contains(&code), "{code}: {codes:?}");
     }
 
     // The manufacturer's model is on both boards.
@@ -58,12 +77,12 @@ fn everything_to_check_is_in_one_list() {
 /// FP-PART-1.1
 #[test]
 fn a_part_can_be_one_half_only() {
-    let drawn = part::draw(Some(&symbol(2)), None, None).expect("draws");
+    let drawn = part::draw(Some(&symbol(2)), None, Files::default()).expect("draws");
     assert!(drawn.symbol.is_some() && drawn.library_board().is_none());
     assert!(drawn.mounted_board(1.0).is_none() && drawn.model_parts(None).is_empty());
     let spec = Spec::from_toml(SOIC).expect("a spec");
-    let drawn = part::draw(None, Some(&spec), None).expect("draws");
-    assert_eq!(drawn.warnings, [""; 0]);
+    let drawn = part::draw(None, Some(&spec), Files::default()).expect("draws");
+    assert_eq!(drawn.warnings, []);
     let made = drawn.footprint.as_ref().expect("a footprint");
     assert_eq!(drawn.library_board(), Some(ecad::library_board(made)));
     assert_eq!(
@@ -79,8 +98,8 @@ fn a_mechanical_part_has_nothing_to_check() {
                 [[footprint.holes]]\nat = [0.0, 0.0]\ndiameter = 3.2\n[model]\nfile = 'a.step'\n";
     let spec = Spec::from_toml(text).expect("a spec");
     let mut file = ModelFile::new("a.step", &step(SOIC));
-    let drawn = part::draw(Some(&symbol(0)), Some(&spec), Some(&mut file)).expect("draws");
-    assert_eq!(drawn.warnings, [""; 0]);
+    let drawn = part::draw(Some(&symbol(0)), Some(&spec), with(&mut file)).expect("draws");
+    assert_eq!(drawn.warnings, []);
     assert_eq!(drawn.symbol.as_ref().expect("a symbol").pins.len(), 0);
     let model = drawn.model.as_ref().expect("placed");
     assert_eq!(model.rotation, [0.0; 3]);
@@ -105,7 +124,7 @@ fn an_error_says_which_half() {
         (None, Some(&model), Some(&mut other), "3D model: "),
         (None, Some(&model), Some(&mut broken), "3D model: "),
     ] {
-        let e = part::draw(symbol, footprint, file)
+        let e = part::draw(symbol, footprint, Files { model: file })
             .expect_err(what)
             .to_string();
         assert!(e.contains(what), "{what}: {e}");
