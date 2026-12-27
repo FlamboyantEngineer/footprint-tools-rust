@@ -513,10 +513,22 @@ pub(crate) fn standing(
                 continue;
             }
             let [lo, hi] = land.bounds();
-            out[i] = (pieces.iter().map(Piece::center))
-                .filter(|c| (0..2).all(|k| (lo[k]..=hi[k]).contains(&c[k])))
-                .map(|c| distance(c, land.center))
-                .min_by(f64::total_cmp);
+            let ends_here = |p: &&Piece| {
+                let c = p.center();
+                (0..2).all(|k| (lo[k]..=hi[k]).contains(&c[k]))
+            };
+            // A flat lead goes on inside the body, at the same height, but is no wider than its land.
+            let goes_on = |p: &&Piece| {
+                (0..2).all(|k| p.0[0][k] <= land.center[k] && land.center[k] <= p.0[1][k])
+                    && (0..2).any(|k| p.extent(k) <= hi[k] - lo[k] + JOIN)
+            };
+            let nearest = |found: &mut dyn Iterator<Item = &Piece>| {
+                found
+                    .map(|p| distance(p.center(), land.center))
+                    .min_by(f64::total_cmp)
+            };
+            out[i] = nearest(&mut pieces.iter().filter(ends_here))
+                .or_else(|| nearest(&mut pieces.iter().filter(goes_on)));
         }
         // A chip that is one solid lies on both of its lands with its middle on neither.
         if !drilled

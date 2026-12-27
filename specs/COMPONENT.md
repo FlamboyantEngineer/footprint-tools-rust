@@ -94,7 +94,7 @@ A manufacturer's model for a generated footprint is [another thing](SUPPLIED-MOD
   several parts are bound to a contact, one of them on it is enough, and the others stand on no other
   contact. The seat of a part with pegs or pins is the lowest point over any contact on
   the board. Each part is looked at by itself, so a terminal that ends level with the body beside it stands
-  on its contact.
+  on its contact, and so does a flat lead that goes on inside the body, when it is no wider than the contact.
   A generated package has no seat to report.
 - **FP-COMP-4.8** `Supplied::check` refuses the first unmatched contact, conflict or, when pin 1 matters,
   ambiguous way around.
