@@ -10,7 +10,7 @@ use crate::Error;
 use crate::footprint::pin1_mirror;
 use crate::package::{Body, BodyKind, Lead, Outline, Package, PlateAxis, Section, Shape, Side};
 use crate::panel::Panel;
-use crate::solid::{Material, Rgba, Solid};
+use crate::solid::{Curve, CurveShape, Material, Rgba, Solid};
 use crate::spec::{Face, Marking, Pin1Mark};
 
 /// Default colours.
@@ -1177,15 +1177,15 @@ fn lead_solid(name: &str, color: Rgba, lead: &Lead, body: &Body) -> Option<Solid
             if *height > MOST_BALL * diameter {
                 // Higher than a ball can be: a column.
                 let foot = [at[0], at[1], 0.0];
-                return Some(Solid::cylinder(
-                    name,
-                    color,
-                    m,
-                    foot,
-                    diameter / 2.0,
-                    *height,
-                    BALL.0,
-                ));
+                let r = diameter / 2.0;
+                let mut column = Solid::cylinder(name, color, m, foot, r, *height, BALL.0);
+                column.curves.push(Curve {
+                    shape: CurveShape::Cylinder([0.0, 0.0, 1.0]),
+                    center: foot,
+                    radius: r,
+                    concave: false,
+                });
+                return Some(column);
             }
             // One that is hardly flattened is a little larger, so that it reaches the body.
             let r = (diameter / 2.0).max(height / 1.97);

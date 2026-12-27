@@ -187,12 +187,22 @@ fn the_die_is_under_the_cover() {
     assert!(generate(&spec, Pick::Nom, &BTreeMap::new()).is_err());
 }
 
-/// FP-BODY-2.4: a ball has 8 sides and 3 bands.
+/// FP-BODY-2.4: a ball has 8 sides and 3 bands and shades smoothly, and so does the column of a higher one.
 #[test]
-fn balls_are_light() {
-    let ball = made(&small("raised_cover", ""));
-    let ball = solid(&ball, "pin_A1").mesh();
-    assert_eq!(ball.indices.len() / 3, 3 * 8 * 2 + 2 * 6);
+fn balls_are_light_and_smooth() {
+    for (height, count) in [
+        (0.4, 3 * 8 * 2 + 2 * 6),
+        (0.55, 3 * 8 * 2 + 2 * 6),
+        (0.7, 8 * 2 + 2 * 6),
+    ] {
+        let text = small("raised_cover", "").replace("A1 = 0.4", &format!("A1 = {height}"));
+        let g = made(&text);
+        let ball = solid(&g, "pin_A1");
+        assert_eq!(ball.mesh().indices.len() / 3, count, "{height}");
+        let flat = (0..ball.faces.len()).filter(|i| ball.face_curve(*i).is_none());
+        let level = |i: usize| ball.face_normal(&ball.faces[i])[2].abs() > 0.999;
+        assert!(flat.clone().all(level), "{height}: {}", flat.count());
+    }
 }
 
 /// FP-ELEM-1.1: the laminate and its solder mask are one element.
