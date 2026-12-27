@@ -184,3 +184,23 @@ fn joined_parts_are_one_closed_solid() {
     assert!(step.contains("CYLINDRICAL_SURFACE"));
     assert!(Solid::joined(&[]).is_none());
 }
+
+/// FP-FILE-1.1: every edge has two faces, also where a round leg touches a side of its plate in one point.
+#[test]
+fn a_leg_that_touches_the_edge_of_its_plate_shares_its_edges() {
+    let plate = rect([0.0, 0.0, 20.0, 10.0]);
+    let plate = Solid::prism("core", C, Material::Body, &plate, 0.0, 2.0);
+    let round: Vec<_> = (0..48)
+        .map(|i| f64::from(i) * std::f64::consts::TAU / 48.0)
+        .map(|t| [10.0 + 3.0 * t.cos(), 3.0 + 3.0 * t.sin()])
+        .collect();
+    let leg = Solid::prism("core", C, Material::Body, &round, 2.0, 4.0);
+    let step = step_of(Solid::joined(&[&plate, &leg]).expect("one solid"));
+    let edges = step.lines().filter_map(|l| l.split_once("=EDGE_CURVE("));
+    let edges: Vec<_> = edges.map(|(id, _)| id).collect();
+    assert!(edges.len() > 12);
+    for edge in edges {
+        let used = |sense: &str| step.matches(&format!("*,*,{edge},{sense})")).count();
+        assert_eq!([used(".T."), used(".F.")], [1, 1], "{edge}");
+    }
+}

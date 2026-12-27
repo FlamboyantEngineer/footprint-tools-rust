@@ -657,15 +657,22 @@ fn halves(s: &Solid, group: &[usize], c: Curve) -> Option<[(usize, Vec<u32>); 2]
 }
 
 /// Splits a loop into edges, as vertex runs that share their ends: all of a curved patch's
-/// border with one neighbour is one edge.
-fn runs(l: &[u32], own: usize, all: &[Patch], left: &HashMap<(u32, u32), usize>) -> Vec<Vec<u32>> {
+/// border with one neighbour is one edge, unless one of `ends` is on it.
+fn runs(
+    l: &[u32],
+    own: usize,
+    all: &[Patch],
+    left: &HashMap<(u32, u32), usize>,
+    ends: &HashSet<u32>,
+) -> Vec<Vec<u32>> {
     let n = l.len();
     let beside = |k: usize| left.get(&(l[(k + 1) % n], l[k % n])).copied();
     // Whether the edge that ends in vertex `k` goes on after it.
     let goes_on = |k: usize| {
         let (a, b) = (beside(k + n - 1), beside(k));
         let round = |p: usize| all[p].curve.is_some();
-        a == b && a.is_some_and(|p| round(p) || round(own))
+        let ends = ends.contains(&l[k % n]);
+        !ends && a == b && a.is_some_and(|p| round(p) || round(own))
     };
     let Some(first) = (0..n).find(|k| !goes_on(*k)) else {
         return (0..n).map(|k| vec![l[k], l[(k + 1) % n]]).collect();
@@ -787,11 +794,18 @@ fn write_shell(w: &mut Writer, s: &Solid, faces: &[usize]) -> usize {
     // By the patches on both sides and the end vertices, with the vertex it starts from.
     let mut edges: HashMap<[usize; 4], (usize, u32)> = HashMap::new();
     let mut face_ids = Vec::new();
+    // Where a round leg touches the edge of its plate, an edge ends for the plate and would go on for the leg.
+    let none = HashSet::new();
+    let loops = (all.iter().enumerate()).flat_map(|(own, p)| p.loops.iter().map(move |l| (own, l)));
+    let ends: HashSet<u32> = loops
+        .flat_map(|(own, l)| runs(l, own, &all, &left, &none))
+        .filter_map(|run| run.first().copied())
+        .collect();
     for (own, patch) in all.iter().enumerate() {
         let mut bounds = Vec::new();
         for (li, l) in patch.loops.iter().enumerate() {
             let mut oriented = Vec::with_capacity(l.len());
-            for run in runs(l, own, &all, &left) {
+            for run in runs(l, own, &all, &left, &ends) {
                 let (a, b) = (run[0], run[run.len() - 1]);
                 let other = left.get(&(run[1], run[0])).copied().unwrap_or(own);
                 let key = [
