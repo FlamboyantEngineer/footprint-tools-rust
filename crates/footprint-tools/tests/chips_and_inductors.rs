@@ -75,7 +75,7 @@ fn chip_inductors_are_warm_gray() {
 /// FP-FAM-7.4: chip diodes are black with a light band at the cathode, bridges have pin 1 marked.
 #[test]
 fn chip_diodes_show_their_cathode() {
-    for o in jedec::all() {
+    for o in jedec::outlines() {
         let id = o.id.as_str();
         if !(id.starts_with("DIODE-") || id.starts_with("BRIDGE-")) {
             continue;
@@ -226,7 +226,7 @@ fn dipped_arrays_stand_on_their_shoulders() {
 #[test]
 fn inductors_have_their_forms() {
     let mut count = 0;
-    for o in jedec::all() {
+    for o in jedec::outlines() {
         let id = o.id.as_str();
         let Some(rest) = id.strip_prefix("INDUCTOR-") else {
             continue;

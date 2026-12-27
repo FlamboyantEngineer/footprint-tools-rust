@@ -15,10 +15,17 @@ every outline at every pick, and [`tests/density.rs`](../crates/footprint-tools/
   only moves the tab of a `SOT-223` keeps its width. The empty positions of a ball pattern give way to a
   spec's own `pins.missing`, and to `pins.numbers`, which says of every position whether it is there.
 - **FP-OUT-1.5** The id is added to the footprint's keywords, as the outline spells it.
-- **FP-OUT-1.6** `jedec::all()` and `fptool list` give every outline with its standard and description.
+- **FP-OUT-1.6** `jedec::outlines()` and `fptool list` give every outline with its standard and description.
+  They are made once and shared; `jedec::find` borrows one. As JSON an outline has the keys `jedec`,
+  `standard`, `description`, `aliases`, `family` and `dims`.
 - **FP-OUT-1.7** `jedec::search(query)` gives the outlines that every word of the query is in, regardless
   of case: in the id, the standard, the description, another name, or a kind of package with its pin
   count, such as `SOIC-8`. A full package name goes to `lookup::find`, see [NAMES.md](NAMES.md).
+- **FP-OUT-1.8** `jedec::catalog::groups()` has every type of package that can be made, by group, for a host
+  that lets a person choose: at least one for each family and each form of name. An entry has a title
+  and its source, which is an outline, a name or a spec in TOML. Each outline is in one entry of its own
+  type, or stands behind the one it is a copy or a lying form of (`Entry::also`).
+  `catalog::mounted` gives the outline of the same part that stands or lies.
 
 ## 2. The outlines
 

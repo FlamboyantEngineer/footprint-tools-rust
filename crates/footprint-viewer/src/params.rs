@@ -4,12 +4,12 @@ use std::collections::BTreeMap;
 
 use eframe::egui;
 use footprint_tools::dim::{Dim, Qualifier};
+use footprint_tools::jedec::catalog::{self, Mount};
 use footprint_tools::spec::{Color, Contact, Face, Family, Finish, Form, Inside, Marking};
-use footprint_tools::{Spec, Table, jedec};
+use footprint_tools::{Spec, Table};
 use rusty_components::{Button, Input, PropertyRow, PropertySection, Size, ToggleButton};
 
 use crate::fields::{choice, color, count, length, number};
-use crate::lab::{self, Mount};
 
 /// The parameters of a spec that reads.
 #[derive(Default)]
@@ -99,11 +99,8 @@ fn mounting(
 /// The spec of the same package, mounted like this.
 fn mounted(spec: &Spec, mount: Mount) -> Spec {
     let mut s = spec.clone();
-    let turned = spec.jedec.as_deref().and_then(|id| {
-        let end = lab::MOUNTS.iter().find(|(m, _)| *m == mount)?.1;
-        jedec::find(&format!("{}{end}", lab::upright(id)))
-    });
-    if let Some(outline) = &turned {
+    let turned = (spec.jedec.as_deref()).and_then(|id| catalog::mounted(id, mount));
+    if let Some(outline) = turned {
         s.jedec = Some(outline.id.clone());
     }
     let family = match &turned {

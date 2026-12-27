@@ -42,7 +42,7 @@ fn clearance(a: &Land, b: &Land) -> f64 {
 
 #[test]
 fn every_outline_has_three_levels() {
-    for o in jedec::all() {
+    for o in jedec::outlines() {
         let s = spec(&format!("jedec = \"{}\"", o.id));
         let [a, b, c] = Density::ALL.map(|d| at(&s, d));
         // Larger lands and courtyards from least to most material, one name each. The lands of

@@ -198,7 +198,7 @@ fn names_lead_to_the_registered_variation() {
 #[test]
 fn leads_of_every_dual_in_line_outline_fit_its_body() {
     let mut seen = 0;
-    for o in jedec::all() {
+    for o in jedec::outlines() {
         let Family::DualInLine { pins, .. } = o.family() else {
             continue;
         };
@@ -282,7 +282,7 @@ fn names_of_two_standards_mean_one_outline() {
 #[test]
 fn leads_and_hole_of_every_flanged_outline_fit() {
     let mut seen = 0;
-    for o in jedec::all() {
+    for o in jedec::outlines() {
         let Family::Flange { pins, .. } = o.family() else {
             continue;
         };

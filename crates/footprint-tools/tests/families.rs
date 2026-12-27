@@ -247,7 +247,7 @@ fn no_value_of_any_form_panics() {
             .clone()
             .or_else(|| {
                 let id = spec.jedec.as_deref()?;
-                footprint_tools::jedec::find(id).map(|o| o.family())
+                footprint_tools::jedec::find(id).map(footprint_tools::jedec::Outline::family)
             })
             .unwrap();
         for row in family.rows() {

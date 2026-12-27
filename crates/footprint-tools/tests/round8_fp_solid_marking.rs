@@ -92,7 +92,7 @@ fn placed_lines_leave_the_stack_alone() {
 
 #[test]
 fn the_dot_lies_on_the_flat_top_under_the_ink() {
-    let mut bodies: Vec<String> = (jedec::all().iter())
+    let mut bodies: Vec<String> = (jedec::outlines().iter())
         .map(|o| format!("jedec = \"{}\"\npolarized = true", o.id))
         .collect();
     // A steep draft, a large chamfer, and a chip far below the smallest outline.

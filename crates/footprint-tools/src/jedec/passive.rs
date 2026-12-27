@@ -183,7 +183,7 @@ fn melf() -> Vec<Outline> {
             "DO-213AB",
             "DIOMELF",
             "JEDEC DO-213-AB",
-            &["DO-213-AB", "MELF", "LL-41", "LL41", "SOD-106"],
+            &["DO-213-AB", "MELF", "LL-41", "LL41"],
             r(4.80, 5.20),
             r(2.39, 2.66),
             r(0.41, 0.55),

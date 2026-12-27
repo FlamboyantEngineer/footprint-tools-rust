@@ -92,7 +92,7 @@ fn check(what: &str, g: &Generated) {
 
 #[test]
 fn every_outline_is_sound_at_every_pick() {
-    for o in jedec::all() {
+    for o in jedec::outlines() {
         // Lamps take no text.
         let lines = if o.id.starts_with("LED") {
             ""
@@ -208,7 +208,7 @@ fn feet(id: &str, pick: Pick) -> Option<[f64; 4]> {
 #[test]
 fn feet_are_as_long_as_the_table_says() {
     let mut seen = 0;
-    for o in jedec::all() {
+    for o in jedec::outlines() {
         let made = PICKS.map(|pick| feet(&o.id, pick));
         for (pick, m) in PICKS.iter().zip(&made) {
             let Some([drawn, foot, out, _]) = *m else {

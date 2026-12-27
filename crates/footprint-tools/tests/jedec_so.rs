@@ -135,7 +135,7 @@ fn unregistered_sizes_are_typical() {
 #[test]
 fn rows_of_leaded_outlines_fit_together() {
     let mut bad = Vec::new();
-    for o in jedec::all() {
+    for o in jedec::outlines() {
         let sides = match o.family() {
             Family::GullWingDual { pins } if pins > 2 => vec![(pins / 2, "D")],
             Family::GullWingQuad { pins_x, pins_y } => vec![(pins_x, "D1"), (pins_y, "E1")],
@@ -176,13 +176,13 @@ fn rows_of_leaded_outlines_fit_together() {
 /// FP-OUT-1.6: no two outlines with gull wings are the same package.
 #[test]
 fn no_leaded_outline_is_there_twice() {
-    let gull = |o: &jedec::Outline| {
+    let gull = |o: &&jedec::Outline| {
         matches!(
             o.family(),
             Family::GullWingDual { .. } | Family::GullWingQuad { .. }
         )
     };
-    let all: Vec<_> = jedec::all().into_iter().filter(gull).collect();
+    let all: Vec<_> = jedec::outlines().iter().filter(gull).collect();
     let mut twice = Vec::new();
     for (k, o) in all.iter().enumerate() {
         for other in all.iter().skip(k + 1).filter(|x| o.is_same_package(x)) {

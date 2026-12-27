@@ -1,10 +1,163 @@
 //! Names as datasheets, distributors and the KiCad libraries write them.
 
 use super::ipc::share;
-use super::{Candidate, Named, complete, standard, unknown};
+use super::{Candidate, Named, Note, complete, standard, unknown};
 use crate::Error;
 use crate::jedec::{self, Outline};
 use crate::spec::{Family, Form};
+
+/// Whether a character stands between the words of a name.
+pub(super) fn is_separator(c: char) -> bool {
+    c.is_whitespace() || matches!(c, '_' | '-' | '/')
+}
+
+/// The makers that stand in front of a package in names of the KiCad libraries.
+const MAKERS: &[&str] = &[
+    "ALLEGRO",
+    "ALTERA",
+    "AMS",
+    "ANALOG",
+    "BOSCH",
+    "CYPRESS",
+    "DIODES",
+    "INFINEON",
+    "LATTICE",
+    "LINEAR",
+    "MAXIM",
+    "MICROCHIP",
+    "MICROSEMI",
+    "MPS",
+    "NEXPERIA",
+    "NORDIC",
+    "NXP",
+    "ONSEMI",
+    "QORVO",
+    "RENESAS",
+    "RICHTEK",
+    "ROHM",
+    "ST",
+    "STM",
+    "TI",
+    "TEXAS",
+    "TOSHIBA",
+    "VISHAY",
+    "WINBOND",
+    "XILINX",
+];
+
+/// The name of the package behind that of its maker, and behind the `PG-` of Infineon.
+pub(super) fn without_maker(text: &str) -> &str {
+    let text = match text.split_once('_') {
+        Some((maker, rest)) if MAKERS.contains(&maker) => rest,
+        _ => text,
+    };
+    text.strip_prefix("PG-").unwrap_or(text)
+}
+
+/// Reads a name whose text in parentheses is not part of it, as distributors write them:
+/// `8-SOIC (0.154", 3.90mm Width)` has the width of the body there, and `SOT-23-3 (TO-236)` another
+/// name, which is read when the first one is none.
+pub(super) fn with_aside(
+    text: &str,
+    read: impl Fn(&str) -> Result<Vec<Candidate>, Error>,
+) -> Result<Vec<Candidate>, Error> {
+    let aside = (text.split_once('(')).and_then(|(name, rest)| {
+        let (aside, more) = rest.split_once(')')?;
+        Some((format!("{} {}", name.trim(), more.trim()), aside.trim()))
+    });
+    let Some((name, aside)) = aside else {
+        return read(text);
+    };
+    let mut found = match read(name.trim()) {
+        Ok(found) => found,
+        Err(e) => return read(aside).map_err(|_| e),
+    };
+    let width = aside.split_once("MM WIDTH").and_then(|(before, _)| {
+        let number = before.rsplit(|c: char| c.is_whitespace()).next()?;
+        number.parse::<f64>().ok()
+    });
+    if let Some(width) = width {
+        let wide = |c: &Candidate| {
+            let body = c.spec.dims.get("E1").or_else(|| c.spec.dims.get("E"));
+            body.is_some_and(|d| (d.nominal() - width).abs() < 0.16)
+        };
+        if found.iter().any(wide) {
+            found.retain(wide);
+            return Ok(found);
+        }
+    } else if read(aside).is_ok() {
+        return Ok(found);
+    }
+    for c in &mut found {
+        c.notes.push(Note::NotRead {
+            words: vec![aside.to_owned()],
+        });
+    }
+    Ok(found)
+}
+
+/// Words that change neither the package nor its lands, or that are read elsewhere.
+const PLAIN: &[&str] = &[
+    "AK",
+    "BODY",
+    "CASE",
+    "EP",
+    "EXPOSED",
+    "FACEDOWN",
+    "FACEUP",
+    "HORIZONTAL",
+    "INLINE",
+    "KA",
+    "LEAD",
+    "LEADS",
+    "LENS",
+    "METRIC",
+    "MM",
+    "NARROW",
+    "PACKAGE",
+    "PAD",
+    "PB",
+    "PIN",
+    "PINS",
+    "PITCH",
+    "RADIAL",
+    "SLUGDOWN",
+    "SLUGUP",
+    "SMD",
+    "SMT",
+    "STAGGEREVEN",
+    "STAGGERODD",
+    "TABDOWN",
+    "TABUP",
+    "THERMALVIAS",
+    "TOPEP",
+    "VERTICAL",
+    "WIDE",
+    "WINDOW",
+];
+
+/// What to say of the words of a name that are not understood.
+///
+/// # Errors
+/// When one says that it is another part.
+fn unread<'a>(words: impl Iterator<Item = &'a str>) -> Result<Vec<Note>, Error> {
+    let mut notes = Vec::new();
+    let mut left = Vec::new();
+    for word in words {
+        match word {
+            "HANDSOLDER" | "HANDSOLDERING" => notes.push(Note::HandSoldering),
+            "SMDSOCKET" => {
+                return unknown("a socket on the surface of the board is another part");
+            }
+            _ if PLAIN.contains(&word) => {}
+            _ => left.push(word.to_owned()),
+        }
+    }
+    if !left.is_empty() {
+        notes.push(Note::NotRead { words: left });
+    }
+    Ok(notes)
+}
 
 /// A name without what separates its parts.
 fn key(text: &str) -> String {
@@ -27,11 +180,14 @@ const LEADING: &[&str] = &[
 ];
 
 /// The outlines whose id or other name this is, also with a KiCad name's additions around it.
-pub(super) fn outlines(text: &str) -> Vec<Candidate> {
+///
+/// # Errors
+/// When the additions say that it is another part.
+pub(super) fn outlines(text: &str) -> Result<Vec<Candidate>, Error> {
     let sized = text
         .split('_')
         .any(|w| w.starts_with('W') || sizes(w).is_some_and(|v| v.len() > 1));
-    let all = jedec::built_in();
+    let all = jedec::outlines();
     let mut from = text;
     loop {
         let mut head = from;
@@ -42,13 +198,12 @@ pub(super) fn outlines(text: &str) -> Vec<Candidate> {
                 .trim_end_matches('M')
                 .bytes()
                 .all(|c| c.is_ascii_digit());
-            let found: Vec<Outline> = all
+            let found: Vec<&Outline> = all
                 .iter()
                 .filter(|_| !chip)
                 // A size behind the name of a kind says which of its packages it is.
                 .filter(|o| head == from || !sized || o.kinds().is_empty())
                 .filter(|o| key(&o.id) == want || o.aliases().any(|a| key(a) == want))
-                .cloned()
                 .collect();
             if !found.is_empty() {
                 return with(&found, from.strip_prefix(head).unwrap_or_default());
@@ -60,14 +215,16 @@ pub(super) fn outlines(text: &str) -> Vec<Candidate> {
         }
         match from.split_once('_') {
             Some((first, rest)) if LEADING.contains(&first) => from = rest,
-            _ => return Vec::new(),
+            _ => return Ok(Vec::new()),
         }
     }
 }
 
 /// The outlines with what the rest of a KiCad name adds to them: the distance between the holes,
 /// and whether the part lies or stands.
-fn with(found: &[Outline], rest: &str) -> Vec<Candidate> {
+fn with(found: &[&Outline], rest: &str) -> Result<Vec<Candidate>, Error> {
+    let words = rest.split(is_separator).filter(|w| w.len() > 2);
+    let notes = unread(words.filter(|w| w.bytes().all(|b| b.is_ascii_uppercase())))?;
     let has = |word: &str| rest.contains(word);
     let holes = (rest.split('_'))
         .find_map(|w| w.strip_prefix('P').and_then(sizes))
@@ -108,9 +265,10 @@ fn with(found: &[Outline], rest: &str) -> Vec<Candidate> {
                 vertical: true,
             });
         }
+        c.notes.extend(notes.iter().cloned());
         all.push(c);
     }
-    all
+    Ok(all)
 }
 
 /// What a KiCad name of a flange-mounted part says of its leads: `P2.54x3.7mm` is the pitch in a
@@ -181,6 +339,12 @@ struct Parts {
     /// Its size.
     pad: Option<(f64, f64)>,
     grid: Option<(usize, usize)>,
+    /// Lands at the top and at the left of a grid array that has them only around its border.
+    border: Option<(usize, usize)>,
+    /// The pitch is written as in the KiCad libraries, whose names mention every exposed pad.
+    is_kicad: bool,
+    /// Words that were not understood.
+    unread: Vec<String>,
 }
 
 pub(super) fn sizes(text: &str) -> Option<Vec<f64>> {
@@ -193,8 +357,19 @@ pub(super) fn sizes(text: &str) -> Option<Vec<f64>> {
 
 fn split(text: &str) -> Result<Parts, Error> {
     let mut p = Parts::default();
-    let words = text.split(|c: char| c.is_whitespace() || matches!(c, '_' | '-' | '/'));
-    for word in words.filter(|w| !w.is_empty()) {
+    for word in text.split(is_separator).filter(|w| !w.is_empty()) {
+        // `X2SON` is a thinner `XSON`.
+        let thin = ["X1", "X2"].iter().find_map(|x| word.strip_prefix(x));
+        if let Some(rest) = thin.filter(|r| ["SON", "QFN", "DFN"].contains(r))
+            && p.kind.is_empty()
+        {
+            p.kind = format!("X{rest}");
+            continue;
+        }
+        if matches!(word, "I" | "II") && p.kind == "TSOP" {
+            p.kind = format!("TSOP-{word}");
+            continue;
+        }
         let digit = word.find(|c: char| c.is_ascii_digit());
         let (letters, number) = word.split_at(digit.unwrap_or(word.len()));
         if p.kind.is_empty() && !letters.is_empty() {
@@ -209,6 +384,7 @@ fn split(text: &str) -> Result<Parts, Error> {
             };
             p.pitch = Some(v[0]);
             p.pitch_y = v.get(1).copied();
+            p.is_kicad = true;
             continue;
         } else if letters == "W" {
             p.row = sizes(number).filter(|v| v.len() == 1).map(|v| v[0]);
@@ -225,8 +401,16 @@ fn split(text: &str) -> Result<Parts, Error> {
             let v = sizes(number).filter(|v| v.len() == 2);
             p.grid = v.map(|v| (v[0] as usize, v[1] as usize));
             continue;
+        } else if letters == "LAYOUTBORDER" {
+            let v = sizes(number.trim_end_matches('Y')).filter(|v| v.len() == 2);
+            let Some(v) = v else {
+                return unknown(format!("{word:?} is no border of lands, such as 3x4Y"));
+            };
+            p.border = Some((v[0] as usize, v[1] as usize));
+            continue;
         } else if !letters.is_empty() {
-            // `HandSoldering`, `ThermalVias` and the like.
+            p.exposed |= matches!(word, "EXPOSED" | "THERMALVIAS");
+            p.unread.push(word.to_owned());
             continue;
         }
         if number.ends_with("EP") {
@@ -264,24 +448,36 @@ pub(super) fn read(text: &str) -> Result<Vec<Candidate>, Error> {
     }
     let p = split(text)?;
     let kind = p.kind.as_str();
-    let same: Vec<&Outline> = (jedec::built_in().iter())
-        .filter(|o| o.kinds().contains(&kind))
-        .collect();
-    let Some(first) = same.first() else {
+    let of_kind = |o: &Outline| o.kinds().contains(&kind);
+    let same: Vec<&Outline> = (jedec::outlines().iter()).filter(|o| of_kind(o)).collect();
+    // No standard has land grids that many parts share, but their names say all about them.
+    let lands = (kind == "LGA").then(|| Family::GridArray {
+        prefix: "LGA".into(),
+        rows: 1,
+        cols: 1,
+        staggered: false,
+        square: true,
+    });
+    let Some(first) = same.first().map(|o| o.family()).or(lands) else {
+        let found = of_standard(text);
+        if !found.is_empty() {
+            return Ok(found);
+        }
         return unknown(format!(
             "{kind:?} is not a kind of package that is built in, and {text:?} is not an IPC name \
              such as SOIC127P600X175-8N"
         ));
     };
     let Some(pins) = p.pins else {
-        return unknown(format!("{kind} needs a pin count, such as {}", {
-            let n = first.pin_count();
-            format!("{kind}-{n}")
-        }));
+        let usual = same.first().map_or(64, |o| o.pin_count());
+        return unknown(format!("{kind} needs a pin count, such as {kind}-{usual}"));
     };
+    if kind == "SOT" && pins > 8 {
+        return unknown(format!("SOT-{pins} is not built in"));
+    }
     // An exposed pad may be counted with the pins.
     let four = matches!(
-        first.family(),
+        first,
         Family::GullWingQuad { .. } | Family::NoLeadQuad { .. }
     );
     let counted = four && pins > 4 && pins % 4 == 1;
@@ -289,12 +485,9 @@ pub(super) fn read(text: &str) -> Result<Vec<Candidate>, Error> {
     if leads == 0 || leads > 4096 {
         return unknown(format!("{kind} packages do not have {pins} pins"));
     }
-    let no_lead = matches!(
-        first.family(),
-        Family::NoLeadDual { .. } | Family::NoLeadQuad { .. }
-    );
+    let no_lead = matches!(first, Family::NoLeadDual { .. } | Family::NoLeadQuad { .. });
     // A built-in outline may say how a count that fills no square is laid out.
-    let (family, unlike) = match resized(&first.family(), &p, leads) {
+    let (family, unlike) = match resized(&first, &p, leads) {
         Ok(family) => (family, None),
         Err(e) if p.grid.is_none() => match same.iter().find(|o| o.pin_count() == leads) {
             Some(o) => (o.family(), Some(e)),
@@ -304,7 +497,11 @@ pub(super) fn read(text: &str) -> Result<Vec<Candidate>, Error> {
     };
     let mut n = Named::new(family);
     n.grid = p.grid.is_some();
-    n.exposed = counted || p.exposed || no_lead;
+    let stated = counted || p.exposed;
+    // Names of the KiCad libraries mention the pad of every package that has one.
+    n.pad_guessed = no_lead && !stated && !(p.is_kicad && p.body.is_some());
+    n.exposed = stated || n.pad_guessed;
+    n.notes = unread(p.unread.iter().map(String::as_str))?;
     if let Some((x, y, h)) = p.body {
         let [across, along] = body_symbols(&n.family);
         n.given.extend([(across, x), (along, y)]);
@@ -325,18 +522,25 @@ pub(super) fn read(text: &str) -> Result<Vec<Candidate>, Error> {
     let missing = n.family.positions().saturating_sub(leads);
     if missing > 0 && matches!(n.family, Family::GullWingDual { .. }) {
         n.pins = leads;
-        n.notes.push(
-            "three or five leads: the empty ones of the six positions go in pins.missing".into(),
-        );
+        n.notes.push(Note::EmptyLeads {
+            leads,
+            positions: n.family.positions(),
+        });
     } else if missing > 0 {
         n.pins = leads;
-        n.left_out = Some(format!(
-            "{missing} of {} contacts are left out: list them in pins.missing",
-            n.family.positions()
-        ));
+        n.left_out = Some(Note::LeftOut {
+            count: missing,
+            of: n.family.positions(),
+        });
     }
-    let mut found = complete(&n, |o| o.kinds().contains(&kind));
-    if let (Some(e), None) = (unlike, &found[0].standard) {
+    let sized = matches!(
+        n.family,
+        // Those with a usual pitch: the row spacing, or the pin count alone, says the rest.
+        Family::DualInLine { .. } | Family::SingleInLine { .. }
+    );
+    let mut found = complete(n, of_kind)?;
+    let built_in = found.first().is_some_and(|c| c.standard.is_some());
+    if let (Some(e), false) = (unlike, built_in) {
         return Err(e);
     }
     // Metal in the top.
@@ -345,12 +549,8 @@ pub(super) fn read(text: &str) -> Result<Vec<Candidate>, Error> {
         found.retain(up);
     }
     // Without a size and a pitch, only a built-in outline says what the package is.
-    let enough = match n.family {
-        // Those with a usual pitch: the row spacing, or the pin count alone, says the rest.
-        Family::DualInLine { .. } | Family::SingleInLine { .. } => true,
-        _ => p.pitch.is_some() && p.body.is_some(),
-    };
-    if found[0].standard.is_none() && !enough {
+    let enough = sized || p.pitch.is_some() && p.body.is_some();
+    if !built_in && !enough {
         let mut have: Vec<usize> = same.iter().map(|o| o.pin_count()).collect();
         have.sort_unstable();
         have.dedup();
@@ -379,6 +579,17 @@ fn body_symbols(family: &Family) -> [&'static str; 2] {
 
 /// The family of a built-in outline with another count of leads.
 fn resized(family: &Family, p: &Parts, leads: usize) -> Result<Family, Error> {
+    if let Some((top, left)) = p.border {
+        if top == 0 || left == 0 || 2 * (top + left) != leads {
+            return unknown(format!(
+                "{top} lands at the top and {left} at the left are not a half of {leads}"
+            ));
+        }
+        return Ok(Family::NoLeadQuad {
+            pins_x: left,
+            pins_y: top,
+        });
+    }
     let (x, y) = p.body.map_or((1.0, 1.0), |b| (b.0, b.1));
     let two = || {
         if leads.is_multiple_of(2) {
@@ -412,8 +623,33 @@ fn resized(family: &Family, p: &Parts, leads: usize) -> Result<Family, Error> {
     Ok(family)
 }
 
+/// The outlines of a standard named without a variation, such as `MO-187`.
+fn of_standard(text: &str) -> Vec<Candidate> {
+    let Some((letters, number)) = text.split_once('-') else {
+        return Vec::new();
+    };
+    let is_number = !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit());
+    if !is_number || !letters.bytes().all(|b| b.is_ascii_uppercase()) {
+        return Vec::new();
+    }
+    let named = |o: &&Outline| {
+        let mut words = o.standard.split([' ', ',', '(', ')']);
+        words.any(|w| {
+            w.strip_prefix(text)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('-'))
+        })
+    };
+    jedec::outlines().iter().filter(named).map(plain).collect()
+}
+
 /// The rows and columns of a grid of balls.
 fn grid(p: &Parts, balls: usize) -> Result<[usize; 2], Error> {
+    if p.grid.is_none() && p.kind == "LGA" {
+        return unknown(
+            "an LGA needs the layout of its lands, such as Layout8x8, or LayoutBorder3x4Y for \
+             lands around its border",
+        );
+    }
     let most = crate::validate::MAX_ROWS;
     let side = (balls as f64).sqrt().round() as usize;
     if p.grid.is_none() && side * side != balls {
@@ -429,9 +665,23 @@ fn grid(p: &Parts, balls: usize) -> Result<[usize; 2], Error> {
 }
 
 /// A chip size with or without the kind of part and its other code: `0603`, `C0603`, `1608M`,
-/// `R_0603_1608Metric`. `None` when the text is none.
+/// `R_0603_1608Metric`, also with the size of longer lands behind it. `None` when the text is
+/// none.
 fn chips(text: &str) -> Option<Result<Vec<Candidate>, Error>> {
-    let word = key(text);
+    let pad = |w: &str| {
+        w.strip_prefix("PAD")
+            .and_then(sizes)
+            .is_some_and(|v| v.len() == 2)
+    };
+    let by_hand = |w: &str| pad(w) || matches!(w, "HANDSOLDER" | "HANDSOLDERING");
+    let mut code = text;
+    while let Some((before, last)) = code.rsplit_once('_')
+        && by_hand(last)
+    {
+        code = before;
+    }
+    let is_for_hand = code != text;
+    let word = key(code);
     let digit = word.find(|c: char| c.is_ascii_digit())?;
     let (letters, code) = word.split_at(digit);
     let prefix = CHIPS.iter().find(|(l, _)| *l == letters).map(|(_, p)| *p);
@@ -469,10 +719,15 @@ fn chips(text: &str) -> Option<Result<Vec<Candidate>, Error>> {
                 prefix: (*prefix).to_owned(),
             });
             if as_metric && metric.is_none() {
-                n.notes
-                    .push(format!("{code} read as a metric code, which is {}", o.id));
+                n.notes.push(Note::MetricCode {
+                    code: code.to_owned(),
+                    outline: o.id.clone(),
+                });
             }
-            found.push(standard(&o, &n));
+            if is_for_hand {
+                n.notes.push(Note::HandSoldering);
+            }
+            found.push(standard(o, &n));
         }
     }
     if found.is_empty() {

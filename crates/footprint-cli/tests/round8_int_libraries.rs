@@ -29,7 +29,7 @@ fn kicad(b: &Board) -> String {
 
 #[test]
 fn the_libraries_are_those_of_the_variable() {
-    let mut texts: Vec<String> = (jedec::all().iter())
+    let mut texts: Vec<String> = (jedec::outlines().iter())
         .map(|o| format!("jedec = \"{}\"", o.id))
         .collect();
     texts.extend(MORE.map(str::to_owned));

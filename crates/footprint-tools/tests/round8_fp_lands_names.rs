@@ -55,7 +55,7 @@ fn library_names_of_the_built_in_outlines() {
 /// The names of both styles are read back as the outline they were made from.
 #[test]
 fn names_of_the_built_in_outlines_are_read_back() {
-    for o in jedec::all() {
+    for o in jedec::outlines() {
         for naming in [Naming::Ipc, Naming::Kicad] {
             let name = name(&format!("jedec = '{}'", o.id), naming);
             let found = lookup::find(&name).unwrap_or_else(|e| panic!("{}: {name}: {e}", o.id));

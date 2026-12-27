@@ -118,7 +118,11 @@ type Folded = (Name, Dim, Dim, [Dim; 3], Dim);
 fn folded() -> Vec<Outline> {
     let all: [Folded; 4] = [
         (
-            ("SMA", "JEDEC DO-214-AC", &["DO-214AC", "DO-214-AC"]),
+            (
+                "SMA",
+                "JEDEC DO-214-AC",
+                &["DO-214AC", "DO-214-AC", "SOD-106"],
+            ),
             n(1.95, 2.40, 2.90),
             n(1.25, 1.40, 1.65),
             [n(3.95, 4.30, 4.60), tol(2.60, 0.35), tol(5.20, 0.40)],

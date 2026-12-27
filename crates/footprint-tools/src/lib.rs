@@ -582,7 +582,7 @@ pub fn generate_with(
     }
     let mut tags = spec.footprint.tags.clone();
     if let Some(j) = &spec.jedec {
-        tags.push(jedec::find(j).map_or_else(|| j.clone(), |o| o.id));
+        tags.push(jedec::find(j).map_or_else(|| j.clone(), |o| o.id.clone()));
     }
     let smallest;
     let draw = footprint::DrawOptions {
@@ -672,7 +672,7 @@ pub fn generate_with(
         all_values.insert(k.clone(), v.clone());
     }
     let built_in = spec.jedec.as_ref().and_then(|id| jedec::find(id));
-    let palette = palette(spec, &family, built_in.as_ref());
+    let palette = palette(spec, &family, built_in);
     let marked = built_in.is_none_or(|o| o.pin1_mark);
     let pin1 = match &spec.pin1 {
         Some(mark) if !package.pins.is_empty() => mark.clone(),

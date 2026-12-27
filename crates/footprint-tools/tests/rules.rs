@@ -327,7 +327,7 @@ fn the_silkscreen_stays_inside_the_courtyard() {
         }
         lines
     };
-    for o in jedec::all() {
+    for o in jedec::outlines() {
         for density in ["A", "B", "C"] {
             let text = format!(
                 "jedec = \"{}\"\nfootprint.ipc.density = \"{density}\"",
@@ -430,7 +430,7 @@ fn the_drawing_rounds_the_other_corners_of_an_angled_land() {
 #[test]
 fn notes_tell_what_the_spec_did_not_get() {
     let notes = |text: &str| make(text).unwrap_or_else(|e| panic!("{text}: {e}")).notes;
-    for o in jedec::all() {
+    for o in jedec::outlines() {
         let own = notes(&format!("jedec = \"{}\"", o.id));
         // Only a pad that is wide for its package or a fine pitch takes something off the lands,
         // and a tight one off the holes.

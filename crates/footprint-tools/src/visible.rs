@@ -442,7 +442,7 @@ mod tests {
     #[test]
     fn no_outline_grows() {
         let (mut before, mut after) = (0, 0);
-        for o in jedec::all() {
+        for o in jedec::outlines() {
             let spec = Spec::from_toml(&format!("jedec = \"{}\"", o.id)).expect("a spec");
             let made = generate(&spec, Pick::Nom, &BTreeMap::new()).expect("a model");
             let [whole, left] = [

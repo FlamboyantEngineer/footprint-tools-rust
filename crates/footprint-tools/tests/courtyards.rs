@@ -11,8 +11,8 @@ const NEAR: f64 = 0.021;
 #[test]
 fn every_courtyard_fits_the_part_and_its_lands() {
     let mut wrong = Vec::new();
-    for outline in jedec::all() {
-        let id = outline.id;
+    for outline in jedec::outlines() {
+        let id = &outline.id;
         let spec = Spec::from_toml(&format!("jedec = \"{id}\"")).expect("a spec");
         let made =
             generate(&spec, Pick::Max, &BTreeMap::new()).unwrap_or_else(|e| panic!("{id}: {e}"));

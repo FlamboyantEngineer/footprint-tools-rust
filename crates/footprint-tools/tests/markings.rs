@@ -47,7 +47,7 @@ fn extents(g: &Generated) -> [[[f64; 3]; 2]; 2] {
 /// The text stays on the part. Only lamps take none.
 #[test]
 fn every_outline_can_be_marked() {
-    for outline in jedec::all() {
+    for outline in jedec::outlines() {
         let name = outline.id.as_str();
         let spec = Spec::from_toml(&format!("jedec = \"{name}\"")).expect(name);
         let plain = make(&spec).unwrap_or_else(|e| panic!("{name}: {e}"));

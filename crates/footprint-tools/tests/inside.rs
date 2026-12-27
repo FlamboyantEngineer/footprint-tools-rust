@@ -141,7 +141,7 @@ fn cross(a: &[[f64; 2]], b: &[[f64; 2]]) -> bool {
 /// body, and nothing that belongs to different pins touches.
 #[test]
 fn every_outline_has_an_inside_that_shorts_nothing() {
-    let outlines = jedec::all();
+    let outlines = jedec::outlines();
     let threads = std::thread::available_parallelism().map_or(4, usize::from);
     let filled: usize = std::thread::scope(|scope| {
         let own = |k: usize| outlines.iter().skip(k).step_by(threads);
