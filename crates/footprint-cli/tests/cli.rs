@@ -33,6 +33,15 @@ fn files(dir: &Path) -> Vec<String> {
 #[test]
 fn conflicting_model_files_do_not_overwrite_each_other() {
     let dir = folder("model-collision");
+    let args = [
+        "generate", "--jedec", "0603", "--format", "step", "--out", "made",
+    ];
+    assert!(fptool(&dir, &args).status.success());
+    let made = std::fs::read_dir(dir.join("made"))
+        .unwrap()
+        .flatten()
+        .next();
+    let step = std::fs::read_to_string(made.unwrap().path()).unwrap();
     for name in ["one", "two"] {
         std::fs::create_dir(dir.join(name)).unwrap();
         let spec = format!(
@@ -40,7 +49,11 @@ fn conflicting_model_files_do_not_overwrite_each_other() {
              rotation = [0,0,0]\noffset = [0,0,0]\n"
         );
         std::fs::write(dir.join(format!("{name}.toml")), spec).unwrap();
-        std::fs::write(dir.join(name).join("body.step"), name).unwrap();
+        std::fs::write(
+            dir.join(name).join("body.step"),
+            format!("{step}/* {name} */\n"),
+        )
+        .unwrap();
     }
     let args = [
         "generate", "one.toml", "two.toml", "--kicad", "lib", "--out", "out",
@@ -50,7 +63,7 @@ fn conflicting_model_files_do_not_overwrite_each_other() {
     assert!(text(&output.stderr).contains("body.step"));
     assert!(!dir.join("lib").exists());
     assert!(!dir.join("out").exists());
-    std::fs::write(dir.join("two/body.step"), "one").unwrap();
+    std::fs::copy(dir.join("one/body.step"), dir.join("two/body.step")).unwrap();
     let output = fptool(&dir, &args);
     assert!(output.status.success(), "{}", text(&output.stderr));
 }
