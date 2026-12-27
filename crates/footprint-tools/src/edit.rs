@@ -170,6 +170,12 @@ pub struct ModelEdit {
     /// Colours by part id, as in [`SuppliedModel::colors`].
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub colors: BTreeMap<String, crate::spec::Color>,
+    /// Metals and plastics for its colours, as in [`SuppliedModel::finishes`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub finishes: Option<BTreeMap<String, String>>,
+    /// Writing and signs to take off it, as in [`SuppliedModel::remove_marks`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub remove_marks: Option<BTreeSet<String>>,
     /// Takes the model out.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub remove: bool,
@@ -712,7 +718,9 @@ fn change_model(
             return invalid("the footprint has no 3D model; name a file");
         };
         let mut model = first.clone();
-        if !e.colors.is_empty() {
+        let is_finished = e.finishes.as_ref().is_some_and(|f| !f.is_empty());
+        let is_cleaned = e.remove_marks.as_ref().is_some_and(|m| !m.is_empty());
+        if !e.colors.is_empty() || is_finished || is_cleaned {
             model = color(&model, e, board)?;
         }
         if let Some(r) = e.rotation {
@@ -736,6 +744,8 @@ fn change_model(
         rotation: e.rotation,
         offset: e.offset,
         colors: e.colors.clone(),
+        finishes: e.finishes.clone(),
+        remove_marks: e.remove_marks.clone(),
     };
     let (model, fit) = supplied(&spec, bytes, board)?;
     warnings.extend(fit.and_then(|f| f.warning()).map(str::to_owned));
@@ -765,6 +775,8 @@ fn color(model: &Model3d, e: &ModelEdit, board: &Board) -> Result<Model3d, Error
         rotation: Some(model.rotation),
         offset: Some([to_mm(at.x), to_mm(at.y), to_mm(at.z)]),
         colors: e.colors.clone(),
+        finishes: e.finishes.clone(),
+        remove_marks: e.remove_marks.clone(),
     };
     let (colored, _) = supplied(&spec, data, board)?;
     Ok(Model3d {
@@ -1232,6 +1244,8 @@ mod tests {
                     "1".to_owned(),
                     crate::spec::Color::Hex("#ffffff".into()),
                 )]),
+                finishes: Some(BTreeMap::from([("#808080".into(), "metal".into())])),
+                remove_marks: Some(BTreeSet::from(["W1".into()])),
                 remove: true,
             }),
         };

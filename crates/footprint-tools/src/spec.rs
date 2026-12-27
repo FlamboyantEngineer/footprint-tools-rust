@@ -26,7 +26,7 @@
 //! text = "{date_code}"
 //! ```
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -196,6 +196,31 @@ pub struct SuppliedModel {
         deserialize_with = "unique_keys"
     )]
     pub colors: BTreeMap<String, Color>,
+    /// The metal or plastic that each colour of a supplied STEP or VRML model becomes: the id of a
+    /// `pcb_scene3d::refine::Finish` by the colour as `#rrggbb`, or
+    /// `none` for surfaces to which the file gives no colour. `supplied::ModelFile::survey` gives
+    /// the colours with a suggestion for each. A colour that is not here stays as it is, and so does
+    /// the whole model when this is absent or empty.
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "optional_unique_keys"
+    )]
+    pub finishes: Option<BTreeMap<String, String>>,
+    /// Writing and signs to take off a supplied STEP or VRML model, such as a maker's name or the
+    /// watermark of a website, by their ids in `supplied::ModelFile::survey`. Nothing goes when absent
+    /// or empty.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub remove_marks: Option<BTreeSet<String>>,
+}
+
+/// A map that may be left out, and that has each key once when it is there.
+fn optional_unique_keys<'de, D: serde::Deserializer<'de>>(
+    from: D,
+) -> Result<Option<BTreeMap<String, String>>, D::Error> {
+    #[derive(Deserialize)]
+    struct Unique(#[serde(deserialize_with = "unique_keys")] BTreeMap<String, String>);
+    let read = Option::<Unique>::deserialize(from)?;
+    Ok(read.map(|Unique(map)| map))
 }
 
 /// An unplated hole, such as one for a locating peg: round, or a slot.

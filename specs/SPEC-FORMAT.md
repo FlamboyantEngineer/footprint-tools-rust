@@ -57,7 +57,7 @@ text = "{part}"
 | `values` | table of texts | none | [MODELS.md](MODELS.md#4-markings) |
 | `footprint` | table | below | [LANDS.md](LANDS.md), [FOOTPRINT.md](FOOTPRINT.md) |
 | `inside` | table: `leadframe`, `die`, `die_at`, `die_thickness`, `contact` = `fork` or `simplified` | nothing inside | [MODELS.md](MODELS.md#7-inside-the-package) |
-| `model` | table: `file`, `rotation`, `offset`, `colors` | the generated model | [SUPPLIED-MODELS.md](SUPPLIED-MODELS.md) |
+| `model` | table: `file`, `rotation`, `offset`, `colors`, `finishes`, `remove_marks` | the generated model | [SUPPLIED-MODELS.md](SUPPLIED-MODELS.md) |
 | `analysis` | table: `file`, `rotation`, `offset`, `colors` | no model for analysis | [EXPORTS.md](EXPORTS.md#4-two-models-of-one-part) |
 
 ## 3. `pins`

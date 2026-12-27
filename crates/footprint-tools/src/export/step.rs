@@ -151,6 +151,15 @@ fn hollows(s: &Solid, shells: Vec<Vec<usize>>) -> Vec<(Vec<usize>, Vec<Vec<usize
 
 /// Writes the model as a STEP file.
 pub fn write(model: &Model, info: &StepInfo) -> String {
+    write_named(model, info, |_| "")
+}
+
+/// Like [`write()`], with a name for each colour, by which `pcb-scene3d` knows its finish.
+pub(crate) fn write_named(
+    model: &Model,
+    info: &StepInfo,
+    name_of: impl Fn(Rgba) -> &'static str,
+) -> String {
     let mut w = Writer {
         out: String::new(),
         next: 1,
@@ -288,7 +297,8 @@ pub fn write(model: &Model, info: &StepInfo) -> String {
             p
         } else {
             let col = w.add(&format!(
-                "COLOUR_RGB('',{},{},{})",
+                "COLOUR_RGB('{}',{},{},{})",
+                name_of(c),
                 real(f64::from(c[0])),
                 real(f64::from(c[1])),
                 real(f64::from(c[2]))

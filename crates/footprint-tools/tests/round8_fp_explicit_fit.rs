@@ -367,7 +367,7 @@ fn an_impossible_placement_is_refused() {
             file: "a.wrl".into(),
             rotation,
             offset,
-            colors: BTreeMap::new(),
+            ..SuppliedModel::default()
         };
         let e = place(&spec, b"not read", &g.footprint).expect_err("no such place");
         assert!(e.to_string().contains(what), "{e}");

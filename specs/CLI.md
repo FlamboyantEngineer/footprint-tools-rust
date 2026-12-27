@@ -9,6 +9,7 @@ fptool list
 fptool generate <spec.toml|spec.json>... [--jedec ID]... [options]
 fptool find NAME [--out spec.toml]
 fptool parts <spec> | --jedec ID [--model FILE]
+fptool survey <model.step|model.wrl>
 fptool extract <datasheet.pdf|table.txt> [--out spec.toml] [--page N] [--dump]
 ```
 
@@ -125,3 +126,9 @@ fptool extract <datasheet.pdf|table.txt> [--out spec.toml] [--page N] [--dump]
 - Different supplied models of the same file name cannot go into one library in one run: it is refused.
 - Separate runs can overwrite an existing model file in the destination library, but for one that the
   run reads (2.9).
+
+## 7. `survey`
+
+- **FP-CLI-7.1** `survey FILE` prints the [colours and marks](SUPPLIED-MODELS.md#4-finishes-and-marks) of a STEP or VRML
+  model: the key of each colour, how much of the surface has it and the recommended finish, and the id of
+  each mark with whether it should go, its form and its size. It changes nothing.

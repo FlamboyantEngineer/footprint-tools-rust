@@ -633,3 +633,159 @@ fn a_step_file_needs_the_step_feature() {
     let e = footprint_tools::supplied::place(&spec, step.as_bytes(), &g.footprint);
     assert!(e.expect_err("no reader").to_string().contains("`step`"));
 }
+
+#[cfg(feature = "step")]
+mod refined {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    use ecad_model::board::{Model3d, ModelSource};
+    use footprint_tools::spec::SuppliedModel;
+    use footprint_tools::supplied::{ModelFile, to_step};
+    use footprint_tools::{Generated, export, parts};
+    use pcb_scene3d::loaders::load_bytes;
+
+    fn part() -> Generated {
+        super::generate("jedec = \"SOT-23\"")
+    }
+
+    /// The model of a SOT-23 as STEP and VRML.
+    fn files(made: &Generated) -> [ModelFile; 2] {
+        let step = export::step::write(&made.model, &export::step::StepInfo::default());
+        let wrl = export::wrl::write(&made.model);
+        [
+            ModelFile::new("a.step", step.as_bytes()),
+            ModelFile::new("a.wrl", wrl.as_bytes()),
+        ]
+    }
+
+    fn materials(model: &Model3d) -> BTreeSet<(String, bool)> {
+        let ModelSource::Embedded { data, .. } = &model.source else {
+            panic!("not embedded");
+        };
+        let read = load_bytes(data, model.format).expect("reads");
+        let look = read.materials.into_iter();
+        look.map(|m| (m.name, m.metallic > 0.5)).collect()
+    }
+
+    /// FP-SUP-4.1, FP-SUP-4.2, FP-SUP-1.5
+    #[test]
+    fn a_model_gets_the_recommended_finishes() {
+        let made = part();
+        for mut file in files(&made) {
+            let mut spec = SuppliedModel::default();
+            let (plain, fit) = file.place(&spec, &made.footprint).expect("fits");
+            let survey = file.survey(&spec).expect("a survey");
+            assert!(survey.colors.iter().any(|c| c.suggested.id == "metal"));
+            spec.recommend(&survey);
+            let (model, again) = file.place(&spec, &made.footprint).expect("fits");
+            assert_eq!(fit, again);
+            assert_ne!(model.source, plain.source);
+            let found = materials(&model);
+            assert!(found.contains(&("metal".to_owned(), true)), "{found:?}");
+            assert!(
+                found
+                    .iter()
+                    .all(|(name, _)| name == "metal" || name.starts_with("plastic-"))
+            );
+            // A file for a program that takes STEP only keeps them.
+            assert_eq!(materials(&to_step(&model).expect("a STEP file")), found);
+            // Neither is a decision too.
+            let mut own = SuppliedModel {
+                finishes: Some(BTreeMap::new()),
+                remove_marks: Some(BTreeSet::new()),
+                ..SuppliedModel::default()
+            };
+            own.recommend(&survey);
+            assert_eq!(file.place(&own, &made.footprint).expect("fits").0, plain);
+        }
+    }
+
+    /// FP-SUP-4.2
+    #[test]
+    fn a_plastic_colour_of_the_spec_stays() {
+        let made = part();
+        let [mut file, _] = files(&made);
+        let hex = |s: &str| footprint_tools::spec::Color::Hex(s.into());
+        let mut spec = SuppliedModel {
+            colors: BTreeMap::from([
+                ("1".to_owned(), hex("#A0A4A8")),
+                ("2".to_owned(), hex("#803010")),
+            ]),
+            ..SuppliedModel::default()
+        };
+        let survey = file.survey(&spec).expect("a survey");
+        let all = survey.recommended().finishes;
+        assert!(all.contains_key("#803010"), "{all:?}");
+        spec.recommend(&survey);
+        let mut left = all;
+        left.remove("#803010");
+        assert_eq!(left["#a0a4a8"], "metal");
+        assert_eq!(spec.finishes, Some(left));
+    }
+
+    /// FP-SUP-4.3
+    #[test]
+    fn finishes_go_by_the_colours_of_the_spec() {
+        let made = part();
+        let [mut file, _] = files(&made);
+        let red = footprint_tools::spec::Color::Hex("#ff0000".into());
+        let mut spec = SuppliedModel {
+            colors: BTreeMap::from([("1".to_owned(), red)]),
+            ..SuppliedModel::default()
+        };
+        let survey = file.survey(&spec).expect("a survey");
+        assert!(survey.colors.iter().any(|c| c.key() == "#ff0000"));
+        spec.finishes = Some(BTreeMap::from([("#FF0000".to_owned(), "gold".to_owned())]));
+        let (model, _) = file.place(&spec, &made.footprint).expect("fits");
+        let listed = file.parts(&model, &made.footprint).expect("parts");
+        let read = parts::of_supplied(&model, &made.footprint).expect("parts");
+        assert_eq!(listed.len(), read.len());
+        for (a, b) in listed.iter().zip(&read) {
+            assert_eq!((&a.id, &a.pads), (&b.id, &b.pads));
+            let near = |x: f32, y: f32| (x - y).abs() < 1e-3;
+            let (a, b) = (a.color.expect("a colour"), b.color.expect("a colour"));
+            assert!((0..4).all(|k| near(a[k], b[k])), "{a:?} {b:?}");
+        }
+    }
+
+    /// FP-SUP-4.4
+    #[test]
+    fn what_is_not_there_is_an_error_with_what_is() {
+        let made = part();
+        for mut file in files(&made) {
+            let mut refused = |finishes: &[(&str, &str)], marks: &[&str]| {
+                let owned = |s: &str| s.to_owned();
+                let finishes = finishes.iter().map(|(k, v)| (owned(k), owned(v)));
+                let spec = SuppliedModel {
+                    finishes: Some(finishes.collect()),
+                    remove_marks: Some(marks.iter().map(|m| owned(m)).collect()),
+                    ..SuppliedModel::default()
+                };
+                let e = file.place(&spec, &made.footprint).expect_err("refused");
+                e.to_string()
+            };
+            let e = refused(&[("#123456", "gold")], &[]);
+            assert!(e.contains("no colour #123456; there are #"), "{e}");
+            let e = refused(&[("#123456", "silver")], &[]);
+            assert!(e.contains("no finish silver; there are metal, gold"), "{e}");
+            let e = refused(&[], &["W9"]);
+            assert!(e.contains("no mark W9; "), "{e}");
+        }
+    }
+
+    /// FP-SUP-4.2: the spec says it in both formats, and a key twice is a mistake.
+    #[test]
+    fn a_spec_names_finishes_and_marks() {
+        use footprint_tools::Spec;
+        let text = "jedec = 'SOT-23'\n[model]\nfile = 'a.step'\nremove_marks = ['W1']\n\
+                    [model.finishes]\n'#c0c0c0' = 'metal'\n";
+        let spec = Spec::from_toml(text).expect("a spec");
+        let own = spec.model.clone().expect("a model");
+        assert_eq!(own.choices().finishes["#c0c0c0"], "metal");
+        assert_eq!(own.choices().remove, BTreeSet::from(["W1".to_owned()]));
+        let again = Spec::from_toml(&spec.to_toml().expect("text")).expect("a spec");
+        assert_eq!(again.model, spec.model);
+        let twice = "{\"jedec\":\"SOT-23\",\"model\":{\"finishes\":{\"#1\":\"a\",\"#1\":\"b\"}}}";
+        Spec::from_json(twice).expect_err("the same colour twice");
+    }
+}

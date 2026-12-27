@@ -12,11 +12,11 @@ on triangles and needs no feature. Reading files needs `models`, and STEP files 
   (`.stpz`, `.wrz`) are inflated and renamed `.step` and `.wrl`.
 - **FP-SUP-1.2** A STEP file without the feature `step` is an error that says so.
 - **FP-SUP-1.3** The file goes into the board and the libraries with its bytes unchanged, unless it
-  was compressed or the spec colours its parts.
+  was compressed or the spec colours its parts, gives it finishes or takes marks off it.
 - **FP-SUP-1.4** `ModelFile` reads its file once, to place it on several footprints, to colour it and to
   list its parts (`ModelFile::parts`). It keeps the last colouring.
 - **FP-SUP-1.5** `supplied::to_step` makes a STEP file of a placed VRML or STL model, with its place,
-  names and colours. Triangles that lie in one plane become one flat face. The faces are surfaces, not
+  names, colours and finishes. Triangles that lie in one plane become one flat face. The faces are surfaces, not
   solids: such files are seldom closed. A STEP model stays as it is.
 
 ## 2. Placement
@@ -75,6 +75,24 @@ on triangles and needs no feature. Reading files needs `models`, and STEP files 
   read: a component outside 0 to 1, or a text that is not `#` and six hexadecimal digits.
 - **FP-SUP-3.6** Without `model.file` the colours are for the generated model. With it, the file must
   be STEP, and the colours are written into it.
+
+## 4. Finishes and marks
+
+What the finishes and marks are, how they are recommended and what changes in the file is specified in
+[REFINE.md](https://github.com/FlamboyantEngineer/pcb-viewer-rust/blob/main/specs/REFINE.md) of `pcb-viewer-rust`.
+
+- **FP-SUP-4.1** `ModelFile::survey` lists the colours of a STEP or VRML model with the metal or standard plastic
+  that each most likely stands for, and the writing and signs on it with whether they should go.
+- **FP-SUP-4.2** `model.finishes` maps colours to finishes, `model.remove_marks` names the marks that go. Without them
+  the model stays as it is: nothing is reshaded or removed that the spec does not name.
+  `SuppliedModel::recommend` fills in the recommended ones where the spec has neither; an empty map or list
+  is a decision, and stays. A colour from `model.colors` was chosen on purpose, so it becomes a recommended
+  metal but keeps its own shade where a plastic is recommended.
+- **FP-SUP-4.3** The colours of the parts come first. The finishes then go by the colours that the model has with
+  them, which are those of the survey.
+- **FP-SUP-4.4** A colour, finish or mark that is not there is an error that lists those there are. An STL model has
+  neither finishes nor removals.
+- **FP-SUP-4.5** The place on the footprint is found with the file as it was given.
 
 ## Known gaps
 

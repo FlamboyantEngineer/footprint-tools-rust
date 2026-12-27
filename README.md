@@ -367,7 +367,12 @@ fptool parts header.toml --model header.step       # its parts, to colour them i
 [model]
 file = "header.step"                               # relative to the spec
 colors = { "1*" = "#2c2c30", "1.4" = "#c4c6ca" }   # optional, by part
+finishes = { "#c0c0c0" = "metal", "#ffcf80" = "gold", "#101010" = "plastic-jet-black" }
+remove_marks = ["W1"]                              # a maker's name or a watermark
 ```
+
+`fptool survey header.step` lists the colours and the writing of a model, with a recommendation for each.
+Without `finishes` and `remove_marks` the model stays as its maker made it.
 
 See [specs/SUPPLIED-MODELS.md](specs/SUPPLIED-MODELS.md).
 

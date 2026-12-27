@@ -6,6 +6,7 @@
 //! fptool generate --jedec MS-012-AA [options]
 //! fptool find NAME [--out spec.toml]
 //! fptool parts <spec.toml|spec.json> | --jedec ID [--model FILE]
+//! fptool survey <model.step|model.wrl>
 //! fptool extract <datasheet.pdf|table.txt> [--out spec.toml] [--page N] [--dump]
 //! ```
 //!
@@ -14,6 +15,9 @@
 //!
 //! `parts` lists the parts of the 3D model with their colors, places and pads, for the `colors`
 //! of a spec's `[model]`.
+//!
+//! `survey` lists the colors of a supplied model and the writing on it, with what it recommends for the
+//! `finishes` and `remove_marks` of a spec's `[model]`.
 //!
 //! Several spec files and `--jedec` ids can be given at once; the libraries then hold all of
 //! their footprints.
@@ -42,6 +46,7 @@ const USAGE: &str = "usage:
   fptool list
   fptool find NAME [--out FILE]
   fptool parts <spec.toml|spec.json> | --jedec ID [--model FILE]
+  fptool survey <model.step|model.wrl>
   fptool generate <spec.toml|spec.json>... [--jedec ID]... [--out DIR] [--pick min|nom|max|all] [--format step,wrl,glb,stl,svg,json] [--set KEY=VALUE]... [--kicad DIR] [--embed] [--altium DIR] [--model FILE] [--analysis] [--analysis-model FILE] [--lib NAME] [--density A|B|C|all] [--heels goals|equation] [--naming ipc|kicad] [--pads rounded|square] [--exposed-pads rounded|square] [--paste rounded|square] [--exposed-pin1-corner yes|no] [--silkscreen outer|edge|under] [--silk-pin1-corner yes|no] [--silk-polarity plus|half] [--markings along|across] [--vias package|always|never] [--via-drill MM] [--via-diameter MM]
   fptool extract <datasheet.pdf|table.txt> [--out spec.toml] [--page N] [--dump]";
 
@@ -75,6 +80,7 @@ fn run() -> Result<ExitCode, String> {
         Some("find") => run_find(rest)?,
         Some("generate") => run_generate(rest)?,
         Some("parts") => run_parts(rest)?,
+        Some("survey") => run_survey(rest)?,
         Some("extract") => run_extract(rest)?,
         _ => {
             warn(USAGE);
@@ -102,6 +108,30 @@ fn print(text: &str) -> Result<(), String> {
 /// Prints a line on standard error, where there is nowhere to report a failure of that.
 fn warn(line: &str) {
     let _ = writeln!(std::io::stderr(), "{line}");
+}
+
+/// Lists what a supplied model can lose or become.
+fn run_survey(args: &[String]) -> Result<(), String> {
+    let [name] = args else {
+        return Err("give one STEP or VRML model".to_owned());
+    };
+    let bytes = std::fs::read(name).map_err(|e| format!("{name}: {e}"))?;
+    let survey = ModelFile::new(name, &bytes).survey(&SuppliedModel::default());
+    let survey = survey.map_err(|e| e.to_string())?;
+    for c in &survey.colors {
+        let part = c.share * 100.0;
+        let to = c.color.map_or("stays", |_| c.suggested.id);
+        say(&format!("{:<8} {part:>5.1} %  {to}", c.key()))?;
+    }
+    for m in &survey.marks {
+        let [width, height, depth] = m.size;
+        let advice = if m.is_recommended { "remove" } else { "keep" };
+        say(&format!(
+            "{:<8} {advice:<7}  {:?} {:?}, {} pieces, {width:.2} x {height:.2} x {depth:.3} mm",
+            m.id, m.form, m.kind, m.pieces
+        ))?;
+    }
+    Ok(())
 }
 
 /// Lists the packages a name can mean, and writes the first one as a spec.
