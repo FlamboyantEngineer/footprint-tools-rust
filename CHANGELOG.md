@@ -1,0 +1,98 @@
+# Changes
+
+What a program that uses these crates has to change, and what it can use now.
+
+## Unreleased
+
+Errors and notes are data that a host can act on: a wrong field has its path, a note has a stable code. A generated
+part fits its body, or the spec is refused. Folders of KiCad and Altium libraries come from the library, not only
+from `fptool`.
+
+### Errors
+
+| Before | Now |
+| --- | --- |
+| `Error::Invalid(message)` for one wrong field | `Error::Field { at, message }`; `Error::at()` gives the path of any error that has one. `Invalid` is for a spec as a whole. The sentences are the same |
+| `Error::Invalid` without a family and an outline | `Error::NoFamily` |
+| `Error` from `supplied::{fit, fit_board, place, place_on_board, triangles, to_step}`, `ModelFile` and `parts::of_supplied` | `supplied::ModelError`, with a `reason`. `Error::Model` holds it, so `?` still works |
+| `Error` from `edit::apply` and `apply_with_warnings` | `edit::EditError`, with the reason and the entry of the edit. Its sentence no longer starts with `invalid spec:` |
+| `String` from `drawing::{draft, draft_at, read}` | `drawing::DraftError`; `to_string()` gives the sentence |
+| `PdfError` | Has `Damaged { page }` |
+
+`Error`, `ModelReason`, `EditReason`, `PdfError` and `explicit::Mounting` are `#[non_exhaustive]`: a `match` needs a
+`_` arm.
+
+### Notes
+
+These were sentences (`Vec<String>`) and are data now.
+
+| Where | Now |
+| --- | --- |
+| `Generated::notes`, `table::Extracted::notes`, and the notes of `drawing::draft` and `table::draft_spec` | `ecad_model::Diagnostic`. `message` has the sentence, the codes are in the module `codes` |
+| `lookup::Candidate::notes` | `lookup::Note`; `to_string()` gives the sentence |
+| The warnings of `edit::apply_with_warnings` | `edit::Warning`; `to_string()` gives the sentence |
+| `part::GENERATOR_NOTE`, `part::MODEL_FIT` | The code of each note; `codes::MODEL_FIT` |
+
+### Specs and footprints
+
+| Before | Now |
+| --- | --- |
+| `part::draw(symbol, footprint, files)` | `part::draw(symbol, footprint, files, &Settings::default())` |
+| `part::Files { model }` | Has `analysis` too: end the literal with `..Files::default()` |
+| `Drawn::model_parts(file) -> Vec<Part>` | `Result<Vec<Part>, Error>`: a STEP file that does not read is an error, not an empty list |
+| A `Settings` literal with every field | Has `silk_width`, `fab_width`, `courtyard_width`, `text_height`, `least_gap`, `exposed_clearance` and `drill_step`: end it with `..Settings::default()` |
+| `jedec::all() -> Vec<Outline>` | `jedec::outlines() -> &'static [Outline]` |
+| `jedec::find(id) -> Option<Outline>` | `Option<&'static Outline>` |
+| `family::{bga_row_name, bga_row_index}` | `spec::{bga_row_name, bga_row_index}` |
+| `LandPair::keep_heels_from(half)` | `keep_heels_from(half, clearance)`, with `LandPair::EXPOSED_CLEARANCE` as before |
+| The modules `family` and `pinmap`; `footprint::{build, DrawOptions, SilkOutline, Pin1Silk}` | Private: use `generate_with` |
+| `explicit::Mounting` of a part with surface lands and holes | `Mounting::Mixed` |
+
+Results that differ without a compiler error:
+
+- A row or grid of contacts that is longer than its side of the body is refused. So are a prefix that chooses the
+  leads and is not known, or is in small letters, a pad no larger than its hole, and terminals that meet.
+- A resistor without a `resistance` is blank. It had the code of 10k. `part::draw` takes the value of the symbol.
+- `export::safe_name` keeps blanks, brackets and letters of every language, so files and footprints of such names have
+  other names than before.
+- Names in KiCad style have the class of tantalum capacitors, fuses, varistors, thermistors and beads.
+- A draft from a datasheet has no markings and no values.
+- A package without room for the usual die is made without one, with a note. It was an error.
+- Descriptions of chips from `lookup` name the kind of part, as `Chip capacitor 0402 (1005 metric)`.
+
+### Component models, reels and edits
+
+| Before | Now |
+| --- | --- |
+| `component::Pinout::mounting` | `Pinout::through`, the ids of the contacts that go through the board. Empty for surface mount |
+| `component::Reading`, `Dimension::readings: [Reading; 3]` | `[Coord; 3]` |
+| The fields `Dimension::feature` and `datum` | Methods that give an `Option` |
+| `View::scene_model(\|mesh\| roughness)` | `scene_model(component::Look::of)`, or a closure that gives a `Look` |
+| `component::mark(geometry, glyphs, finish)`, `mark_text` | The pitch goes before the finish: `None` lets the text shrink to fit. `Marking::pitch` is an `Option` |
+| A `NamedMesh` literal | Has `material` |
+| `component::MAX_STEP_SOLIDS` | `component::MAX_SOLIDS` |
+| `carrier::Presentation::{Known, Unknown, Conflicting}` | `Presentation { up, rotation }` |
+| A `carrier::Package` literal | Has `polarized`: `true` is as before |
+| Literals of `edit::ModelEdit`, `ModelDescription` and `FootprintDescription` | Have `index` and `scale`; `scale`, `hidden` and `opacity`; `analysis_models` |
+| A turn or another setting in `edit::changes` | Says from where to where; mask, paste, layers and nets are "other settings" |
+
+### PDF
+
+`Document::render` takes `longest_side` as that of the whole page, up to 65,536 pixels, so a region can be drawn
+sharper. The picture itself has at most 4096 a side. `Document::with_limits` sets what a file may cost.
+
+### New
+
+- `kinds`: the kinds of packages with an id, a name and a group, for a form. `Family::{label, prefixes, part}`.
+- `spec::schema()`: the JSON Schema of a spec.
+- `library::{kicad, altium}` (features `kicad` and `altium`): every file of a library folder with its path.
+- `jedec::catalog`: the outlines by group and type.
+- The feature `serde`: generated parts, land recommendations, component models and reels as data.
+- `Generated::{body_origin, model_about_body}`, `Model::moved` and `Solid::moved`: one origin for a component, its STEP
+  file and its lands.
+- `part::Files::analysis` and `Drawn::analysis`: a detailed model beside the one that is shown.
+- `component::{of_model, text, print, Look}`, `Pinout::of_board` and `View::{restyled, pick_in, by_finish}`;
+  `ModelFile::{view, view_on_board}`.
+- `supplied::{fits, fits_board}`: all ways that a model fits.
+- `edit::diff`: the differences of two footprints as data.
+- `elements::Kind::{ALL, name}`.

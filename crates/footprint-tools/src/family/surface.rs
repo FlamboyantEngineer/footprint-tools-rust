@@ -7,7 +7,7 @@ use super::rounds::{self, Axis};
 use super::through::GLASS_BELOW;
 use super::{
     Dims, Options, Raw, Slot, along_positions, clear_corners, hundredths, land_shape, molded_body,
-    row_land,
+    row_land, shorter,
 };
 use crate::Error;
 use crate::dim::{Dim, Pick};
@@ -74,8 +74,24 @@ fn even_pins(pins: usize) -> Result<(), Error> {
     Ok(())
 }
 
+/// Two terminals of the length `each` at the ends of `whole` leave something between them.
+fn keep_apart(whole: &Dim, each: &Dim, pick: Pick) -> Result<(), Error> {
+    for (whole, each) in [
+        (whole.nominal(), each.nominal()),
+        (whole.pick(pick), each.pick(pick)),
+    ] {
+        if 2.0 * each > whole - 1e-6 {
+            return Err(Error::Invalid(format!(
+                "two terminals of {each} mm meet in a length of {whole} mm"
+            )));
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn melf(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Raw, Error> {
     let (l, dia, t) = (d.need("L")?, d.need("D")?, d.need("t")?);
+    keep_apart(&l, &t, pick)?;
     let diameter = dia.nominal();
     let ipc = Ipc::new(LeadFamily::Melf { diameter }, o.ipc);
     let pair = o.lands(&ipc, &l, &t, &dia, false);
@@ -134,9 +150,17 @@ pub(super) fn melf(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Ra
     Ok(Raw::new(slots, body, pair.courtyard, stem))
 }
 
+/// The size of a body, `E`, `D` and `A`, that stands on two terminals: their span `L`, their length `Lp`
+/// and their width `b`.
+pub(super) fn on_two_feet(d: &Dims, pick: Pick) -> Result<([Dim; 3], [Dim; 3]), Error> {
+    let body = [d.need("E")?, d.need("D")?, d.need("A")?];
+    let [l, foot, b] = [d.need("L")?, d.need("Lp")?, d.need("b")?];
+    keep_apart(&l, &foot, pick)?;
+    Ok((body, [l, foot, b]))
+}
+
 pub(super) fn can(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Raw, Error> {
-    let (bx, by, a) = (d.need("E")?, d.need("D")?, d.need("A")?);
-    let (l, foot, b) = (d.need("L")?, d.need("Lp")?, d.need("b")?);
+    let ([bx, by, a], [l, foot, b]) = on_two_feet(d, pick)?;
     let height = a.nominal();
     let ipc = Ipc::new(LeadFamily::Can { height }, o.ipc);
     let pair = o.lands(&ipc, &l, &foot, &b, false);
@@ -387,9 +411,9 @@ fn posts([hx, hy]: [f64; 2], r: f64, [z0, z1]: [f64; 2]) -> Vec<Part> {
         .collect()
 }
 
-/// Moves the facing edges of the lands of a small body apart to [`LandPair::LEAST_GAP`]. Says
-/// whether that changed any.
-fn part_terminals(slots: &mut [Slot]) -> bool {
+/// Moves the facing edges of the lands of a small body apart to `least`. Says whether that
+/// changed any.
+fn part_terminals(slots: &mut [Slot], least: f64) -> bool {
     let mut changed = false;
     for k in 0..2 {
         // The least gap across the middle, which all of them face.
@@ -397,7 +421,7 @@ fn part_terminals(slots: &mut [Slot]) -> bool {
             .filter(|s| s.land.center[k].abs() > 1e-6)
             .map(|s| s.land.center[k].abs() - s.land.size[k] / 2.0)
             .fold(f64::INFINITY, f64::min);
-        let less = LandPair::LEAST_GAP / 2.0 - half;
+        let less = least / 2.0 - half;
         if less <= 1e-6 {
             continue;
         }
@@ -593,11 +617,11 @@ pub(super) fn dfn(
         });
     }
     let mut notes = Vec::new();
-    if o.drawn.is_none() && part_terminals(&mut slots) {
-        notes.push(format!(
-            "the lands are smaller than their fillets ask for, to keep {} mm between them",
-            LandPair::LEAST_GAP
-        ));
+    let least = o.settings.least_gap();
+    if o.drawn.is_none() && part_terminals(&mut slots, least) {
+        notes.push(shorter(format!(
+            "the lands are smaller than their fillets ask for, to keep {least} mm between them"
+        )));
     }
     let mut body = molded_body(d, pick, o, bx.pick(pick), by.pick(pick), z);
     body.kind = BodyKind::Molded {
@@ -845,6 +869,7 @@ pub(super) fn chip_array(
         )));
     }
     let mut narrow = false;
+    let (least, between) = (o.settings.least_gap(), o.settings.wide_gap());
     for (i, (side, along)) in dual(pins, pitch).into_iter().enumerate() {
         let id = (i + 1).to_string();
         let k = i % (last + 1);
@@ -852,7 +877,7 @@ pub(super) fn chip_array(
         let w = d.get("b1").filter(|_| corner).unwrap_or(b);
         let mut pair = o.lands(&ipc(&w), &bx, &l, &w, false);
         // The fillets at the sides leave room between the lands.
-        let most = (pitch - LandPair::EXPOSED_CLEARANCE).max(b.nominal());
+        let most = (pitch - between).max(b.nominal());
         if o.drawn.is_none() && pins > 2 && pair.x > most + (w.nominal() - b.nominal()) {
             pair.x = most + (w.nominal() - b.nominal());
             narrow = true;
@@ -893,7 +918,7 @@ pub(super) fn chip_array(
             id,
         });
     }
-    let parted = o.drawn.is_none() && part_terminals(&mut slots);
+    let parted = o.drawn.is_none() && part_terminals(&mut slots, least);
     let (x, y) = (bx.nominal(), by.nominal());
     let h = hundredths(a.maximum());
     let long = format!("{}X{}X{h}", hundredths(x), hundredths(y));
@@ -914,16 +939,14 @@ pub(super) fn chip_array(
         lead_width: Some(b.nominal()),
         notes: [
             narrow.then(|| {
-                format!(
-                    "the lands are narrower than their fillets ask for, to keep {} mm between them",
-                    LandPair::EXPOSED_CLEARANCE
-                )
+                shorter(format!(
+                    "the lands are narrower than their fillets ask for, to keep {between} mm between them"
+                ))
             }),
             parted.then(|| {
-                format!(
-                    "the lands end {} mm apart under the body",
-                    LandPair::LEAST_GAP
-                )
+                shorter(format!(
+                    "the lands end {least} mm apart under the body"
+                ))
             }),
         ]
         .into_iter()
@@ -1155,7 +1178,7 @@ pub(super) fn small_outline(
         if let Some((reach, wide)) = through.filter(|_| i == middle) {
             let mut own = o.lands(&ipc, &e, &reach, &wide, false);
             if o.drawn.is_none() {
-                own.g = own.g.max(2.0 * LandPair::EXPOSED_CLEARANCE - pair.g);
+                own.g = own.g.max(2.0 * o.settings.wide_gap() - pair.g);
             }
             // A hair from the lead that it faces, so that each is a contact of its own.
             let facing = first.map_or(foot, |f| f.1);
@@ -1339,13 +1362,13 @@ pub(super) fn chip_carrier(
         let mut both = [0, 1].map(|k| pair(&[ex, ey][k], &spans[k], length, k == 1));
         let reach = [pins_y, pins_x].map(|n| (n as f64 - 1.0) / 2.0 * pitch);
         let [x, y] = &mut both;
-        if clear_corners(reach, x, y) {
+        let least = o.settings.least_gap();
+        if clear_corners(reach, least, x, y) {
             inner = both.map(|p| p.g);
-            notes.push(format!(
-                "the lands next to the corners are shortened under the package, to keep {} mm \
-                 between them",
-                LandPair::LEAST_GAP
-            ));
+            notes.push(shorter(format!(
+                "the lands next to the corners are shortened under the package, to keep {least} mm \
+                 between them"
+            )));
         }
     }
     let c = d.or("c", Dim::range(0.18, 0.28)).pick(pick);
@@ -1570,7 +1593,7 @@ pub(super) fn tab(
     let mut pair = gull.pair(&e, &l, &b);
     // The leads keep clear of it.
     let near = far - size[0];
-    pair.g = pair.g.max(2.0 * (LandPair::EXPOSED_CLEARANCE - near));
+    pair.g = pair.g.max(2.0 * (o.settings.exposed_clearance() - near));
     if pair.length() < 0.1 {
         return Err(Error::Invalid(
             "the metal of the tab (E2) reaches the feet of the leads".into(),

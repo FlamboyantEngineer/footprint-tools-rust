@@ -26,11 +26,15 @@ earcut = "0.4"
 hayro-interpret = { version = "0.10", optional = true }
 hayro = { version = "0.10", optional = true }
 pcb-scene3d = { workspace = true, optional = true }
+kicad-tools = { workspace = true, optional = true }
+altium-tools = { workspace = true, optional = true }
 
 [features]
 default = ["toml"]
 # Specs as TOML text (`Spec::from_toml`, `Spec::to_toml`). JSON always works.
 toml = ["dep:toml", "schematic-tools/toml"]
+# What is generated as data, and stored land recommendations. Specs always read and write.
+serde = ["ecad-model/serde"]
 # Schematic symbol artwork and pin placement.
 symbols = []
 # Reading dimension tables from datasheet PDFs.
@@ -41,6 +45,10 @@ pdf-render = ["pdf", "dep:hayro"]
 models = ["dep:pcb-scene3d"]
 # Reading supplied STEP models as well, and colouring their parts (brings in the truck crates).
 step = ["models", "pcb-scene3d/step"]
+# The files of a KiCad library with generated parts (`library`).
+kicad = ["dep:kicad-tools"]
+# The files of an Altium library, which takes supplied models as STEP files only.
+altium = ["models", "dep:altium-tools"]
 
 [dev-dependencies]
 # Reads the reference boards of the explicit tests.

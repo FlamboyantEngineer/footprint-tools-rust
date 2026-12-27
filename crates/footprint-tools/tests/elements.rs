@@ -77,7 +77,7 @@ fn a_package_comes_apart_into_its_elements() {
 /// and what is within the encapsulant comes before it.
 #[test]
 fn every_element_can_be_meshed() {
-    let outlines = jedec::all();
+    let outlines = jedec::outlines();
     let threads = std::thread::available_parallelism().map_or(4, usize::from);
     std::thread::scope(|scope| {
         for k in 0..threads {
@@ -140,4 +140,23 @@ fn a_step_file_names_the_elements() {
         .lines()
         .filter(|l| l.contains("BREP_WITH_VOIDS('body'"));
     assert_eq!(hollow.count(), 1);
+}
+
+/// FP-ELEM-1.6: the kinds have names, which are their data and start the ids.
+#[test]
+fn a_kind_is_its_name_as_data() {
+    for kind in Kind::ALL {
+        let data = serde_json::to_value(kind).expect("data");
+        assert_eq!(data, kind.name());
+        assert_eq!(serde_json::from_value::<Kind>(data).expect("a kind"), kind);
+    }
+    for id in ["MS-012-AA", "TO-220-3", "BGA-64-5x5-0.5", "0805"] {
+        for e in elements::of(&made(id)) {
+            assert!(e.id.starts_with(e.kind.name()), "{}", e.id);
+        }
+    }
+    let flanks: elements::Flanks = serde_json::from_str("\"wettable\"").expect("flanks");
+    assert_eq!(flanks, elements::Flanks::Wettable);
+    let class = serde_json::to_value(elements::SurfaceClass::Beyond).expect("data");
+    assert_eq!(class, "beyond");
 }

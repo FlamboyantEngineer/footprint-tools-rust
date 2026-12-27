@@ -9,7 +9,7 @@ Main tests: the tests of
 
 - **FP-VIEW-1.1** `fpview [spec.toml|spec.json|datasheet.pdf|EXAMPLE|PACKAGE]` opens a file, an example
   by its title, or a package by any [name](NAMES.md). Without an argument, or with an unknown one, it
-  opens an 0603 resistor, and says why the name is unknown.
+  opens an 0603 resistor, and says why the name is unknown. For a file that cannot be read it says why.
 - **FP-VIEW-1.2** `scripts/build-web.sh` builds the web version into `dist/web`: `index.html`,
   `footprint_viewer.js` and `footprint_viewer_bg.wasm`. It needs a web server and WebGL 2, and nothing
   from the network.
@@ -39,7 +39,8 @@ views between them. The docks and their widgets are those of rusty-components.
   properties, and their number is on the tab.
 - **FP-VIEW-2.8** Every dimension that the family reads has fields for its least, nominal and greatest
   value in millimetres, filled with the values used. An emptied row takes the outline's values again.
-  The counts, switches and prefix of the family and the form, lens, colors and bands of the body are
+  The kind of package, where the family makes several from the same dimensions, its counts, switches and
+  prefix, and the form, lens, colors and bands of the body are
   rows as well. A change is written to the spec, whose comments are then gone, and the views follow
   as in 2.6. The third button of the bar opens the package again with the usual values and settings.
 - **FP-VIEW-2.9** "Pins" of a header or socket has a button for each pin, in the rows and columns that the
@@ -48,8 +49,8 @@ views between them. The docks and their widgets are those of rusty-components.
 - **FP-VIEW-2.10** "Markings" has the lines of text on the body, one field more than there are lines, up
   to four. An emptied last line is gone. "Side" offers the sides of the body that take text, and "Text
   color" replaces the usual color. The code that a resistor has on its own stands there as
-  `{resistance_code}`. Emptied fields print nothing, on a resistor too. A package that
-  takes no text says so.
+  `{resistance_code}`. A resistor whose spec has no resistance shows that of 10k as an example, to
+  edit. Emptied fields print nothing, on a resistor too. A package that takes no text says so.
 - **FP-VIEW-2.11** "Holes" of a part with pins through the board has the drill, the length of a slot and
   the pad diameter of the pins, `footprint.through.hole`, `slot_length` and `pad` of the spec. An emptied one is that for the pin again.
 - **FP-VIEW-2.12** "Mounting" of a package with a flange has it upright, lying on its flange or lying on
@@ -74,9 +75,10 @@ views between them. The docks and their widgets are those of rusty-components.
 - **FP-VIEW-3.6** The bottom left corner of the 3D view says how many triangles the package's model
   has. The board and the footprint are not counted, and hiding layers does not change it.
 - **FP-VIEW-3.7** Each view has "Layers" at its top right, which folds: a row for each layer with an eye
-  that shows or hides it, its color and its name, and "Show all" and "Hide all" above them. A right click
-  on a row offers "Show only this layer". A click on a name draws that layer over the others in 2D, and
-  shows or hides it in 3D. The next package keeps the choice.
+  that shows or hides it, its color and its name. A right click on a row offers "Show only this layer",
+  which Alt-click does too, "Show all" and "Hide all". A click on a name draws that layer over the others
+  in 2D, and shows or hides it in 3D. The next package keeps the choice. It is the layer list of
+  `ecad-egui`, with its names and keys.
 - **FP-VIEW-3.8** The pin under the pointer lights up in both views, with its pads, and a tooltip has its
   number. A click selects it, or no longer when it was the only one. With Shift, Ctrl or Cmd it is added
   or taken away. A click beside the pins selects none. The next package keeps the numbers it has.
@@ -104,7 +106,7 @@ views between them. The docks and their widgets are those of rusty-components.
 
 ## 5. The packages
 
-- **FP-VIEW-5.1** "Packages" in the dock on the left has every type of package that can be made, by
+- **FP-VIEW-5.1** "Packages" in the dock on the left has the [catalogue](OUTLINES.md#1-use), every type of package that can be made, by
   group: at least one for each family and each form of [name](NAMES.md). Parts with a look of their own
   (resistors, diodes, LEDs) are grouped by part and packages that hold anything (SOT, QFN, TO) by package,
   and what mounts on the surface comes first in a group. A type is a shape: its sizes, pin counts and

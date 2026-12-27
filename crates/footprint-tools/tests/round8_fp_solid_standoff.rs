@@ -55,7 +55,7 @@ fn touches(what: &str, g: &Generated) {
 
 #[test]
 fn leads_of_every_outline_touch_the_body() {
-    for o in jedec::all() {
+    for o in jedec::outlines() {
         for pick in PICKS {
             let text = format!("jedec = \"{}\"", o.id);
             touches(&format!("{} {pick:?}", o.id), &make(&text, pick));

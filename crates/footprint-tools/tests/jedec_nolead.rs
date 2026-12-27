@@ -80,7 +80,7 @@ fn four_by_five_qfn_have_the_terminals_of_the_standard() {
 #[test]
 fn terminals_never_meet_the_exposed_pad_or_each_other() {
     // FP-FAM-3.5
-    for o in jedec::all() {
+    for o in jedec::outlines() {
         let family = format!("{:?}", o.family());
         if !family.starts_with("NoLead") {
             continue;

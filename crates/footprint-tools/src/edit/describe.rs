@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use ecad_model::board::{Board, Component, Graphic, ModelSource, Pad, PadKind, PadShape};
+use ecad_model::board::{Board, Component, Graphic, Model3d, ModelSource, Pad, PadKind, PadShape};
 use ecad_model::geometry::{Coord, to_mm};
 use serde::Serialize;
 
@@ -24,9 +24,12 @@ pub struct FootprintDescription {
     /// Its lines and shapes, without the texts.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub drawings: Vec<DrawingDescription>,
-    /// Its 3D models. An edit changes the first.
+    /// Its 3D models, for [`ModelEdit::index`](super::ModelEdit::index).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub models: Vec<ModelDescription>,
+    /// Its detailed models for simulation, which an edit leaves alone.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub analysis_models: Vec<ModelDescription>,
 }
 
 impl FootprintDescription {
@@ -118,6 +121,35 @@ pub struct ModelDescription {
     pub rotation: [f64; 3],
     /// Offset after the turn.
     pub offset: [f64; 3],
+    /// How much larger it is than its file along X, Y and Z, before the turn; absent for its own size.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scale: Option<[f64; 3]>,
+    /// The library keeps it out of sight.
+    #[serde(skip_serializing_if = "is_false")]
+    pub hidden: bool,
+    /// How much of it is seen, from 0 to 1; absent when it is not seen through.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub opacity: Option<f64>,
+}
+
+impl ModelDescription {
+    /// Describes one entry of a component.
+    pub fn of(m: &Model3d) -> Self {
+        let (file, embedded) = match &m.source {
+            ModelSource::Path { path } => (Some(path.clone()), false),
+            ModelSource::Embedded { name, .. } => (Some(name.clone()), true),
+            ModelSource::Extruded { .. } => (None, false),
+        };
+        Self {
+            file,
+            embedded,
+            rotation: m.rotation,
+            offset: [m.offset.x, m.offset.y, m.offset.z].map(to_mm),
+            scale: Some(m.scale).filter(|s| s.iter().any(|v| (v - 1.0).abs() > 1e-12)),
+            hidden: !m.visible,
+            opacity: Some(m.opacity).filter(|v| *v < 1.0),
+        }
+    }
 }
 
 #[expect(
@@ -190,24 +222,16 @@ fn drawing((index, g): (usize, &Graphic)) -> DrawingDescription {
 /// counterpart of [`apply`](super::apply).
 pub fn describe(board: &Board) -> FootprintDescription {
     let component = board.components.first();
-    let models = component.iter().flat_map(|c| &c.models).map(|m| {
-        let (file, embedded) = match &m.source {
-            ModelSource::Path { path } => (Some(path.clone()), false),
-            ModelSource::Embedded { name, .. } => (Some(name.clone()), true),
-            ModelSource::Extruded { .. } => (None, false),
-        };
-        ModelDescription {
-            file,
-            embedded,
-            rotation: m.rotation,
-            offset: [m.offset.x, m.offset.y, m.offset.z].map(to_mm),
-        }
-    });
+    let models = |of: fn(&Component) -> &Vec<Model3d>| {
+        let own = component.iter().flat_map(|c| of(c));
+        own.map(ModelDescription::of).collect()
+    };
     FootprintDescription {
         name: component.map(|c| c.footprint.clone()).unwrap_or_default(),
         description: component.map_or("", Component::description).to_owned(),
         pads: board.pads.iter().map(pad).collect(),
         drawings: board.graphics.iter().enumerate().map(drawing).collect(),
-        models: models.collect(),
+        models: models(|c| &c.models),
+        analysis_models: models(|c| &c.analysis_models),
     }
 }

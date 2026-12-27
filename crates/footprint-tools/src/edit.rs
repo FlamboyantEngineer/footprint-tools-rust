@@ -3,12 +3,14 @@
 //! A [`FootprintEdit`] says what changes; [`apply`] makes the changed footprint from the board a
 //! library reader gives, and the library writers put the difference into the file.
 
+mod changes;
 mod describe;
 mod schema;
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
 
-use ecad_model::board::{Board, Drill, Graphic, Model3d, Pad, PadKind, PadShape};
+use ecad_model::board::{Board, Drill, Model3d, Pad, PadKind, PadShape};
 use ecad_model::geometry::{BBox, Coord, Point, Point3, mm, normalize_degrees, to_mm};
 use ecad_model::layer::LayerSpan;
 use serde::{Deserialize, Serialize};
@@ -17,9 +19,10 @@ use crate::footprint::Footprint;
 use crate::package::{HoleSlot, Land, LandShape};
 use crate::shape::{self, DrawingLayer, FootprintDrawing};
 use crate::spec::{MountingHole, SuppliedModel};
-use crate::supplied::Fit;
+use crate::supplied::{Fit, ModelError, ModelReason};
 use crate::{Error, ecad, export};
 
+pub use changes::{Change, HoleShape, PadChange, changes, diff};
 pub use describe::{
     DrawingDescription, FootprintDescription, ModelDescription, PadDescription, describe,
 };
@@ -154,10 +157,14 @@ pub enum Outline {
     Oval,
 }
 
-/// What changes in the 3D model.
+/// What changes in the 3D models.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ModelEdit {
+    /// Which of them, counted from 0. Without it `file` and `remove` are for all of them, and the
+    /// other keys for the first.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub index: Option<usize>,
     /// A STEP, VRML or STL file to use instead.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub file: String,
@@ -167,6 +174,10 @@ pub struct ModelEdit {
     /// Offset after the turn.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub offset: Option<[f64; 3]>,
+    /// How much larger it is than its file along its own X, Y and Z, before the turn. A new file with
+    /// it needs `rotation` and `offset`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scale: Option<[f64; 3]>,
     /// Colours by part id, as in [`SuppliedModel::colors`].
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub colors: BTreeMap<String, crate::spec::Color>,
@@ -189,8 +200,133 @@ const MIN_LENGTH: f64 = 0.001;
 /// How far a mask or paste opening may reach over the pad it belongs to: a usual mask margin.
 const OPENING_MARGIN: Coord = 100_000;
 
-fn invalid<T>(why: impl Into<String>) -> Result<T, Error> {
-    Err(Error::Invalid(why.into()))
+/// Why an edit was refused.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EditError {
+    /// The kind of reason.
+    pub reason: EditReason,
+    /// What of the edit is wrong, when it is one thing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<EditPath>,
+    /// The sentence for the user.
+    pub detail: String,
+}
+
+/// A key of a [`FootprintEdit`], and which item of its list.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EditPath {
+    /// The key, such as `pads` or `model`.
+    pub key: String,
+    /// The item, counted from 0; `None` for a key without a list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub index: Option<usize>,
+}
+
+/// The kinds of reasons to refuse an edit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum EditReason {
+    /// It leaves the footprint as it is.
+    NothingChanges,
+    /// It leaves nothing of the footprint, or there is none.
+    NothingLeft,
+    /// A name or number that has to be there is blank or missing.
+    Blank,
+    /// No pad has the number, or none at that place.
+    UnknownPad,
+    /// No drawing has the index.
+    UnknownDrawing,
+    /// No unplated hole is at the place.
+    UnknownHole,
+    /// It has to choose one of several pads.
+    AmbiguousPad,
+    /// A number is not finite, or outside its range.
+    OutOfRange,
+    /// Two of its keys contradict each other, or one needs another.
+    Conflict,
+    /// The pad has a shape that the edit cannot change this way.
+    ShapeOfItsOwn,
+    /// The pad has mask or paste openings of their own, which would not follow.
+    HasOpenings,
+    /// The pad has no hole.
+    NoHole,
+    /// The hole would leave no copper around it.
+    NoRing,
+    /// The new drawings cannot be drawn.
+    Drawing,
+    /// The footprint has no such 3D model.
+    NoModel,
+    /// The file of the 3D model was not given.
+    NoFile,
+    /// The 3D model was refused.
+    Model(ModelReason),
+}
+
+impl EditPath {
+    /// The key and the item at the start of the path of a field: `pads[2].shift[0]` is in `pads`, item 2.
+    fn of(path: &str) -> Self {
+        let first = path.split('.').next().unwrap_or(path);
+        let (key, rest) = first.split_once('[').unwrap_or((first, ""));
+        let index = rest.split(']').next().and_then(|i| i.parse().ok());
+        Self {
+            key: key.to_owned(),
+            index,
+        }
+    }
+}
+
+impl EditError {
+    fn new(reason: EditReason, detail: impl Into<String>) -> Self {
+        Self {
+            reason,
+            at: None,
+            detail: detail.into(),
+        }
+    }
+
+    /// The same, about an item of a list.
+    fn item(key: &str, index: usize) -> impl FnOnce(Self) -> Self {
+        move |e| e.about(key, Some(index))
+    }
+
+    fn about(self, key: &str, index: Option<usize>) -> Self {
+        let key = key.to_owned();
+        Self {
+            at: self.at.or(Some(EditPath { key, index })),
+            ..self
+        }
+    }
+}
+
+impl fmt::Display for EditError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.detail)
+    }
+}
+
+impl std::error::Error for EditError {}
+
+impl From<ModelError> for EditError {
+    fn from(e: ModelError) -> Self {
+        Self::new(EditReason::Model(e.reason), e.detail)
+    }
+}
+
+/// A number or drawing that no spec could have either, in the words for a spec.
+fn as_in_a_spec(reason: EditReason, e: Error) -> EditError {
+    match e {
+        Error::Field { at, message } => EditError {
+            at: Some(EditPath::of(&at)),
+            ..EditError::new(reason, message)
+        },
+        Error::Invalid(detail) | Error::Parse(detail) => EditError::new(reason, detail),
+        e => EditError::new(reason, e.to_string()),
+    }
+}
+
+fn refuse<T>(reason: EditReason, why: impl Into<String>) -> Result<T, EditError> {
+    Err(EditError::new(reason, why))
 }
 
 fn pt(p: [f64; 2]) -> Point {
@@ -208,38 +344,56 @@ fn corner_ratio(p: &Pad) -> Option<f64> {
     }
 }
 
-fn change(p: &mut Pad, e: &PadEdit) -> Result<(), Error> {
+fn change(p: &mut Pad, e: &PadEdit) -> Result<(), EditError> {
     let number = p.number.clone();
-    let bad = |what: &str| invalid(format!("pad {number}: {what}"));
+    let bad = |reason, what: &str| refuse(reason, format!("pad {number}: {what}"));
     if e.size.is_some_and(|s| s.iter().any(|v| *v < MIN_LENGTH)) {
-        return bad("the size has to be more than 0, at least 0.001 mm");
+        return bad(
+            EditReason::OutOfRange,
+            "the size has to be more than 0, at least 0.001 mm",
+        );
     }
     if e.corner.is_some_and(|c| !(0.0..=0.5).contains(&c)) {
-        return bad("the corner is a part of the shorter side, from 0 to 0.5");
+        return bad(
+            EditReason::OutOfRange,
+            "the corner is a part of the shorter side, from 0 to 0.5",
+        );
     }
     if e.corner.is_some() && !matches!(e.shape, None | Some(Outline::RoundRect)) {
-        return bad("only a round_rect has a corner");
+        return bad(EditReason::Conflict, "only a round_rect has a corner");
     }
     if e.drill.is_some_and(|d| d < MIN_LENGTH) {
-        return bad("the hole has to be more than 0, at least 0.001 mm");
+        return bad(
+            EditReason::OutOfRange,
+            "the hole has to be more than 0, at least 0.001 mm",
+        );
     }
     if (e.new_number.as_ref()).is_some_and(|n| n.trim().is_empty()) {
-        return bad("the new number is empty");
+        return bad(EditReason::Blank, "the new number is empty");
     }
     let look = e.size.is_some() || e.shape.is_some() || e.corner.is_some();
     if look && !p.layer_overrides.is_empty() {
-        return bad("it has a different shape on some layers, so it takes no new size or shape");
+        return bad(
+            EditReason::ShapeOfItsOwn,
+            "it has a different shape on some layers, so it takes no new size or shape",
+        );
     }
     let hole = e.drill.is_some() || e.slot_length.is_some() || e.slot_rotation.is_some();
     if hole && p.drill.is_none() {
-        return bad("it has no hole; add a pad with a `drill` through add_pads");
+        return bad(
+            EditReason::NoHole,
+            "it has no hole; add a pad with a `drill` through add_pads",
+        );
     }
     let free = matches!(
         p.shape,
         PadShape::Custom { .. } | PadShape::Chamfered { .. } | PadShape::Trapezoid { .. }
     );
     if free && e.shape.is_none() && (e.size.is_some() || e.corner.is_some()) {
-        return bad("it has a shape of its own; give it another shape along with the size");
+        return bad(
+            EditReason::ShapeOfItsOwn,
+            "it has a shape of its own; give it another shape along with the size",
+        );
     }
     let ratio = e.corner.or_else(|| corner_ratio(p));
     if let Some(n) = &e.new_number {
@@ -259,7 +413,10 @@ fn change(p: &mut Pad, e: &PadEdit) -> Result<(), Error> {
             &mut at.y
         };
         if *v != 0 && v.abs() + mm(d) <= 0 {
-            return bad("`outward` would move it to the origin or over it");
+            return bad(
+                EditReason::OutOfRange,
+                "`outward` would move it to the origin or over it",
+            );
         }
         *v += mm(d) * v.signum();
     }
@@ -291,17 +448,20 @@ fn change(p: &mut Pad, e: &PadEdit) -> Result<(), Error> {
     }
     if matches!(p.shape, PadShape::Circle) && p.size.width != p.size.height {
         if e.shape.is_some() || e.size.is_none() {
-            return bad("a circle is as wide as it is high");
+            return bad(EditReason::Conflict, "a circle is as wide as it is high");
         }
         p.shape = PadShape::Oval;
     }
     if let Some(drill) = &mut p.drill
         && let Err(why) = change_hole(drill, e)
     {
-        return bad(why);
+        return bad(EditReason::Conflict, why);
     }
     if (look || hole) && p.has_plated_hole() && pad_ring(p).is_some_and(|ring| ring <= 5e-7) {
-        return bad("the hole leaves no copper around it: the pad has to be larger");
+        return bad(
+            EditReason::NoRing,
+            "the hole leaves no copper around it: the pad has to be larger",
+        );
     }
     Ok(())
 }
@@ -421,42 +581,52 @@ fn follow(opening: &mut Pad, before: &Pad, after: &Pad) {
 
 /// Refuses another size or shape for a pad with openings of its own, which would not fit it any
 /// more.
-fn keeps_shape(before: &Pad, after: &Pad) -> Result<(), Error> {
+fn keeps_shape(before: &Pad, after: &Pad) -> Result<(), EditError> {
     if before.size == after.size && before.shape == after.shape {
         return Ok(());
     }
-    invalid(format!(
-        "pad {}: it has mask or paste openings of a shape of their own, which would not follow \
-         another size or shape",
-        before.number
-    ))
+    refuse(
+        EditReason::HasOpenings,
+        format!(
+            "pad {}: it has mask or paste openings of a shape of their own, which would not follow \
+             another size or shape",
+            before.number
+        ),
+    )
 }
 
-fn change_pads(board: &mut Board, edit: &FootprintEdit) -> Result<(), Error> {
+fn change_pads(board: &mut Board, edit: &FootprintEdit) -> Result<(), EditError> {
     let known: BTreeSet<String> = board
         .pads
         .iter()
         .map(|p| p.number.clone())
         .filter(|n| !n.is_empty())
         .collect();
-    let named = edit.pads.iter().flat_map(|e| &e.numbers);
-    let named = named.filter(|n| *n != "*").chain(&edit.remove_pads);
-    for n in named.chain(edit.add_pads.iter().map(|p| &p.like)) {
+    let named = edit.pads.iter().enumerate();
+    let named = named.flat_map(|(i, e)| e.numbers.iter().map(move |n| ("pads", i, n)));
+    let removed = edit.remove_pads.iter().enumerate();
+    let copied = edit.add_pads.iter().enumerate();
+    for (key, i, n) in (named.filter(|(.., n)| *n != "*"))
+        .chain(removed.map(|(i, n)| ("remove_pads", i, n)))
+        .chain(copied.map(|(i, p)| ("add_pads", i, &p.like)))
+    {
         if !known.contains(n) {
             let all: Vec<&str> = known.iter().map(String::as_str).collect();
-            return invalid(format!(
+            let detail = format!(
                 "the footprint has no pad {n}; its pads are {}",
                 all.join(", ")
-            ));
+            );
+            return refuse(EditReason::UnknownPad, detail).map_err(EditError::item(key, i));
         }
     }
     let owners = &owners(&board.pads);
     let openings = |i: usize| (0..owners.len()).filter(move |&k| owners[k] == Some(i));
     let area = |p: &Pad| i128::from(p.size.width) * i128::from(p.size.height);
     let mut added = Vec::new();
-    for new in &edit.add_pads {
+    for (n, new) in edit.add_pads.iter().enumerate() {
         if new.number.trim().is_empty() {
-            return invalid("a new pad needs a number");
+            return refuse(EditReason::Blank, "a new pad needs a number")
+                .map_err(EditError::item("add_pads", n));
         }
         // Of several pads of one number the largest is the pad, the others its vias.
         let like = (0..board.pads.len()).filter(|&i| board.pads[i].number == new.like);
@@ -491,7 +661,7 @@ fn change_pads(board: &mut Board, edit: &FootprintEdit) -> Result<(), Error> {
             slot_rotation: new.slot_rotation,
             ..PadEdit::default()
         };
-        change(&mut pad, &look)?;
+        change(&mut pad, &look).map_err(EditError::item("add_pads", n))?;
         // The openings of a surface mount pad are not those of a pad with a hole.
         let own: Vec<Pad> = (openings(like).filter(|_| drilled.is_none()))
             .map(|k| {
@@ -501,7 +671,7 @@ fn change_pads(board: &mut Board, edit: &FootprintEdit) -> Result<(), Error> {
             })
             .collect();
         if !own.is_empty() {
-            keeps_shape(old, &pad)?;
+            keeps_shape(old, &pad).map_err(EditError::item("add_pads", n))?;
         }
         added.push(pad);
         added.extend(own);
@@ -512,67 +682,8 @@ fn change_pads(board: &mut Board, edit: &FootprintEdit) -> Result<(), Error> {
         .iter()
         .map(|p| (p.number.clone(), p.position))
         .collect();
-    for e in &edit.pads {
-        if e.numbers.is_empty() {
-            return invalid("say the numbers of the pads to change");
-        }
-        let every = e.numbers.iter().any(|n| n == "*");
-        let mut found: Vec<usize> = (0..was.len())
-            .filter(|&i| {
-                let (n, at) = &was[i];
-                !n.is_empty()
-                    && (every || e.numbers.contains(n))
-                    && e.at.is_none_or(|place| near(*at, place))
-            })
-            .collect();
-        if found.is_empty() {
-            return invalid(format!("there is no pad {} there", e.numbers.join(", ")));
-        }
-        // Pads of one number and several kinds are an exposed pad and its vias, which must not
-        // get its size.
-        let mut kinds: BTreeMap<&str, (PadKind, bool)> = BTreeMap::new();
-        for &i in &found {
-            let kind = board.pads[i].kind;
-            let (first, mixed) = kinds.entry(&was[i].0).or_insert((kind, false));
-            *mixed |= *first != kind;
-        }
-        let mixed = |n: &str| kinds.get(n).is_some_and(|(_, mixed)| *mixed);
-        if e.at.is_some() {
-            // There the largest is meant.
-            let largest = |n: &str| {
-                (found.iter().copied())
-                    .filter(|&i| was[i].0 == n)
-                    .max_by_key(|&i| area(&board.pads[i]))
-            };
-            let pads: Vec<usize> = (found.iter().copied())
-                .filter(|&i| !mixed(&was[i].0) || largest(&was[i].0) == Some(i))
-                .collect();
-            found = pads;
-        } else if (e.size.is_some()
-            || e.shape.is_some()
-            || e.corner.is_some()
-            || e.drill.is_some()
-            || e.slot_length.is_some()
-            || e.slot_rotation.is_some())
-            && let Some((n, _)) = kinds.iter().find(|(_, (_, mixed))| *mixed)
-        {
-            return invalid(format!(
-                "there are pads {n} of different kinds, such as thermal vias in an exposed pad; \
-                 choose one with `at`"
-            ));
-        }
-        if e.center.is_some() && found.len() > 1 {
-            return invalid("a center is for one pad; use shift, or `at` to choose among several");
-        }
-        for i in found {
-            let before = board.pads[i].clone();
-            change(&mut board.pads[i], e)?;
-            let after = board.pads[i].clone();
-            for k in openings(i) {
-                keeps_shape(&before, &after)?;
-                follow(&mut board.pads[k], &before, &after);
-            }
-        }
+    for (n, e) in edit.pads.iter().enumerate() {
+        change_named(board, e, &was, owners).map_err(EditError::item("pads", n))?;
     }
     let removed: Vec<bool> = (0..was.len())
         .map(|i| edit.remove_pads.contains(&was[owners[i].unwrap_or(i)].0))
@@ -583,41 +694,128 @@ fn change_pads(board: &mut Board, edit: &FootprintEdit) -> Result<(), Error> {
     Ok(())
 }
 
+/// Changes the pads that `e` names by the numbers and places that all of them had before.
+fn change_named(
+    board: &mut Board,
+    e: &PadEdit,
+    was: &[(String, Point)],
+    owners: &[Option<usize>],
+) -> Result<(), EditError> {
+    let area = |p: &Pad| i128::from(p.size.width) * i128::from(p.size.height);
+    if e.numbers.is_empty() {
+        return refuse(EditReason::Blank, "say the numbers of the pads to change");
+    }
+    let every = e.numbers.iter().any(|n| n == "*");
+    let mut found: Vec<usize> = (0..was.len())
+        .filter(|&i| {
+            let (n, at) = &was[i];
+            !n.is_empty()
+                && (every || e.numbers.contains(n))
+                && e.at.is_none_or(|place| near(*at, place))
+        })
+        .collect();
+    if found.is_empty() {
+        return refuse(
+            EditReason::UnknownPad,
+            format!("there is no pad {} there", e.numbers.join(", ")),
+        );
+    }
+    // Pads of one number and several kinds are an exposed pad and its vias, which must not
+    // get its size.
+    let mut kinds: BTreeMap<&str, (PadKind, bool)> = BTreeMap::new();
+    for &i in &found {
+        let kind = board.pads[i].kind;
+        let (first, mixed) = kinds.entry(&was[i].0).or_insert((kind, false));
+        *mixed |= *first != kind;
+    }
+    let mixed = |n: &str| kinds.get(n).is_some_and(|(_, mixed)| *mixed);
+    if e.at.is_some() {
+        // There the largest is meant.
+        let largest = |n: &str| {
+            (found.iter().copied())
+                .filter(|&i| was[i].0 == n)
+                .max_by_key(|&i| area(&board.pads[i]))
+        };
+        let pads: Vec<usize> = (found.iter().copied())
+            .filter(|&i| !mixed(&was[i].0) || largest(&was[i].0) == Some(i))
+            .collect();
+        found = pads;
+    } else if (e.size.is_some()
+        || e.shape.is_some()
+        || e.corner.is_some()
+        || e.drill.is_some()
+        || e.slot_length.is_some()
+        || e.slot_rotation.is_some())
+        && let Some((n, _)) = kinds.iter().find(|(_, (_, mixed))| *mixed)
+    {
+        return refuse(
+            EditReason::AmbiguousPad,
+            format!(
+                "there are pads {n} of different kinds, such as thermal vias in an exposed pad; \
+             choose one with `at`"
+            ),
+        );
+    }
+    if e.center.is_some() && found.len() > 1 {
+        return refuse(
+            EditReason::AmbiguousPad,
+            "a center is for one pad; use shift, or `at` to choose among several",
+        );
+    }
+    for i in found {
+        let before = board.pads[i].clone();
+        change(&mut board.pads[i], e)?;
+        let after = board.pads[i].clone();
+        for k in (0..owners.len()).filter(|&k| owners[k] == Some(i)) {
+            keeps_shape(&before, &after)?;
+            follow(&mut board.pads[k], &before, &after);
+        }
+    }
+    Ok(())
+}
+
 /// Whether an edit means what is at `p` by the place `at`.
 fn near(p: Point, at: [f64; 2]) -> bool {
     let at = pt(at);
     (p.x - at.x).abs() < 5_000 && (p.y - at.y).abs() < 5_000
 }
 
-fn change_holes(board: &mut Board, edit: &FootprintEdit) -> Result<(), Error> {
-    for at in &edit.remove_holes {
+fn change_holes(board: &mut Board, edit: &FootprintEdit) -> Result<(), EditError> {
+    for (n, at) in edit.remove_holes.iter().enumerate() {
         let count = board.pads.len();
         (board.pads).retain(|p| p.kind != PadKind::NonPlated || !near(p.position, *at));
         if board.pads.len() == count {
-            return invalid(format!(
+            let detail = format!(
                 "remove_holes: there is no unplated hole at {}, {}",
                 at[0], at[1]
-            ));
+            );
+            return refuse(EditReason::UnknownHole, detail)
+                .map_err(EditError::item("remove_holes", n));
         }
     }
-    for h in &edit.add_holes {
+    for (n, h) in edit.add_holes.iter().enumerate() {
         if !h.is_drillable() || h.diameter < MIN_LENGTH {
-            return invalid(
+            return refuse(
+                EditReason::OutOfRange,
                 "add_holes: a hole has a diameter of at least 0.001 mm, and a slot is longer than \
                  that",
-            );
+            )
+            .map_err(EditError::item("add_holes", n));
         }
         board.pads.extend(ecad::hole_pad(h));
     }
     Ok(())
 }
 
-fn change_drawings(board: &mut Board, edit: &FootprintEdit) -> Result<(), Error> {
+fn change_drawings(board: &mut Board, edit: &FootprintEdit) -> Result<(), EditError> {
     let count = board.graphics.len();
-    if let Some(i) = edit.remove_drawings.iter().find(|i| **i >= count) {
-        return invalid(format!(
+    let mut wanted = edit.remove_drawings.iter().enumerate();
+    if let Some((n, i)) = wanted.find(|(_, i)| **i >= count) {
+        let detail = format!(
             "remove_drawings: the footprint has no drawing {i}; it has {count}, counted from 0"
-        ));
+        );
+        return refuse(EditReason::UnknownDrawing, detail)
+            .map_err(EditError::item("remove_drawings", n));
     }
     let gone: BTreeSet<usize> = edit.remove_drawings.iter().copied().collect();
     let cleared: Vec<_> = edit.clear_layers.iter().map(|l| l.board_layer()).collect();
@@ -626,7 +824,8 @@ fn change_drawings(board: &mut Board, edit: &FootprintEdit) -> Result<(), Error>
         let removed = index.next().is_some_and(|i| gone.contains(&i));
         !removed && !cleared.contains(&g.layer)
     });
-    let new = shape::graphics(&edit.add_drawings, "add_drawings")?;
+    let new = shape::graphics(&edit.add_drawings, "add_drawings")
+        .map_err(|e| as_in_a_spec(EditReason::Drawing, e).about("add_drawings", None))?;
     board.graphics.extend(new);
     Ok(())
 }
@@ -636,12 +835,35 @@ fn change_drawings(board: &mut Board, edit: &FootprintEdit) -> Result<(), Error>
 ///
 /// # Errors
 /// When the edit names a pad or part that does not exist, or asks for what a pad cannot take.
-pub fn apply(before: &Board, edit: &FootprintEdit, file: Option<&[u8]>) -> Result<Board, Error> {
+pub fn apply(
+    before: &Board,
+    edit: &FootprintEdit,
+    file: Option<&[u8]>,
+) -> Result<Board, EditError> {
     apply_with_warnings(before, edit, file).map(|(board, _)| board)
 }
 
-/// Like [`apply`], with what the user should check in the changed footprint, a sentence each:
-/// a new 3D model that fits more than one way around.
+/// Something to check in a changed footprint. As text it is a sentence for the user.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum Warning {
+    /// The new 3D model fits more than one way around.
+    ModelFitsTurned {
+        /// How many more.
+        alternatives: usize,
+    },
+}
+
+impl fmt::Display for Warning {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Warning::ModelFitsTurned { .. } => f.write_str(crate::supplied::FITS_TURNED),
+        }
+    }
+}
+
+/// Like [`apply`], with what the user should check in the changed footprint.
 ///
 /// # Errors
 /// As [`apply`].
@@ -649,18 +871,19 @@ pub fn apply_with_warnings(
     before: &Board,
     edit: &FootprintEdit,
     file: Option<&[u8]>,
-) -> Result<(Board, Vec<String>), Error> {
-    crate::validate::edit(edit)?;
+) -> Result<(Board, Vec<Warning>), EditError> {
+    crate::validate::edit(edit).map_err(|e| as_in_a_spec(EditReason::OutOfRange, e))?;
     let mut board = before.clone();
     let Some(component) = board.components.first_mut() else {
-        return invalid("the footprint is empty");
+        return refuse(EditReason::NothingLeft, "the footprint is empty");
     };
     if let Some(name) = &edit.name {
-        let name = export::safe_name(name.trim());
+        let name = name.trim();
         if name.is_empty() {
-            return invalid("the footprint needs a name");
+            let blank = EditError::new(EditReason::Blank, "the footprint needs a name");
+            return Err(blank.about("name", None));
         }
-        component.footprint = name;
+        component.footprint = export::safe_name(name);
     }
     if let Some(text) = &edit.description {
         // Altium's reader gives the description under both spellings.
@@ -676,7 +899,8 @@ pub fn apply_with_warnings(
     change_drawings(&mut board, edit)?;
     let mut warnings = Vec::new();
     if let Some(model) = &edit.model {
-        let models = change_model(&board, model, file, &mut warnings)?;
+        let models =
+            change_model(&board, model, file, &mut warnings).map_err(|e| e.about("model", None))?;
         board.components[0].models = models;
     }
     // An explicit removal may leave only the mechanical part. Check after
@@ -691,10 +915,13 @@ pub fn apply_with_warnings(
         && board.graphics.is_empty()
         && board.components[0].models.is_empty()
     {
-        return invalid("a footprint needs a pad, hole, drawing or model");
+        return refuse(
+            EditReason::NothingLeft,
+            "a footprint needs a pad, hole, drawing or model",
+        );
     }
     if board == *before {
-        return invalid("the edit changes nothing");
+        return refuse(EditReason::NothingChanges, "the edit changes nothing");
     }
     Ok((board, warnings))
 }
@@ -703,33 +930,61 @@ fn change_model(
     board: &Board,
     e: &ModelEdit,
     file: Option<&[u8]>,
-    warnings: &mut Vec<String>,
-) -> Result<Vec<Model3d>, Error> {
+    warnings: &mut Vec<Warning>,
+) -> Result<Vec<Model3d>, EditError> {
     let old = &board.components[0].models;
+    let of = e.index.unwrap_or(0);
+    if e.index.is_some_and(|i| i >= old.len()) {
+        let count = old.len();
+        let detail = format!("the footprint has no 3D model {of}; it has {count}, counted from 0");
+        return refuse(EditReason::NoModel, detail);
+    }
+    // All of them, but for the one that the edit names.
+    let with = |new: Option<Model3d>| {
+        let mut models = old.clone();
+        if e.index.is_some() || e.file.is_empty() && !e.remove {
+            models.splice(of..=of, new);
+            models
+        } else {
+            new.into_iter().collect()
+        }
+    };
     if e.remove {
         let alone = ModelEdit {
+            index: e.index,
             remove: true,
             ..ModelEdit::default()
         };
         if *e != alone {
-            return invalid("`remove` takes the 3D model out: leave out the other keys of `model`");
+            return refuse(
+                EditReason::Conflict,
+                "`remove` takes the 3D model out: leave out the other keys of `model`",
+            );
         }
-        return Ok(Vec::new());
+        return Ok(with(None));
+    }
+    if e.scale.is_some_and(|s| s.contains(&0.0)) {
+        return refuse(
+            EditReason::OutOfRange,
+            "a scale of 0 leaves nothing of the 3D model",
+        );
     }
     if e.file.is_empty() {
-        let Some(first) = old.first() else {
-            return invalid("the footprint has no 3D model; name a file");
+        let Some(own) = old.get(of) else {
+            return refuse(
+                EditReason::NoModel,
+                "the footprint has no 3D model; name a file",
+            );
         };
-        let mut model = first.clone();
+        let mut model = own.clone();
         let is_finished = e.finishes.as_ref().is_some_and(|f| !f.is_empty());
         let is_cleaned = e.remove_marks.as_ref().is_some_and(|m| !m.is_empty());
         let has_areas = e.areas.as_ref().is_some_and(|a| !a.is_empty());
         if !e.colors.is_empty() || is_finished || is_cleaned || has_areas {
             model = color(&model, e, board)?;
         }
-        if let Some(r) = e.rotation {
-            model.rotation = r;
-        }
+        model.scale = e.scale.unwrap_or(model.scale);
+        model.rotation = e.rotation.unwrap_or(model.rotation);
         if let Some([x, y, z]) = e.offset {
             model.offset = Point3 {
                 x: mm(x),
@@ -737,11 +992,16 @@ fn change_model(
                 z: mm(z),
             };
         }
-        let rest = old.iter().skip(1).cloned();
-        return Ok(std::iter::once(model).chain(rest).collect());
+        return Ok(with(Some(model)));
+    }
+    if e.scale.is_some() && (e.rotation.is_none() || e.offset.is_none()) {
+        return refuse(
+            EditReason::Conflict,
+            "the place of a scaled 3D model is not searched for: give its rotation and offset",
+        );
     }
     let Some(bytes) = file else {
-        return invalid(format!("{} was not read", e.file));
+        return refuse(EditReason::NoFile, format!("{} was not read", e.file));
     };
     let spec = SuppliedModel {
         file: e.file.clone(),
@@ -752,9 +1012,11 @@ fn change_model(
         remove_marks: e.remove_marks.clone(),
         areas: e.areas.clone(),
     };
-    let (model, fit) = supplied(&spec, bytes, board)?;
-    warnings.extend(fit.and_then(|f| f.warning()).map(str::to_owned));
-    Ok(vec![model])
+    let (mut model, fit) = supplied(&spec, bytes, board)?;
+    model.scale = e.scale.unwrap_or(model.scale);
+    let turned = fit.map(|f| f.alternatives).filter(|n| *n > 0);
+    warnings.extend(turned.map(|alternatives| Warning::ModelFitsTurned { alternatives }));
+    Ok(with(Some(model)))
 }
 
 #[cfg(feature = "models")]
@@ -762,15 +1024,16 @@ fn supplied(
     spec: &SuppliedModel,
     bytes: &[u8],
     board: &Board,
-) -> Result<(Model3d, Option<Fit>), Error> {
-    crate::supplied::place_on_board(spec, bytes, board)
+) -> Result<(Model3d, Option<Fit>), EditError> {
+    Ok(crate::supplied::place_on_board(spec, bytes, board)?)
 }
 
 #[cfg(feature = "models")]
-fn color(model: &Model3d, e: &ModelEdit, board: &Board) -> Result<Model3d, Error> {
+fn color(model: &Model3d, e: &ModelEdit, board: &Board) -> Result<Model3d, EditError> {
     use ecad_model::board::ModelSource;
     let ModelSource::Embedded { name, data } = &model.source else {
-        return invalid(
+        return refuse(
+            EditReason::Model(ModelReason::NotEmbedded),
             "the 3D model is a file outside the library; name it in `file` to color and embed it",
         );
     };
@@ -792,13 +1055,19 @@ fn color(model: &Model3d, e: &ModelEdit, board: &Board) -> Result<Model3d, Error
 }
 
 #[cfg(not(feature = "models"))]
-fn supplied(_: &SuppliedModel, _: &[u8], _: &Board) -> Result<(Model3d, Option<Fit>), Error> {
-    invalid("3D model files need the feature `models`")
+fn supplied(_: &SuppliedModel, _: &[u8], _: &Board) -> Result<(Model3d, Option<Fit>), EditError> {
+    refuse(
+        EditReason::Model(ModelReason::FormatNotBuilt),
+        "3D model files need the feature `models`",
+    )
 }
 
 #[cfg(not(feature = "models"))]
-fn color(_: &Model3d, _: &ModelEdit, _: &Board) -> Result<Model3d, Error> {
-    invalid("coloring a 3D model needs the feature `models`")
+fn color(_: &Model3d, _: &ModelEdit, _: &Board) -> Result<Model3d, EditError> {
+    refuse(
+        EditReason::Model(ModelReason::FormatNotBuilt),
+        "coloring a 3D model needs the feature `models`",
+    )
 }
 
 /// The pads that a part's pins can belong to.
@@ -883,154 +1152,6 @@ pub fn outline(board: &Board) -> Footprint {
         courtyard: [[0.0; 2]; 2],
         height: 0.0,
     }
-}
-
-/// The differences between two versions of a footprint, a line each, for people.
-pub fn changes(before: &Board, after: &Board) -> Vec<String> {
-    let mut out = Vec::new();
-    let (Some(old), Some(new)) = (before.components.first(), after.components.first()) else {
-        return out;
-    };
-    if old.footprint != new.footprint {
-        out.push(format!("Name: {} is now {}", old.footprint, new.footprint));
-    }
-    let text = new.description();
-    if old.description() != text {
-        out.push(format!("Description: {text}"));
-    }
-    let mut left: Vec<&Pad> = (before.pads.iter())
-        .filter(|p| !after.pads.contains(p))
-        .collect();
-    let mut fresh: Vec<&Pad> = (after.pads.iter())
-        .filter(|p| !before.pads.contains(p))
-        .collect();
-    // Many pads often change alike: one line for them.
-    let mut lines: Vec<(String, Vec<&str>)> = Vec::new();
-    let mut line = |what: String, number| match lines.iter_mut().find(|(w, _)| *w == what) {
-        Some((_, all)) => all.push(number),
-        None => lines.push((what, vec![number])),
-    };
-    left.retain(|b| {
-        let same = |a: &&Pad| a.number == b.number && a.kind == b.kind;
-        let place = fresh
-            .iter()
-            .position(|a| same(a) && a.position == b.position)
-            .or_else(|| fresh.iter().position(same))
-            .or_else(|| fresh.iter().position(|a| a.position == b.position));
-        let Some(a) = place.map(|i| fresh.remove(i)) else {
-            return true;
-        };
-        let mut what = Vec::new();
-        if a.number != b.number {
-            what.push(format!("number {}", a.number));
-        }
-        if a.position != b.position {
-            let (x, y) = (a.position.x - b.position.x, a.position.y - b.position.y);
-            let far = to_mm(x).hypot(to_mm(y));
-            what.push(format!("moved {far:.3} mm"));
-        }
-        let size = |p: &Pad| {
-            format!(
-                "{:.3} x {:.3} mm",
-                to_mm(p.size.width),
-                to_mm(p.size.height)
-            )
-        };
-        if a.size != b.size {
-            what.push(format!("{}, was {}", size(a), size(b)));
-        } else if a.shape != b.shape {
-            what.push("another shape".to_owned());
-        }
-        if a.drill != b.drill || slot_angle(a) != slot_angle(b) {
-            what.push(hole_text(a, ""));
-        }
-        if what.is_empty() {
-            what.push("turned".to_owned());
-        }
-        line(what.join(", "), b.number.as_str());
-        false
-    });
-    let whole = |p: &Pad, what: &str| {
-        if p.kind == PadKind::NonPlated && p.drill.is_some() {
-            format!("unplated {}", hole_text(p, what))
-        } else if slot_angle(p).is_some() {
-            hole_text(p, what)
-        } else {
-            what.to_owned()
-        }
-    };
-    for p in left {
-        line(whole(p, "removed"), &p.number);
-    }
-    for p in fresh {
-        line(whole(p, "added"), &p.number);
-    }
-    out.extend(lines.into_iter().map(|(what, numbers)| {
-        // Mask and paste openings and unplated holes have no number.
-        let named: Vec<&str> = numbers.iter().copied().filter(|n| !n.is_empty()).collect();
-        let nameless = numbers.len() - named.len();
-        let pads = if named.len() > 1 { "Pads" } else { "Pad" };
-        let named = format!("{pads} {}", named.join(", "));
-        match (numbers.len() - nameless, nameless) {
-            (_, 0) => format!("{named}: {what}"),
-            (0, n) => format!("{n} without a number: {what}"),
-            (_, n) => format!("{named} and {n} without a number: {what}"),
-        }
-    }));
-    out.extend(drawing_changes(before, after));
-    if old.models != new.models {
-        let what = match (old.models.is_empty(), new.models.is_empty()) {
-            (true, _) => "3D model added",
-            (_, true) => "3D model removed",
-            _ => "3D model changed",
-        };
-        out.push(what.to_owned());
-    }
-    out
-}
-
-fn slot_angle(p: &Pad) -> Option<f64> {
-    let s = slot(p.drill.as_ref()?)?;
-    Some((p.rotation + s.rotation).rem_euclid(180.0))
-}
-
-fn hole_text(p: &Pad, what: &str) -> String {
-    let Some(drill) = &p.drill else {
-        return "no hole".to_owned();
-    };
-    let width = to_mm(drill.diameter);
-    let space = if what.is_empty() { "" } else { " " };
-    match (slot(drill), slot_angle(p)) {
-        (Some(s), Some(angle)) => format!(
-            "slot {width:.3} x {:.3} mm{space}{what} at {angle:.3} degrees",
-            s.length
-        ),
-        _ => format!("hole {width:.3} mm{space}{what}"),
-    }
-}
-
-/// The drawings that came and went, a line for each layer.
-fn drawing_changes(before: &Board, after: &Board) -> Vec<String> {
-    let mut gone = before.graphics.clone();
-    let mut layers: BTreeMap<String, [usize; 2]> = BTreeMap::new();
-    let name = |g: &Graphic| g.layer.key().replace('_', " ");
-    for g in &after.graphics {
-        if let Some(at) = gone.iter().position(|old| old == g) {
-            gone.remove(at);
-        } else {
-            layers.entry(name(g)).or_default()[0] += 1;
-        }
-    }
-    for g in &gone {
-        layers.entry(name(g)).or_default()[1] += 1;
-    }
-    let line = |(layer, [added, removed]): (String, [usize; 2])| {
-        let counts = [(added, "added"), (removed, "removed")];
-        let counts = counts.iter().filter(|(n, _)| *n > 0);
-        let counts: Vec<String> = counts.map(|(n, what)| format!("{n} {what}")).collect();
-        format!("Drawings on {layer}: {}", counts.join(", "))
-    };
-    layers.into_iter().map(line).collect()
 }
 
 #[cfg(test)]
@@ -1243,6 +1364,8 @@ mod tests {
                 slot_rotation: 45.0,
             }],
             model: Some(ModelEdit {
+                index: Some(0),
+                scale: Some([1.0; 3]),
                 file: "a.step".into(),
                 rotation: Some([0.0; 3]),
                 offset: Some([0.0; 3]),
@@ -1427,9 +1550,11 @@ mod tests {
         let (after, warnings) = swap("");
         assert_eq!(after.components[0].models.len(), 1);
         assert_eq!(warnings.len(), 1);
-        assert!(warnings[0].contains("more than one way"), "{warnings:?}");
+        assert_eq!(warnings, [Warning::ModelFitsTurned { alternatives: 1 }]);
+        let said = warnings[0].to_string();
+        assert!(said.contains("more than one way"), "{said}");
         // The user has chosen.
-        assert_eq!(swap(r#","rotation":[0,0,180]"#).1, [""; 0]);
+        assert_eq!(swap(r#","rotation":[0,0,180]"#).1, []);
     }
 
     #[cfg(feature = "step")]
@@ -1453,5 +1578,186 @@ mod tests {
         assert_eq!(red.count(), 1);
         let gone = apply(&after, &edit(r#"{"model":{"remove":true}}"#), None).unwrap();
         assert_eq!(changes(&after, &gone), ["3D model removed"]);
+    }
+
+    /// FP-EDIT-1.5: the kind of the reason and the entry of the edit, for a form or an agent.
+    #[test]
+    fn a_refusal_says_which_entry_and_why() {
+        let before = soic();
+        let refused = |json: &str| apply(&before, &edit(json), None).unwrap_err();
+        let place = |key: &str, index| {
+            Some(EditPath {
+                key: key.into(),
+                index,
+            })
+        };
+        for (json, reason, at) in [
+            (
+                r#"{"pads":[{"numbers":["99"],"outward":1}]}"#,
+                EditReason::UnknownPad,
+                place("pads", Some(0)),
+            ),
+            (
+                r#"{"pads":[{"numbers":["1"],"outward":1},{"numbers":["2"],"drill":0.1}]}"#,
+                EditReason::NoHole,
+                place("pads", Some(1)),
+            ),
+            (
+                r#"{"remove_pads":["1","x"]}"#,
+                EditReason::UnknownPad,
+                place("remove_pads", Some(1)),
+            ),
+            (
+                r#"{"remove_drawings":[0,900]}"#,
+                EditReason::UnknownDrawing,
+                place("remove_drawings", Some(1)),
+            ),
+            (
+                r#"{"remove_holes":[[0,0]]}"#,
+                EditReason::UnknownHole,
+                place("remove_holes", Some(0)),
+            ),
+            (r#"{"name":" "}"#, EditReason::Blank, place("name", None)),
+            (
+                r#"{"model":{"file":"a.step"}}"#,
+                EditReason::NoFile,
+                place("model", None),
+            ),
+            (
+                r#"{"pads":[{"numbers":["1"],"shift":[1e300,0]}]}"#,
+                EditReason::OutOfRange,
+                place("pads", Some(0)),
+            ),
+            (
+                r#"{"model":{"offset":[0,1e300,0]}}"#,
+                EditReason::OutOfRange,
+                place("model", None),
+            ),
+            ("{}", EditReason::NothingChanges, None),
+        ] {
+            let e = refused(json);
+            assert_eq!((e.reason, &e.at), (reason, &at), "{json}: {e}");
+            assert!(!e.to_string().contains("spec"), "{e}");
+        }
+        let e = refused(r#"{"pads":[{"numbers":["99"],"outward":1}]}"#);
+        assert_eq!(
+            serde_json::to_value(&e).unwrap(),
+            serde_json::json!({
+                "reason": "unknown_pad",
+                "at": {"key": "pads", "index": 0},
+                "detail": "the footprint has no pad 99; its pads are 1, 2, 3, 4, 5, 6, 7, 8",
+            })
+        );
+    }
+
+    /// FP-EDIT-3.2, FP-EDIT-3.5: one of several models is changed, scaled or taken out alone.
+    #[test]
+    fn several_models_are_told_apart() {
+        let mut before = soic();
+        let path = |p: &str| Model3d::from_path(p);
+        before.components[0].models = ["a.step", "b.step", "c.step"].map(path).to_vec();
+        before.components[0].models[1].scale = [25.4; 3];
+        before.components[0].models[2].visible = false;
+        before.components[0].models[2].opacity = 0.5;
+        before.components[0].analysis_models = vec![path("fine.step")];
+
+        let told = describe(&before);
+        let scales: Vec<_> = told.models.iter().map(|m| m.scale).collect();
+        assert_eq!(scales, [None, Some([25.4; 3]), None]);
+        assert_eq!(
+            (told.models[2].hidden, told.models[2].opacity),
+            (true, Some(0.5))
+        );
+        assert_eq!(told.analysis_models[0].file.as_deref(), Some("fine.step"));
+        assert_eq!(
+            told.models[1],
+            ModelDescription::of(&before.components[0].models[1])
+        );
+
+        let changed =
+            |json: &str| apply(&before, &edit(json), None).map(|b| b.components[0].clone());
+        let models = |json: &str| changed(json).unwrap().models;
+        let moved = models(r#"{"model":{"index":1,"scale":[1,1,1],"offset":[0,0,1]}}"#);
+        assert_eq!((moved[1].scale, moved[1].offset.z), ([1.0; 3], 1_000_000));
+        assert_eq!(
+            (&moved[0], &moved[2]),
+            (
+                &before.components[0].models[0],
+                &before.components[0].models[2],
+            )
+        );
+        let left = models(r#"{"model":{"index":1,"remove":true}}"#);
+        assert_eq!(
+            left,
+            [path("a.step"), before.components[0].models[2].clone()]
+        );
+        // Without an index: all of them, or the first.
+        assert_eq!(models(r#"{"model":{"remove":true}}"#), []);
+        assert_eq!(
+            models(r#"{"model":{"offset":[0,0,1]}}"#)[1..],
+            before.components[0].models[1..]
+        );
+        for (json, reason) in [
+            (
+                r#"{"model":{"index":3,"remove":true}}"#,
+                EditReason::NoModel,
+            ),
+            (r#"{"model":{"scale":[1,0,1]}}"#, EditReason::OutOfRange),
+            (
+                r#"{"model":{"file":"a.wrl","scale":[1,1,1]}}"#,
+                EditReason::Conflict,
+            ),
+            (
+                r#"{"model":{"index":1,"remove":true,"offset":[0,0,0]}}"#,
+                EditReason::Conflict,
+            ),
+        ] {
+            assert_eq!(changed(json).unwrap_err().reason, reason, "{json}");
+        }
+        let mut after = before.clone();
+        after.components[0].analysis_models.clear();
+        assert_eq!(changes(&before, &after), ["Analysis model removed"]);
+    }
+
+    /// FP-EDIT-4.4: the differences as data; pads that changed alike are one of them.
+    #[test]
+    fn differences_are_data() {
+        let before = soic();
+        let to = |json: &str| apply(&before, &edit(json), None).unwrap();
+        let after =
+            to(r#"{"name":"X","pads":[{"numbers":["*"],"outward":0.1}],"remove_pads":["8"]}"#);
+        let all = diff(&before, &after);
+        let moved = |numbers: &[&str], x: f64| Change::Pads {
+            numbers: numbers.iter().map(ToString::to_string).collect(),
+            unnumbered: 0,
+            what: vec![PadChange::Moved([x, 0.0])],
+        };
+        assert_eq!(
+            all[1..3],
+            [
+                moved(&["1", "2", "3", "4"], -0.1),
+                moved(&["5", "6", "7"], 0.1)
+            ]
+        );
+        assert!(matches!(&all[3], Change::PadsRemoved { numbers, .. } if numbers == &["8"]));
+        let name = serde_json::to_value(&all[0]).unwrap();
+        assert_eq!(name["name"]["to"], "X");
+        // Told to people, the distance is the same for all of them.
+        let lines = changes(&before, &after);
+        assert_eq!(
+            lines[1..],
+            ["Pads 1, 2, 3, 4, 5, 6, 7: moved 0.100 mm", "Pad 8: removed"]
+        );
+
+        // A turn says from where to where, also besides another change.
+        let turned = to(r#"{"pads":[{"numbers":["1"],"rotation":90,"outward":0.1}]}"#);
+        let line = &changes(&before, &turned)[0];
+        assert!(line.contains("mm, turned from 0 to 90 degrees"), "{line}");
+        // The same turn in other degrees is none, and a mask is no turn.
+        let mut after = before.clone();
+        after.pads[0].rotation += 360.0;
+        assert_eq!(diff(&before, &after), []);
+        after.pads[0].mask = [false, false];
+        assert_eq!(changes(&before, &after), ["Pad 1: other settings"]);
     }
 }

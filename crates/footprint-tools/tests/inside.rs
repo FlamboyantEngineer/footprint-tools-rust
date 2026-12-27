@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use footprint_tools::component::{self, Faces, Role};
 use footprint_tools::solid::{Material, Solid};
-use footprint_tools::{Error, Generated, Pick, Spec, generate, jedec};
+use footprint_tools::{Error, Generated, Pick, Spec, codes, generate, jedec};
 
 fn made(text: &str, pick: Pick) -> Result<Generated, Error> {
     generate(&Spec::from_toml(text)?, pick, &BTreeMap::new())
@@ -141,7 +141,7 @@ fn cross(a: &[[f64; 2]], b: &[[f64; 2]]) -> bool {
 /// body, and nothing that belongs to different pins touches.
 #[test]
 fn every_outline_has_an_inside_that_shorts_nothing() {
-    let outlines = jedec::all();
+    let outlines = jedec::outlines();
     let threads = std::thread::available_parallelism().map_or(4, usize::from);
     let filled: usize = std::thread::scope(|scope| {
         let own = |k: usize| outlines.iter().skip(k).step_by(threads);
@@ -166,14 +166,19 @@ fn checked(id: &str) -> bool {
         let with = with.unwrap_or_else(|e| panic!("{id} {pick:?}: {e}"));
         let solids = inner(&with, id, pick);
         if with.model.solids.iter().all(|s| s.name != "die") {
-            let said = with.notes.iter().any(|n| n.starts_with("inside"));
+            let said = with.notes.iter().any(|n| n.message.starts_with("inside"));
             let film = with
                 .model
                 .solids
                 .iter()
                 .any(|s| ["resistive", "pellet", "quartz"].contains(&s.name.as_str()));
             assert!(said != film, "{id}: {:?}", with.notes);
-            if film || with.notes.iter().any(|n| n.ends_with("is one block")) {
+            if film
+                || with
+                    .notes
+                    .iter()
+                    .any(|n| n.message.ends_with("is one block"))
+            {
                 fills(&with, id, pick, true);
                 for s in with.model.solids.iter().filter(|s| !s.sheet) {
                     assert!(s.is_closed(), "{id} {pick:?} {}", s.name);
@@ -190,7 +195,7 @@ fn checked(id: &str) -> bool {
         fills(&with, id, pick, true);
         let bare = format!("jedec = \"{id}\"\n[inside]\nleadframe = false");
         fills(&made(&bare, pick).expect("generates"), id, pick, false);
-        let note = with.notes.iter().find(|n| n.contains("overlap"));
+        let note = with.notes.iter().find(|n| n.message.contains("overlap"));
         assert_eq!(note, None, "{id} {pick:?}");
         for s in with.model.solids.iter().filter(|s| !s.sheet) {
             assert!(s.is_closed(), "{id} {pick:?} {}", s.name);
@@ -280,7 +285,10 @@ fn a_die_too_large_is_refused() {
     ] {
         let text = format!("jedec = \"MS-012-AA\"\n[inside]\n{inside}");
         let got = made(&text, Pick::Nom);
-        assert!(matches!(got, Err(Error::Invalid(_))), "{inside}: {got:?}");
+        let at = got.as_ref().err().and_then(Error::at);
+        let refused = matches!(got, Err(Error::Invalid(_)));
+        let named = at.is_some_and(|at| at.starts_with("inside."));
+        assert!(refused || named, "{inside}: {got:?}");
     }
 }
 
@@ -333,7 +341,7 @@ fn the_lead_frame_is_optional() {
     let bridge = part("WOB", "");
     assert_eq!(names(&bridge, "WOB"), Vec::<String>::new());
     let note = bridge.notes.first().expect("a note");
-    assert!(note.starts_with("inside is not used"), "{note}");
+    assert!(note.message.starts_with("inside is not used"), "{note:?}");
     let bga = made(
         include_str!("../../../examples/specs/bga-depop.toml"),
         Pick::Nom,
@@ -486,7 +494,10 @@ fn a_passive_part_is_one_block() {
         let own = solids.filter(|s| s.material != Material::Marking && !s.name.starts_with("pin_"));
         let names: Vec<_> = own.map(|s| (s.name.as_str(), s.material)).collect();
         assert_eq!(names, [("body", Material::Body)], "{id}");
-        assert!(g.notes.iter().any(|n| n.contains("one block")), "{id}");
+        assert!(
+            g.notes.iter().any(|n| n.message.contains("one block")),
+            "{id}"
+        );
     }
 }
 
@@ -565,7 +576,7 @@ fn a_bridge_has_four_dies() {
     };
     assert_eq!(["1", "2", "3", "4"].map(on), [2, 1, 1, 0]);
     let moved = part("GBU", "die_at = [1.0, 1.0]");
-    assert!(moved.notes.iter().any(|n| n.contains("four dies")));
+    assert!(moved.notes.iter().any(|n| n.message.contains("four dies")));
 }
 
 /// FP-BODY-7.15: the chip that a lamp or a glass diode shows is its die, and the metal under it is one
@@ -592,7 +603,12 @@ fn what_shows_through_the_body_is_put_together() {
         }
     }
     let sized = part("LED-5MM", "die = [0.2, 0.2]");
-    assert!(sized.notes.iter().any(|n| n.contains("of its drawing")));
+    assert!(
+        sized
+            .notes
+            .iter()
+            .any(|n| n.message.contains("of its drawing"))
+    );
 }
 
 /// FP-BODY-7.15: the metal in a lamp goes on from the lead on its own side, short of the others.
@@ -940,4 +956,28 @@ fn a_small_dfn_has_its_die_on_a_ledge() {
     let (die, own, other) = (bounds(&g, "die"), bounds(&g, "pin_1"), bounds(&g, "pin_2"));
     assert!((die.0[2] - own.1[2]).abs() < 1e-9);
     assert!(own.0[0] < die.0[0] && die.1[0] < own.1[0] && own.1[0] < other.0[0]);
+}
+
+/// FP-BODY-7.27: an estimate that does not fit is left out, and a size that the spec gives is an error.
+#[test]
+fn a_package_without_room_for_the_usual_die_has_no_inside() {
+    let thin = "family = { type = 'tab', pins = 2 }\n\
+                dims = { A = 0.45, E = 9.9, E1 = 6.1, D = 6.6, L = 1.5, b = 0.8, c = 0.4, e = 4.58, E2 = 5.5, D2 = 5.3 }\n";
+    let plain = made(thin, Pick::Nom).expect("generates");
+    let spec = Spec::from_toml(thin).expect("a spec").for_analysis();
+    let with = generate(&spec, Pick::Nom, &BTreeMap::new()).expect("generates");
+    assert_eq!(with.model, plain.model);
+    let notes: Vec<_> = with
+        .notes
+        .iter()
+        .filter(|n| !plain.notes.contains(n))
+        .collect();
+    assert_eq!(notes.len(), 1);
+    assert!(
+        notes[0].message.contains("no room for the usual die"),
+        "{notes:?}"
+    );
+    assert_eq!(notes[0].code, codes::NO_ROOM_INSIDE);
+    let given = made(&format!("{thin}[inside]\ndie_thickness = 0.1"), Pick::Nom);
+    assert!(matches!(given, Err(Error::Invalid(m)) if m.contains("0.100 mm thick")));
 }

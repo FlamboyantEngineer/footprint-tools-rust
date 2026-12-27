@@ -7,6 +7,7 @@
 //! over the outline's.
 
 mod carriers;
+pub mod catalog;
 mod chips;
 mod diodes;
 mod grids;
@@ -29,11 +30,13 @@ mod transistors;
 
 use std::sync::OnceLock;
 
+use serde::ser::{Serialize, SerializeStruct, Serializer};
+
 use crate::dim::{Dim, Table};
 use crate::spec::{CustomPad, ExposedPad, Family, Form, PadOverride, PinMap};
 
 /// A built-in outline.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Outline {
     /// Identifier used in specs (`MS-012-AA`, `SOT-23`, `0603`, `QFN-32-5x5-0.5`).
     pub id: String,
@@ -71,6 +74,21 @@ pub struct Outline {
     pub(crate) cut_corner: Option<u8>,
     /// The body carries a pin 1 mark. Three leads, or a tab, tell the orientation without.
     pub pin1_mark: bool,
+}
+
+/// As `jedec` with the id, `standard`, `description`, `aliases`, `family` and `dims`, the last three
+/// as a spec has them.
+impl Serialize for Outline {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut s = serializer.serialize_struct("Outline", 6)?;
+        s.serialize_field("jedec", &self.id)?;
+        s.serialize_field("standard", self.standard)?;
+        s.serialize_field("description", &self.description)?;
+        s.serialize_field("aliases", &self.aliases().collect::<Vec<_>>())?;
+        s.serialize_field("family", &self.family)?;
+        s.serialize_field("dims", &self.table())?;
+        s.end()
+    }
 }
 
 impl Outline {
@@ -196,13 +214,15 @@ type Names = &'static [&'static str];
 type Rows = Vec<(&'static str, Dim)>;
 
 const QFN: &[&str] = &[
-    "QFN", "VQFN", "WQFN", "UQFN", "TQFN", "HVQFN", "LFCSP", "MLF",
+    "QFN", "VQFN", "WQFN", "UQFN", "TQFN", "HVQFN", "LFCSP", "MLF", "VFQFN", "UFQFN", "UFQFPN",
+    "VFQFPN", "XQFN",
 ];
 const DFN: &[&str] = &[
-    "DFN", "SON", "WSON", "VSON", "USON", "TDFN", "UDFN", "LFCSP",
+    "DFN", "SON", "WSON", "VSON", "USON", "TDFN", "UDFN", "LFCSP", "XSON", "XDFN", "WDFN", "VDFN",
 ];
 const BGA: &[&str] = &[
-    "BGA", "FBGA", "TFBGA", "LFBGA", "VFBGA", "PBGA", "WLCSP", "CSP",
+    "BGA", "FBGA", "TFBGA", "LFBGA", "VFBGA", "PBGA", "WLCSP", "CSP", "UFBGA", "WFBGA", "LBGA",
+    "FCBGA",
 ];
 
 fn r(a: f64, b: f64) -> Dim {
@@ -257,11 +277,6 @@ fn outline(
     }
 }
 
-/// Every built-in outline.
-pub fn all() -> Vec<Outline> {
-    built_in().to_vec()
-}
-
 /// The outlines that every word of `query` is in: in the id, the standard, the description, another
 /// name, or what the package is called with its pins, such as `SOIC-8`. All of them for an empty
 /// query. For the full name of a package, such as that of a KiCad footprint, use
@@ -288,16 +303,16 @@ pub fn search(query: &str) -> Vec<&'static Outline> {
         let text = text.to_lowercase();
         words.iter().all(|w| text.contains(w))
     };
-    built_in().iter().filter(has_all).collect()
+    outlines().iter().filter(has_all).collect()
 }
 
-/// The outlines, made once: every generation looks one up.
-pub(crate) fn built_in() -> &'static [Outline] {
+/// Every built-in outline. They are made once, at the first call.
+pub fn outlines() -> &'static [Outline] {
     static OUTLINES: OnceLock<Vec<Outline>> = OnceLock::new();
-    OUTLINES.get_or_init(outlines)
+    OUTLINES.get_or_init(make)
 }
 
-fn outlines() -> Vec<Outline> {
+fn make() -> Vec<Outline> {
     let mut out = Vec::new();
     // EIA chip sizes: imperial code, metric code, L, W, T (thick-film resistor height), band.
     let chips: [(&str, &str, Dim, Dim, Dim, Dim); 8] = [
@@ -824,21 +839,20 @@ fn outlines() -> Vec<Outline> {
 /// assert_eq!(outline.table().get("e").unwrap().nominal(), 1.27);
 /// assert!(jedec::find("MS-999").is_none());
 /// ```
-pub fn find(id: &str) -> Option<Outline> {
+pub fn find(id: &str) -> Option<&'static Outline> {
     let want = id.trim().to_ascii_uppercase();
-    let all = built_in();
+    let all = outlines();
     // An array is convex unless its name says otherwise.
     for id in [&want, &format!("{want}-CONVEX")] {
         if let Some(o) = all.iter().find(|o| o.id.eq_ignore_ascii_case(id)) {
-            return Some(o.clone());
+            return Some(o);
         }
     }
     let metric = want.strip_suffix('M')?;
-    let chip = all.iter().find(|o| {
+    all.iter().find(|o| {
         matches!(o.family, Family::Chip { .. })
             && o.description.contains(&format!("({metric} metric)"))
-    });
-    chip.cloned()
+    })
 }
 
 #[cfg(test)]
@@ -849,7 +863,7 @@ mod tests {
 
     #[test]
     fn every_outline_generates_every_pick() {
-        for o in all() {
+        for o in outlines() {
             let spec = Spec {
                 jedec: Some(o.id.clone()),
                 ..Spec::default()
@@ -871,7 +885,7 @@ mod tests {
     fn a_search_finds_every_word_and_the_usual_names() {
         let ids =
             |query: &str| -> Vec<&str> { search(query).iter().map(|o| o.id.as_str()).collect() };
-        assert_eq!(ids("").len(), all().len());
+        assert_eq!(ids("").len(), outlines().len());
         let qfn = ids("qfn 32 0.5");
         assert!(qfn.contains(&"QFN-32-5x5-0.5"), "{qfn:?}");
         assert!(ids("ms-012").len() >= 3);

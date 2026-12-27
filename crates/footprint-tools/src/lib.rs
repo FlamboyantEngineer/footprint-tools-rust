@@ -51,7 +51,7 @@
 //! | Get one from a package name | [`lookup`] |
 //! | Draft one from a datasheet | [`table`], [`drawing`], `pdf` |
 //! | Tell which datasheet it is | [`datasheet`] |
-//! | Lay out the package | [`family`], [`ipc`], [`pinmap`], giving a [`Package`] |
+//! | Lay out the package | [`ipc`] for the lands, giving a [`Package`] |
 //! | Draw the footprint | [`footprint`], and [`shape`] for drawings of its own |
 //! | Build the 3D model | [`model`] from [`solid`], or [`supplied`] for a manufacturer's |
 //! | Name and colour its parts | [`parts`] |
@@ -61,6 +61,7 @@
 //! | Show it on its reel | [`carrier`] |
 //! | Change a footprint of a library | [`edit`] |
 //! | Write files | [`export`], and [`ecad`] for the KiCad and Altium writers and the viewers |
+//! | Make the files of a KiCad or Altium library | `library` |
 //!
 //! [`generate`] and [`generate_with`] do the middle steps; the modules behind them are public for
 //! callers that need one alone, such as [`ipc::Ipc::pair`]. [`Settings`] holds the house style.
@@ -74,11 +75,14 @@
 //!
 //! None is on by default.
 //!
+//! - `serde`: write what is made as data, and store an [`explicit`] recommendation. A [`Spec`] is
+//!   JSON or TOML without it.
 //! - `symbols`: draw schematic symbols with named electrical pins and custom artwork.
 //! - `pdf`: the module `pdf`, which reads the pages of a datasheet.
 //! - `pdf-render`: `pdf`, and pictures of the pages.
 //! - `models`: `supplied::place`, for supplied VRML and STL models, and `supplied::to_step`.
 //! - `step`: `models`, and STEP files with the colours of their parts.
+//! - `kicad`, `altium`: the module `library`, with the files of such a library.
 //! - `symbols` with `models`: the module `part`, which draws a whole part with its checks.
 
 #![cfg_attr(
@@ -93,6 +97,7 @@
 
 mod boolean;
 pub mod carrier;
+pub mod codes;
 pub mod component;
 pub mod datasheet;
 pub mod dim;
@@ -104,11 +109,14 @@ pub mod explicit;
 pub mod export;
 #[cfg(feature = "models")]
 mod faceted;
-pub mod family;
+mod family;
 pub mod footprint;
 mod inside;
 pub mod ipc;
 pub mod jedec;
+pub mod kinds;
+#[cfg(any(feature = "kicad", feature = "altium"))]
+pub mod library;
 pub mod lookup;
 pub mod model;
 mod naming;
@@ -119,7 +127,7 @@ pub mod part;
 pub mod parts;
 #[cfg(feature = "pdf")]
 pub mod pdf;
-pub mod pinmap;
+mod pinmap;
 pub mod plan;
 mod resistance;
 mod rows;
@@ -134,8 +142,11 @@ pub mod table;
 mod validate;
 mod visible;
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fmt;
+
+use ecad_model::Diagnostic;
 
 pub use dim::{Dim, Pick, Table};
 pub use footprint::Footprint;
@@ -148,12 +159,22 @@ pub use spec::{Settings, Spec};
 #[doc = include_str!("../../../README.md")]
 struct Readme;
 
-/// Errors of spec reading and generation.
+/// Errors of spec reading and generation. [`Error::at`] says which field of the spec is wrong.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub enum Error {
     /// The family needs a dimension the table lacks.
     MissingDimension(String),
-    /// The spec does not make sense.
+    /// Neither a family nor a built-in outline is given.
+    NoFamily,
+    /// One field of the spec does not make sense.
+    Field {
+        /// Its path, such as `dims.E`, `body.color` or `footprint.holes[1]`.
+        at: String,
+        /// What is wrong, in words that name the field too.
+        message: String,
+    },
+    /// The spec does not make sense as a whole, or what is made from it is impossible.
     Invalid(String),
     /// The spec file does not parse.
     Parse(String),
@@ -161,21 +182,63 @@ pub enum Error {
     UnknownOutline(String),
     /// A package name that does not say which package it is, and why.
     UnknownName(String),
+    /// A supplied 3D model that cannot be used.
+    Model(supplied::ModelError),
+}
+
+impl From<supplied::ModelError> for Error {
+    fn from(e: supplied::ModelError) -> Self {
+        Self::Model(e)
+    }
 }
 
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Error::MissingDimension(s) => write!(f, "the dimension table has no row {s:?}"),
+            Error::NoFamily => write!(f, "invalid spec: no family and no jedec outline"),
+            Error::Field { message, .. } => write!(f, "invalid spec: {message}"),
             Error::Invalid(s) => write!(f, "invalid spec: {s}"),
             Error::Parse(s) => write!(f, "cannot read the spec: {s}"),
             Error::UnknownName(s) => write!(f, "no package from this name: {s}"),
             Error::UnknownOutline(s) => write!(f, "no built-in outline {s:?}"),
+            Error::Model(e) => e.fmt(f),
         }
     }
 }
 
 impl std::error::Error for Error {}
+
+impl Error {
+    /// The field of the spec that is wrong, by its path, for a form that marks it. `None` when no
+    /// single field is.
+    ///
+    /// ```
+    /// use std::collections::BTreeMap;
+    /// use footprint_tools::{Pick, Spec, generate};
+    ///
+    /// let spec = Spec::from_toml("jedec = 'MS-012-AA'\ndims = { E = [6.0, 5.0, 4.0] }")?;
+    /// let error = generate(&spec, Pick::Nom, &BTreeMap::new()).unwrap_err();
+    /// assert_eq!(error.at().as_deref(), Some("dims.E"));
+    /// # Ok::<(), footprint_tools::Error>(())
+    /// ```
+    pub fn at(&self) -> Option<Cow<'_, str>> {
+        match self {
+            Error::MissingDimension(row) => Some(format!("dims.{row}").into()),
+            Error::NoFamily => Some("family".into()),
+            Error::UnknownOutline(_) => Some("jedec".into()),
+            Error::Field { at, .. } => Some(at.into()),
+            Error::Invalid(_) | Error::Parse(_) | Error::UnknownName(_) | Error::Model(_) => None,
+        }
+    }
+
+    pub(crate) fn field(at: impl Into<String>, message: impl Into<String>) -> Self {
+        Error::Field {
+            at: at.into(),
+            message: message.into(),
+        }
+    }
+}
 
 /// Of the shapes and symbols of `schematic-tools`, without its words for the kind of error.
 impl From<schematic_tools::Error> for Error {
@@ -231,7 +294,7 @@ impl Spec {
     /// millimetres.
     ///
     /// # Errors
-    /// When the outline is unknown or no family is given.
+    /// [`Error::UnknownOutline`], or [`Error::NoFamily`].
     pub fn resolved(&self) -> Result<(spec::Family, Table, spec::PinMap), Error> {
         let mut table = self.dims.to_mm(self.units);
         let mut family = self.family.clone();
@@ -281,20 +344,21 @@ impl Spec {
                 family = Some(o.family());
             }
         }
-        let family =
-            family.ok_or_else(|| Error::Invalid("no family and no jedec outline".into()))?;
-        Ok((family, table, pins))
+        Ok((family.ok_or(Error::NoFamily)?, table, pins))
     }
 }
 
-/// Everything generated from a spec for one pick.
+/// Everything generated from a spec for one pick. With the feature `serde` it can be written as data,
+/// but for the 3D model, which has [files](export) of its own.
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct Generated {
     /// The resolved package.
     pub package: Package,
     /// The footprint (the same for every pick).
     pub footprint: Footprint,
     /// The 3D model of this pick.
+    #[cfg_attr(feature = "serde", serde(skip))]
     pub model: Model,
     /// The pick.
     pub pick: Pick,
@@ -305,11 +369,26 @@ pub struct Generated {
     /// Whether pin 1 or the polarity is marked.
     pub polarized: bool,
     /// What the author of the spec should know: lands that are shorter than the density level
-    /// asks for, and entries of the spec that this family does not use.
-    pub notes: Vec<String>,
+    /// asks for, and entries of the spec that this family does not use. [`codes`] has their codes.
+    pub notes: Vec<Diagnostic>,
 }
 
 impl Generated {
+    /// The origin of a component of this package, in the frame of its footprint and
+    /// [`model`](Self::model): the middle of the largest body with what sticks out of it. A tab or
+    /// a row of pins at one side leaves it off the origin of the footprint. The lands of
+    /// [`explicit::from_generated`] and the parts of [`component::from_generated`] are about it.
+    pub fn body_origin(&self) -> [f64; 2] {
+        seat::origin(self)
+    }
+
+    /// The model about [`body_origin`](Self::body_origin): what the STEP file of a component of
+    /// this package is written from.
+    pub fn model_about_body(&self) -> Model {
+        let [x, y] = self.body_origin();
+        self.model.clone().moved([-x, -y, 0.0])
+    }
+
     /// Whether the solid `name` of the model is a solder ball.
     pub(crate) fn is_ball(&self, name: &str) -> bool {
         let number = name.strip_prefix("pin_").unwrap_or_default();
@@ -335,13 +414,19 @@ impl Spec {
 }
 
 /// What [`Generated::notes`] says about a spec. `shortened` when lead lands were.
-fn notes(spec: &Spec, family: &spec::Family, shortened: bool) -> Vec<String> {
+fn notes(
+    spec: &Spec,
+    family: &spec::Family,
+    shortened: bool,
+    settings: &Settings,
+) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     if shortened {
-        out.push(format!(
+        let text = format!(
             "the lead lands are shortened to end {} mm from the exposed pad: check the heel joints",
-            ipc::LandPair::EXPOSED_CLEARANCE
-        ));
+            settings.exposed_clearance()
+        );
+        out.push(Diagnostic::warning(codes::LANDS_SHORTENED, text));
     }
     let read: Vec<&str> = (family.symbols())
         .map(|s| spec.aliases.get(s).map_or(s, String::as_str))
@@ -353,10 +438,9 @@ fn notes(spec: &Spec, family: &spec::Family, shortened: bool) -> Vec<String> {
         .filter(|k| !(read.contains(k) || terminals && *k == a3))
         .collect();
     if !unused.is_empty() {
-        out.push(format!(
-            "rows not used by this family: {}",
-            unused.join(", ")
-        ));
+        let text = format!("rows not used by this family: {}", unused.join(", "));
+        let note = Diagnostic::warning(codes::UNUSED_ROW, text);
+        out.push(unused.into_iter().fold(note, Diagnostic::about));
     }
     let grid = matches!(
         family,
@@ -368,20 +452,28 @@ fn notes(spec: &Spec, family: &spec::Family, shortened: bool) -> Vec<String> {
         .filter(|n| !n.is_empty())
         .collect();
     if grid && !bare.is_empty() {
-        out.push(format!(
+        let text = format!(
             "extra pads without a contact in the 3D model: {}",
             bare.join(", ")
-        ));
+        );
+        let note = Diagnostic::warning(codes::PAD_WITHOUT_CONTACT, text);
+        out.push(bare.into_iter().fold(note, Diagnostic::about));
     }
+    // Whether it is an error was checked before.
+    out.extend(family.check_prefix().ok().flatten());
+    let mut unused = |key: &str| {
+        let text = format!("{key} is not used by this family");
+        out.push(Diagnostic::warning(codes::UNUSED_KEY, text).about(key));
+    };
     if !family.takes_drawn_lands() && spec.footprint.drawn.is_some() {
-        out.push("footprint.drawn is not used by this family".into());
+        unused("footprint.drawn");
     }
     let asked = spec::ExposedPad {
         omit: false,
         ..spec.pins.exposed.clone()
     };
     if asked != spec::ExposedPad::default() && !family.takes_exposed_pad() {
-        out.push("pins.exposed is not used by this family".into());
+        unused("pins.exposed");
     }
     out
 }
@@ -439,6 +531,7 @@ pub fn generate_with(
 ) -> Result<Generated, Error> {
     let (family, table, pinmap) = spec.resolved()?;
     validate::spec(spec, &family, &table, &pinmap)?;
+    validate::settings(settings)?;
     let dims = family::Dims {
         table: &table,
         aliases: &spec.aliases,
@@ -463,8 +556,9 @@ pub fn generate_with(
     body.pin1_chamfer = body.pin1_chamfer.or(cut);
     let bare = matches!(family, spec::Family::Custom { .. });
     if body.at.is_some() && !bare {
-        return Err(Error::Invalid(
-            "body.at is for the family custom: the leads of the others are about the origin".into(),
+        return Err(Error::field(
+            "body.at",
+            "body.at is for the family custom: the leads of the others are about the origin",
         ));
     }
     if bare && pinmap.extra.iter().any(|p| !p.terminals.is_empty()) {
@@ -498,13 +592,17 @@ pub fn generate_with(
     }
     // Bottom terminals are inside the body, as those of a no-lead family are.
     let terminal = (dims.get("A3").map_or(0.2, |a3| a3.pick(pick))).min(raw.body.z1 * 0.9);
-    let pins = pinmap::apply(&raw, &pinmap, pick, terminal, settings)?;
+    let (pins, joined) = pinmap::apply(&raw, &pinmap, pick, terminal, settings)?;
     if pins.is_empty() && !matches!(family, spec::Family::Custom { .. }) {
         return Err(Error::Invalid("the package has no pads".into()));
     }
     // A mechanical body has no first contact to distinguish on the silk or the model.
     let polarized = polarized && !pins.is_empty();
     validate::made(&raw.body, &pins)?;
+    if !drawn {
+        let kept = pinmap::present(&raw, &pinmap).map(|(_, slot)| slot);
+        validate::contacts_on_body(&family, &raw.body, kept)?;
+    }
     // The exposed pad is one of them, and so is an extra pad called `EP`.
     let numbered = pins.len();
     // `T345` or `T345X200`: the exposed pad's size, last before the density level.
@@ -543,8 +641,10 @@ pub fn generate_with(
         removed_pin1: removed_pin1(&family, &raw, &pinmap),
     };
     model::check(&package)?;
-    let mut notes = notes(spec, &family, raw.shortened);
+    let mut notes = notes(spec, &family, raw.shortened, settings);
     notes.extend(raw.notes.iter().cloned());
+    notes.extend(joined);
+    notes.extend(pinmap::overlaps(&package));
     let present = pinmap::present(&raw, &pinmap).count();
     // The footprint outlines the largest body.
     let largest = if pick == Pick::Max {
@@ -582,7 +682,7 @@ pub fn generate_with(
     }
     let mut tags = spec.footprint.tags.clone();
     if let Some(j) = &spec.jedec {
-        tags.push(jedec::find(j).map_or_else(|| j.clone(), |o| o.id));
+        tags.push(jedec::find(j).map_or_else(|| j.clone(), |o| o.id.clone()));
     }
     let smallest;
     let draw = footprint::DrawOptions {
@@ -596,7 +696,9 @@ pub fn generate_with(
                 footprint::SilkOutline::Under(&smallest)
             }
         },
-        silk_width: spec.footprint.silk_width.unwrap_or(0.12),
+        silk_width: (spec.footprint.silk_width)
+            .or(settings.silk_width)
+            .unwrap_or(Settings::SILK_WIDTH),
         silk_clearance: spec.footprint.silk_clearance.unwrap_or(0.2),
         pin1_corner: settings.silk_pin1_corner && largest.body.cathode.is_none(),
         polarized,
@@ -617,16 +719,25 @@ pub fn generate_with(
             }
             _ => footprint::Pin1Silk::Dot,
         },
+        fab_width: settings.fab_width.unwrap_or(Settings::FAB_WIDTH),
+        courtyard_width: (settings.courtyard_width).unwrap_or(Settings::COURTYARD_WIDTH),
+        text_height: settings.text_height,
     };
     let holes = &[spec.footprint.holes.as_slice(), &largest.holes].concat();
-    if let Some(h) = holes.iter().find(|h| !h.is_drillable()) {
-        return Err(Error::Invalid(match h.slot_length {
+    // Those of the spec come first.
+    if let Some((i, h)) = (holes.iter().enumerate()).find(|(_, h)| !h.is_drillable()) {
+        let message = match h.slot_length {
             Some(l) => format!(
                 "a slot {} mm wide and {l} mm long cannot be made: it is longer than wide",
                 h.diameter
             ),
             None => format!("a hole of {} mm cannot be drilled", h.diameter),
-        }));
+        };
+        return Err(if i < spec.footprint.holes.len() {
+            Error::field(format!("footprint.holes[{i}]"), message)
+        } else {
+            Error::Invalid(message)
+        });
     }
     let mut fp = footprint::build(
         &name,
@@ -672,7 +783,7 @@ pub fn generate_with(
         all_values.insert(k.clone(), v.clone());
     }
     let built_in = spec.jedec.as_ref().and_then(|id| jedec::find(id));
-    let palette = palette(spec, &family, built_in.as_ref());
+    let palette = palette(spec, &family, built_in);
     let marked = built_in.is_none_or(|o| o.pin1_mark);
     let pin1 = match &spec.pin1 {
         Some(mark) if !package.pins.is_empty() => mark.clone(),
@@ -682,19 +793,12 @@ pub fn generate_with(
     };
     let mut markings = spec.markings.clone();
     let mut code = None;
-    if has_bands(&family) && spec.body.bands.is_none() {
-        for (key, value) in USUAL_VALUES {
-            all_values
-                .entry(key.into())
-                .or_insert_with(|| value.to_owned());
-        }
+    let small = resistor_size(&family, &dims);
+    let marked_by_value = small.is_some() || has_bands(&family) && spec.body.bands.is_none();
+    if marked_by_value && (all_values.get("resistance")).is_some_and(|v| !v.trim().is_empty()) {
+        (all_values.entry("tolerance".into())).or_insert_with(|| USUAL_TOLERANCE.to_owned());
     }
-    if let Some(small) = resistor_size(&family, &dims) {
-        for (key, value) in USUAL_VALUES {
-            all_values
-                .entry(key.into())
-                .or_insert_with(|| value.to_owned());
-        }
+    if let Some(small) = small {
         code = resistance_code(&all_values, small)?;
         if code.is_some() && markings.is_empty() {
             markings.push(spec::Marking {
@@ -704,8 +808,11 @@ pub fn generate_with(
             });
         }
     }
-    if let Some(m) = markings.iter().find(|m| !package.body.takes(m.face)) {
-        return Err(Error::Invalid(cannot_mark(&package.body, m)));
+    if let Some((i, m)) = (markings.iter().enumerate()).find(|(_, m)| !package.body.takes(m.face)) {
+        return Err(Error::field(
+            format!("markings[{i}]"),
+            cannot_mark(&package.body, m),
+        ));
     }
     let mut fields = all_values.clone();
     fields.extend(code.map(|c| ("resistance_code".into(), c)));
@@ -755,8 +862,8 @@ fn resistor_size(family: &spec::Family, dims: &family::Dims) -> Option<bool> {
     (prefix.starts_with("RES") && length > 1.45).then_some(length < 1.8)
 }
 
-/// What a resistor is marked with when the values do not say.
-const USUAL_VALUES: [(&str, &str); 2] = [("resistance", "10k"), ("tolerance", "1")];
+/// The value a resistor is marked with, by its path in a spec.
+const RESISTANCE: &str = "values.resistance";
 
 /// Whether the part is a resistor with colour bands: a round one with a lead or cap at each end.
 fn has_bands(family: &spec::Family) -> bool {
@@ -787,42 +894,53 @@ fn resistor_bands(
         return Ok(Vec::new());
     }
     let get = |k: &str| {
-        let usual = USUAL_VALUES.iter().find(|v| v.0 == k).map_or("", |v| v.1);
         let given = values.get(k).or_else(|| spec.values.get(k));
-        given.map_or(usual, |v| v.trim())
+        given.map_or("", |v| v.trim())
     };
     let text = get("resistance");
     if text.is_empty() {
         return Ok(Vec::new());
     }
     let ohms = resistance::parse(text)
-        .ok_or_else(|| Error::Invalid(format!("{text:?} is not a resistance")))?;
+        .ok_or_else(|| Error::field(RESISTANCE, format!("{text:?} is not a resistance")))?;
     let tempco = match get("tempco") {
         "" => None,
         t => Some(t.parse::<f64>().map_err(|_| {
-            Error::Invalid(format!("{t:?} is not a temperature coefficient in ppm/K"))
+            Error::field(
+                "values.tempco",
+                format!("{t:?} is not a temperature coefficient in ppm/K"),
+            )
         })?),
     };
-    let percent = percent(get("tolerance"))?;
+    let percent = percent(values.get("tolerance").or(spec.values.get("tolerance")))?;
     resistance::bands(ohms, percent, tempco).ok_or_else(|| {
-        Error::Invalid(format!(
-            "no color bands exist for {text} at {percent} %: list them in body.bands, or leave \
-             that empty for none"
-        ))
+        Error::field(
+            RESISTANCE,
+            format!(
+                "no color bands exist for {text} at {percent} %: list them in body.bands, or leave \
+                 that empty for none"
+            ),
+        )
     })
 }
 
-fn percent(tolerance: &str) -> Result<f64, Error> {
+/// The tolerance of a resistor whose values give its resistance alone, percent.
+const USUAL_TOLERANCE: &str = "1";
+
+fn percent(tolerance: Option<&String>) -> Result<f64, Error> {
+    let tolerance = tolerance.map_or(USUAL_TOLERANCE, |v| v.trim());
     tolerance
         .trim_start_matches('±')
         .trim_end_matches('%')
         .trim()
         .parse::<f64>()
-        .map_err(|_| Error::Invalid(format!("{tolerance:?} is not a tolerance in percent")))
+        .map_err(|_| {
+            let message = format!("{tolerance:?} is not a tolerance in percent");
+            Error::field("values.tolerance", message)
+        })
 }
 
-/// The code printed for the values `resistance` and `tolerance`; `None` when the resistance
-/// is left empty.
+/// The code printed for the values `resistance` and `tolerance`; `None` without a resistance.
 fn resistance_code(
     values: &BTreeMap<String, String>,
     small: bool,
@@ -833,11 +951,11 @@ fn resistance_code(
         return Ok(None);
     }
     let ohms = resistance::parse(text)
-        .ok_or_else(|| Error::Invalid(format!("{text:?} is not a resistance")))?;
-    let percent = percent(get("tolerance"))?;
+        .ok_or_else(|| Error::field(RESISTANCE, format!("{text:?} is not a resistance")))?;
+    let percent = percent(values.get("tolerance"))?;
     resistance::code(ohms, percent, small)
         .map(Some)
-        .ok_or_else(|| Error::Invalid(format!("no resistor code exists for {text}")))
+        .ok_or_else(|| Error::field(RESISTANCE, format!("no resistor code exists for {text}")))
 }
 
 fn palette(spec: &Spec, family: &spec::Family, own: Option<&jedec::Outline>) -> model::Palette {

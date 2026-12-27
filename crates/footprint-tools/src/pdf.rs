@@ -11,8 +11,11 @@
 //!
 //! What a page asks for is counted before it is interpreted, against one budget for each call, and
 //! a page beyond it is [`PdfError::TooMuch`]: a file of a few kilobytes can ask for any amount of
-//! work. Damaged files can make the interpreter panic: a caller that opens files of strangers
-//! catches that.
+//! work. [`Limits`] sets the budget of a [`Document`].
+//!
+//! Damaged files can make the interpreter panic. That is caught and is [`PdfError::Damaged`], where
+//! panics unwind: not in WebAssembly, and not in a program that is built with `panic = "abort"`. The
+//! panic hook of the program still hears of it.
 
 #[cfg_attr(
     not(feature = "pdf-render"),
@@ -25,6 +28,7 @@ mod render;
 
 use std::fmt;
 use std::ops::RangeInclusive;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use hayro_interpret::hayro_syntax::page::Page as PdfPage;
 use hayro_interpret::hayro_syntax::{LoadPdfError, Pdf};
@@ -32,18 +36,20 @@ use hayro_interpret::kurbo::{Affine, Rect};
 use hayro_interpret::{Context, InterpreterCache, InterpreterSettings, interpret_page};
 
 use crate::table::Page;
-use budget::{Budget, LIMITS, Limits};
+use budget::Budget;
 use read::Collector;
 
+pub use budget::Limits;
 pub use hayro_interpret::hayro_syntax::PdfData;
 #[cfg(feature = "pdf-render")]
-pub use render::{MAX_SIDE, Picture};
+pub use render::{MAX_PAGE_SIDE, MAX_SIDE, Picture};
 
 /// The most pages of a document. The longest manuals have some thousand.
 pub const MAX_PAGES: usize = 20_000;
 
 /// Why a PDF, or a page of it, does not read.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum PdfError {
     /// The bytes are not a PDF, or one too damaged to open.
     NotPdf,
@@ -68,6 +74,11 @@ pub enum PdfError {
         /// Its number.
         page: usize,
     },
+    /// The page is damaged so that it cannot be read.
+    Damaged {
+        /// Its number.
+        page: usize,
+    },
     /// The view that was asked for cannot be drawn, and why.
     View(String),
 }
@@ -85,6 +96,7 @@ impl fmt::Display for PdfError {
                 write!(f, "the PDF has no page {page}: its pages are 1 to {count}")
             }
             Self::TooMuch { page } => write!(f, "page {page} draws too much to be read"),
+            Self::Damaged { page } => write!(f, "page {page} is damaged and cannot be read"),
             Self::View(why) => f.write_str(why),
         }
     }
@@ -131,6 +143,12 @@ impl PageText {
 /// An open PDF. Pages are numbered from 1.
 pub struct Document {
     pdf: Pdf,
+    limits: Limits,
+}
+
+/// The result of `read`, or `None` when it panics. What it worked on may be half done then.
+fn guarded<T>(read: impl FnOnce() -> T) -> Option<T> {
+    catch_unwind(AssertUnwindSafe(read)).ok()
 }
 
 impl fmt::Debug for Document {
@@ -145,15 +163,43 @@ impl Document {
     /// # Errors
     /// When the bytes are not a PDF that can be opened, or it has no pages or too many.
     pub fn open(bytes: impl Into<PdfData>) -> Result<Self, PdfError> {
-        let pdf = Pdf::new(bytes).map_err(|e| match e {
+        let bytes = bytes.into();
+        let opened = guarded(|| {
+            let pdf = Pdf::new(bytes)?;
+            let count = pdf.pages().len();
+            Ok((pdf, count))
+        });
+        let opened = opened.ok_or(PdfError::NotPdf)?;
+        let (pdf, count) = opened.map_err(|e| match e {
             LoadPdfError::Decryption(_) => PdfError::Encrypted,
             LoadPdfError::Invalid => PdfError::NotPdf,
         })?;
-        match pdf.pages().len() {
+        match count {
             0 => Err(PdfError::NoPages),
             count if count > MAX_PAGES => Err(PdfError::TooManyPages { count }),
-            _ => Ok(Self { pdf }),
+            _ => Ok(Self {
+                pdf,
+                limits: Limits::default(),
+            }),
         }
+    }
+
+    /// Sets what every call may cost from now on.
+    ///
+    /// ```
+    /// use footprint_tools::pdf::{Document, Limits, PdfError};
+    ///
+    /// # fn upload(bytes: Vec<u8>) -> Result<String, PdfError> {
+    /// let mut limits = Limits::default();
+    /// limits.page_bytes = 16_000_000;
+    /// limits.items = 500_000;
+    /// let document = Document::open(bytes)?.with_limits(limits);
+    /// # Ok(document.text(1)?.rows)
+    /// # }
+    /// ```
+    #[must_use]
+    pub fn with_limits(self, limits: Limits) -> Self {
+        Self { limits, ..self }
     }
 
     /// How many pages it has.
@@ -171,9 +217,9 @@ impl Document {
     /// The upright words and the coloured lines of a page.
     ///
     /// # Errors
-    /// [`PdfError::NoPage`] and [`PdfError::TooMuch`].
+    /// [`PdfError::NoPage`], [`PdfError::TooMuch`] and [`PdfError::Damaged`].
     pub fn words(&self, page: usize) -> Result<Page, PdfError> {
-        let read = Reading::new(self, LIMITS).page(page)?;
+        let read = Reading::new(self).page(page)?;
         Ok(read.page(page as u32))
     }
 
@@ -183,16 +229,8 @@ impl Document {
     /// # Errors
     /// As [`Document::words`].
     pub fn pages(&self, pages: RangeInclusive<usize>) -> Result<Vec<Page>, PdfError> {
-        self.pages_within(pages, LIMITS)
-    }
-
-    fn pages_within(
-        &self,
-        pages: RangeInclusive<usize>,
-        limits: Limits,
-    ) -> Result<Vec<Page>, PdfError> {
         self.page(*pages.start())?;
-        let mut reading = Reading::new(self, limits);
+        let mut reading = Reading::new(self);
         (*pages.start()..=(*pages.end()).min(self.page_count()))
             .map(|n| Ok(reading.page(n)?.page(n as u32)))
             .collect()
@@ -203,13 +241,13 @@ impl Document {
     /// # Errors
     /// As [`Document::words`].
     pub fn text(&self, page: usize) -> Result<PageText, PdfError> {
-        Reading::new(self, LIMITS).text(page)
+        Reading::new(self).text(page)
     }
 
     /// The text of every page from the first, read as it is asked for. The pages share one budget,
     /// so that a search through a document ends; nothing follows an error.
     pub fn texts(&self) -> impl Iterator<Item = Result<PageText, PdfError>> + '_ {
-        let mut reading = Some(Reading::new(self, LIMITS));
+        let mut reading = Some(Reading::new(self));
         (1..=self.page_count()).map_while(move |page| {
             let text = reading.as_mut()?.text(page);
             if text.is_err() {
@@ -222,7 +260,7 @@ impl Document {
     /// Reads the text of pages in any order, against one budget for all of them: for a caller that
     /// keeps what it has read and needs only the rest.
     pub fn reader(&self) -> Reader<'_> {
-        Reader(Reading::new(self, LIMITS))
+        Reader(Reading::new(self))
     }
 
     /// The upright text in the top `part` of a page, from 0 to 1, where a datasheet names its
@@ -232,7 +270,7 @@ impl Document {
     /// As [`Document::words`].
     pub fn header_text(&self, page: usize, part: f64) -> Result<String, PdfError> {
         let height = f64::from(self.page(page)?.render_dimensions().1);
-        let read = Reading::new(self, LIMITS).page(page)?;
+        let read = Reading::new(self).page(page)?;
         Ok(read.header(height * part))
     }
 }
@@ -266,7 +304,8 @@ struct Reading<'a> {
 }
 
 impl<'a> Reading<'a> {
-    fn new(document: &'a Document, limits: Limits) -> Self {
+    fn new(document: &'a Document) -> Self {
+        let limits = document.limits;
         Self {
             document,
             budget: Budget::new(limits),
@@ -276,9 +315,20 @@ impl<'a> Reading<'a> {
     }
 
     fn page(&mut self, page: usize) -> Result<Collector, PdfError> {
+        let read = guarded(|| self.interpreted(page));
+        read.unwrap_or_else(|| {
+            // What was kept of its fonts and forms may be half done.
+            self.cache = InterpreterCache::new();
+            Err(PdfError::Damaged { page })
+        })
+    }
+
+    fn interpreted(&mut self, page: usize) -> Result<Collector, PdfError> {
         let sheet = self.document.page(page)?;
         let too_much = PdfError::TooMuch { page };
         self.budget.page(sheet).ok_or(too_much.clone())?;
+        #[cfg(test)]
+        tests::panic_if_asked();
         // The initial transform puts the page's top left at the origin, y down.
         let mut context = Context::new(
             Affine::new(sheet.initial_transform(true).as_coeffs()),
@@ -367,30 +417,63 @@ mod tests {
         out.into_bytes()
     }
 
+    thread_local! {
+        static PANICS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    /// Stands in for the interpreter, which no known file makes panic.
+    pub(super) fn panic_if_asked() {
+        assert!(!PANICS.take(), "a damaged page");
+    }
+
+    /// FP-PDF-1.10
+    #[test]
+    fn a_page_that_makes_the_interpreter_panic_is_damaged() {
+        let document = Document::open(small()).unwrap();
+        PANICS.set(true);
+        assert_eq!(document.words(1), Err(PdfError::Damaged { page: 1 }));
+        let mut reader = document.reader();
+        PANICS.set(true);
+        assert_eq!(reader.text(1), Err(PdfError::Damaged { page: 1 }));
+        // The document and the reader go on.
+        assert_eq!(reader.text(1).unwrap().rows, "AABBCC");
+        #[cfg(feature = "pdf-render")]
+        {
+            PANICS.set(true);
+            let picture = document.render(1, [0.0, 0.0, 1.0, 1.0], 100);
+            assert_eq!(picture, Err(PdfError::Damaged { page: 1 }));
+        }
+    }
+
+    /// FP-PDF-1.9
     #[test]
     fn every_limit_is_an_error() {
-        let document = Document::open(small()).unwrap();
-        let read = |limits| document.pages_within(1..=1, limits);
-        let page = &read(LIMITS).unwrap()[0];
+        let open = |limits| Document::open(small()).unwrap().with_limits(limits);
+        let read = |limits| open(limits).pages(1..=1);
+        let usual = Limits::default();
+        let page = &read(usual).unwrap()[0];
         assert_eq!(page.strokes.len(), 2);
         assert_eq!(page.words[0].text, "AABBCC");
         for limits in [
             Limits {
                 page_bytes: 10,
-                ..LIMITS
+                ..usual
             },
-            Limits { forms: 1, ..LIMITS },
+            Limits { forms: 1, ..usual },
             Limits {
                 form_bytes: 60,
-                ..LIMITS
+                ..usual
             },
             // Two lines and six characters.
-            Limits { items: 7, ..LIMITS },
+            Limits { items: 7, ..usual },
         ] {
             assert!(
                 matches!(read(limits), Err(PdfError::TooMuch { page: 1 })),
                 "{limits:?}"
             );
+            let too_much = PdfError::TooMuch { page: 1 };
+            assert_eq!(open(limits).words(1), Err(too_much.clone()));
+            assert_eq!(open(limits).text(1), Err(too_much));
         }
         let exact = Limits {
             page_bytes: 11,
@@ -401,7 +484,8 @@ mod tests {
         };
         assert!(read(exact).is_ok());
         // The pages that one reader reads share it.
-        let mut reader = Reader(Reading::new(&document, exact));
+        let document = open(exact);
+        let mut reader = document.reader();
         assert!(reader.text(1).is_ok());
         assert_eq!(reader.text(1), Err(PdfError::TooMuch { page: 1 }));
     }

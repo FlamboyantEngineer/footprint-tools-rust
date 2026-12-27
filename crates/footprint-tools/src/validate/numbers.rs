@@ -7,12 +7,16 @@ use serde::ser::{self, Serialize};
 use super::MAX_VALUE;
 use crate::Error;
 
-/// Every number of `v` is finite and of a possible size. The error names the path to one that is
-/// not, such as `lands.lands[2].x`.
+/// Every number of `v` is finite and of a possible size. The error is at the path to one that is
+/// not, such as `lands.lands[2].x`, or at the dimension that it is a value of.
 pub(super) fn check<T: Serialize>(v: &T) -> Result<(), Error> {
     let mut path = String::new();
-    v.serialize(Walk { path: &mut path })
-        .map_err(|e| Error::Invalid(e.0))
+    v.serialize(Walk { path: &mut path }).map_err(|e| {
+        let dim = path
+            .rsplit_once('.')
+            .filter(|(_, value)| ["min", "nom", "max"].contains(value));
+        Error::field(dim.map_or(path.as_str(), |(row, _)| row), e.0)
+    })
 }
 
 #[derive(Debug)]
@@ -321,7 +325,12 @@ mod tests {
 
     /// The message about `v`, or nothing when it is accepted.
     fn message(v: &All) -> String {
-        check(v).map_or_else(|e| e.to_string(), |()| String::new())
+        let Err(e) = check(v) else {
+            return String::new();
+        };
+        let (at, text) = (e.at().expect("a path"), e.to_string());
+        assert!(text.contains(&format!("{at} is ")), "{at}: {text}");
+        text
     }
 
     #[test]

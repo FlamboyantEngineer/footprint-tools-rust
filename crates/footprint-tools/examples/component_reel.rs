@@ -71,8 +71,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         appearance: &Appearance::default(),
         marking: None,
         envelope: largest.bounds(),
+        polarized: false,
     };
-    let lies = Presentation::Known {
+    let lies = Presentation {
         up: Side::Top,
         rotation: 90.0,
     };

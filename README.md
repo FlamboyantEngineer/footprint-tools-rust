@@ -65,6 +65,9 @@ As a library:
 footprint-tools = { path = "../footprint-tools-rust/crates/footprint-tools" }
 ```
 
+The crates are not on crates.io. Pin the commits of all six repositories in your CI, and read the
+[changes](CHANGELOG.md) before you take newer ones.
+
 Only `toml` is on by default. Package specs, footprints, generated models and their exports need no
 feature; without `toml`, specs are read as JSON alone.
 
@@ -75,12 +78,16 @@ feature; without `toml`, specs are read as JSON alone.
 | `pdf` | Reading the pages of a datasheet PDF | 74 |
 | `models` | Supplied VRML and STL models | 31 |
 | `step` | `models`, and supplied STEP models with colours for their parts | 109 |
+| `serde` | Results as data for a host in another language, and stored [recommendations](specs/EXPLICIT.md) | Default set |
+| `kicad` | [`library::kicad`](specs/EXPORTS.md#5-library-folders): the files of a KiCad library | 31 |
+| `altium` | `models`, and `library::altium`: the files of an Altium library | 32 |
 | `symbols` | [Schematic symbols](specs/SYMBOLS.md) from electrical pins and optional drawings, and `part::draw` for a symbol with its footprint | Default set |
 
 ## Command line
 
 ```sh
 fptool list                                                        # the built-in outlines
+fptool kinds                                                       # the kinds of packages, and the dimensions each needs
 fptool find QFN50P500X500X90-33N --out qfn.toml                     # a spec from a package name
 fptool generate --jedec MS-012-AA --out out                        # every format, min, nom and max
 fptool generate examples/specs/qfn-odd.toml --set date_code=2451 --out out
@@ -284,7 +291,7 @@ use ecad_model::board::Board;
 use footprint_tools::edit::{self, FootprintEdit, PadEdit};
 
 /// Longer lands, 0.1 mm further out, and what changed in words.
-fn longer(footprint: &Board) -> Result<(Board, Vec<String>), footprint_tools::Error> {
+fn longer(footprint: &Board) -> Result<(Board, Vec<String>), edit::EditError> {
     let edit = FootprintEdit {
         name: Some("SOIC-8_long".into()),
         pads: vec![PadEdit {
@@ -329,7 +336,7 @@ fn drawn(drawing: &Drawing) -> Result<View, Error> {
 /// STEP with one named solid each, and GLB of the package marked with 5 × 7 characters and a pin 1 dot.
 fn files(package: Geometry, text: &[Glyph], ink: Finish) -> Result<(String, Vec<u8>), Error> {
     let step = component::step(&package)?;
-    let marking = component::mark(&package, text, ink)?;
+    let marking = component::mark(&package, text, None, ink)?;
     let view = component::meshes(&package.into(), &Appearance::default(), Visibility::default())?;
     Ok((step, component::glb(&view.with(&marking), "name")))
 }
@@ -404,6 +411,7 @@ Other files in `dist/web` stay in place.
 
 - [specs/](specs/README.md): what everything does, with units, defaults, limits and known gaps.
 - API: `python ../pcb-dev.py footprint doc -p footprint-tools --all-features --no-deps --open`
+- [Changes](CHANGELOG.md): what a program has to change for a new version.
 - [docs/ipc-sources.md](docs/ipc-sources.md): which IPC table or section each land pattern value comes from.
 
 ## Build and test

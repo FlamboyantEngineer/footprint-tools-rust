@@ -2,14 +2,17 @@
 
 use eframe::egui;
 use footprint_tools::Settings;
-use footprint_tools::ipc::{Density, Heels};
+use footprint_tools::ipc::{Density, Heels, LandPair};
 use footprint_tools::spec::{Corners, MarkingDirection, Naming, SilkPolarity, Silkscreen, Vias};
 use rusty_components::{PropertyGroup, PropertyRow, PropertySection};
 
-use crate::fields::{choice, length};
+use crate::fields::{choice, length, own_length};
 
 /// Drill and pad of the vias of a footprint with a size of its own, before another is chosen, mm.
 const VIA: [f64; 2] = [0.3, 0.6];
+
+/// Height of the texts before another is chosen, mm.
+const TEXT: f64 = 0.8;
 
 /// Whether a corner shows pin 1.
 const PIN1: [(bool, &str); 2] = [(false, "Like the others"), (true, "Angled")];
@@ -66,6 +69,12 @@ pub(crate) fn show(ui: &mut egui::Ui, s: &mut Settings, fixed_lands: Option<&str
             .title("Exposed pad vias")
             .show(ui, |ui| vias(ui, s, &usual));
         PropertyGroup::new()
+            .title("Clearances and drills")
+            .show(ui, |ui| clearances(ui, s));
+        PropertyGroup::new()
+            .title("Lines and texts")
+            .show(ui, |ui| lines(ui, s));
+        PropertyGroup::new()
             .title("Names and markings")
             .show(ui, |ui| {
                 choice(
@@ -117,6 +126,41 @@ pub(crate) fn show(ui: &mut egui::Ui, s: &mut Settings, fixed_lands: Option<&str
                 );
             });
     });
+}
+
+/// What the lands and the holes keep to, as the board house asks for it.
+fn clearances(ui: &mut egui::Ui, s: &mut Settings) {
+    let (gap, pad) = (LandPair::LEAST_GAP, LandPair::EXPOSED_CLEARANCE);
+    own_length(ui, "Pad gap", &mut s.least_gap, gap, [0.0, 1.0]);
+    let label = "Exposed pad clearance";
+    own_length(ui, label, &mut s.exposed_clearance, pad, [0.0, 1.0]);
+    let step = Settings::DRILL_STEP;
+    own_length(ui, "Drill step", &mut s.drill_step, step, [0.01, 0.5]);
+}
+
+/// The widths of the lines, and the height of the texts, of which the usual one differs with the layer.
+fn lines(ui: &mut egui::Ui, s: &mut Settings) {
+    for (label, own, usual) in [
+        ("Silkscreen line", &mut s.silk_width, Settings::SILK_WIDTH),
+        ("Fabrication line", &mut s.fab_width, Settings::FAB_WIDTH),
+        (
+            "Courtyard line",
+            &mut s.courtyard_width,
+            Settings::COURTYARD_WIDTH,
+        ),
+    ] {
+        own_length(ui, label, own, usual, [0.01, 1.0]);
+    }
+    let mut own = s.text_height.is_some();
+    let sizes = [(false, "Usual"), (true, "Custom")];
+    let row = PropertyRow::new("Text size").keywords(["designator", "name"]);
+    choice(ui, row, &mut own, false, &sizes);
+    if own != s.text_height.is_some() {
+        s.text_height = own.then_some(TEXT);
+    }
+    if let Some(height) = &mut s.text_height {
+        length(ui, "Text height", height, [0.2, 5.0]);
+    }
 }
 
 fn vias(ui: &mut egui::Ui, s: &mut Settings, usual: &Settings) {

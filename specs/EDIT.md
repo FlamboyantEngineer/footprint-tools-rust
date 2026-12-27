@@ -12,10 +12,12 @@ Main tests: the tests of [`src/edit.rs`](../crates/footprint-tools/src/edit.rs).
   is. Unknown keys do not parse.
 - **FP-EDIT-1.2** Lengths are millimetres, X right and Y up, and angles degrees counter-clockwise. Every
   number is finite and at most 1000 in size.
-- **FP-EDIT-1.3** Everything that cannot be done is `Error::Invalid` with a sentence, and nothing is
+- **FP-EDIT-1.3** Everything that cannot be done is an `EditError` with a sentence, and nothing is
   changed then. An edit that changes nothing is an error too.
 - **FP-EDIT-1.4** `edit::schema()` is the JSON Schema of an edit, with the limits of its numbers and the
   names of the shapes, for a model that writes one.
+- **FP-EDIT-1.5** An `EditError` has the kind of its reason, and the key of the edit and the item of its list
+  when one of them is wrong. It can be written as data.
 
 | Key | Meaning |
 | --- | --- |
@@ -29,7 +31,7 @@ Main tests: the tests of [`src/edit.rs`](../crates/footprint-tools/src/edit.rs).
 | `add_drawings` | New lines and shapes, as `footprint.drawings` of a [spec](FOOTPRINT.md#1-drawing) |
 | `remove_holes` | Centers of unplated holes to take out |
 | `add_holes` | New unplated holes and slots, as `footprint.holes` of a [spec](FOOTPRINT.md#1-drawing) |
-| `model` | `file`, `rotation`, `offset`, `colors`, `remove` |
+| `model` | `index`, `file`, `rotation`, `offset`, `scale`, `colors`, `finishes`, `remove_marks`, `areas`, `remove` |
 
 ## 2. Pads
 
@@ -75,9 +77,12 @@ Main tests: the tests of [`src/edit.rs`](../crates/footprint-tools/src/edit.rs).
   STEP files.
 - **FP-EDIT-3.2** Without `file`, `rotation` and `offset` replace those of the first model, and `colors`
   are written into it when it is an embedded STEP file. The other models stay.
-- **FP-EDIT-3.3** `remove` takes all models out. Another key beside it is an error.
+- **FP-EDIT-3.3** `remove` takes all models out. Another key beside it but `index` is an error.
 - **FP-EDIT-3.4** `edit::apply_with_warnings` also returns what to check: that a new model fits more than
-  one way around, unless the edit gives its rotation.
+  one way around, unless the edit gives its rotation. A `Warning` is data, and as text a sentence.
+- **FP-EDIT-3.5** `index` chooses one of several models, counted from 0 as in `edit::describe`: only that one
+  is replaced, changed or taken out. `scale` is the size against that of the file along its X, Y and Z, not
+  0. A new file with it needs a rotation and an offset.
 
 ## 4. Drawings
 
@@ -94,12 +99,17 @@ Main tests: the tests of [`src/edit.rs`](../crates/footprint-tools/src/edit.rs).
   free-form pad is the box around its copper.
 - **FP-EDIT-4.2** `changes` lists the differences of two versions for people, one line for pads that
   changed alike and one for each layer whose drawings changed. A slot is told by its width, length
-  and direction on the footprint, including the turn of the pad.
+  and direction on the footprint, including the turn of the pad. A turn is told from where to where, and
+  the same turn in other degrees is none. Layers, mask, paste and nets are `other settings`.
 - **FP-EDIT-4.3** `edit::describe` gives the name, the description, the pads, the drawings and the models of a footprint
   in the units and the words of an edit. A pad described so and put into an edit changes nothing. It
   also has what an edit cannot give: the offset of a hole, unplated holes, openings without
   copper, and shapes of their own by their name (`PadShape::as_str` of `ecad-model`). A drawing that
-  FP-ART-1.17 cannot say, such as an ellipse, has the box around it instead.
+  FP-ART-1.17 cannot say, such as an ellipse, has the box around it instead. A model has its scale when it
+  is not 1, whether it is hidden and its opacity. The models for simulation are listed apart, and an edit
+  leaves them alone.
+- **FP-EDIT-4.4** `diff` gives the differences of `changes` as data: a `Change` for all pads that changed
+  exactly alike, with the numbers of the pads and the values before and after.
 
 ## Known gaps
 

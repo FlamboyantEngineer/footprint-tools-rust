@@ -3,12 +3,12 @@
 use std::collections::BTreeSet;
 
 use eframe::egui;
+use footprint_tools::jedec::catalog::{self, Entry};
 use rusty_components::{
     DockPaneUi, SearchField, SelectionBehavior, SelectionMode, Size, Tree, TreeNode, TreeState,
 };
 
 use crate::EXAMPLES;
-use crate::lab::{self, Package};
 
 /// What the ids of groups and of types with outlines start with in the tree, as no package's name
 /// does.
@@ -26,6 +26,35 @@ pub(crate) struct List {
     /// The groups and types that are unfolded.
     unfolded: BTreeSet<String>,
     all: Vec<Group>,
+}
+
+/// A package of the list.
+#[derive(Debug, Clone)]
+struct Package {
+    /// Empty for a type that is one package.
+    title: String,
+    /// What it opens: a name, a spec in TOML or the title of an example.
+    what: String,
+    about: String,
+    /// The ids of the outlines that it also stands for.
+    also: Vec<String>,
+}
+
+impl Package {
+    fn of(entry: &Entry) -> Self {
+        let about: Vec<&str> = entry.outlines().map(|o| o.description.as_str()).collect();
+        Self {
+            title: entry.title.clone(),
+            what: entry.source.text().to_owned(),
+            about: about.join(" "),
+            also: entry.also.iter().map(|o| o.id.clone()).collect(),
+        }
+    }
+
+    /// Whether it opens this, or stands for it.
+    fn is(&self, what: &str) -> bool {
+        self.what == what || self.also.iter().any(|id| id == what)
+    }
 }
 
 /// Packages of related types.
@@ -67,15 +96,15 @@ pub(crate) enum Asked {
 
 impl List {
     pub fn new() -> Self {
-        let mut all: Vec<Group> = (lab::KINDS.iter().zip(lab::packages()))
-            .map(|((title, kinds), packages)| Group {
-                title,
-                kinds: (kinds.iter().zip(packages))
-                    .map(|((title, words, kind), packages)| Type {
-                        title,
-                        words,
-                        single: matches!(kind, lab::Kind::One(_)),
-                        packages,
+        let mut all: Vec<Group> = (catalog::groups().iter())
+            .map(|group| Group {
+                title: group.name,
+                kinds: (group.types.iter())
+                    .map(|t| Type {
+                        title: t.name,
+                        words: t.words,
+                        single: matches!(&t.packages[..], [only] if only.title.is_empty()),
+                        packages: t.packages.iter().map(Package::of).collect(),
                     })
                     .collect(),
             })

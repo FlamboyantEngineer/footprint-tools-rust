@@ -1,7 +1,11 @@
 //! The metal of the pins that solder can wet.
 
+use std::collections::HashMap;
+
+use serde::{Deserialize, Serialize};
+
 use super::{Element, Kind};
-use crate::boolean::uncovered;
+use crate::boolean::{meet, uncovered};
 use crate::package::{BodyKind, Lead, Package, PlateAxis, Section, Shape, Side};
 use crate::solid::{Mesh, P3, Rgba, Solid, Tip, add, cross, dot, normalize, scale, sub};
 
@@ -17,7 +21,8 @@ const THROUGH: f64 = 0.1;
 const SQUARE: f64 = 0.99;
 
 /// The way a surface faces: down to the board, or along the lead as it leaves the body.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Facing {
     /// To the board.
     Down,
@@ -33,7 +38,8 @@ pub enum Facing {
 }
 
 /// What a surface is covered with.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Finish {
     /// The finish of the leads, which solder wets.
     Plated,
@@ -43,7 +49,8 @@ pub enum Finish {
 }
 
 /// Whether the solder of the board gets to a surface.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Reach {
     /// A joint can cover it: the foot, the toe, the heel and what rises from them.
     Joint,
@@ -53,7 +60,8 @@ pub enum Reach {
 }
 
 /// What a surface is to a joint, in one word: for a legend, and to draw each in a color of its own.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum SurfaceClass {
     /// Plated, in reach of a joint, and [`Facing::Down`].
     Down,
@@ -112,7 +120,8 @@ impl SurfaceClass {
 }
 
 /// How the terminals at the sides of a no-lead package are finished.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Flanks {
     /// Sawn or punched after plating.
     #[default]
@@ -255,20 +264,27 @@ pub fn wettable(elements: &[Element], package: Option<&Package>, flanks: Flanks)
         let solids = elements.iter().map(|e| &e.solid);
         solids.map(|s| (s.bounds(), s.mesh())).collect()
     });
+    // Once for all of them: a grid has thousands of pins.
+    let boxes: Vec<(P3, P3)> = elements.iter().map(|e| e.solid.bounds()).collect();
+    let mut leads_of: HashMap<&str, Vec<&Lead>> = HashMap::new();
+    for (n, lead) in package.into_iter().flat_map(Package::leads) {
+        leads_of.entry(n).or_default().push(lead);
+    }
     let mut surfaces: Vec<Surface> = Vec::new();
-    for (i, e) in elements.iter().enumerate() {
+    for ((i, e), own) in elements.iter().enumerate().zip(&boxes) {
         let (Some(pin), Kind::Pad | Kind::Lead | Kind::Ball) = (&e.pin, e.kind) else {
             continue;
         };
-        let others = elements.iter().enumerate().filter(|(o, _)| *o != i);
-        let others: Vec<&Solid> = others.map(|(_, o)| &o.solid).collect();
-        let leads: Vec<&Lead> = (package.into_iter().flat_map(Package::leads))
-            .filter_map(|(n, lead)| (n == pin).then_some(lead))
+        let others = elements.iter().zip(&boxes).enumerate();
+        let others: Vec<&Solid> = others
+            .filter(|(o, (_, other))| *o != i && meet(*own, **other))
+            .map(|(_, (o, _))| &o.solid)
             .collect();
-        let through = e.solid.bounds().0[2] < -THROUGH;
+        let leads = leads_of.get(pin.as_str()).map_or(&[][..], Vec::as_slice);
+        let through = own.0[2] < -THROUGH;
         let first = surfaces.len();
         for patch in patches(&e.solid, &others, walls.as_deref()) {
-            let lead = nearest(&leads, patch.middle);
+            let lead = nearest(leads, patch.middle);
             let facing = facing(lead.and_then(side_of), patch.normal);
             let ends = package.zip(lead);
             let finish = if ends.is_some_and(|(p, l)| is_cut(p, l, flanks, &patch)) {

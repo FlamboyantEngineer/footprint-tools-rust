@@ -50,16 +50,43 @@ pub(crate) fn count(
 }
 
 /// A length in millimetres from `least` to `most`.
-pub(crate) fn length(ui: &mut egui::Ui, label: &str, now: &mut f64, [least, most]: [f64; 2]) {
+pub(crate) fn length(ui: &mut egui::Ui, label: &str, now: &mut f64, range: [f64; 2]) {
+    length_in(ui, PropertyRow::new(label), label, now, range);
+}
+
+/// The same for a length that is the `usual` one while nobody chose another. The row is marked then.
+pub(crate) fn own_length(
+    ui: &mut egui::Ui,
+    label: &str,
+    own: &mut Option<f64>,
+    usual: f64,
+    range: [f64; 2],
+) {
+    let mut now = own.unwrap_or(usual);
+    let before = now;
+    let row = PropertyRow::new(label).overridden(own.is_some());
+    length_in(ui, row, label, &mut now, range);
+    if (now - before).abs() > 1e-9 {
+        *own = ((now - usual).abs() > 1e-9).then_some(now);
+    }
+}
+
+fn length_in(
+    ui: &mut egui::Ui,
+    row: PropertyRow<'_>,
+    label: &str,
+    now: &mut f64,
+    [least, most]: [f64; 2],
+) {
     let decimal = |v: f64| number(v).parse::<Decimal>().ok();
     let mut value = decimal(*now);
-    // Steps that the size it has is on.
+    // One press goes as far as suits the size that it has. Any other size can be typed.
     let steps = [(0.05, (5, 2)), (0.01, (1, 2))];
     let on = |(step, _): &(f64, _)| ((*now / step).round() * step - *now).abs() < 1e-6;
     let (step, places) = steps.into_iter().find(on).map_or((1, 3), |s| s.1);
-    let changed = PropertyRow::new(label).unit("mm").show(ui, |ui| {
+    let changed = row.unit("mm").show(ui, |ui| {
         let mut field =
-            NumberField::new(label, &mut value).step(Decimal::from_scaled(step, places));
+            NumberField::new(label, &mut value).increment(Decimal::from_scaled(step, places));
         if let (Some(least), Some(most)) = (decimal(least), decimal(most)) {
             field = field.min(least).max(most).scale(3);
         }

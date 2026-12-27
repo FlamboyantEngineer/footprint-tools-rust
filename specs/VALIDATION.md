@@ -11,13 +11,20 @@ anything is made from it, and what is made before it is drawn. For `explicit`, s
 
 | `Error` | When |
 | --- | --- |
-| `Parse` | The TOML or JSON does not read, a key is unknown, a value has the wrong form, or a file (PDF, 3D model) does not read |
+| `Parse` | The TOML or JSON does not read, a key is unknown, a value has the wrong form, or a PDF does not read |
+| `Model` | A [supplied 3D model](SUPPLIED-MODELS.md) does not read, does not fit or cannot be changed as asked |
 | `UnknownOutline` | `jedec` names no built-in outline |
 | `MissingDimension` | A row the family needs is missing; it carries the datasheet's symbol |
-| `Invalid` | Everything else, with a sentence that names the field |
+| `NoFamily` | Neither `jedec` nor `family` is given |
+| `UnknownName` | A [package name](NAMES.md) does not say which package it is |
+| `Field` | One field is wrong: its path, and a sentence that names it |
+| `Invalid` | The spec makes something impossible as a whole, with a sentence |
 
 - **FP-VAL-1.1** Generating never panics, whatever numbers a spec holds.
 - **FP-VAL-1.2** The first problem found is returned, not a list.
+- **FP-VAL-1.3** `Error::at` is the path of the wrong field, such as `dims.E`, `markings[0].color` or
+  `settings.fab_width`, for a form to show the message beside it. A row stands under the symbol that the
+  table has for it. An error about the whole has no path.
 
 ## 2. Numbers
 
@@ -48,17 +55,21 @@ anything is made from it, and what is made before it is drawn. For `explicit`, s
 - **FP-VAL-4.2** `pin1_chamfer` is at most half the shorter side of the body, and `cut_corner` is 1 to 4.
 - **FP-VAL-4.3** Every land has a size above 0 after the pin map.
 - **FP-VAL-4.4** A pin map that names a position the package lacks is an error that names it.
-- **FP-VAL-4.5** The plated hole of an extra pad leaves a ring in its copper.
+- **FP-VAL-4.5** The plated hole of every pad leaves a ring in its copper.
 - **FP-VAL-4.6** Paste windows lie on the exposed pad's land, and every paste and mask opening has a size
   above 0.
 - **FP-VAL-4.7** `pins.exposed.chamfer` is less than the shorter side of the pad, of its land and of its
   metal at every pick.
 - **FP-VAL-4.8** Every gull-wing lead reaches at least 0.001 mm out of the body at the pick. A foot
   longer than that room is [cut](MODELS.md#2-leads), not refused.
+- **FP-VAL-4.9** The outer contacts of a row or a grid are beside or under the body: from the first to the
+  last centre a row is no longer than its side at the pick, without the positions that are missing. This does
+  not hold for lands that the spec [draws](LANDS.md#5-drawn-lands), headers, wires that may be bent apart
+  (`single_in_line`, `radial` and round cans) and `custom`.
 
 ## Known gaps
 
-- Lands that overlap, and pads with the same number, are not reported.
+- Pads with the same number are not reported.
 - A row that no family reads is checked for its size only, not for its order.
 - Whether dimensions suit each other otherwise (a pitch wider than the lead, a foot longer than the
   lead stands out) is not checked.

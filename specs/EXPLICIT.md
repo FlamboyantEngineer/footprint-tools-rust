@@ -14,6 +14,9 @@ house style, the density level and the spec file do not apply.
 - **FP-EXP-1.3** Nothing is calculated, rounded, styled, recentred or merged. Text, nets, vias and 3D
   models are not added.
 - **FP-EXP-1.4** `revision.schema` must be 1. `revision.label` is the caller's and is not read.
+- **FP-EXP-1.6** With the feature `serde` a recommendation is stored and read back whole, in the layout of
+  `revision.schema`. An unknown key is an error; `holes`, `keepouts`, `minima`, `artwork`, `placement`,
+  `pickup`, `model` and a land's `drill` can be left out.
 
 ## 2. Input
 
@@ -22,8 +25,9 @@ house style, the density level and the spec file do not apply.
   part, leave `contacts`, `lands` and `first_contact` empty. The body and free holes still
   define the artwork. There is no first-contact mark.
 - **FP-EXP-2.2** `Mounting::Surface`: no land has a drill or a mask opening on the opposite face.
-  `Mounting::Through`: every land has a plated drill, round or slotted, and no paste. Mixing both is
-  not supported.
+  `Mounting::Through`: every land has a plated drill, round or slotted, and no paste.
+  `Mounting::Mixed`: each land follows the rules of its kind, such as the pegs of a connector's shell
+  beside its surface contacts.
 - **FP-EXP-2.3** A land is a rectangle, oval, circle, octagon, rounded rectangle or one custom polygon
   whose bounds are its size. Chamfered and trapezoid shapes are refused.
 - **FP-EXP-2.4** A custom polygon and a keep-out have straight segments, closed rings and at most 8
@@ -42,7 +46,7 @@ The limits are constants of `explicit::limits`:
 | `MAX_MARGIN` | 10 mm: margins and minima |
 | `MIN_COURTYARD` | 0.12 mm |
 | `CONTACTS` | 1 to 2048 for an electrical package, none for a mechanical footprint |
-| `WINDOWS_PER_LAND`, `MAX_WINDOWS` | 1 to 64, 512 in all |
+| `WINDOWS_PER_LAND`, `MAX_WINDOWS` | 1 to 64, 2048 in all |
 | `MAX_HOLES`, `MAX_KEEPOUTS`, `MAX_VOIDS` | 32, 32, 8 |
 | `RING_SEGMENTS` | 3 to 64 |
 
@@ -83,7 +87,7 @@ The limits are constants of `explicit::limits`:
 ## 5. From a generated footprint
 
 - **FP-EXP-5.1** `from_generated` gives the recommendation of a package that `generate` made: its
-  contacts, lands, mask, paste, unplated holes, body and height, in whole nanometres. `build` and
+  contacts, lands, mask, paste, unplated holes, body with the end caps of a chip, and height, in whole nanometres. `build` and
   `verify` accept that of every [built-in outline](OUTLINES.md) at every density level.
 - **FP-EXP-5.2** A contact is the seated part of the lead at the picked dimensions, as far as the land
   covers it, so a ball's is as large as its land. Its tolerance is 0, as the calculated lands already
@@ -92,3 +96,5 @@ The limits are constants of `explicit::limits`:
   and mask-defined pads are kept. Angled corners become a polygon.
 - **FP-EXP-5.4** Thermal vias and mask openings of another shape than their land are refused. So is
   everything else that breaks a limit of this profile, by `build`.
+- **FP-EXP-5.5** The origin is that of the [component](COMPONENT.md#7-from-a-generated-package) of the package and of
+  its STEP file, `Generated::body_origin`.

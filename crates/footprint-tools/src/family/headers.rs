@@ -6,6 +6,8 @@ use super::forms::{PARTS, Place, bent, block, body, part, rod, tipped};
 use super::surface::land_of;
 use super::through::{Pin, boxed, courtyard, invalid, plated_within};
 use super::{Dims, Options, Raw, Slot, along_positions, hundredths};
+use ecad_model::Diagnostic;
+
 use crate::Error;
 use crate::dim::{Dim, Pick};
 use crate::ipc::{Ipc, LeadFamily};
@@ -36,6 +38,12 @@ pub(crate) struct Kind {
 }
 
 impl Kind {
+    /// Every prefix that says something else.
+    pub const PREFIXES: &'static [&'static str] = &[
+        "HDRV", "HDRRA", "HDRSV", "HDRSRA", "HDRBV", "HDRBRA", "SMHDRV", "SMHDRVR", "SMHDRRA",
+        "SMHDRSV", "SMHDRSVR", "SMHDRSRA", "SMHDRBV", "SMHDRBVR", "SMHDRBRA",
+    ];
+
     pub fn of(prefix: &str) -> Self {
         let plain = prefix.strip_prefix("SM");
         let rest = plain.unwrap_or(prefix);
@@ -478,7 +486,7 @@ impl House<'_> {
             .map(move |(r, along)| (r, [way * (r as f64 * across - last), -along]))
     }
 
-    fn through(&self, o: &Options, b: Dim, end: f64, notes: &mut Vec<String>) -> Vec<Slot> {
+    fn through(&self, o: &Options, b: Dim, end: f64, notes: &mut Vec<Diagnostic>) -> Vec<Slot> {
         let pick = self.pick;
         let pin = self.pin(b);
         let [rows, pins] = self.sizes.count;

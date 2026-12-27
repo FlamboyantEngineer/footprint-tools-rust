@@ -3,6 +3,8 @@
 use std::collections::BTreeSet;
 
 use ecad_model::board::Model3d;
+#[cfg(feature = "serde")]
+use serde::{Deserialize, Serialize};
 
 use super::{
     Binding, Component, Conflict, EcadModel, Error, Finish, ModelData, NamedMesh, Pinout,
@@ -15,12 +17,13 @@ use crate::solid::{Material, Solid};
 use crate::spec::MountingHole;
 use crate::visible::{visible, without_walls};
 
-/// The 3D model that [`crate::generate`] made of any family, as a component in the package
-/// frame: every solid bound to its contact, with the bounds of the picked dimensions.
+/// The 3D model that [`crate::generate`] made of any family, as a component about
+/// [`Generated::body_origin`]: every solid bound to its contact, with the bounds of the picked dimensions.
 ///
 /// It is a [`Component::Supplied`]: rounded leads have no exact blocks to report. Draw it with
-/// [`super::meshes`] and write it with [`super::glb`]; its STEP file comes from
-/// [`crate::export::step::write`] of [`Generated::model`]. Its markings are parts of the body.
+/// [`super::meshes`] and write it with [`super::glb`]; its STEP file, with the same
+/// origin, comes from [`crate::export::step::write`] of [`Generated::model_about_body`]. Its
+/// markings are parts of the body.
 ///
 /// ```
 /// use std::collections::BTreeMap;
@@ -40,10 +43,11 @@ use crate::visible::{visible, without_walls};
 /// # Errors
 /// When two pads share a number, or there are more or fewer contacts than a component has.
 pub fn from_generated(made: &Generated) -> Result<Component, Error> {
-    let contacts: Vec<_> = seat::contacts(made)
-        .into_iter()
-        .map(|s| s.contact)
+    let seated = seat::contacts(made);
+    let through = (seated.iter().filter(|s| s.land.drill.is_some()))
+        .map(|s| s.contact.id.clone())
         .collect();
+    let contacts: Vec<_> = seated.into_iter().map(|s| s.contact).collect();
     let origin = seat::origin(made);
     let ep = exposed(made);
     let mut meshes = Vec::new();
@@ -84,12 +88,9 @@ pub fn from_generated(made: &Generated) -> Result<Component, Error> {
         entry: &entry,
         data: ModelData::Meshes(&meshes),
     };
-    let first = (contacts.iter())
-        .find(|c| ["1", "A1"].contains(&c.id.as_str()))
-        .or(contacts.first());
     let pinout = Pinout {
-        first_contact: first.map(|c| c.id.clone()).unwrap_or_default(),
-        mounting: seat::mounting(made),
+        first_contact: super::ecad::first_of(&contacts),
+        through,
         holes: (made.footprint.holes.iter())
             .map(|h| MountingHole {
                 at: [h.at[0] - origin[0], h.at[1] - origin[1]],
@@ -130,6 +131,8 @@ fn role(made: &Generated, solid: &Solid, contact: Option<&str>, exposed: Option<
 
 /// Which faces [`drawn`] gives.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub enum Faces {
     /// Every face, so that a body can be seen through, but for the walls of the body around what is
     /// inside it: that shows its own surface there.
@@ -186,6 +189,7 @@ pub fn drawn(made: &Generated, faces: Faces) -> View {
                 slot,
                 color: s.color,
             },
+            material: Some(s.material),
             mesh,
             bounds: [lo, hi],
         });

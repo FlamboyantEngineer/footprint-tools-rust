@@ -9,15 +9,21 @@ pub mod stl;
 pub mod svg;
 pub mod wrl;
 
-/// A file name stem safe on every file system.
+/// `name` as the name of a file on every system, and of a footprint in a library that keeps each in a
+/// file: without the blanks around it, and with `_` for each control character and each of
+/// `/ \ : * ? " < > |`, and for a blank name. The rule is that of `kicad_tools::library::safe_name`.
+///
+/// ```
+/// use footprint_tools::export::safe_name;
+///
+/// assert_eq!(safe_name("电阻 0402 (1005)"), "电阻 0402 (1005)");
+/// assert_eq!(safe_name("SOIC-8/N"), "SOIC-8_N");
+/// ```
 pub fn safe_name(name: &str) -> String {
-    name.chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '+') {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect()
+    let refused = |c: char| c.is_control() || r#"/\:*?"<>|"#.contains(c);
+    let name = name.trim();
+    if name.is_empty() {
+        return "_".to_owned();
+    }
+    name.replace(refused, "_")
 }

@@ -26,6 +26,7 @@ Main tests: [`tests/rules.rs`](../crates/footprint-tools/tests/rules.rs),
   or column join into an oval, those of several into a rectangle with corners as round as the balls',
   at most 0.25 mm. So the land covers theirs, and where it joins a whole rectangle of the grid it is
   no nearer to the others than they were. `pad = "separate"` keeps them, under one number.
+  Pins that go through the board always keep a hole and a pad each, with a note.
 - **FP-PIN-2.3** `leads = "separate"` (default) keeps the 3D leads. `leads = "fused"` makes one lead as
   wide as the group, when they all leave the same side; otherwise they stay separate.
 - **FP-PIN-2.4** A position in two groups is an error. Members that are missing are left out.
@@ -36,6 +37,8 @@ Main tests: [`tests/rules.rs`](../crates/footprint-tools/tests/rules.rs),
   difference to the nominal lead width, which keeps the side fillets.
 - **FP-PIN-2.7** `rename`, `overrides` and `no_lead` of a merged pin go by its first position. Entries
   for its other positions, or for removed ones, have no effect.
+- **FP-PIN-2.8** A land that is not larger than its round hole both ways, as after an override of `size`, is
+  an error.
 
 ## 3. Extra pads
 

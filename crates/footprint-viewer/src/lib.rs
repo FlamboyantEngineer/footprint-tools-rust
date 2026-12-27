@@ -94,6 +94,9 @@ pub const EXAMPLES: &[(&str, &str)] = &[
     ),
 ];
 
+/// The resistance that a resistor shows until it is given one, `10k` with its usual tolerance.
+const EXAMPLE_RESISTANCE: &str = "10k";
+
 /// What the previewer opens with.
 const FIRST: &str = "0603";
 
@@ -190,8 +193,8 @@ pub struct ViewerApp {
     typed: Option<f64>,
     /// Fit the views to the next footprint: another one was chosen.
     refit: bool,
-    /// Layers over the 2D view that start hidden: kind, label, shown.
-    layers: legend::Layers,
+    /// The color of the package in the list of layers, where it is not that of its first mesh.
+    package_color: Option<[f32; 4]>,
     pins: pins::Pins,
     wetting: wetting::Wetting,
     /// Show the spec's text next: a draft was read that needs checking.
@@ -244,7 +247,7 @@ impl ViewerApp {
             not_found: None,
             typed: None,
             refit: true,
-            layers: legend::Layers::new(),
+            package_color: None,
             pins: pins::Pins::default(),
             wetting: wetting::Wetting::default(),
             show_text: false,
@@ -339,7 +342,13 @@ impl ViewerApp {
         if let (Some(own), Some((name, _))) = (&mut spec.model, &self.supplied) {
             own.file.clone_from(name);
         }
-        let g = match generate_with(&spec, self.pick, &self.edited, &self.settings) {
+        let mut given = self.edited.clone();
+        let resistor = (spec.resolved())
+            .is_ok_and(|(family, ..)| family.prefix().is_some_and(|p| p.starts_with("RES")));
+        if resistor && !values.contains_key("resistance") {
+            given.insert("resistance".into(), EXAMPLE_RESISTANCE.into());
+        }
+        let g = match generate_with(&spec, self.pick, &given, &self.settings) {
             Ok(g) => g,
             Err(e) => {
                 // Every field stays, to correct the one that is wrong.
@@ -355,7 +364,7 @@ impl ViewerApp {
             }
         }
         self.values = values;
-        self.made_notes.clone_from(&g.notes);
+        self.made_notes = g.notes.iter().map(|n| n.message.clone()).collect();
         self.placed.clear();
         let supplied = match self.place_supplied(&spec, &g.footprint) {
             Ok(m) => m,
@@ -366,12 +375,7 @@ impl ViewerApp {
         };
         // Those of the detailed model, which is made for them alone.
         let detailed = if self.wetting.shown && supplied.is_none() {
-            match generate_with(
-                &spec.for_analysis(),
-                self.pick,
-                &self.edited,
-                &self.settings,
-            ) {
+            match generate_with(&spec.for_analysis(), self.pick, &given, &self.settings) {
                 Ok(detailed) => Some(detailed),
                 Err(e) => {
                     self.status = Err(e.to_string());
@@ -400,7 +404,7 @@ impl ViewerApp {
                 component::drawn(&g, faces)
             };
             // As matt as the exported VRML has them.
-            self.model.generated = view.scene_model(|m| if m.finish.slot == 1 { 0.4 } else { 0.9 });
+            self.model.generated = view.scene_model(component::Look::of);
             drawn = Some(view);
             Model3d {
                 source: ModelSource::Embedded {
@@ -428,18 +432,19 @@ impl ViewerApp {
         let through = self.pins.through;
         let inside = drawn.is_some() && has_inside(&spec, &g);
         self.pins.follow(board, drawn, inside);
-        self.layers.package = detailed.as_ref().map(|_| body_color(&g));
+        self.package_color = detailed.as_ref().map(|_| body_color(&g));
         self.pins.by_class = detailed.is_some();
         if detailed.is_some() {
             // Its die is not what is looked at.
             self.pins.through = through;
         }
-        let data = self.layers.follow(whole);
+        let data = Arc::new(whole);
         if let Some(v) = &mut self.view3d {
             v.set_data(data);
         } else {
             let mut v = Scene3dView::new(data);
             isometric(&mut v);
+            legend::first_scene_layers(&mut v);
             self.view3d = Some(v);
         }
         if std::mem::take(&mut self.refit) {
@@ -598,6 +603,11 @@ impl ViewerApp {
         self.open_files(vec![(name.to_owned(), Ok(bytes))]);
     }
 
+    /// Says why a file could not be read, where [`Self::open_bytes`] says that one does not parse.
+    pub fn report(&mut self, name: &str, message: impl Into<String>) {
+        self.open_files(vec![(name.to_owned(), Err(message.into()))]);
+    }
+
     /// Opens files that came together. A spec takes the model shown away, so models come last.
     fn open_files(&mut self, mut files: Vec<Opened>) {
         files.sort_by_key(|(name, _)| is_model(name));
@@ -627,10 +637,11 @@ impl ViewerApp {
         }
         if bytes.starts_with(b"%PDF") {
             let pages = footprint_tools::pdf::pages(bytes).map_err(|e| e.to_string())?;
-            let (spec, notes) = footprint_tools::drawing::draft(&pages, name)?;
+            let (spec, notes) =
+                footprint_tools::drawing::draft(&pages, name).map_err(|e| e.to_string())?;
             let text = spec.to_toml().map_err(|e| e.to_string())?;
             self.load(name, text);
-            self.notes = notes;
+            self.notes = notes.into_iter().map(|n| n.message).collect();
             self.show_text = true;
             return Ok(());
         }
@@ -840,7 +851,7 @@ impl ViewerApp {
     fn model_view(&mut self, ui: &mut egui::Ui) {
         let Some(v) = &mut self.view3d else { return };
         if let Some(colors) = self.pins.colors() {
-            v.set_data(self.layers.color(colors.into_iter()));
+            legend::color(v, colors);
         }
         let rect = ui.max_rect();
         ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
@@ -870,8 +881,8 @@ impl ViewerApp {
             }
         });
         self.wetting.legend(ui, rect, &self.pins.selected);
-        self.layers.show(ui, rect, v);
-        let count = model_triangles(self.layers.whole());
+        legend::scene(ui, rect, v, &self.pins.board, self.package_color);
+        let count = model_triangles(v.data());
         if count > 0 {
             let corner = rect.shrink2(egui::vec2(10.0, 8.0));
             let layout = egui::Layout::left_to_right(egui::Align::Max);
@@ -1190,7 +1201,7 @@ mod tests {
             app.list.opened(&next);
             assert!(seen.insert(next.clone()), "{next} is there twice");
         }
-        for o in footprint_tools::jedec::all() {
+        for o in footprint_tools::jedec::outlines() {
             app.list.opened(&o.id);
             let row = app.list.open.clone().expect("a row");
             assert!(seen.contains(&row), "{} is not listed", o.id);
@@ -1270,6 +1281,46 @@ mod tests {
         assert_eq!(h.state().spec_text, text);
         assert_eq!(length(&h), usual);
         assert_eq!(body(&h), before);
+    }
+
+    /// FP-VIEW-2.3 and FP-VIEW-2.8: a length of the house style changes the footprint, and another kind
+    /// of part keeps the dimensions.
+    #[test]
+    fn the_house_style_has_lengths_and_a_package_a_kind() {
+        let mut h = window([1500.0, 3400.0], "0603");
+        let settings = |h: &Harness<'_, ViewerApp>| h.state().settings;
+        assert_eq!(settings(&h), Settings::default());
+        let type_in = |h: &mut Harness<'_, ViewerApp>, label: &str, value: &str| {
+            h.get_by_role_and_label(egui::accesskit::Role::SpinButton, label)
+                .click();
+            h.run_steps(2);
+            h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+            h.event(egui::Event::Text(value.into()));
+            h.run_steps(2);
+            h.key_press(egui::Key::Enter);
+            h.run_steps(4);
+        };
+        type_in(&mut h, "Silkscreen line", "0.15");
+        assert_eq!(settings(&h).silk_width, Some(0.15));
+        // The usual length again is no choice.
+        type_in(&mut h, "Silkscreen line", "0.12");
+        assert_eq!(settings(&h).silk_width, None);
+        type_in(&mut h, "Pad gap", "0.2");
+        assert_eq!(settings(&h).least_gap, Some(0.2));
+
+        let family = |h: &Harness<'_, ViewerApp>| {
+            let spec = Spec::from_toml(&h.state().spec_text).expect("a spec");
+            let (family, table, _) = spec.resolved().expect("resolves");
+            (family.prefix().map(str::to_owned), table)
+        };
+        let (prefix, table) = family(&h);
+        assert_eq!(prefix.as_deref(), Some("RESC"));
+        h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Kind")
+            .click();
+        h.run_steps(4);
+        click(&mut h, "Chip capacitor with two end terminals");
+        assert_eq!(family(&h), (Some("CAPC".to_owned()), table));
+        assert!(h.state().status.is_ok());
     }
 
     /// FP-VIEW-3.2: the wireframe is switched on for the view and kept for the next package.
@@ -1612,31 +1663,43 @@ mod tests {
         };
         let models = |h: &Harness<'_, ViewerApp>| {
             let view = h.state().view3d.as_ref().expect("a 3D view");
-            view.data().meshes.iter().any(|m| m.component.is_some())
+            view.layers.is_visible(pcb_scene3d::SceneLayer::Models)
         };
         assert!(copper(&h) && models(&h));
-        click(&mut h, "Package visibility");
+        click(&mut h, "Show Models");
         assert!(copper(&h) && !models(&h));
         assert!(h.state_mut().open_listed("MS-012-AA"));
         h.run_steps(4);
         assert!(!models(&h));
-        click(&mut h, "Package visibility");
+        click(&mut h, "Show Models");
         assert!(models(&h));
-        let first = |h: &mut Harness<'_, ViewerApp>, label: &str| {
-            let all: Vec<_> = h.get_all_by_label(label).collect();
-            all[0].click();
+        // The 2D list comes first of the two with this row.
+        let menu = |h: &mut Harness<'_, ViewerApp>, item: &str| {
+            let eyes: Vec<_> = h.get_all_by_label("Show Top copper").collect();
+            eyes[0].click_secondary();
             h.run_steps(4);
+            click(h, item);
         };
-        first(&mut h, "Hide all");
+        menu(&mut h, "Hide all");
         assert!(!copper(&h) && models(&h));
-        first(&mut h, "Show all");
+        menu(&mut h, "Show all");
         assert!(copper(&h));
+    }
+
+    /// FP-VIEW-1.1: a file that cannot be read is said, and is not taken for the example shown.
+    #[test]
+    fn an_unreadable_file_is_said() {
+        let mut h = window([1500.0, 1300.0], "0603");
+        h.state_mut().report("part.toml", "permission denied");
+        h.run_steps(4);
+        let said = "part.toml: permission denied";
+        h.get_by_role_and_label(egui::accesskit::Role::Alert, said);
     }
 
     /// The model of the spec as it stands.
     fn made(h: &Harness<'_, ViewerApp>) -> footprint_tools::model::Model {
         let spec = Spec::from_toml(&h.state().spec_text).expect("a spec");
-        let made = generate_with(&spec, Pick::Nom, &BTreeMap::new(), &Settings::default());
+        let made = generate_with(&spec, Pick::Nom, &h.state().values, &Settings::default());
         made.expect("generates").model
     }
 
@@ -1798,7 +1861,8 @@ mod tests {
         let mut h = window([1500.0, 950.0], "0603");
         let made = |package: &str| {
             let spec = Spec::from_toml(&format!("jedec = \"{package}\"")).expect("a spec");
-            let made = generate_with(&spec, Pick::Nom, &BTreeMap::new(), &Settings::default());
+            let example = [("resistance".to_owned(), EXAMPLE_RESISTANCE.to_owned())].into();
+            let made = generate_with(&spec, Pick::Nom, &example, &Settings::default());
             let wrl = export::wrl::write(&made.expect("generates").model);
             let read = read_bytes(wrl.as_bytes(), ModelFormat::Wrl).expect("a model");
             read.meshes.iter().map(|m| m.indices.len() / 3).sum()
@@ -1807,7 +1871,7 @@ mod tests {
         let label = h.get_by_label(&small).rect();
         let window = h.ctx.content_rect();
         assert!(label.bottom() > window.bottom() - 30.0, "{label}");
-        click(&mut h, "Package visibility");
+        click(&mut h, "Show Models");
         assert!(h.query_by_label(&small).is_some());
         assert!(h.state_mut().open_listed("MS-012-AA"));
         h.run_steps(4);

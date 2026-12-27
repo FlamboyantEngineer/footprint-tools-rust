@@ -23,6 +23,8 @@ Main tests: the tests of [`src/model.rs`](../crates/footprint-tools/src/model.rs
   neither a name nor six hexadecimal digits after one `#` or none.
 - **FP-BODY-1.5** `model.colors` colours single solids of a generated model by name. See
   [SUPPLIED-MODELS.md](SUPPLIED-MODELS.md#3-parts-and-colours).
+- **FP-BODY-1.8** `Model::moved` moves a model with the surfaces that its facets stand for. A marking on the top
+  moves with it; one on another side counts from the middle of that side and stays.
 
 ## 2. Leads
 
@@ -128,7 +130,8 @@ Main tests: the tests of [`src/model.rs`](../crates/footprint-tools/src/model.rs
 ## 5. Resistance codes
 
 - **FP-BODY-5.1** A `chip` whose prefix starts with `RES` and is longer than 1.45 mm, and that has no
-  `markings`, carries the code of `resistance` (default `10k`) at `tolerance` percent (default `1`).
+  `markings`, carries the code of the value `resistance` at `tolerance` percent (default `1`). Without a
+  `resistance` it is blank, and `tolerance` alone says nothing.
   `{resistance_code}` gives it to a marking of the spec. A marking with an empty text, or an empty
   `resistance`, leaves the part blank.
 - **FP-BODY-5.2** A resistance is a number with an optional `m`, `R`, `k`, `M` or `G`, which may stand
@@ -163,10 +166,10 @@ files have the true surfaces: cylinders, balls and tori.
   | `metal_case` | TO-254 to TO-267 | A gold case on a gold flange as wide, with four round edges and round leads |
   | `window`, `lens` | none | Glass flush in the top of a round can, or a dome of it |
 
-- **FP-BODY-6.2** A round resistor has the colour bands of IEC 60062 for the values `resistance`
-  (default `10k`), `tolerance` (default `1`) and, for a sixth band, `tempco` in ppm/K. Looser than 2
-  % there are two digits where they are enough, else three. Zero is one black band, and an empty
-  `resistance` gives none. A value without a code is an error. `body.bands` lists up to 6 colours
+- **FP-BODY-6.2** A round resistor has the colour bands of IEC 60062 for the values `resistance`,
+  `tolerance` (default `1`) and, for a sixth band, `tempco` in ppm/K. Looser than 2
+  % there are two digits where they are enough, else three. Zero is one black band, and no
+  `resistance` or an empty one gives none. A value without a code is an error. `body.bands` lists up to 6 colours
   instead, or none with `[]`. An inductor can have such a list too, and has no bands without it. The
   lacquer is blue with five bands and more, beige with fewer. The solids are `band_1` to `band_6`
   from pin 1.
@@ -207,7 +210,7 @@ frames, and their sizes are estimates from the package around them, but for what
   or on a `flange` that of the metal between the leads and the hole. The usual size is 0.7 of the
   exposed pad each way, 0.6 of the metal of a `flange`, 0.35 of the shorter side of a DIP both ways, 0.75
   of the room between the leads of a can, or 0.45 of the body, or what fits there. A die that does not
-  fit into the body is an error that says how much room there is.
+  fit into the body is an error that says how much room there is, when the spec gives any of the three, see 7.27.
 - **FP-BODY-7.3** Solids of different pins never touch each other.
 - **FP-BODY-7.4** The die lies on the exposed pad where there is one; on the single lead of a side, as on
   a SOT-23 or SOT-223, which widens to a plate; or else on a `paddle`. A paddle below the leads is
@@ -288,6 +291,8 @@ frames, and their sizes are estimates from the package around them, but for what
   sides: straight tines and a square slot, with the pin, the cavity and the thickness of 7.24. It is for a light mesh.
   The tines touch the pin over their whole length, so the area is several times that of the usual `"fork"`. Any
   other package gets a note.
+- **FP-BODY-7.27** A package that has no room for the usual die, or for what a passive part has instead, is drawn
+  without an inside, with a note. It is an error when the spec gives `die`, `die_at` or `die_thickness`.
 
 ## Known gaps
 

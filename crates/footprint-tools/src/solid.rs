@@ -8,6 +8,9 @@
 
 use std::collections::{HashMap, HashSet};
 
+#[cfg(feature = "serde")]
+use serde::Serialize;
+
 /// A point or vector in millimetres.
 pub type P3 = [f64; 3];
 
@@ -74,6 +77,8 @@ pub enum CurveShape {
 
 /// The next piece of the outline of [`Solid::turned`]: distance along the axis and from it.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub enum Turn {
     /// Straight to here, along the axis or square to it.
     Line([f64; 2]),
@@ -323,6 +328,8 @@ pub enum Exact {
 
 /// The shape of an end of a lead.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "serde", derive(Serialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub enum Tip {
     /// Cut off square.
     #[default]
@@ -335,6 +342,8 @@ pub enum Tip {
 
 /// Surface kind of a solid.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "serde", derive(Serialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub enum Material {
     /// Plastic or ceramic body.
     #[default]
@@ -1505,14 +1514,50 @@ impl Solid {
         for v in &mut self.vertices {
             *v = turn(*v);
         }
+        self.exact = self.exact.and_then(|exact| match exact {
+            Exact::Sphere { center, radius } => Some(Exact::Sphere {
+                center: turn(center),
+                radius,
+            }),
+            // These stand upright, whatever way the solid is turned: its curves tell the rest.
+            Exact::TruncatedSphere { .. } | Exact::Cylinder { .. } => None,
+        });
         for c in &mut self.curves {
             c.center = turn(c.center);
-            if let CurveShape::Cylinder(axis) = &mut c.shape {
-                *axis = turn(*axis);
+            match &mut c.shape {
+                CurveShape::Cylinder(axis) | CurveShape::Torus { axis, .. } => *axis = turn(*axis),
+                CurveShape::Sphere => {}
             }
         }
         for v in self.blends.iter_mut().flatten() {
             *v = turn(*v);
+        }
+        self
+    }
+
+    /// The solid moved by this much, with the surfaces that its facets stand for.
+    #[must_use]
+    pub fn moved(mut self, by: P3) -> Self {
+        for v in &mut self.vertices {
+            *v = add(*v, by);
+        }
+        match &mut self.exact {
+            Some(Exact::Sphere { center, .. } | Exact::Cylinder { center, .. }) => {
+                *center = add(*center, by);
+            }
+            Some(Exact::TruncatedSphere { center, z0, z1, .. }) => {
+                *center = add(*center, by);
+                *z0 += by[2];
+                *z1 += by[2];
+            }
+            None => {}
+        }
+        for c in &mut self.curves {
+            c.center = add(c.center, by);
+        }
+        // The other point of each is a direction.
+        for [at, _] in &mut self.blends {
+            *at = add(*at, by);
         }
         self
     }

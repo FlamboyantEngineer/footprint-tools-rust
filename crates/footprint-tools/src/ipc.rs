@@ -534,17 +534,19 @@ pub struct LandPair {
 
 impl LandPair {
     /// Least clearance between lead lands and an exposed pad's land, as in the KiCad
-    /// libraries.
+    /// libraries, unless [`Settings::exposed_clearance`](field@crate::Settings::exposed_clearance)
+    /// says otherwise.
     pub const EXPOSED_CLEARANCE: f64 = 0.2;
 
     /// Least clearance between the lands of neighbouring leads, so that a mask web and separate
-    /// paste deposits remain possible.
+    /// paste deposits remain possible, unless [`Settings::least_gap`](field@crate::Settings::least_gap)
+    /// says otherwise.
     pub const LEAST_GAP: f64 = 0.125;
 
-    /// Pulls the inner ends of the lands back to keep [`Self::EXPOSED_CLEARANCE`] from an
-    /// exposed pad that reaches `half` from the package centre.
-    pub fn keep_heels_from(&mut self, half: f64) {
-        self.g = self.g.max(2.0 * (half + Self::EXPOSED_CLEARANCE));
+    /// Pulls the inner ends of the lands back to keep `clearance` from an exposed pad
+    /// that reaches `half` from the package centre.
+    pub fn keep_heels_from(&mut self, half: f64, clearance: f64) {
+        self.g = self.g.max(2.0 * (half + clearance));
     }
 
     /// Land length along the lead.

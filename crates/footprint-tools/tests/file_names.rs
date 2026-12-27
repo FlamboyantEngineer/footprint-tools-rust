@@ -25,6 +25,9 @@ fn a_name_cannot_lead_out_of_the_library() {
         ("C:\\x", "C__x"),
         (" LM358_SOIC+EP.1 ", "LM358_SOIC+EP.1"),
         ("  ", "SOIC127P600X175-8N"),
+        ("电阻", "电阻"),
+        ("R 0402 (1005 Metric)", "R 0402 (1005 Metric)"),
+        ("a:b*c?d\"e<f>g|h\ti", "a_b_c_d_e_f_g_h_i"),
     ] {
         let g = made(given, Density::B);
         assert_eq!(g.footprint.name, name);

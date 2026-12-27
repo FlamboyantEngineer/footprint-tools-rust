@@ -139,6 +139,16 @@ pub(crate) fn uncovered(solid: &Solid, others: &[&Solid]) -> Solid {
     sheet
 }
 
+/// The area that two outlines have in common.
+pub(crate) fn common_area(a: &[[f64; 2]], b: &[[f64; 2]]) -> f64 {
+    let common = overlay(
+        &vec![vec![a.to_vec()]],
+        &vec![b.to_vec()],
+        OverlayRule::Intersect,
+    );
+    common.iter().flatten().map(|ring| signed_area(ring)).sum()
+}
+
 /// Square millimetres of a common surface that are more than an edge.
 const LEAST: f64 = 1e-7;
 
@@ -171,7 +181,7 @@ pub(crate) fn reaches_into(a: &Solid, b: &Solid) -> bool {
 }
 
 /// Whether two boxes touch.
-fn meet((a0, a1): (P3, P3), (b0, b1): (P3, P3)) -> bool {
+pub(crate) fn meet((a0, a1): (P3, P3), (b0, b1): (P3, P3)) -> bool {
     (0..3).all(|k| a0[k] <= b1[k] + SAME && b0[k] <= a1[k] + SAME)
 }
 

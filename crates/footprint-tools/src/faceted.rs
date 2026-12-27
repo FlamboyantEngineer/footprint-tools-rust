@@ -10,11 +10,11 @@ use ecad_model::board::{Model3d, ModelFormat, ModelSource};
 use pcb_scene3d::loaders::read_bytes;
 use pcb_scene3d::mesh::Mesh;
 
-use crate::Error;
 use crate::component::ecad::srgb;
 use crate::export::step::{self, StepInfo};
 use crate::model::Model;
 use crate::solid::{Material, P3, Rgba, Solid, cross, dot, scale, sub};
+use crate::supplied::{ModelError, ModelReason};
 
 /// How far a corner may lie off the plane of its face, mm: the rounding of the coordinates.
 const FLAT: f64 = 5e-6;
@@ -29,15 +29,17 @@ const NO_AREA: f64 = 1e-9;
 ///
 /// # Errors
 /// When the model is not embedded, or does not read as a VRML or STL model.
-pub fn to_step(model: &Model3d) -> Result<Model3d, Error> {
+pub fn to_step(model: &Model3d) -> Result<Model3d, ModelError> {
     if model.format == ModelFormat::Step {
         return Ok(model.clone());
     }
     let ModelSource::Embedded { name, data } = &model.source else {
-        return Err(Error::Invalid("the 3D model is not embedded".into()));
+        return Err(ModelError::not_embedded());
     };
-    let read = read_bytes(data, model.format)
-        .map_err(|why| Error::Parse(format!("{name} is not a VRML or STL model: {why}")))?;
+    let read = read_bytes(data, model.format).map_err(|why| {
+        let detail = format!("{name} is not a VRML or STL model: {why}");
+        ModelError::new(ModelReason::Unreadable, detail)
+    })?;
     let shown = |m: &pcb_scene3d::Material| -> Rgba {
         let [r, g, b, a] = m.color;
         [srgb(r), srgb(g), srgb(b), a]
@@ -56,7 +58,10 @@ pub fn to_step(model: &Model3d) -> Result<Model3d, Error> {
         .filter(|s| !s.faces.is_empty())
         .collect();
     if solids.is_empty() {
-        return Err(Error::Invalid(format!("{name} has no surface")));
+        return Err(ModelError::new(
+            ModelReason::Geometry,
+            format!("{name} has no surface"),
+        ));
     }
     let stem = name
         .rsplit_once('.')

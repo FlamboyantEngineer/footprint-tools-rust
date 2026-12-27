@@ -278,16 +278,18 @@ fn mounting(mounting: Mounting, l: &Land, subject: &Subject) -> Result<(), Error
     let fail = |detail: &str| Err(Error::new(Rule::Mounting, subject.clone(), detail));
     match (mounting, &l.drill) {
         (Mounting::Surface, Some(_)) => fail("a surface land has no drill"),
-        (Mounting::Surface, None) if l.mask[1] => {
+        (Mounting::Surface | Mounting::Mixed, None) if l.mask[1] => {
             fail("a surface land has no mask opening on the opposite face")
         }
-        (Mounting::Surface, None) => Ok(()),
+        (Mounting::Surface | Mounting::Mixed, None) => Ok(()),
         (Mounting::Through, None) => fail("a through land needs a drill"),
-        (Mounting::Through, Some(d)) if !d.plated => fail("a terminal drill must be plated"),
-        (Mounting::Through, Some(_)) if l.paste != Paste::None => {
+        (Mounting::Through | Mounting::Mixed, Some(d)) if !d.plated => {
+            fail("a terminal drill must be plated")
+        }
+        (Mounting::Through | Mounting::Mixed, Some(_)) if l.paste != Paste::None => {
             fail("a through land takes no paste")
         }
-        (Mounting::Through, Some(d)) => drill(d, subject),
+        (Mounting::Through | Mounting::Mixed, Some(d)) => drill(d, subject),
     }
 }
 

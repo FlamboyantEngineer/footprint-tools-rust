@@ -3,8 +3,8 @@
 use ecad_model::geometry::{Point, Size};
 use footprint_tools::Pick;
 use footprint_tools::component::{
-    Dimension, Drawing, Error, Geometry, Primitive, Reading, Role, Rule, Selection, Shape, Subject,
-    Template, build, validate,
+    Datum, Dimension, Drawing, Error, Feature, Geometry, Primitive, Role, Rule, Selection, Shape,
+    Subject, Template, build, validate,
 };
 use footprint_tools::explicit::Contact;
 
@@ -279,17 +279,13 @@ fn limits_hold_alone_and_together() {
 }
 
 #[test]
-fn unclear_and_extreme_readings_are_refused() {
-    let given = Reading::Given;
+fn extreme_readings_are_refused() {
     let cases = [
-        ([given(1), Reading::Missing, given(3)], Rule::Missing),
-        ([Reading::Missing, given(2), given(3)], Rule::Missing),
-        ([given(1), given(2), Reading::Uncertain(3)], Rule::Uncertain),
-        ([given(3), given(2), given(4)], Rule::Limits),
-        ([given(1), given(5), given(4)], Rule::Limits),
-        ([given(-1), given(2), given(4)], Rule::Range),
-        ([given(1), given(2), given(i64::MAX)], Rule::Range),
-        ([given(i64::MIN), given(2), given(4)], Rule::Range),
+        ([3, 2, 4], Rule::Limits),
+        ([1, 5, 4], Rule::Limits),
+        ([-1, 2, 4], Rule::Range),
+        ([1, 2, i64::MAX], Rule::Range),
+        ([i64::MIN, 2, 4], Rule::Range),
     ];
     for (readings, rule) in cases {
         let e = refused(soic(), |d| d.dimensions[0].readings = readings);
@@ -298,7 +294,7 @@ fn unclear_and_extreme_readings_are_refused() {
     // Tolerances that would leave the range of the numbers.
     let wide = Dimension::bilateral("height", i64::MAX, i64::MAX).expect("known");
     assert_eq!(wide.limits().expect_err("too large").rule, Rule::Range);
-    let e = refused(soic(), |d| d.dimensions[3].readings[2] = given(1_300_000));
+    let e = refused(soic(), |d| d.dimensions[3].readings[2] = 1_300_000);
     assert_eq!((e.rule, e.subject), (Rule::Limits, dimension("pitch")));
 }
 
@@ -313,10 +309,6 @@ fn dimensions_are_the_templates() {
     assert_eq!(
         rule(|d| d.dimensions[8].id = "ball_diameter".into()),
         Rule::Unknown
-    );
-    assert_eq!(
-        rule(|d| d.dimensions[8].datum = d.dimensions[0].datum),
-        Rule::Layout
     );
     assert_eq!(
         rule(|d| {
@@ -651,4 +643,37 @@ fn drawings_need_a_name_and_a_bounded_reach() {
     // Another template's dimensions.
     let e = refused(qfp(), |d| d.template = Template::NoLead);
     assert_eq!((e.rule, e.subject), (Rule::Unknown, dimension("standoff")));
+}
+
+/// FP-COMP-2.1: an exposed pad with two sides, on a drawing that gives no coplanarity.
+#[test]
+fn an_exposed_pad_has_two_sides() {
+    let d = crate::fixture::dfn();
+    let g = made(&d);
+    let pad = g.solids.iter().find(|s| s.role == Role::ExposedPad);
+    let [lo, hi] = pad.expect("a pad").shape.bounds();
+    assert_eq!([hi[0] - lo[0], hi[1] - lo[1]], [1_600_000, 2_400_000]);
+    // One of the sides alone, or the side of a square besides, is no pad.
+    let e = refused(crate::fixture::dfn(), |d| drop(d.dimensions.pop()));
+    assert_eq!(
+        (e.rule, e.subject),
+        (Rule::Missing, dimension("exposed_depth"))
+    );
+    let e = refused(crate::fixture::dfn(), |d| {
+        let side = Dimension::basic("exposed_side", 1_600_000);
+        d.dimensions.push(side.expect("known"));
+    });
+    assert_eq!(e.rule, Rule::Count);
+}
+
+/// FP-COMP-2.2: an id says what the dimension is.
+#[test]
+fn a_dimension_knows_its_feature_and_datum() {
+    let mut d = Dimension::basic("standoff", 100_000).expect("known");
+    assert_eq!(
+        (d.feature(), d.datum()),
+        (Some(Feature::Body), Some(Datum::SeatingPlane))
+    );
+    d.id = "scale".into();
+    assert_eq!((d.feature(), d.datum()), (None, None));
 }

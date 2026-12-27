@@ -7,10 +7,12 @@ The module `datasheet` works on plain text and needs no feature. The text comes 
 
 ## 1. What it reads
 
-- **FP-SHEET-1.1** `document_number` is what stands behind a label such as `Document Number:`, or the code
-  in front of a line of dates with `REVISED`.
+- **FP-SHEET-1.1** `document_number` is what stands behind a label such as `Document Number:` or
+  `Publication Order Number:` anywhere on a line, a Microchip code such as `DS20001234A` in front of
+  `-page`, or the code in front of a line of dates with `REVISED`. A code may have a slash.
 - **FP-SHEET-1.2** `revision` is the first `Rev` or `Revision` with a mark behind it, as it is printed: a
-  number, a number with dots, or up to three capitals, also joined. `Revision History` is none. Without
+  number, a number with dots, or up to three capitals, also joined, or `*` before capitals. It may touch
+  its label or what is in front, as in `Rev.B`, `Rev. *K` and `-Rev. C`. `Revision History` is none. Without
   one, it is the letters that end a literature number of Texas Instruments, as `C` in `SLVSD98C`, or the
   whole line with `REVISED`. `same_revision` compares two without their labels, regardless of case.
 - **FP-SHEET-1.3** `title_parts` gives the parts of a header: lines of part numbers with commas between

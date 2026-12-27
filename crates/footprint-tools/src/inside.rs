@@ -5,12 +5,14 @@
 
 use std::collections::BTreeSet;
 
-use crate::Error;
+use ecad_model::Diagnostic;
+
 use crate::boolean::{cut, join, touch};
 use crate::model::{colors, lead_start, shape_solid};
 use crate::package::{Body, BodyKind, Lead, Package, Section, Shape, Side};
 use crate::solid::{Material, P3, Solid};
 use crate::spec::{Contact, Family, Inside};
+use crate::{Error, codes};
 
 mod can;
 mod carrier;
@@ -543,21 +545,37 @@ fn thickness(asked: &Inside, most: f64) -> Result<f64, Error> {
     Ok(thick)
 }
 
-/// Adds to the solids of a model what is inside the package, and makes room for it in the body. The texts
-/// are notes for the author of the spec.
+/// Adds to the solids of a model what is inside the package, and makes room for it in the body. The
+/// diagnostics are notes for the author of the spec.
 ///
 /// # Errors
-/// When the die, or what a passive part has instead, does not fit.
+/// When a die, or what a passive part has instead, of which `asked` gives a size or the place does
+/// not fit. One of the usual size is left out then.
 pub(crate) fn add(
     asked: &Inside,
     family: &Family,
     pkg: &Package,
     all: &mut Vec<Solid>,
-) -> Result<Vec<String>, Error> {
-    let mut notes = parts(asked, family, pkg, all)?;
+) -> Result<Vec<Diagnostic>, Error> {
+    let note = |text: String| Diagnostic::warning(codes::INSIDE, text);
+    // The usual sizes are an estimate, which does not fit into every package. That is no error of
+    // the author, who gave none of them.
+    let given = asked.die.is_some() || asked.die_at.is_some() || asked.die_thickness.is_some();
+    let whole = (!given).then(|| all.clone());
+    let mut notes = match (parts(asked, family, pkg, all), whole) {
+        (Err(Error::Invalid(_)), Some(whole)) => {
+            *all = whole;
+            vec![Diagnostic::warning(
+                codes::NO_ROOM_INSIDE,
+                "inside: the package has no room for the usual die, so nothing is drawn in it",
+            )]
+        }
+        (made, _) => made?.into_iter().map(note).collect(),
+    };
     let socket = matches!(family, Family::Header { .. }) && contacts::is_socket(&pkg.body);
     if asked.contact != Contact::default() && !socket {
-        notes.push("inside: only a socket for a pin header has a contact to simplify".into());
+        let text = "inside: only a socket for a pin header has a contact to simplify";
+        notes.push(note(text.into()));
     }
     Ok(notes)
 }

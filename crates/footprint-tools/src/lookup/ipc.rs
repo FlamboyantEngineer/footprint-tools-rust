@@ -1,7 +1,7 @@
 //! Names by the convention of IPC-7351 and IPC-7352: a prefix, then dimensions in hundredths of a
 //! millimetre, the pin count and the density level.
 
-use super::{Candidate, Named, complete, unknown};
+use super::{Candidate, Named, Note, complete, unknown};
 use crate::Error;
 use crate::ipc::Density;
 use crate::spec::Family;
@@ -139,11 +139,20 @@ pub(super) fn read(text: &str) -> Option<Result<Vec<Candidate>, Error>> {
         return Some(Ok(found));
     }
     let read = both(text).or_else(|| text.split_once('-').and_then(|(_, t)| both(t)))?;
-    Some(read.map(|all| {
-        let mut found: Vec<Vec<Candidate>> = all.iter().map(|n| complete(n, |_| true)).collect();
+    Some(read.and_then(|all| {
+        let (mut found, mut wrong) = (Vec::new(), None);
+        for n in all {
+            match complete(n, |_| true) {
+                Ok(c) => found.push(c),
+                Err(e) => wrong = wrong.or(Some(e)),
+            }
+        }
+        if let (true, Some(e)) = (found.is_empty(), wrong) {
+            return Err(e);
+        }
         // Where a name fits several kinds of package, the built-in ones come first.
-        found.sort_by_key(|c| c[0].standard.is_none());
-        found.concat()
+        found.sort_by_key(|c| c.first().is_none_or(|c| c.standard.is_none()));
+        Ok(found.concat())
     }))
 }
 
@@ -162,7 +171,7 @@ fn transistors(text: &str) -> Option<Vec<Candidate>> {
     let density = Density::ALL
         .into_iter()
         .find(|d| text.ends_with([d.suffix(), d.letter()]));
-    let found: Vec<Candidate> = crate::jedec::all()
+    let found: Vec<Candidate> = crate::jedec::outlines()
         .iter()
         .filter(|o| o.family().prefix() == Some(prefix))
         .filter(|o| {
@@ -277,11 +286,10 @@ fn rows(fields: Fields, c: &mut Cursor) -> Result<Named, Error> {
     let mut notes = Vec::new();
     if c.eat('_') {
         let other = c.count("the count of positions")?;
-        notes.push(format!(
-            "{} of {} positions have no pin: list them in pins.missing",
-            pins.abs_diff(other),
-            pins.max(other)
-        ));
+        notes.push(Note::LeftOut {
+            count: pins.abs_diff(other),
+            of: pins.max(other),
+        });
         pins = pins.max(other);
     }
     // One pin more than the sides can share is the exposed pad.
@@ -304,10 +312,10 @@ fn rows(fields: Fields, c: &mut Cursor) -> Result<Named, Error> {
             let y = sizes.iter().find(|s| s.0 == "D").map_or(x, |s| s.1);
             let [pins_x, pins_y] = share(leads, x, y);
             if pins_x != pins_y {
-                notes.push(format!(
-                    "{pins_x} pins on the left and right and {pins_y} at the top and bottom are \
-                     a guess from the body"
-                ));
+                notes.push(Note::SidesGuessed {
+                    left_right: pins_x,
+                    top_bottom: pins_y,
+                });
             }
             if fields == Fields::Carrier {
                 Family::ChipCarrier {
@@ -329,10 +337,10 @@ fn rows(fields: Fields, c: &mut Cursor) -> Result<Named, Error> {
     n.exposed = exposed;
     n.notes = notes;
     if few {
-        n.notes.push(
-            "three or five leads: check which of the six positions are empty in pins.missing"
-                .into(),
-        );
+        n.notes.push(Note::EmptyLeads {
+            leads,
+            positions: 6,
+        });
     }
     Ok(n)
 }
@@ -387,15 +395,13 @@ fn balls(c: &mut Cursor) -> Result<Named, Error> {
     n.height = Some(height);
     if count < rows * cols {
         n.pins = count;
-        n.left_out = Some(format!(
-            "{} of {} balls are left out: list them in pins.missing",
-            rows * cols - count,
-            rows * cols
-        ));
+        n.left_out = Some(Note::LeftOut {
+            count: rows * cols - count,
+            of: rows * cols,
+        });
     }
     if hard {
-        n.notes
-            .push("the balls keep their shape: set footprint.ipc.non_collapsible_balls".into());
+        n.notes.push(Note::HardBalls);
     }
     Ok(n)
 }
@@ -422,9 +428,7 @@ fn tail(n: &mut Named, c: &mut Cursor) -> Result<(), Error> {
                 set("L", length);
                 set("b", c.length("the lead width")?);
             }
-            _ => n.notes.push(format!(
-                "the name gives a lead tolerance of {length} mm: check the row L"
-            )),
+            _ => n.notes.push(Note::LeadTolerance { mm: length }),
         }
     }
     if c.eat('D') {

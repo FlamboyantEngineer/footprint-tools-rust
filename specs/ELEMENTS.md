@@ -21,6 +21,8 @@ and a mesh. `footprint_tools::elements`.
   The hollow of a ceramic or metal case is no element: it is what the others leave free.
 - **FP-ELEM-1.5** `model` gives elements to the [exporters](EXPORTS.md). A STEP file has one solid for each,
   by its id and in the order of the list, which holds for a mesher that does not read the names.
+- **FP-ELEM-1.6** `Kind::name` is the word that starts the ids, and `Kind::ALL` lists the kinds. As data a kind is its
+  name, and so are the facing, finish, reach and class of a surface and the flanks, in small letters.
 
 ## 2. Volumes
 

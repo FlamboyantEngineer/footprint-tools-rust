@@ -8,21 +8,25 @@
 use std::marker::PhantomData;
 
 use ecad_model::Diagnostic;
+#[cfg(feature = "models")]
+use ecad_model::board::ModelFormat;
 use ecad_model::board::{Board, Model3d};
 use ecad_model::schematic::SchSymbol;
 use schematic_tools::pads::pad_map;
 
+use crate::codes;
 #[cfg(feature = "models")]
 use crate::parts::{self, Part};
+use crate::spec::SuppliedModel;
 #[cfg(feature = "models")]
 use crate::supplied::ModelFile;
 use crate::symbol::{SymbolSpec, build};
-use crate::{Error, Generated, Pick, Settings, Spec, ecad, generate_with};
+use crate::{Error, Generated, Pick, Settings, Spec, ecad, generate_with, resistance};
 
-/// The code of what the generator notes about a footprint.
-pub const GENERATOR_NOTE: &str = "footprint.generator.note";
-/// The code of a 3D model that fits more than one way around.
-pub const MODEL_FIT: &str = "footprint.model.several-fits";
+const FITS_SEVERAL_WAYS: &str = "The analysis model fits more than one way around. Check pin 1 and set \
+                                 analysis.rotation if needed.";
+const NOTHING_INSIDE: &str =
+    "This package has no generated internals. Supply analysis.file for a detailed model.";
 
 /// The files that a [`Spec`] names, which the caller has read. [`Default`] for none.
 #[derive(Default)]
@@ -31,6 +35,9 @@ pub struct Files<'a> {
     /// [`Drawn::model_parts`].
     #[cfg(feature = "models")]
     pub model: Option<&'a mut ModelFile>,
+    /// The detailed 3D model for analysis, `footprint.analysis.file`.
+    #[cfg(feature = "models")]
+    pub analysis: Option<&'a mut ModelFile>,
     /// Nothing: without the feature `models` no file is read.
     #[cfg(not(feature = "models"))]
     pub none: PhantomData<&'a ()>,
@@ -45,32 +52,40 @@ pub struct Drawn {
     pub footprint: Option<Generated>,
     /// The manufacturer's 3D model on the footprint, in place of the generated one.
     pub model: Option<Model3d>,
+    /// The detailed 3D model for analysis, when the footprint asks for one: its file on the footprint,
+    /// or the generated model with its inside.
+    pub analysis: Option<Model3d>,
     /// What to check, a sentence each. The codes of the symbol and of its pads are in
-    /// [`codes`](schematic_tools::codes), the others are [`GENERATOR_NOTE`] and [`MODEL_FIT`].
+    /// [`schematic_tools::codes`], the others in [`codes`].
     pub warnings: Vec<Diagnostic>,
 }
 
-/// Draws a part in the default settings, at the nominal size, with the files that the footprint names.
+/// Draws a part in a house style, at the nominal size, with the files that the footprint names.
+///
+/// With a model for analysis, what is inside the package is in that one alone. A resistor whose
+/// footprint gives no `resistance` is marked with the value of the symbol, where that is one.
 ///
 /// ```
-/// use footprint_tools::{Spec, part, symbol::SymbolSpec};
+/// use footprint_tools::{Settings, Spec, part, symbol::SymbolSpec};
 ///
 /// let symbol: SymbolSpec = serde_json::from_str(
 ///     r#"{"name":"LM358","pins":[{"numbers":["9"],"name":"EP","kind":"passive"}]}"#,
 /// )?;
 /// let footprint = Spec::from_toml("jedec = 'MS-012-AA'")?;
-/// let drawn = part::draw(Some(&symbol), Some(&footprint), part::Files::default())?;
+/// let house = Settings::default();
+/// let drawn = part::draw(Some(&symbol), Some(&footprint), part::Files::default(), &house)?;
 /// assert!(drawn.warnings.iter().any(|w| w.message.contains("no pad for pin 9")));
 /// assert_eq!(drawn.library_board().unwrap().pads.len(), 8);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 ///
 /// # Errors
-/// When the symbol, the footprint or the model cannot be made. The text says which.
+/// When the symbol, the footprint or a model cannot be made. The text says which.
 pub fn draw(
     symbol: Option<&SymbolSpec>,
     footprint: Option<&Spec>,
     files: Files<'_>,
+    settings: &Settings,
 ) -> Result<Drawn, Error> {
     let mut warnings = Vec::new();
     let mut drawn = None;
@@ -81,71 +96,130 @@ pub fn draw(
     }
     let mut made = None;
     let mut model = None;
+    let mut analysis = None;
     if let Some(spec) = footprint {
-        let g = generate_with(spec, Pick::Nom, &spec.values, &Settings::default())
+        let simple = spec.analysis.as_ref().map(|_| spec.for_rendering());
+        let g = made_for(simple.as_ref().unwrap_or(spec), symbol, settings)
             .map_err(|e| within("footprint", e))?;
         if let Some(symbol) = &drawn {
             let pads = ecad::to_board(&g.footprint, Vec::new());
             warnings.extend(pad_map(symbol, &pads).diagnostics());
         }
-        let notes = g.notes.iter();
-        warnings.extend(notes.map(|n| Diagnostic::warning(GENERATOR_NOTE, n.clone())));
-        model = place(spec, &g, files, &mut warnings)?;
+        warnings.extend(g.notes.iter().cloned());
+        #[cfg(feature = "models")]
+        let [shown, detailed] = [files.model, files.analysis];
+        #[cfg(not(feature = "models"))]
+        let ([shown, detailed], Files { .. }) = ([PhantomData; 2], files);
+        if let Some(own) = spec.model.as_ref().filter(|m| !m.file.is_empty()) {
+            let (placed, fits) = place(own, &g, shown, "3D model")?;
+            warnings.extend(fits.map(|why| Diagnostic::warning(codes::MODEL_FIT, why)));
+            model = Some(placed);
+        }
+        if let Some(own) = &spec.analysis {
+            if own.file.is_empty() {
+                let detailed = generate_with(&spec.for_analysis(), Pick::Nom, &g.values, settings)
+                    .map_err(|e| within("analysis model", e))?;
+                analysis = ecad::analysis_model(&detailed);
+                if analysis.is_none() {
+                    warnings.push(Diagnostic::warning(codes::NO_ANALYSIS, NOTHING_INSIDE));
+                }
+            } else {
+                let (placed, fits) = place(own, &g, detailed, "analysis model")?;
+                let note = |_| Diagnostic::warning(codes::ANALYSIS_FIT, FITS_SEVERAL_WAYS);
+                warnings.extend(fits.map(note));
+                analysis = Some(placed);
+            }
+        }
         made = Some(g);
     }
     Ok(Drawn {
         symbol: drawn,
         footprint: made,
         model,
+        analysis,
         warnings,
     })
 }
 
-/// Puts the manufacturer's model on the pads, if the footprint names one.
-fn place(
+/// The footprint of `spec`. A resistor without a value of its own has that of its symbol.
+fn made_for(
     spec: &Spec,
-    made: &Generated,
-    files: Files<'_>,
-    warnings: &mut Vec<Diagnostic>,
-) -> Result<Option<Model3d>, Error> {
-    let Some(own) = spec.model.as_ref().filter(|m| !m.file.is_empty()) else {
-        return Ok(None);
-    };
-    #[cfg(feature = "models")]
-    if let Some(file) = files.model {
-        let placed = file.place(own, &made.footprint);
-        let (placed, fit) = placed.map_err(|e| within("3D model", e))?;
-        let fit = fit.and_then(|f| f.warning());
-        warnings.extend(fit.map(|why| Diagnostic::warning(MODEL_FIT, why)));
-        return Ok(Some(placed));
+    symbol: Option<&SymbolSpec>,
+    settings: &Settings,
+) -> Result<Generated, Error> {
+    let own = generate_with(spec, Pick::Nom, &spec.values, settings)?;
+    let value = symbol.map_or("", |s| s.value.trim());
+    let resistor = (spec.resolved()?.0.prefix()).is_some_and(|p| p.starts_with("RES"));
+    if !resistor || spec.values.contains_key("resistance") || resistance::parse(value).is_none() {
+        return Ok(own);
     }
-    #[cfg(not(feature = "models"))]
-    // Only the reader of 3D models needs these.
-    let _ = (made, files, warnings);
-    Err(Error::Invalid(format!(
-        "3D model: {} was not read",
-        own.file
-    )))
+    let mut values = spec.values.clone();
+    values.insert("resistance".to_owned(), value.to_owned());
+    // A value that no code or band stands for leaves the part blank.
+    Ok(generate_with(spec, Pick::Nom, &values, settings).unwrap_or(own))
+}
+
+/// A file on the pads, and what to say when it fits several ways. `what` it is, for an error.
+#[cfg(feature = "models")]
+fn place(
+    own: &SuppliedModel,
+    made: &Generated,
+    file: Option<&mut ModelFile>,
+    what: &str,
+) -> Result<(Model3d, Option<&'static str>), Error> {
+    let file = file.ok_or_else(|| unread(own, what))?;
+    let (placed, fit) = (file.place(own, &made.footprint)).map_err(|e| within(what, e.into()))?;
+    Ok((placed, fit.and_then(|f| f.warning())))
+}
+
+/// Without the reader of 3D models no file is read.
+#[cfg(not(feature = "models"))]
+fn place(
+    own: &SuppliedModel,
+    _: &Generated,
+    _: PhantomData<()>,
+    what: &str,
+) -> Result<(Model3d, Option<&'static str>), Error> {
+    Err(unread(own, what))
+}
+
+fn unread(own: &SuppliedModel, what: &str) -> Error {
+    Error::Invalid(format!("{what}: {} was not read", own.file))
 }
 
 /// An error with what it is about. The other kinds speak of a package and nothing else.
 fn within(what: &str, e: Error) -> Error {
     match e {
         Error::Invalid(s) => Error::Invalid(format!("{what}: {s}")),
+        Error::Field { at, message } => Error::Field {
+            at,
+            message: format!("{what}: {message}"),
+        },
         Error::Parse(s) => Error::Parse(format!("{what}: {s}")),
-        e @ (Error::MissingDimension(_) | Error::UnknownOutline(_) | Error::UnknownName(_)) => e,
+        Error::Model(mut e) => {
+            e.detail.insert_str(0, &format!("{what}: "));
+            Error::Model(e)
+        }
+        e @ (Error::MissingDimension(_)
+        | Error::NoFamily
+        | Error::UnknownOutline(_)
+        | Error::UnknownName(_)) => e,
     }
 }
 
 impl Drawn {
-    /// The footprint with its 3D model inside, ready for a library writer; `None` without a
+    /// The footprint with its 3D models inside, ready for a library writer; `None` without a
     /// footprint.
     pub fn library_board(&self) -> Option<Board> {
         let made = self.footprint.as_ref()?;
-        Some(match &self.model {
+        let mut board = match &self.model {
             Some(model) => ecad::to_board(&made.footprint, vec![model.clone()]),
             None => ecad::library_board(made),
-        })
+        };
+        for part in &mut board.components {
+            part.analysis_models.extend(self.analysis.clone());
+        }
+        Some(board)
     }
 
     /// The same on a small board with `margin_mm` around the footprint and its printed artwork.
@@ -154,27 +228,32 @@ impl Drawn {
     }
 
     /// The parts of the 3D model (feature `models`), by whose ids colours are set. With the file that [`draw`] placed
-    /// a STEP model is not read again. Empty for a format without parts.
+    /// a STEP model is not read again. Empty for a format without parts, and without a footprint.
+    ///
+    /// # Errors
+    /// When a STEP file cannot be read, or the feature `step` that reads it is off.
     #[cfg(feature = "models")]
-    pub fn model_parts(&self, file: Option<&mut ModelFile>) -> Vec<Part> {
+    pub fn model_parts(&self, file: Option<&mut ModelFile>) -> Result<Vec<Part>, Error> {
         let Some(made) = &self.footprint else {
-            return Vec::new();
+            return Ok(Vec::new());
         };
         match (&self.model, file) {
-            (None, _) => parts::of_model(&made.model, &made.footprint),
-            (Some(model), Some(file)) => file.parts(model, &made.footprint).unwrap_or_default(),
+            (None, _) => Ok(parts::of_model(&made.model, &made.footprint)),
+            (Some(model), _) if model.format != ModelFormat::Step => Ok(Vec::new()),
+            (Some(model), Some(file)) => Ok(file.parts(model, &made.footprint)?),
             (Some(model), None) => supplied(model, made),
         }
     }
 }
 
 #[cfg(feature = "step")]
-fn supplied(model: &Model3d, made: &Generated) -> Vec<Part> {
-    parts::of_supplied(model, &made.footprint).unwrap_or_default()
+fn supplied(model: &Model3d, made: &Generated) -> Result<Vec<Part>, Error> {
+    Ok(parts::of_supplied(model, &made.footprint)?)
 }
 
-/// Without the STEP reader no model has parts.
 #[cfg(all(feature = "models", not(feature = "step")))]
-fn supplied(_: &Model3d, _: &Generated) -> Vec<Part> {
-    Vec::new()
+fn supplied(_: &Model3d, _: &Generated) -> Result<Vec<Part>, Error> {
+    Err(Error::Invalid(
+        "this build reads no STEP models (feature `step`)".into(),
+    ))
 }

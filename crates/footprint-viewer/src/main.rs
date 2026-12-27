@@ -18,10 +18,12 @@ fn main() -> eframe::Result {
             let file = (arg.as_deref()).filter(|a| std::path::Path::new(a).is_file());
             let known = (arg.as_deref()).filter(|_| file.is_none());
             let mut app = footprint_viewer::ViewerApp::new(cc, known.and_then(|a| a.to_str()));
-            if let Some(path) = file
-                && let Ok(bytes) = std::fs::read(path)
-            {
-                app.open_bytes(&path.to_string_lossy(), bytes);
+            if let Some(path) = file {
+                let name = path.to_string_lossy();
+                match std::fs::read(path) {
+                    Ok(bytes) => app.open_bytes(&name, bytes),
+                    Err(e) => app.report(&name, e.to_string()),
+                }
             }
             Ok(Box::new(app))
         }),

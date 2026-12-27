@@ -96,7 +96,10 @@ fn bands_are_rings() {
             assert!(round, "{text}: {name}");
         }
     };
-    of("jedec = 'DIN0207'", &["band_1", "band_5"]);
+    of(
+        "jedec = 'DIN0207'\nvalues = { resistance = '10k' }",
+        &["band_1", "band_5"],
+    );
     of("jedec = 'DO-41'", &["polarity_band"]);
     of("jedec = 'DO-35'", &["polarity_band"]);
 }

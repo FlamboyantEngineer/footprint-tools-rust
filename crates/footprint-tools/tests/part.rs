@@ -3,10 +3,24 @@
 
 use std::collections::BTreeMap;
 
+use ecad_model::board::{ModelFormat, ModelSource};
+use footprint_tools::ipc::Density;
+use footprint_tools::part::Drawn;
 use footprint_tools::part::Files;
 use footprint_tools::supplied::ModelFile;
 use footprint_tools::symbol::SymbolSpec;
-use footprint_tools::{Pick, Spec, ecad, edit, export, generate, part, parts};
+use footprint_tools::{
+    Error, Pick, Settings, Spec, codes, ecad, edit, export, generate, part, parts,
+};
+
+/// A part in the usual house style.
+fn draw(
+    symbol: Option<&SymbolSpec>,
+    footprint: Option<&Spec>,
+    files: Files<'_>,
+) -> Result<Drawn, Error> {
+    part::draw(symbol, footprint, files, &Settings::default())
+}
 
 fn symbol(pins: usize) -> SymbolSpec {
     let pins: Vec<String> = (1..=pins)
@@ -25,7 +39,10 @@ fn step(spec: &str) -> Vec<u8> {
 
 /// The manufacturer's file of a part.
 fn with(model: &mut ModelFile) -> Files<'_> {
-    Files { model: Some(model) }
+    Files {
+        model: Some(model),
+        ..Files::default()
+    }
 }
 
 const SOIC: &str = "jedec = 'MS-012-AA'\n";
@@ -36,7 +53,7 @@ fn everything_to_check_is_in_one_list() {
     let text = format!("{SOIC}dims = {{ Q = 1.0 }}\n[model]\nfile = 'models/a.step'\n");
     let spec = Spec::from_toml(&text).expect("a spec");
     let mut file = ModelFile::new("models/a.step", &step(SOIC));
-    let drawn = part::draw(Some(&symbol(9)), Some(&spec), with(&mut file)).expect("draws");
+    let drawn = draw(Some(&symbol(9)), Some(&spec), with(&mut file)).expect("draws");
     for what in [
         "no pad for pin 9",
         "rows not used by this family: Q",
@@ -53,8 +70,8 @@ fn everything_to_check_is_in_one_list() {
     let codes: Vec<&str> = drawn.warnings.iter().map(|w| w.code.as_str()).collect();
     for code in [
         schematic_tools::codes::PIN_WITHOUT_PAD,
-        part::GENERATOR_NOTE,
-        part::MODEL_FIT,
+        codes::UNUSED_ROW,
+        codes::MODEL_FIT,
     ] {
         assert!(codes.contains(&code), "{code}: {codes:?}");
     }
@@ -69,24 +86,37 @@ fn everything_to_check_is_in_one_list() {
     assert_eq!(mounted.components[0].models, library.components[0].models);
     assert_eq!((library.outlines.len(), mounted.outlines.len()), (0, 1));
 
-    let list = drawn.model_parts(Some(&mut file));
+    let list = drawn.model_parts(Some(&mut file)).expect("parts");
     assert_eq!(list.iter().filter(|p| p.pads.len() == 1).count(), 8);
-    assert_eq!(list, drawn.model_parts(None));
+    assert_eq!(list, drawn.model_parts(None).expect("parts"));
+
+    // A file that no longer reads is not a part without parts.
+    let mut bad = drawn.clone();
+    let model = bad.model.as_mut().expect("placed");
+    model.source = ModelSource::Embedded {
+        name: "a.step".into(),
+        data: b"ISO-10303-21;".to_vec().into(),
+    };
+    assert!(bad.model_parts(None).is_err());
+    bad.model.as_mut().expect("placed").format = ModelFormat::Wrl;
+    assert_eq!(bad.model_parts(None).expect("no parts"), []);
 }
 
 /// FP-PART-1.1
 #[test]
 fn a_part_can_be_one_half_only() {
-    let drawn = part::draw(Some(&symbol(2)), None, Files::default()).expect("draws");
+    let drawn = draw(Some(&symbol(2)), None, Files::default()).expect("draws");
     assert!(drawn.symbol.is_some() && drawn.library_board().is_none());
-    assert!(drawn.mounted_board(1.0).is_none() && drawn.model_parts(None).is_empty());
+    assert!(
+        drawn.mounted_board(1.0).is_none() && drawn.model_parts(None).expect("no parts").is_empty()
+    );
     let spec = Spec::from_toml(SOIC).expect("a spec");
-    let drawn = part::draw(None, Some(&spec), Files::default()).expect("draws");
+    let drawn = draw(None, Some(&spec), Files::default()).expect("draws");
     assert_eq!(drawn.warnings, []);
     let made = drawn.footprint.as_ref().expect("a footprint");
     assert_eq!(drawn.library_board(), Some(ecad::library_board(made)));
     assert_eq!(
-        drawn.model_parts(None),
+        drawn.model_parts(None).expect("parts"),
         parts::of_model(&made.model, &made.footprint)
     );
 }
@@ -98,14 +128,108 @@ fn a_mechanical_part_has_nothing_to_check() {
                 [[footprint.holes]]\nat = [0.0, 0.0]\ndiameter = 3.2\n[model]\nfile = 'a.step'\n";
     let spec = Spec::from_toml(text).expect("a spec");
     let mut file = ModelFile::new("a.step", &step(SOIC));
-    let drawn = part::draw(Some(&symbol(0)), Some(&spec), with(&mut file)).expect("draws");
+    let drawn = draw(Some(&symbol(0)), Some(&spec), with(&mut file)).expect("draws");
     assert_eq!(drawn.warnings, []);
     assert_eq!(drawn.symbol.as_ref().expect("a symbol").pins.len(), 0);
     let model = drawn.model.as_ref().expect("placed");
     assert_eq!(model.rotation, [0.0; 3]);
     let board = drawn.library_board().expect("a footprint");
     assert_eq!(edit::describe(&board).contacts(), 0);
-    assert_ne!(drawn.model_parts(Some(&mut file)).len(), 0);
+    assert_ne!(drawn.model_parts(Some(&mut file)).expect("parts").len(), 0);
+}
+
+/// FP-PART-1.4
+#[test]
+fn a_part_follows_the_house_style() {
+    let spec = Spec::from_toml(SOIC).expect("a spec");
+    let house = Settings {
+        density: Density::A,
+        ..Settings::default()
+    };
+    let drawn = part::draw(None, Some(&spec), Files::default(), &house).expect("draws");
+    let made = drawn.footprint.expect("a footprint");
+    assert!(
+        made.footprint.name.ends_with('M'),
+        "{}",
+        made.footprint.name
+    );
+}
+
+/// FP-PART-1.5
+#[test]
+fn a_model_for_analysis_goes_beside_the_one_that_shows_the_part() {
+    let text = format!("{SOIC}[inside]\n[analysis]\n");
+    let drawn = draw(
+        None,
+        Some(&Spec::from_toml(&text).expect("a spec")),
+        Files::default(),
+    );
+    let drawn = drawn.expect("draws");
+    // What is inside is in the detailed model alone.
+    let made = drawn.footprint.as_ref().expect("a footprint");
+    assert!(made.model.solids.iter().all(|s| s.name != "die"));
+    let board = drawn.library_board().expect("a footprint");
+    let models = &board.components[0].analysis_models;
+    assert_eq!(models[..], [drawn.analysis.clone().expect("a model")]);
+    assert_ne!(models, &board.components[0].models);
+
+    // A film capacitor has nothing inside to draw.
+    let bare = "jedec = 'WOB'\n[analysis]\n";
+    let drawn = draw(
+        None,
+        Some(&Spec::from_toml(bare).expect("a spec")),
+        Files::default(),
+    );
+    let drawn = drawn.expect("draws");
+    assert_eq!(drawn.analysis, None);
+    assert!(drawn.warnings.iter().any(|w| w.code == codes::NO_ANALYSIS));
+
+    let text = format!("{SOIC}[analysis]\nfile = 'a.step'\n");
+    let spec = Spec::from_toml(&text).expect("a spec");
+    let e = draw(None, Some(&spec), Files::default()).expect_err("not read");
+    assert!(
+        e.to_string()
+            .contains("analysis model: a.step was not read"),
+        "{e}"
+    );
+    let mut file = ModelFile::new("a.step", &step(SOIC));
+    let files = Files {
+        analysis: Some(&mut file),
+        ..Files::default()
+    };
+    let drawn = draw(None, Some(&spec), files).expect("draws");
+    assert!(drawn.model.is_none() && drawn.analysis.is_some());
+    assert!(drawn.warnings.iter().any(|w| w.code == codes::ANALYSIS_FIT));
+}
+
+/// FP-PART-1.6
+#[test]
+fn a_resistor_is_marked_with_the_value_of_its_symbol() {
+    let printed = |value: &str, footprint: &str| {
+        let symbol = SymbolSpec {
+            value: value.to_owned(),
+            ..symbol(2)
+        };
+        let spec = Spec::from_toml(footprint).expect("a spec");
+        let drawn = draw(Some(&symbol), Some(&spec), Files::default()).expect("draws");
+        let made = drawn.footprint.expect("a footprint");
+        made.model.markings.first().map(|m| m.text.clone())
+    };
+    let chip = "jedec = '0805'\n";
+    assert_eq!(printed("4.7k", chip).as_deref(), Some("4701"));
+    let own = format!("{chip}values = {{ resistance = '10k' }}");
+    assert_eq!(printed("4.7k", &own).as_deref(), Some("1002"));
+    // No resistance, no code for it, or no resistor.
+    for (value, footprint) in [
+        ("RC0805", chip),
+        ("1.23456k", chip),
+        (
+            "4.7k",
+            "jedec = '0805'\nfamily = { type = 'chip', prefix = 'INDC' }",
+        ),
+    ] {
+        assert_eq!(printed(value, footprint), None, "{value}");
+    }
 }
 
 /// FP-PART-1.3
@@ -124,9 +248,11 @@ fn an_error_says_which_half() {
         (None, Some(&model), Some(&mut other), "3D model: "),
         (None, Some(&model), Some(&mut broken), "3D model: "),
     ] {
-        let e = part::draw(symbol, footprint, Files { model: file })
-            .expect_err(what)
-            .to_string();
+        let files = Files {
+            model: file,
+            ..Files::default()
+        };
+        let e = draw(symbol, footprint, files).expect_err(what).to_string();
         assert!(e.contains(what), "{what}: {e}");
     }
 }

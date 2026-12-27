@@ -11,7 +11,8 @@ conventions.
 
 - **FP-CONV-1.1** Lengths are millimetres as 64-bit floats, angles degrees counter-clockwise.
 - **FP-CONV-1.2** Plan coordinates are seen from the top: X right, Y up, the package centre at the
-  origin.
+  origin. This is the frame of the footprint and of its model. The one of a component, its STEP file and
+  its recommendation is about the middle of the body, see [COMPONENT.md](COMPONENT.md#7-from-a-generated-package).
 - **FP-CONV-1.3** Height is Z, up. The board's surface is at Z = 0, and model contacts stand on it.
 - **FP-CONV-1.4** Pin 1 is at the top left. Pins are numbered counter-clockwise: down the left side,
   right along the bottom, up the right side, left along the top.
@@ -41,7 +42,12 @@ conventions.
 - **FP-CONV-3.6** `Generated::notes` tells the author of a spec what it did not get: lead lands
   [shortened](LANDS.md#4-clearances) for the exposed pad, and [rows](DIMENSIONS.md#3-the-table) or
   [drawn lands](LANDS.md#5-drawn-lands) or an [exposed pad](PIN-MAP.md#4-the-exposed-pad) that the
-  family does not use. It is empty when there is nothing to say. `fptool` and the previewer show the notes.
+  family does not use, a [prefix](FAMILIES.md#7-surface-mount-forms) that it does not know, and
+  [pads that overlap](LANDS.md#4-clearances). It is empty when there is nothing to say. Each note is an
+  `ecad_model::Diagnostic`: a stable code of the module `codes`, a sentence, and the rows, keys or pads it
+  is about. `fptool` and the previewer show the sentences.
+- **FP-CONV-3.7** With the feature `serde`, `Generated` serializes for a host in another language: the
+  footprint, the package, the values and the notes. The 3D model is left out: it goes out as a file.
 
 ## 4. Features and platforms
 
@@ -53,6 +59,8 @@ conventions.
   VRML and STL files.
 - **FP-CONV-4.4** `step` turns `models` on, and adds STEP files to it, `parts::of_supplied`, and
   colours for the parts of a supplied STEP file.
+- **FP-CONV-4.8** `serde` adds serialization of the results, and of an
+  [explicit recommendation](EXPLICIT.md) both ways.
 - **FP-CONV-4.5** The library, with any features, builds for `wasm32-unknown-unknown`.
 - **FP-CONV-4.6** The oldest supported Rust is the `rust-version` of the workspace, 1.95.
 - **FP-CONV-4.7** The KiCad and Altium writers are not part of the library. `ecad` gives the board

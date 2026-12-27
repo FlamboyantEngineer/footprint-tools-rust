@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use super::{Finish, NamedMesh, Role, View};
 use crate::elements::{self, Element, Kind, Surface, SurfaceClass};
-use crate::solid::{Mesh, P3, Rgba, cross, normalize, sub};
+use crate::solid::{Material, Mesh, P3, Rgba, cross, normalize, sub};
 use crate::visible::without_walls;
 
 /// A package with the metal of its pins in the colors of what each surface is to a joint, to draw like
@@ -62,6 +62,7 @@ pub fn wettable(
                     slot: 1,
                     color: color(s.class()),
                 },
+                material: Some(Material::Metal),
                 mesh: flat(&s.triangles),
                 bounds: bounds(s.triangles.iter().flatten()),
             }
@@ -81,6 +82,7 @@ pub fn wettable(
                 slot: 0,
                 color: solid.color,
             },
+            material: Some(solid.material),
             mesh: solid.mesh(),
             bounds: bounds(&solid.vertices),
         });

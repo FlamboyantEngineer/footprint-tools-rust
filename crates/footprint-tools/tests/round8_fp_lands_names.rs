@@ -31,6 +31,9 @@ fn library_names_of_the_built_in_outlines() {
         ("2512", "R_2512_6332Metric"),
         ("sot-23", "SOT-23"),
         ("sc-70", "SC-70"),
+        ("EIA-3216-18", "CP_EIA-3216-18"),
+        ("SMA", "D_SMA"),
+        ("FUSE-1206-LAMINATE", "Fuse_1206-LAMINATE"),
     ] {
         assert_eq!(name(&format!("jedec = '{id}'"), Naming::Kicad), expected);
     }
@@ -52,10 +55,41 @@ fn library_names_of_the_built_in_outlines() {
     assert_eq!(made.footprint.tags, ["SOT-23"]);
 }
 
+/// FP-ART-2.5: a kind without a letter of its own is not a diode.
+#[test]
+fn the_class_of_a_part_is_that_of_its_prefix() {
+    for (prefix, class) in [
+        ("RESC", "R"),
+        ("CAPPC", "CP"),
+        ("VARC", "RV"),
+        ("THRMC", "TH"),
+        ("BEADC", "L"),
+        ("DIOC", "D"),
+        ("HALLC", "HALLC"),
+    ] {
+        let text = format!(
+            "family = {{ type = 'chip', prefix = '{prefix}' }}\n\
+             dims = {{ L = 1.6, W = 0.8, T = 0.5, t = 0.3 }}"
+        );
+        assert_eq!(
+            name(&text, Naming::Kicad),
+            format!("{class}_0603_1608Metric")
+        );
+    }
+    for o in jedec::outlines() {
+        let name = name(&format!("jedec = '{}'", o.id), Naming::Kicad);
+        let family = o.family();
+        let diode = family
+            .prefix()
+            .is_none_or(|p| p.starts_with("DIO") || p.starts_with("SOD"));
+        assert!(diode || !name.starts_with("D_"), "{}: {name}", o.id);
+    }
+}
+
 /// The names of both styles are read back as the outline they were made from.
 #[test]
 fn names_of_the_built_in_outlines_are_read_back() {
-    for o in jedec::all() {
+    for o in jedec::outlines() {
         for naming in [Naming::Ipc, Naming::Kicad] {
             let name = name(&format!("jedec = '{}'", o.id), naming);
             let found = lookup::find(&name).unwrap_or_else(|e| panic!("{}: {name}: {e}", o.id));

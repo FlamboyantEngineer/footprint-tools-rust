@@ -16,9 +16,9 @@ use crate::seat::{self, even, nm};
 ///   tolerance: the lands already allow for that of the package. What a land does not cover of
 ///   its contact is left out, so the contact of a ball is as large as its land.
 /// - The mask openings are as large as the lands where the spec gives no margin.
-/// - The origin is the middle of the largest body with what sticks out of it, which a package
+/// - The origin is [`Generated::body_origin`], the middle of the largest body with what sticks out of it, which a package
 ///   with a tab or a row of pins at one side has off the middle of its footprint.
-/// - The body and height are the largest ones, and the first contact is marked when the part
+/// - The body and height are the largest ones, the body of a chip with its end terminals, and the first contact is marked when the part
 ///   has a polarity. The courtyard margin is at least [`MIN_COURTYARD`].
 ///
 /// ```
@@ -39,7 +39,7 @@ use crate::seat::{self, even, nm};
 /// [`super::build`] to say.
 pub fn from_generated(made: &Generated) -> Result<Spec, Error> {
     let fp = &made.footprint;
-    let [lo, hi] = made.largest.envelope();
+    let [lo, hi] = made.largest.outline();
     let origin = seat::origin(made);
     let place = |p: [f64; 2]| Point::new(nm(p[0] - origin[0]), nm(p[1] - origin[1]));
     let mut spec = Spec::new(

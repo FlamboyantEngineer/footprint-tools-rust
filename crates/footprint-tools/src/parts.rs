@@ -13,16 +13,23 @@
 
 use std::collections::BTreeMap;
 
+#[cfg(feature = "models")]
+use ecad_model::board::Model3d;
+#[cfg(feature = "models")]
+use ecad_model::geometry::to_mm;
+
 use crate::Error;
 use crate::footprint::Footprint;
 use crate::model::Model;
 use crate::package::Land;
 use crate::solid::Rgba;
 use crate::spec::Color;
-use crate::supplied::{Bore, Site};
+#[cfg(feature = "models")]
+use crate::supplied::Turn;
+use crate::supplied::{Bore, ModelError, ModelReason, Site};
 
 /// A part of a 3D model.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct Part {
     /// What `colors` names it by: a solid's name (`body`, `pin_1`) in a generated model, a
     /// number in a supplied one (`1`, and `1.1`, `1.2` for what stands on it).
@@ -89,18 +96,22 @@ pub fn color_model(model: &mut Model, colors: &BTreeMap<String, Color>) -> Resul
 
 /// The colour of each id: its own key's, or that of the longest key ending in `*` that it
 /// starts with.
-fn resolve(colors: &BTreeMap<String, Color>, ids: &[&str]) -> Result<Vec<Option<Rgba>>, Error> {
+fn resolve(
+    colors: &BTreeMap<String, Color>,
+    ids: &[&str],
+) -> Result<Vec<Option<Rgba>>, ModelError> {
+    let refuse = |detail| ModelError::new(ModelReason::Look, detail);
     let mut read = Vec::new();
     for (key, color) in colors {
         let rgba = color
             .rgba()
-            .ok_or_else(|| Error::Invalid(format!("the colour of model part {key:?}")))?;
+            .ok_or_else(|| refuse(format!("the colour of model part {key:?}")))?;
         let start = key.strip_suffix('*');
         if !ids
             .iter()
             .any(|id| start.map_or(id == key, |s| id.starts_with(s)))
         {
-            return Err(Error::Invalid(format!(
+            return Err(refuse(format!(
                 "the 3D model has no part {key:?}; it has {}",
                 ids.join(", ")
             )));
@@ -127,7 +138,7 @@ pub(crate) fn describe(
     describe_at(parts, &Site::of(footprint))
 }
 
-fn describe_at(
+pub(crate) fn describe_at(
     parts: Vec<(String, String, Option<Rgba>, Vec<Triangle>)>,
     site: &Site,
 ) -> Vec<Part> {
@@ -154,9 +165,12 @@ fn describe_at(
     }
     let lands = site.lands.iter().zip(&site.bores);
     for (land, bore) in lands.filter(|(l, _)| !l.number.is_empty()) {
+        // The triangles are looked at only where the box of the part says that they can matter: a grid
+        // has thousands of balls, and each land one of them.
         let owners: Vec<usize> = if let Some(bore) = bore {
+            let goes_through = |i: usize| out[i].min[2] < -CONTACT && in_bore(&shapes[i], bore);
             (0..shapes.len())
-                .filter(|&i| in_bore(&shapes[i], bore) || above(&shapes[i], land))
+                .filter(|&i| within(&out[i], land) || goes_through(i))
                 .collect()
         } else {
             // The body may reach as low as the contacts: the smallest part there is the contact.
@@ -166,6 +180,7 @@ fn describe_at(
                     .product::<f64>()
             };
             (0..shapes.len())
+                .filter(|&i| out[i].min[2] <= CONTACT && over(&out[i], land))
                 .filter(|&i| touches(&shapes[i], land))
                 .min_by(|&a, &b| volume(a).total_cmp(&volume(b)))
                 .into_iter()
@@ -190,9 +205,15 @@ fn in_bore(part: &[Triangle], bore: &Bore) -> bool {
 }
 
 /// Whether a part lies within a land's outline, seen from above.
-fn above(part: &[Triangle], land: &Land) -> bool {
+fn within(part: &Part, land: &Land) -> bool {
     let [lo, hi] = land.bounds();
-    (part.iter().flatten()).all(|p| (0..2).all(|k| lo[k] - 1e-6 <= p[k] && p[k] <= hi[k] + 1e-6))
+    (0..2).all(|k| lo[k] - 1e-6 <= part.min[k] && part.max[k] <= hi[k] + 1e-6)
+}
+
+/// Whether the box of a part meets that of a land, seen from above.
+fn over(part: &Part, land: &Land) -> bool {
+    let [lo, hi] = land.bounds();
+    (0..2).all(|k| part.min[k] <= hi[k] + 1e-6 && lo[k] - 1e-6 <= part.max[k])
 }
 
 /// Whether a part comes down onto a land.
@@ -211,6 +232,21 @@ pub(crate) fn touches(part: &[Triangle], land: &Land) -> bool {
     })
 }
 
+/// The triangles of a mesh of a file where the entry `model` puts them: scaled, turned about X, Y and
+/// Z, then moved.
+#[cfg(feature = "models")]
+pub(crate) fn where_put(model: &Model3d, mesh: &pcb_scene3d::mesh::Mesh) -> Vec<Triangle> {
+    let offset = [model.offset.x, model.offset.y, model.offset.z].map(to_mm);
+    let turn = Turn::new(model.rotation);
+    let at = |i: u32| {
+        let p = mesh.positions[i as usize];
+        let p = turn.apply([0, 1, 2].map(|k| f64::from(p[k]) * model.scale[k]));
+        [0, 1, 2].map(|k| p[k] + offset[k])
+    };
+    let (triangles, _) = mesh.indices.as_chunks::<3>();
+    triangles.iter().map(|t| t.map(at)).collect()
+}
+
 #[cfg(feature = "step")]
 pub(crate) use file::{color_text, placed, read_step};
 #[cfg(feature = "step")]
@@ -221,10 +257,11 @@ mod file {
     use std::collections::BTreeMap;
 
     use ecad_model::board::{Board, Model3d, ModelFormat, ModelSource};
-    use ecad_model::geometry::to_mm;
     use pcb_scene3d::step::{StepPart, parts, recolor};
 
-    use super::{Color, Error, Footprint, Part, Rgba, Site, describe_at, resolve};
+    use super::{
+        Color, Footprint, ModelError, ModelReason, Part, Rgba, Site, describe_at, resolve,
+    };
 
     /// The parts of a STEP file as [`place`](crate::supplied::place) put it on the footprint,
     /// in the colours it has now. The same file always gives the same ids.
@@ -234,7 +271,7 @@ mod file {
     ///
     /// # Errors
     /// When the model is not a STEP file, or does not read.
-    pub fn of_supplied(model: &Model3d, footprint: &Footprint) -> Result<Vec<Part>, Error> {
+    pub fn of_supplied(model: &Model3d, footprint: &Footprint) -> Result<Vec<Part>, ModelError> {
         of_supplied_at(model, &Site::of(footprint))
     }
 
@@ -243,13 +280,13 @@ mod file {
     ///
     /// # Errors
     /// As [`of_supplied`].
-    pub fn of_supplied_on_board(model: &Model3d, board: &Board) -> Result<Vec<Part>, Error> {
+    pub fn of_supplied_on_board(model: &Model3d, board: &Board) -> Result<Vec<Part>, ModelError> {
         of_supplied_at(model, &Site::of_board(board))
     }
 
-    fn of_supplied_at(model: &Model3d, site: &Site) -> Result<Vec<Part>, Error> {
+    fn of_supplied_at(model: &Model3d, site: &Site) -> Result<Vec<Part>, ModelError> {
         let ModelSource::Embedded { name, data } = &model.source else {
-            return Err(Error::Invalid("the 3D model is not embedded".into()));
+            return Err(ModelError::not_embedded());
         };
         let found = read_step(name, model.format, data)?;
         Ok(placed(&found, &[], model, site))
@@ -263,20 +300,8 @@ mod file {
         model: &Model3d,
         site: &Site,
     ) -> Vec<Part> {
-        let offset = [model.offset.x, model.offset.y, model.offset.z].map(to_mm);
-        let put = |p: [f32; 3]| {
-            let mut p = p.map(f64::from);
-            for (axis, angle) in model.rotation.iter().enumerate() {
-                let (s, c) = angle.to_radians().sin_cos();
-                let (i, j) = ((axis + 1) % 3, (axis + 2) % 3);
-                (p[i], p[j]) = (p[i] * c - p[j] * s, p[i] * s + p[j] * c);
-            }
-            [0, 1, 2].map(|k| p[k] + offset[k])
-        };
         let shapes = found.iter().enumerate().map(|(k, p)| {
-            let at = |i: u32| put(p.mesh.positions[i as usize]);
-            let (triangles, _) = p.mesh.indices.as_chunks::<3>();
-            let triangles = triangles.iter().map(|t| t.map(at)).collect();
+            let triangles = super::where_put(model, &p.mesh);
             let color = colors.get(k).copied().flatten().or(p.color);
             (p.id.clone(), p.name.clone(), color, triangles)
         });
@@ -290,14 +315,15 @@ mod file {
         bytes: &[u8],
         found: &[StepPart],
         colors: &BTreeMap<String, Color>,
-    ) -> Result<(Vec<u8>, Vec<Option<Rgba>>), Error> {
+    ) -> Result<(Vec<u8>, Vec<Option<Rgba>>), ModelError> {
         let ids: Vec<&str> = found.iter().map(|p| p.id.as_str()).collect();
         let wanted = resolve(colors, &ids)?;
         let chosen: Vec<_> = (found.iter().zip(&wanted))
             .filter_map(|(p, c)| Some((p, (*c)?)))
             .collect();
-        let text = recolor(bytes, &chosen)
-            .map_err(|why| Error::Invalid(format!("{name} takes no colours: {why}")))?;
+        let text = recolor(bytes, &chosen).map_err(|why| {
+            ModelError::new(ModelReason::Look, format!("{name} takes no colours: {why}"))
+        })?;
         Ok((text, wanted))
     }
 
@@ -306,14 +332,17 @@ mod file {
         name: &str,
         format: ModelFormat,
         bytes: &[u8],
-    ) -> Result<Vec<StepPart>, Error> {
+    ) -> Result<Vec<StepPart>, ModelError> {
         if format != ModelFormat::Step {
-            return Err(Error::Invalid(format!(
-                "{name} is not a STEP file: only those have parts to colour"
-            )));
+            return Err(ModelError::new(
+                ModelReason::Look,
+                format!("{name} is not a STEP file: only those have parts to colour"),
+            ));
         }
-        parts(bytes)
-            .map_err(|why| Error::Parse(format!("{name} does not read as a STEP model: {why}")))
+        parts(bytes).map_err(|why| {
+            let detail = format!("{name} does not read as a STEP model: {why}");
+            ModelError::new(ModelReason::Unreadable, detail)
+        })
     }
 }
 

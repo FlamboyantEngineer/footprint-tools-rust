@@ -73,8 +73,17 @@ pub(crate) fn without_walls(model: &Model) -> Vec<Solid> {
         out.holes.clear();
         for (f, face) in s.faces.iter().enumerate() {
             let around = bounds(face.iter().map(|&k| s.vertices[k as usize]));
-            let near = others.iter().filter(|(_, own)| touch(around, *own));
-            if !Plane::of(s, face).is_covered(s, f, near.map(|(o, _)| *o)) {
+            let near: Vec<_> = (others.iter())
+                .filter(|(_, own)| touch(around, *own))
+                .collect();
+            let plane = Plane::of(s, face);
+            // The balls under a substrate do not cover it, and with a thousand of them the exact
+            // answer takes seconds.
+            let most: f64 = near.iter().map(|(_, own)| plane.shadow(*own)).sum();
+            let holes: f64 = s.face_holes(f).iter().map(|h| s.face_area(h)).sum();
+            if most < 0.99 * (s.face_area(face) - holes)
+                || !plane.is_covered(s, f, near.iter().map(|(o, _)| *o))
+            {
                 push(&mut out, face.clone(), s.face_holes(f).to_vec());
             }
         }
@@ -185,6 +194,14 @@ impl Plane {
             normal,
             at: sum / face.len() as f64,
         }
+    }
+
+    /// The area of a box seen along the normal: no solid in it covers more of the plane.
+    fn shadow(&self, (lo, hi): (P3, P3)) -> f64 {
+        let size = [0, 1, 2].map(|k| hi[k] - lo[k]);
+        (0..3)
+            .map(|k| self.normal[k].abs() * size[(k + 1) % 3] * size[(k + 2) % 3])
+            .sum()
     }
 
     fn flat(&self, p: P3) -> P2 {
@@ -442,7 +459,7 @@ mod tests {
     #[test]
     fn no_outline_grows() {
         let (mut before, mut after) = (0, 0);
-        for o in jedec::all() {
+        for o in jedec::outlines() {
             let spec = Spec::from_toml(&format!("jedec = \"{}\"", o.id)).expect("a spec");
             let made = generate(&spec, Pick::Nom, &BTreeMap::new()).expect("a model");
             let [whole, left] = [

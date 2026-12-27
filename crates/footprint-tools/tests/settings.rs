@@ -173,8 +173,11 @@ fn resistors_carry_their_resistance() {
     };
     let ohms = |r: &str, t: &str| format!("[values]\nresistance = \"{r}\"\ntolerance = \"{t}\"");
     assert_eq!(mark("0402", ""), None);
-    assert_eq!(mark("0603", "").as_deref(), Some("01C"));
-    assert_eq!(mark("0805", "").as_deref(), Some("1002"));
+    assert_eq!(mark("0603", &ohms("10k", "1")).as_deref(), Some("01C"));
+    let usual = "values = { resistance = \"10k\" }";
+    assert_eq!(mark("0805", usual).as_deref(), Some("1002"));
+    // Its value is not known.
+    assert_eq!(mark("0805", ""), None);
     assert_eq!(mark("1206", &ohms("4k7", "5%")).as_deref(), Some("472"));
     assert_eq!(mark("2512", &ohms("5m", "1")).as_deref(), Some("R005"));
     assert_eq!(mark("0805", &ohms("", "1")), None);
@@ -333,7 +336,7 @@ fn silk(f: &Footprint) -> Vec<[[f64; 2]; 2]> {
 #[test]
 fn the_silkscreen_has_three_places() {
     let pen = 0.12;
-    for o in footprint_tools::jedec::all() {
+    for o in footprint_tools::jedec::outlines() {
         let s = spec(&format!("jedec = \"{}\"", o.id));
         let [outer, edge, under] =
             [Silkscreen::Outer, Silkscreen::Edge, Silkscreen::Under].map(|silkscreen| {
@@ -398,5 +401,116 @@ fn the_silkscreen_has_three_places() {
                 assert!(out < half[k] + 1e-9, "{name}: {p:?} is in sight");
             }
         }
+    }
+}
+
+/// FP-ART-1.1, FP-ART-1.2, FP-ART-1.6 and FP-ART-1.7: the lines and texts of the house style.
+#[test]
+fn lines_and_texts_have_the_width_of_the_house_style() {
+    let soic = spec("jedec = \"MS-012-AA\"");
+    let widths = |g: &Generated| {
+        [Layer::Silk, Layer::Fab, Layer::Courtyard].map(|on| {
+            let of = |d: &Draw| match d {
+                Draw::Line { layer, width, .. } | Draw::Polygon { layer, width, .. }
+                    if *layer == on =>
+                {
+                    Some(*width)
+                }
+                _ => None,
+            };
+            g.footprint.draws.iter().find_map(of).expect("a line")
+        })
+    };
+    let usual = make(&soic, Settings::default());
+    assert_eq!(widths(&usual), [0.12, 0.1, 0.05]);
+    let house = Settings {
+        silk_width: Some(0.15),
+        fab_width: Some(0.08),
+        courtyard_width: Some(0.02),
+        text_height: Some(0.8),
+        ..Settings::default()
+    };
+    let g = make(&soic, house);
+    assert_eq!(widths(&g), [0.15, 0.08, 0.02]);
+    let texts = &g.footprint.fields;
+    assert_eq!(
+        texts[..2].iter().map(|t| t.height).collect::<Vec<_>>(),
+        [0.8; 2]
+    );
+    // A spec that gives a width of its own keeps it.
+    let own = spec("jedec = \"MS-012-AA\"\nfootprint.silk_width = 0.2");
+    assert_eq!(widths(&make(&own, house))[0], 0.2);
+    let bad = Settings {
+        fab_width: Some(-1.0),
+        ..Settings::default()
+    };
+    let e = generate_with(&soic, Pick::Nom, &BTreeMap::new(), &bad).expect_err("a width");
+    assert_eq!(e.at().as_deref(), Some("settings.fab_width"), "{e}");
+}
+
+/// FP-LAND-4.5 and FP-LAND-6.9: the clearances and the drills of another board house.
+#[test]
+fn a_house_has_its_own_clearances_and_drills() {
+    let qfp = spec("jedec = 'LQFP-48-7x7-0.5'");
+    let gap = |s: Settings| {
+        let made = make(&qfp, s);
+        let row: Vec<_> = made.footprint.lands.iter().take(2).collect();
+        (row[0].center[1] - row[1].center[1]).abs() - row[0].size[1]
+    };
+    assert!(gap(Settings::default()) < 0.2 - 1e-6);
+    let wide = Settings {
+        least_gap: Some(0.2),
+        ..Settings::default()
+    };
+    assert!((gap(wide) - 0.2).abs() < 1e-9);
+
+    let qfn = spec("jedec = 'QFN-32-5x5-0.5'\n[pins.exposed]\nsize = [3.8, 3.8]");
+    let clearance = |s: Settings| {
+        let made = make(&qfn, s);
+        let lands = &made.footprint.lands;
+        let (lead, pad) = (&lands[0], &lands[lands.len() - 1]);
+        (lead.center[0].abs() - lead.size[0] / 2.0) - pad.size[0] / 2.0
+    };
+    assert!((clearance(Settings::default()) - 0.2).abs() < 1e-9);
+    let far = Settings {
+        exposed_clearance: Some(0.25),
+        ..Settings::default()
+    };
+    assert!((clearance(far) - 0.25).abs() < 1e-9);
+
+    let dip = spec("jedec = 'DIP-8'");
+    let drill = |s: Settings| make(&dip, s).footprint.lands[0].drill.expect("a hole");
+    assert!((drill(Settings::default()) - 1.05).abs() < 1e-9);
+    let coarse = Settings {
+        drill_step: Some(0.1),
+        ..Settings::default()
+    };
+    assert!((drill(coarse) - 1.1).abs() < 1e-9);
+
+    for (at, bad) in [
+        (
+            "settings.least_gap",
+            Settings {
+                least_gap: Some(-0.1),
+                ..Settings::default()
+            },
+        ),
+        (
+            "settings.exposed_clearance",
+            Settings {
+                exposed_clearance: Some(f64::NAN),
+                ..Settings::default()
+            },
+        ),
+        (
+            "settings.drill_step",
+            Settings {
+                drill_step: Some(0.0),
+                ..Settings::default()
+            },
+        ),
+    ] {
+        let e = generate_with(&dip, Pick::Nom, &BTreeMap::new(), &bad).expect_err("a length");
+        assert_eq!(e.at().as_deref(), Some(at), "{e}");
     }
 }

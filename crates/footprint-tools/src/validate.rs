@@ -6,9 +6,9 @@ mod numbers;
 
 use crate::Error;
 use crate::dim::{Dim, Pick, Table};
-use crate::family::Dims;
+use crate::family::{Dims, Slot};
 use crate::package::{Body, BodyKind, LandShape, Pin};
-use crate::spec::{Family, Pin1Mark, PinMap, Spec};
+use crate::spec::{Family, Pin1Mark, PinMap, Settings, Spec};
 
 /// Most lead positions of a leaded or no-lead package: many times the largest one made.
 pub(crate) const MAX_PINS: usize = 4096;
@@ -38,6 +38,11 @@ fn invalid<T>(message: String) -> Result<T, Error> {
     Err(Error::Invalid(message))
 }
 
+/// The same about one field, by its path in the spec.
+fn field<T>(at: impl Into<String>, message: String) -> Result<T, Error> {
+    Err(Error::field(at, message))
+}
+
 /// Checks a spec whose family, table (in millimetres) and pin map are resolved.
 pub(crate) fn spec(
     spec: &Spec,
@@ -46,6 +51,7 @@ pub(crate) fn spec(
     pins: &PinMap,
 ) -> Result<(), Error> {
     counts(family, pins)?;
+    family.check_prefix()?;
     // Every number of the spec, whatever field it is in.
     let resolved = Spec {
         dims: table.clone(),
@@ -66,19 +72,22 @@ pub(crate) fn spec(
         };
         if let Some(d) = dims.get(symbol) {
             let name = spec.aliases.get(symbol).map_or(symbol, String::as_str);
-            row(&format!("dims.{name}"), &d, least)?;
+            let at = format!("dims.{name}");
+            row(&at, &at, &d, least)?;
         }
     }
     for symbol in NOT_NEGATIVE {
         if let Some(d) = dims.get(symbol) {
             let name = spec.aliases.get(symbol).map_or(symbol, String::as_str);
-            row(&format!("dims.{name}"), &d, 0.0)?;
+            let at = format!("dims.{name}");
+            row(&at, &at, &d, 0.0)?;
         }
     }
-    let least = |name: &str, v: Option<f64>, least: f64| match v {
-        Some(v) if v < least => invalid(format!("{name} is {v}, less than {least}")),
+    let named = |at: &str, name: &str, v: Option<f64>, least: f64| match v {
+        Some(v) if v < least => field(at, format!("{name} is {v}, less than {least}")),
         _ => Ok(()),
     };
+    let least = |at: &str, v: Option<f64>, least: f64| named(at, at, v, least);
     let ep = &pins.exposed;
     least("pins.exposed.radius", ep.radius, 0.0)?;
     least("pins.exposed.chamfer", ep.chamfer, 0.0)?;
@@ -92,17 +101,20 @@ pub(crate) fn spec(
         && !ep.omit
         && chamfer > short - MIN_LENGTH
     {
-        return invalid(format!(
-            "pins.exposed.chamfer of {chamfer} mm cuts the whole side of a pad {short} mm wide"
-        ));
+        return field(
+            "pins.exposed.chamfer",
+            format!(
+                "pins.exposed.chamfer of {chamfer} mm cuts the whole side of a pad {short} mm wide"
+            ),
+        );
     }
-    for size in ep.paste_size.iter().chain(&ep.paste_pitch) {
-        let short = size[0].min(size[1]);
-        least(
-            "pins.exposed.paste_size or paste_pitch",
-            Some(short),
-            MIN_LENGTH,
-        )?;
+    for (at, size) in [
+        ("pins.exposed.paste_size", ep.paste_size),
+        ("pins.exposed.paste_pitch", ep.paste_pitch),
+    ] {
+        let short = size.map(|s| s[0].min(s[1]));
+        let name = "pins.exposed.paste_size or paste_pitch";
+        named(at, name, short, MIN_LENGTH)?;
     }
     for (id, o) in &pins.overrides {
         least(
@@ -111,23 +123,30 @@ pub(crate) fn spec(
             MIN_LENGTH,
         )?;
     }
-    for c in &pins.extra {
+    for (i, c) in pins.extra.iter().enumerate() {
         let name = |field: &str| format!("{field} of pad {}", c.number);
-        least(&name("drill"), c.drill, MIN_LENGTH)?;
-        least(&name("slot_length"), c.slot_length, MIN_LENGTH)?;
-        least(&name("lead_height"), c.lead_height, MIN_LENGTH)?;
-        least(&name("radius"), c.radius, 0.0)?;
-        least(&name("mask_defined"), c.mask_defined, 0.0)?;
+        let of_pad = |field: &str, v: Option<f64>, least: f64| {
+            named(&format!("pins.extra[{i}].{field}"), &name(field), v, least)
+        };
+        of_pad("drill", c.drill, MIN_LENGTH)?;
+        of_pad("slot_length", c.slot_length, MIN_LENGTH)?;
+        of_pad("lead_height", c.lead_height, MIN_LENGTH)?;
+        of_pad("radius", c.radius, 0.0)?;
+        of_pad("mask_defined", c.mask_defined, 0.0)?;
         for r in &c.corner_radii {
-            least(&name("corner_radii"), Some(r[2]), 0.0)?;
+            of_pad("corner_radii", Some(r[2]), 0.0)?;
         }
-        for t in &c.terminals {
-            row(&name("terminal width"), &t.width, MIN_LENGTH)?;
-            row(&name("terminal length"), &t.length, MIN_LENGTH)?;
-            least(&name("terminal radius"), Some(t.radius), 0.0)?;
-            least(&name("terminal setback"), Some(t.setback), 0.0)?;
+        for (k, t) in c.terminals.iter().enumerate() {
+            let at = |field: &str| format!("pins.extra[{i}].terminals[{k}].{field}");
+            let (width, length) = (at("width"), at("length"));
+            row(&width, &name("terminal width"), &t.width, MIN_LENGTH)?;
+            row(&length, &name("terminal length"), &t.length, MIN_LENGTH)?;
+            let (radius, setback) = (at("radius"), at("setback"));
+            named(&radius, &name("terminal radius"), Some(t.radius), 0.0)?;
+            named(&setback, &name("terminal setback"), Some(t.setback), 0.0)?;
             // The outer end is outside the inner one at every pick.
-            least(
+            named(
+                &setback,
                 &name("terminal length less its setback"),
                 Some(t.length.pick(Pick::Min) - t.setback),
                 MIN_LENGTH,
@@ -145,9 +164,10 @@ pub(crate) fn spec(
     if let (Some(hole), Some(pad)) = (t.hole, t.pad)
         && pad <= hole
     {
-        return invalid(format!(
-            "footprint.through.pad of {pad} mm is no larger than its hole of {hole} mm"
-        ));
+        return field(
+            "footprint.through.pad",
+            format!("footprint.through.pad of {pad} mm is no larger than its hole of {hole} mm"),
+        );
     }
     least("footprint.through.pad", t.pad, 0.02)?;
     least("footprint.ipc.courtyard", f.ipc.courtyard, 0.0)?;
@@ -156,23 +176,30 @@ pub(crate) fn spec(
     if let Some(share) = spec.body.lead_exit
         && share > 1.0
     {
-        return invalid(format!("body.lead_exit is at most 1, not {share}"));
+        return field(
+            "body.lead_exit",
+            format!("body.lead_exit is at most 1, not {share}"),
+        );
     }
     least("body.pin1_chamfer", spec.body.pin1_chamfer, 0.0)?;
     if let Some(corner) = spec.body.cut_corner
         && !(1..=4).contains(&corner)
     {
-        return Err(Error::Invalid(format!(
-            "body.cut_corner is 1 to 4, not {corner}"
-        )));
+        return field(
+            "body.cut_corner",
+            format!("body.cut_corner is 1 to 4, not {corner}"),
+        );
     }
     if let Some(count) = spec.body.spacers
         && usize::from(count) > crate::family::MOST_SPACERS
     {
-        return Err(Error::Invalid(format!(
-            "body.spacers is at most {}, not {count}",
-            crate::family::MOST_SPACERS
-        )));
+        return field(
+            "body.spacers",
+            format!(
+                "body.spacers is at most {}, not {count}",
+                crate::family::MOST_SPACERS
+            ),
+        );
     }
     if let Some(inside) = &spec.inside {
         let short = inside.die.map(|[x, y]| x.min(y));
@@ -182,8 +209,9 @@ pub(crate) fn spec(
     if let Some(Pin1Mark::Dot { diameter, .. }) = &spec.pin1 {
         least("pin1.diameter", *diameter, MIN_LENGTH)?;
     }
-    for m in &spec.markings {
-        least("the height of a marking", m.height, MIN_LENGTH)?;
+    for (i, m) in spec.markings.iter().enumerate() {
+        let at = format!("markings[{i}].height");
+        named(&at, "the height of a marking", m.height, MIN_LENGTH)?;
     }
     let body = [
         ("body.color", &spec.body.color),
@@ -193,25 +221,61 @@ pub(crate) fn spec(
     if let Some(form) = spec.body.form
         && !crate::spec::Form::of(family).contains(&form)
     {
-        return invalid("body.form is not one that a body of this family can have".into());
+        return field(
+            "body.form",
+            "body.form is not one that a body of this family can have".into(),
+        );
     }
     let on_feet = matches!(family, Family::Radial { prefix, .. } if prefix == "CAPRR");
     if spec.body.feet.is_some() && !on_feet {
-        return invalid("body.feet is for film capacitors in a box (CAPRR)".into());
+        return field(
+            "body.feet",
+            "body.feet is for film capacitors in a box (CAPRR)".into(),
+        );
     }
     let bands = spec.body.bands.as_deref().unwrap_or_default();
     if bands.len() > crate::family::MAX_BANDS || bands.iter().any(|c| c.rgba().is_none()) {
-        return invalid(format!(
-            "body.bands takes up to {} colors: names, #rrggbb, or 3 or 4 components from 0 to 1",
-            crate::family::MAX_BANDS
-        ));
+        return field(
+            "body.bands",
+            format!(
+                "body.bands takes up to {} colors: names, #rrggbb, or 3 or 4 components from 0 to 1",
+                crate::family::MAX_BANDS
+            ),
+        );
     }
-    let ink = (spec.markings.iter()).map(|m| ("the color of a line of markings", &m.color));
-    for (name, color) in body.into_iter().chain(ink) {
+    let body = body.map(|(at, color)| (at.to_owned(), at, color));
+    let ink = (spec.markings.iter().enumerate()).map(|(i, m)| {
+        let at = format!("markings[{i}].color");
+        (at, "the color of a line of markings", &m.color)
+    });
+    for (at, name, color) in body.into_iter().chain(ink) {
         if color.as_ref().is_some_and(|c| c.rgba().is_none()) {
-            return invalid(format!(
-                "{name} is not a color name, #rrggbb, or 3 or 4 components from 0 to 1"
-            ));
+            return field(
+                at,
+                format!("{name} is not a color name, #rrggbb, or 3 or 4 components from 0 to 1"),
+            );
+        }
+    }
+    Ok(())
+}
+
+/// The lengths of a house style.
+pub(crate) fn settings(house: &Settings) -> Result<(), Error> {
+    for (name, value, least) in [
+        ("silk_width", house.silk_width, MIN_LENGTH),
+        ("fab_width", house.fab_width, MIN_LENGTH),
+        ("courtyard_width", house.courtyard_width, MIN_LENGTH),
+        ("text_height", house.text_height, MIN_LENGTH),
+        ("least_gap", house.least_gap, 0.0),
+        ("exposed_clearance", house.exposed_clearance, 0.0),
+        ("drill_step", house.drill_step, MIN_LENGTH),
+    ] {
+        if let Some(v) = value
+            && !(least..=MAX_VALUE).contains(&v)
+        {
+            let at = format!("settings.{name}");
+            let message = format!("{at} is {v}: {least} to {MAX_VALUE} mm");
+            return field(at, message);
         }
     }
     Ok(())
@@ -221,31 +285,36 @@ fn counts(family: &Family, pins: &PinMap) -> Result<(), Error> {
     if let Family::Bga { rows, cols } | Family::GridArray { rows, cols, .. } = family
         && *rows.max(cols) > MAX_ROWS
     {
-        return invalid(format!(
-            "a grid of {rows} x {cols} contacts: at most {MAX_ROWS} each way"
-        ));
+        return field(
+            "family",
+            format!("a grid of {rows} x {cols} contacts: at most {MAX_ROWS} each way"),
+        );
     }
     let positions = match family {
         Family::Bga { .. } | Family::GridArray { .. } => 0,
         other => other.positions(),
     };
     if positions > MAX_PINS {
-        return invalid(format!("{positions} pins: at most {MAX_PINS}"));
+        return field("family", format!("{positions} pins: at most {MAX_PINS}"));
     }
     if let Some([x, y]) = pins.exposed.paste_grid
         && !(1..=MAX_PER_PAD).contains(&x.saturating_mul(y))
     {
-        return invalid(format!(
-            "pins.exposed.paste_grid of {x} x {y} windows: 1 to {MAX_PER_PAD}"
-        ));
+        return field(
+            "pins.exposed.paste_grid",
+            format!("pins.exposed.paste_grid of {x} x {y} windows: 1 to {MAX_PER_PAD}"),
+        );
     }
     if let Some(vias) = &pins.exposed.vias
         && vias.positions.len() > MAX_PER_PAD
     {
-        return invalid(format!(
-            "pins.exposed.vias.positions has {} entries: at most {MAX_PER_PAD}",
-            vias.positions.len()
-        ));
+        return field(
+            "pins.exposed.vias.positions",
+            format!(
+                "pins.exposed.vias.positions has {} entries: at most {MAX_PER_PAD}",
+                vias.positions.len()
+            ),
+        );
     }
     Ok(())
 }
@@ -278,18 +347,19 @@ pub(crate) fn edit(edit: &crate::edit::FootprintEdit) -> Result<(), Error> {
     numbers::check(edit)
 }
 
-/// A row in ascending order, no value of it below `least`.
-fn row(name: &str, d: &Dim, least: f64) -> Result<(), Error> {
+/// A row in ascending order, no value of it below `least`: the one at the path `at`, called `name`.
+fn row(at: &str, name: &str, d: &Dim, least: f64) -> Result<(), Error> {
     if !d.is_ascending() {
-        return invalid(format!(
-            "{name} is out of order: {d} (minimum, nominal, maximum)"
-        ));
+        return field(
+            at,
+            format!("{name} is out of order: {d} (minimum, nominal, maximum)"),
+        );
     }
     if d.pick(Pick::Min) < least {
-        return invalid(format!(
-            "{name} is {}, less than {least}",
-            d.pick(Pick::Min)
-        ));
+        return field(
+            at,
+            format!("{name} is {}, less than {least}", d.pick(Pick::Min)),
+        );
     }
     Ok(())
 }
@@ -304,14 +374,84 @@ pub(crate) fn windows(
     for k in 0..2 {
         let reach = (grid[k].max(1) - 1) as f64 * pitch[k] + window[k];
         if reach > land[k] + 1e-6 {
-            return invalid(format!(
-                "the paste windows of the exposed pad reach over {reach:.3} mm of a land of {:.3} mm: \
+            return field(
+                "pins.exposed",
+                format!(
+                    "the paste windows of the exposed pad reach over {reach:.3} mm of a land of {:.3} mm: \
                  pins.exposed.paste_grid, paste_pitch or paste_size",
-                land[k]
+                    land[k]
+                ),
+            );
+        }
+    }
+    Ok(())
+}
+
+/// The outer contacts of every row and grid that `slots` has are beside or under the body, not past its
+/// corners: sizes that were taken the wrong way round do not make a part.
+pub(crate) fn contacts_on_body<'a>(
+    family: &Family,
+    body: &Body,
+    slots: impl Iterator<Item = &'a Slot>,
+) -> Result<(), Error> {
+    let grid = match family {
+        Family::Bga { .. } | Family::GridArray { .. } => true,
+        Family::GullWingDual { .. }
+        | Family::GullWingQuad { .. }
+        | Family::NoLeadDual { .. }
+        | Family::NoLeadQuad { .. }
+        | Family::SmallOutline { .. }
+        | Family::ChipCarrier { .. }
+        | Family::ChipArray { .. }
+        | Family::DualInLine { .. }
+        | Family::Tab { .. } => false,
+        // One contact at each side, wires that may be bent apart, or a connector, whose contacts may
+        // stand out of its housing.
+        Family::Chip { .. }
+        | Family::MoldedFlat { .. }
+        | Family::Melf { .. }
+        | Family::Can { .. }
+        | Family::Dfn { .. }
+        | Family::CornerConcave { .. }
+        | Family::Axial { .. }
+        | Family::Radial { .. }
+        | Family::SingleInLine { .. }
+        | Family::Flange { .. }
+        | Family::RoundCan { .. }
+        | Family::Header { .. }
+        | Family::TestPoint { .. }
+        | Family::Custom { .. } => return Ok(()),
+    };
+    let half = [body.x / 2.0, body.y / 2.0];
+    // The least and the greatest place along X and along Y.
+    let mut reach = [[f64::INFINITY, f64::NEG_INFINITY]; 2];
+    for slot in slots {
+        let along_y = (slot.land.side).is_none_or(|side| side.out()[0] != 0.0);
+        for (k, [least, most]) in reach.iter_mut().enumerate() {
+            if grid || along_y == (k == 1) {
+                *least = least.min(slot.land.center[k]);
+                *most = most.max(slot.land.center[k]);
+            }
+        }
+    }
+    for (k, [least, most]) in reach.into_iter().enumerate() {
+        let past = (body.at[k] - half[k] - least).max(most - body.at[k] - half[k]);
+        if past > 1e-6 {
+            return invalid(format!(
+                "the outer contacts are {} mm apart along {}, and the body is only {} mm long there: \
+                 is its other size meant?",
+                short(most - least),
+                ["X", "Y"][k],
+                short(2.0 * half[k])
             ));
         }
     }
     Ok(())
+}
+
+/// A length without the noise of its calculation.
+fn short(v: f64) -> f64 {
+    (v * 1e6).round() / 1e6
 }
 
 /// Checks the body and the lands made for one pick.
@@ -325,13 +465,19 @@ pub(crate) fn made(body: &Body, pins: &[Pin]) -> Result<(), Error> {
     if let BodyKind::Molded { draft, .. } = body.kind
         && 2.0 * draft >= body.x.min(body.y)
     {
-        return invalid(format!("body.draft of {draft} mm leaves no top face"));
+        return field(
+            "body.draft",
+            format!("body.draft of {draft} mm leaves no top face"),
+        );
     }
     if 2.0 * body.pin1_chamfer > body.x.min(body.y) {
-        return invalid(format!(
-            "body.pin1_chamfer of {} mm is more than half the body",
-            body.pin1_chamfer
-        ));
+        return field(
+            "body.pin1_chamfer",
+            format!(
+                "body.pin1_chamfer of {} mm is more than half the body",
+                body.pin1_chamfer
+            ),
+        );
     }
     for land in pins.iter().flat_map(|p| &p.lands) {
         let sized = land.size.iter().all(|v| v.is_finite() && *v > 0.0);
@@ -342,6 +488,17 @@ pub(crate) fn made(body: &Body, pins: &[Pin]) -> Result<(), Error> {
             && !(hole.is_finite() && hole > 0.0)
         {
             return invalid(format!("the hole of pad {} has no size", land.number));
+        }
+        // The hole of a free-form land was checked with it.
+        if let (Some(hole), None) = (land.drill, land.slot)
+            && !matches!(land.shape, LandShape::Polygon(_))
+            && hole > land.size[0].min(land.size[1]) - 1e-6
+        {
+            let [hole, x, y] = [hole, land.size[0], land.size[1]].map(short);
+            return invalid(format!(
+                "the hole of pad {} ({hole} mm) leaves no copper of its {x} x {y} mm pad",
+                land.number
+            ));
         }
         if let (Some(width), Some(slot)) = (land.drill, land.slot) {
             if !slot.length.is_finite() || slot.length <= width || !slot.rotation.is_finite() {
@@ -365,10 +522,13 @@ pub(crate) fn made(body: &Body, pins: &[Pin]) -> Result<(), Error> {
         let paste = land.paste.iter().flatten().map(|a| a.size);
         let shrunk = plain.then(|| land.size.map(|v| v + 2.0 * land.paste_margin));
         if (paste.chain(shrunk).flatten()).any(|v| !v.is_finite() || v <= 0.0) {
-            return invalid(format!(
-                "footprint.paste_margin of {} mm leaves no paste on pad {}",
-                land.paste_margin, land.number
-            ));
+            return field(
+                "footprint.paste_margin",
+                format!(
+                    "footprint.paste_margin of {} mm leaves no paste on pad {}",
+                    land.paste_margin, land.number
+                ),
+            );
         }
         if let Some(mask) = &land.mask
             && mask.size.iter().any(|v| !v.is_finite() || *v <= 0.0)

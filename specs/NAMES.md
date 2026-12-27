@@ -13,11 +13,14 @@ where the datasheet differs and generated. It needs no feature.
 - **FP-NAME-1.2** A name that fits several packages gives all of them, the likeliest first. There is
   always at least one.
 - **FP-NAME-1.3** A name that no package can be made from is `Error::UnknownName` with the reason. No
-  text makes the function panic. Names are at most 128 ASCII characters. Case does not matter.
+  text makes the function panic. A socket for a package is another part than the package. Names are at most 128 ASCII characters. Case does not matter.
 - **FP-NAME-1.4** `origin` is `name` when the name gives the nominal value, or for a height the maximum.
   The tolerance is then the standard's or a usual one, because names have none.
 - **FP-NAME-1.5** `assumed` is a usual value for the pitch and size. Rows that an outline has but its
   standard does not fix, such as exposed pads, are assumed too. A note lists all of them.
+- **FP-NAME-1.7** What to check on a candidate is data: `notes` has a `lookup::Note` for each point, such
+  as the assumed rows, the count of contacts left out or the words that were not read. Printed, a note is
+  a sentence for a person. A `Candidate` with its notes is written to and read from JSON.
 - **FP-NAME-1.6** Values are rounded to a nanometre, and so is the middle of a range where a row gives no
   nominal value.
 
@@ -60,12 +63,31 @@ where the datasheet differs and generated. It needs no feature.
   bent, `Lead3.8mm` how long they are, and `Window` and `Lens` what is in the top of a can.
 - **FP-NAME-3.3** Chip sizes: `0603`, `C0603`, `1608M` and `R_0603_1608Metric`. A size without a kind
   gives a resistor, a capacitor and an inductor, and after them the same as a metric code. The height of
-  a chip other than a resistor is assumed.
+  a chip other than a resistor is assumed. The description says the kind of part and both codes, as in
+  "Chip capacitor 0402 (1005 metric)", and `Family::part` gives the kind. The KiCad names of chips for
+  hand soldering, such as `R_0603_1608Metric_Pad0.98x0.95mm_HandSolder`, give the same part with lands
+  of the usual size, which a note says.
+- **FP-NAME-3.5** The two sizes of a body may stand long side first. When the row of contacts is longer
+  than its side and fits the other one, the sizes are turned, with a note. When it fits neither, no
+  package can be made from the name.
+- **FP-NAME-3.6** A KiCad name of a no-lead package without `EP` has no exposed pad, because those names
+  mention every one. A short name such as `QFN-32 5x5` keeps the pad, and a note says that it is assumed.
+- **FP-NAME-3.7** Words that change neither the package nor its lands are skipped. A note lists any
+  other word that was not understood.
+- **FP-NAME-3.8** The name of a maker in front (`Texas_`, `Infineon_PG-`) is skipped, and so is text in
+  parentheses but for a body width (`8-SOIC (0.154", 3.90mm Width)`). Where the name says nothing, the text in
+  parentheses is read as another name. A standard without its variation, such as `MO-187`, gives all
+  its outlines.
 
 ## 4. Rows of a family
 
 - **FP-NAME-4.1** `Family::rows` lists the rows a family reads, each with its symbol, a short label and
   whether it is required, for a form. The two pitches of a grid stand in for `e`, so none is required.
+- **FP-NAME-4.2** `kinds::all` lists the kinds of packages for a form or a model to choose from: an id that
+  does not change, a name and a group each, which serialize. `Kind::family` with the count of positions
+  is the `family` of a spec. `Family::label` names the family of any spec.
+- **FP-NAME-4.3** `Family::takes_exposed_pad` tells whether `D2` and `E2` are an exposed pad. In other
+  families they measure a tab or the span of the contacts.
 
 ## Known gaps
 

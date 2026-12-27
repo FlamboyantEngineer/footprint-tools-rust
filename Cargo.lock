@@ -566,6 +566,7 @@ dependencies = [
  "egui_glow",
  "log",
  "pcb-scene3d",
+ "rusty-components",
 ]
 
 [[package]]
@@ -887,12 +888,14 @@ dependencies = [
 name = "footprint-tools"
 version = "0.1.0"
 dependencies = [
+ "altium-tools",
  "earcut",
  "ecad-draw",
  "ecad-model",
  "hayro",
  "hayro-interpret",
  "i_overlay",
+ "kicad-tools",
  "pcb-scene3d",
  "schematic-tools",
  "serde",
@@ -955,6 +958,7 @@ dependencies = [
  "ecad-model",
  "footprint-tools",
  "kicad-tools",
+ "serde",
  "serde_json",
 ]
 
