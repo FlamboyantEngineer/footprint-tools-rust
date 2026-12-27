@@ -484,7 +484,8 @@ pub enum Family {
         rows: usize,
         /// Columns (along X).
         cols: usize,
-        /// Every other position is left out, like the fields of one colour on a chessboard.
+        /// Every other position is left out, like the fields of one colour on a chessboard. Those of
+        /// `BGAS` are, whatever this says: a full grid of balls is a [`Family::Bga`].
         #[serde(default)]
         staggered: bool,
         /// Square lands or pillars instead of round ones.
@@ -652,14 +653,13 @@ impl Family {
             Family::TestPoint { .. } => 1,
             Family::Tab { pins, .. } => pins.saturating_add(1),
             Family::Header { rows, pins, .. } => rows.saturating_mul(*pins),
-            Family::GridArray {
-                rows,
-                cols,
-                staggered,
-                ..
-            } => {
+            Family::GridArray { rows, cols, .. } => {
                 let all = rows.saturating_mul(*cols);
-                if *staggered { all.div_ceil(2) } else { all }
+                if self.is_staggered() {
+                    all.div_ceil(2)
+                } else {
+                    all
+                }
             }
             Family::Dfn { pins, .. }
             | Family::Radial { pins, .. }

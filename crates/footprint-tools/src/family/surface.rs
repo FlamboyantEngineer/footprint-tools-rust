@@ -74,8 +74,24 @@ fn even_pins(pins: usize) -> Result<(), Error> {
     Ok(())
 }
 
+/// Two terminals of the length `each` at the ends of `whole` leave something between them.
+fn keep_apart(whole: &Dim, each: &Dim, pick: Pick) -> Result<(), Error> {
+    for (whole, each) in [
+        (whole.nominal(), each.nominal()),
+        (whole.pick(pick), each.pick(pick)),
+    ] {
+        if 2.0 * each > whole - 1e-6 {
+            return Err(Error::Invalid(format!(
+                "two terminals of {each} mm meet in a length of {whole} mm"
+            )));
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn melf(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Raw, Error> {
     let (l, dia, t) = (d.need("L")?, d.need("D")?, d.need("t")?);
+    keep_apart(&l, &t, pick)?;
     let diameter = dia.nominal();
     let ipc = Ipc::new(LeadFamily::Melf { diameter }, o.ipc);
     let pair = o.lands(&ipc, &l, &t, &dia, false);
@@ -134,9 +150,17 @@ pub(super) fn melf(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Ra
     Ok(Raw::new(slots, body, pair.courtyard, stem))
 }
 
+/// The size of a body, `E`, `D` and `A`, that stands on two terminals: their span `L`, their length `Lp`
+/// and their width `b`.
+pub(super) fn on_two_feet(d: &Dims, pick: Pick) -> Result<([Dim; 3], [Dim; 3]), Error> {
+    let body = [d.need("E")?, d.need("D")?, d.need("A")?];
+    let [l, foot, b] = [d.need("L")?, d.need("Lp")?, d.need("b")?];
+    keep_apart(&l, &foot, pick)?;
+    Ok((body, [l, foot, b]))
+}
+
 pub(super) fn can(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Raw, Error> {
-    let (bx, by, a) = (d.need("E")?, d.need("D")?, d.need("A")?);
-    let (l, foot, b) = (d.need("L")?, d.need("Lp")?, d.need("b")?);
+    let ([bx, by, a], [l, foot, b]) = on_two_feet(d, pick)?;
     let height = a.nominal();
     let ipc = Ipc::new(LeadFamily::Can { height }, o.ipc);
     let pair = o.lands(&ipc, &l, &foot, &b, false);

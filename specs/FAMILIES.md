@@ -119,10 +119,10 @@ rows with a label for a form.
 
 ## 7. Surface-mount forms
 
-`E` runs along X, across the leads, and `D` along Y in every family. The prefix is matched as written.
+`E` runs along X, across the leads, and `D` along Y in every family. See 7.15 for the prefixes.
 
 - **FP-FAM-7.1** `melf` is a cylinder between two metal caps of the length `t`. A `DIOMELF` has a band at
-  pin 1, the cathode.
+  pin 1, the cathode. Caps that meet are an error, and so are terminals of a `can` that do.
 - **FP-FAM-7.2** `can` stands on a base with two flat leads under it. `CAPAE` is a round can of the
   diameter `D1`, with the corners of the base cut at pin 1, the positive lead, and a dark half moon
   at the other. The other corners of the base stand up around the can. `XTAL` is an oblong can with
@@ -177,7 +177,7 @@ rows with a label for a form.
   long, by default `L2` or 35 % of what stands out of the body, at most 1 mm.
 - **FP-FAM-7.10** `grid_array` has round contacts, or square ones with `square`. `BGAS` has balls, `CGA`
   columns, `PCGA` square pillars, `LGA` flat lands and `PGA` pins through the board. `staggered` leaves
-  out every other position. Positions are named as those of a BGA.
+  out every other position, and those of `BGAS` are always staggered: a full grid of balls is a `bga`. Positions are named as those of a BGA.
   Columns and pillars have the ceramic body of 2.6, the others with `body.form = "ceramic"`, and
   otherwise a laminate with a mold cap. `A` is measured from the board, for `PGA` too: a table that
   measures it from the underside of the body, as those of pin grid arrays do, needs the standoff
@@ -204,8 +204,13 @@ rows with a label for a form.
 - **FP-FAM-7.14** The top of a `PLCC` has a bevel along the side of pin 1, as wide as its cut corner. An
   `LCC` has a half hole of the radius `R`, lined with metal, at each terminal, and cut corners: `h1` at pin
   1 and `h` at the others, by default 0.38 and 1.02 mm, less where the terminals need the room. A `CQFP`,
-  as every gull-wing carrier whose prefix starts with `C`, is two upright slabs of ceramic with the leads
+  is two upright slabs of ceramic with the leads
   sealed in glass between them, and a lid.
+- **FP-FAM-7.15** `Family::prefixes` lists the prefixes that a family knows. Letters are capitals: another
+  case of a known prefix is an error. In `small_outline`, `chip_carrier`, `grid_array`, `dual_in_line`, `header`
+  and `chip_array`, by its end, the prefix chooses the leads, and one that is not known is an error. In the
+  other families it chooses only the look and the polarity, and one that is not known gets a note. `custom`
+  takes any. `footprint.name` gives a footprint any other name.
 
 ## 8. Through-hole forms
 

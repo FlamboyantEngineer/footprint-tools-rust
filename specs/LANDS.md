@@ -160,4 +160,4 @@ What the symbols of each family are:
 ## Known gaps
 
 - Paste for pin-in-paste soldering is not calculated. A plated hole gets none.
-- Lands that `pins` or `drawn` put too near each other are not reported.
+- Lands that `pins` or `drawn` put too near each other are only reported when they touch.

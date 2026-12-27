@@ -388,6 +388,8 @@ fn notes(spec: &Spec, family: &spec::Family, shortened: bool, settings: &Setting
             bare.join(", ")
         ));
     }
+    // Whether it is an error was checked before.
+    out.extend(family.check_prefix().ok().flatten());
     if !family.takes_drawn_lands() && spec.footprint.drawn.is_some() {
         out.push("footprint.drawn is not used by this family".into());
     }
@@ -514,7 +516,7 @@ pub fn generate_with(
     }
     // Bottom terminals are inside the body, as those of a no-lead family are.
     let terminal = (dims.get("A3").map_or(0.2, |a3| a3.pick(pick))).min(raw.body.z1 * 0.9);
-    let pins = pinmap::apply(&raw, &pinmap, pick, terminal, settings)?;
+    let (pins, joined) = pinmap::apply(&raw, &pinmap, pick, terminal, settings)?;
     if pins.is_empty() && !matches!(family, spec::Family::Custom { .. }) {
         return Err(Error::Invalid("the package has no pads".into()));
     }
@@ -561,6 +563,8 @@ pub fn generate_with(
     model::check(&package)?;
     let mut notes = notes(spec, &family, raw.shortened, settings);
     notes.extend(raw.notes.iter().cloned());
+    notes.extend(joined);
+    notes.extend(pinmap::overlaps(&package));
     let present = pinmap::present(&raw, &pinmap).count();
     // The footprint outlines the largest body.
     let largest = if pick == Pick::Max {

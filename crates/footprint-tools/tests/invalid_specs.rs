@@ -261,3 +261,91 @@ fn no_value_panics() {
         panics.join("---\n")
     );
 }
+
+/// FP-PIN-2.8: a plated hole leaves a ring of its pad.
+#[test]
+fn a_pad_no_larger_than_its_hole_is_refused() {
+    let sized = |size: &str| {
+        make(&format!(
+            "jedec = 'DIP-8'\n[pins.overrides]\n1 = {{ size = {size} }}"
+        ))
+    };
+    for size in ["[0.5, 0.5]", "[1.05, 2.0]"] {
+        match sized(size) {
+            Err(Error::Invalid(m)) => assert!(m.contains("pad 1") && m.contains("1.05"), "{m}"),
+            Err(e) => panic!("{size}: {e}"),
+            Ok(_) => panic!("{size}: made"),
+        }
+    }
+    assert!(sized("[1.3, 1.3]").is_ok());
+}
+
+/// FP-FAM-7.1 and FP-FAM-7.2: two terminals do not meet in the middle.
+#[test]
+fn terminals_that_meet_are_refused() {
+    let melf =
+        |t: f64| format!("family = {{ type = 'melf' }}\ndims = {{ L = 3.5, D = 1.5, t = {t} }}");
+    let m = refused(&melf(1.9));
+    assert!(m.contains("1.9") && m.contains("3.5"), "{m}");
+    assert!(make(&melf(0.4)).is_ok());
+    let can = |foot: f64| {
+        format!(
+            "family = {{ type = 'can' }}\ndims = {{ L = 6.0, Lp = {foot}, b = 0.8, D = 5.3, E = 5.3, A = 5.4 }}"
+        )
+    };
+    let m = refused(&can(3.5));
+    assert!(m.contains("3.5") && m.contains('6'), "{m}");
+    assert!(make(&can(2.0)).is_ok());
+}
+
+/// FP-FAM-7.15: a prefix that would choose another form without a word is an error.
+#[test]
+fn a_prefix_that_chooses_no_form_is_refused() {
+    let rows = |prefix: &str| {
+        format!(
+            "family = {{ type = 'small_outline', prefix = '{prefix}', pins = 8 }}\n\
+             dims = {{ A = 1.6, b = 0.4, D = 4.9, E = 6.0, E1 = 3.9, e = 1.27, L = 0.6 }}"
+        )
+    };
+    let m = refused(&rows("SOIC"));
+    assert!(
+        m.contains("\"SOIC\"") && m.contains("SOJ") && m.contains("SOTFL"),
+        "{m}"
+    );
+    let m = refused(&rows("sotfl"));
+    assert!(m.contains("\"SOTFL\""), "{m}");
+    assert!(make(&rows("SOTFL")).is_ok());
+    let grid = |prefix: &str| {
+        format!(
+            "family = {{ type = 'grid_array', prefix = '{prefix}', rows = 4, cols = 4 }}\n\
+             dims = {{ A = 1.6, A1 = 0.3, b = 0.4, D = 5.0, E = 5.0, e = 1.0 }}"
+        )
+    };
+    assert!(refused(&grid("bgas")).contains("\"BGAS\""));
+    assert!(refused(&grid("XPGA")).contains("PGA"));
+    let array = |prefix: &str| {
+        format!(
+            "family = {{ type = 'chip_array', prefix = '{prefix}', pins = 8 }}\n\
+             dims = {{ A = 0.5, b = 0.3, D = 3.2, E = 1.6, e = 0.8, L = 0.3 }}"
+        )
+    };
+    assert!(refused(&array("RESARRAY")).contains("CAV"));
+    // What it is an array of is only a name.
+    assert!(make(&array("VARCAF")).is_ok());
+    // Where the prefix changes no more than the look, a note says that it is not known.
+    let chip = |prefix: &str| {
+        format!(
+            "family = {{ type = 'chip', prefix = '{prefix}' }}\n\
+             dims = {{ L = 2.0, W = 1.25, T = 0.5, t = 0.4 }}"
+        )
+    };
+    let made = make(&chip("ANTC")).expect("generates");
+    assert!(
+        made.notes
+            .iter()
+            .any(|n| n.contains("ANTC") && n.contains("RESC"))
+    );
+    assert!(refused(&chip("capc")).contains("\"CAPC\""));
+    let made = make(&chip("CAPC")).expect("generates");
+    assert_eq!(made.notes, [""; 0]);
+}

@@ -3,7 +3,9 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::boolean::common_area;
 use crate::panel::Panel;
+use crate::plan;
 use crate::solid::{Material, Rgba, Tip, Turn};
 use crate::spec::Face;
 
@@ -66,6 +68,9 @@ pub enum LandShape {
 
 /// Largest corner radius of a rounded land whose spec states none, mm (IPC-7351C).
 const USUAL_RADIUS: f64 = 0.25;
+
+/// Two lands that are nearer than this, mm, are not apart on a board.
+pub(crate) const APART: f64 = 1e-4;
 
 impl LandShape {
     /// The shape for a land of `size` whose spec states no radius: that of a rounded rectangle
@@ -186,6 +191,33 @@ impl Land {
             LandShape::Rect | LandShape::Chamfered { .. } | LandShape::Polygon(_) => 0.0,
         };
         Some(rounded_ring(self.size, radius, [0.0; 2], width, self.slot))
+    }
+
+    /// Its copper as an outline on the footprint, grown by `by` unless it is free-form. Cut corners are
+    /// not cut.
+    fn outline(&self, by: f64) -> plan::Ring {
+        let half = self.size.map(|v| v / 2.0 + by);
+        let short = half[0].min(half[1]);
+        let rect = || plan::rect([-half[0], -half[1], half[0], half[1]]);
+        let own = match &self.shape {
+            LandShape::Polygon(ring) => ring.clone(),
+            LandShape::Rect | LandShape::Chamfered { .. } => rect(),
+            LandShape::RoundRect(k) => plan::round(&rect(), &[2.0 * k * short; 4]),
+            LandShape::Oval | LandShape::Circle => plan::round(&rect(), &[short; 4]),
+        };
+        let (s, c) = self.rotation.to_radians().sin_cos();
+        let place = |[x, y]: [f64; 2]| {
+            let [at_x, at_y] = self.center;
+            [at_x + x * c - y * s, at_y + x * s + y * c]
+        };
+        own.into_iter().map(place).collect()
+    }
+
+    /// Whether the copper of two lands is one piece.
+    pub(crate) fn meets(&self, other: &Land) -> bool {
+        let ([a0, a1], [b0, b1]) = (self.bounds(), other.bounds());
+        (0..2).all(|k| a0[k] <= b1[k] + APART && b0[k] <= a1[k] + APART)
+            && common_area(&self.outline(APART), &other.outline(0.0)) > 0.0
     }
 
     /// The opening as a land of its own, for drawing.

@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, HashSet};
 use crate::Error;
 use crate::dim::Pick;
 use crate::family::{Raw, Slot, bga_row_index, corners, shape_of};
-use crate::package::{Aperture, Body, HoleSlot, Land, LandShape, Lead, Pin, Side};
+use crate::package::{APART, Aperture, Body, HoleSlot, Land, LandShape, Lead, Package, Pin, Side};
 use crate::plan;
 use crate::spec::{
     Corners, CustomPad, Family, LeadJoin, PadJoin, PinMap, Settings, Terminal, ViaGrid, Vias,
@@ -45,16 +45,10 @@ impl<'a> Listed<'a> {
 
 /// How many positions of a grid family a `missing` list takes away.
 pub(crate) fn missing_of_grid(family: &Family, list: &[String]) -> usize {
-    let (rows, cols, staggered) = match family {
-        Family::Bga { rows, cols } => (*rows, *cols, false),
-        Family::GridArray {
-            rows,
-            cols,
-            staggered,
-            ..
-        } => (*rows, *cols, *staggered),
-        _ => return 0,
+    let (Family::Bga { rows, cols } | Family::GridArray { rows, cols, .. }) = family else {
+        return 0;
     };
+    let (rows, cols, staggered) = (*rows, *cols, family.is_staggered());
     if list.is_empty() {
         return 0;
     }
@@ -102,7 +96,8 @@ pub(crate) fn present<'a>(
     })
 }
 
-/// Builds the pins from the family's positions. `thickness` is that of bottom terminals.
+/// Builds the pins from the family's positions. `thickness` is that of bottom terminals. The texts are
+/// notes for the author of the spec.
 ///
 /// # Errors
 /// When the pin map names positions that do not exist or `numbers` has the wrong length.
@@ -112,7 +107,7 @@ pub fn apply(
     pick: Pick,
     thickness: f64,
     settings: &Settings,
-) -> Result<Vec<Pin>, Error> {
+) -> Result<(Vec<Pin>, Vec<String>), Error> {
     let ids: HashSet<&str> = raw.slots.iter().map(|s| s.id.as_str()).collect();
     let check = |id: &str, what: &str| {
         if ids.contains(id) {
@@ -168,6 +163,7 @@ pub fn apply(
         slots.push(s);
     }
     let mut pins: Vec<Pin> = Vec::new();
+    let mut notes = Vec::new();
     let mut done: HashSet<usize> = HashSet::new();
     for s in &slots {
         let Some(&g) = group_of.get(s.id.as_str()) else {
@@ -185,15 +181,17 @@ pub fn apply(
         let members: Vec<&Slot> = slots.iter().filter(|x| m.pins.contains(&x.id)).collect();
         let number = given(m.number.as_deref())
             .map_or_else(|| members[0].land.number.clone(), str::to_owned);
+        // One pad over them would have one hole, and none of the leads would go through it.
+        let through = members.iter().any(|x| x.land.drill.is_some());
+        if through && m.pad == PadJoin::Bbox && members.len() > 1 {
+            let ids: Vec<&str> = members.iter().map(|x| x.id.as_str()).collect();
+            notes.push(format!(
+                "pins {} go through the board: they keep a pad each, under one number",
+                ids.join(", ")
+            ));
+        }
         let lands: Vec<Land> = match m.pad {
-            PadJoin::Separate => members
-                .iter()
-                .map(|x| Land {
-                    number: number.clone(),
-                    ..x.land.clone()
-                })
-                .collect(),
-            PadJoin::Bbox => {
+            PadJoin::Bbox if !through => {
                 let all: Vec<Land> = members.iter().map(|x| x.land.clone()).collect();
                 let [lo, hi] = bbox(&all);
                 let size = [hi[0] - lo[0], hi[1] - lo[1]];
@@ -207,6 +205,12 @@ pub fn apply(
                     ..members[0].land.clone()
                 }]
             }
+            PadJoin::Bbox | PadJoin::Separate => (members.iter())
+                .map(|x| Land {
+                    number: number.clone(),
+                    ..x.land.clone()
+                })
+                .collect(),
         };
         let leads: Vec<Lead> = match m.leads {
             LeadJoin::Separate => members.iter().filter_map(|x| x.lead.clone()).collect(),
@@ -300,7 +304,44 @@ pub fn apply(
     for l in pins.iter_mut().flat_map(|p| &mut p.lands) {
         own_paste(l, settings.paste);
     }
-    Ok(pins)
+    Ok((pins, notes))
+}
+
+/// How many pairs of overlapping pads a note names.
+const NAMED: usize = 10;
+
+/// A note on the pads of different numbers whose copper meets. A pad without a number belongs to no
+/// net.
+pub(crate) fn overlaps(package: &Package) -> Option<String> {
+    let mut lands: Vec<(usize, &Land, [[f64; 2]; 2])> = (package.lands().enumerate())
+        .filter(|(_, l)| !l.number.trim().is_empty())
+        .map(|(i, l)| (i, l, l.bounds()))
+        .collect();
+    // From the left to the right, so that each is compared with those above and below it only.
+    lands.sort_by(|(.., a), (.., b)| a[0][0].total_cmp(&b[0][0]));
+    let mut pairs = BTreeMap::new();
+    for (k, (i, a, [_, hi])) in lands.iter().enumerate() {
+        let near = lands[k + 1..].iter();
+        for (j, b, _) in near.take_while(|(.., b)| b[0][0] <= hi[0] + APART) {
+            if a.number != b.number && a.meets(b) {
+                let (i, a, j, b) = if i < j { (i, a, j, b) } else { (j, b, i, a) };
+                let names = (a.number.as_str(), b.number.as_str());
+                let first = pairs.entry(names).or_insert((*i, *j));
+                *first = (*first).min((*i, *j));
+            }
+        }
+    }
+    let mut named: Vec<_> = pairs.into_iter().map(|(names, at)| (at, names)).collect();
+    named.sort_unstable();
+    let text: Vec<String> = (named.iter().take(NAMED))
+        .map(|(_, (a, b))| format!("{a} and {b}"))
+        .collect();
+    let more = match named.len() {
+        0 => return None,
+        n if n > NAMED => format!(", and {} more", n - NAMED),
+        _ => String::new(),
+    };
+    Some(format!("pads overlap: {}{more}", text.join(", ")))
 }
 
 /// The shape of a land of `size` around lands like `one`. Round ones of one row join into an oval;

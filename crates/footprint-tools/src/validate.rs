@@ -46,6 +46,7 @@ pub(crate) fn spec(
     pins: &PinMap,
 ) -> Result<(), Error> {
     counts(family, pins)?;
+    family.check_prefix()?;
     // Every number of the spec, whatever field it is in.
     let resolved = Spec {
         dims: table.clone(),
@@ -360,6 +361,17 @@ pub(crate) fn made(body: &Body, pins: &[Pin]) -> Result<(), Error> {
             && !(hole.is_finite() && hole > 0.0)
         {
             return invalid(format!("the hole of pad {} has no size", land.number));
+        }
+        // The hole of a free-form land was checked with it.
+        if let (Some(hole), None) = (land.drill, land.slot)
+            && !matches!(land.shape, LandShape::Polygon(_))
+            && hole > land.size[0].min(land.size[1]) - 1e-6
+        {
+            let [hole, x, y] = [hole, land.size[0], land.size[1]].map(|v| (v * 1e6).round() / 1e6);
+            return invalid(format!(
+                "the hole of pad {} ({hole} mm) leaves no copper of its {x} x {y} mm pad",
+                land.number
+            ));
         }
         if let (Some(width), Some(slot)) = (land.drill, land.slot) {
             if !slot.length.is_finite() || slot.length <= width || !slot.rotation.is_finite() {

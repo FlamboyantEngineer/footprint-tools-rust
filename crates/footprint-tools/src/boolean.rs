@@ -139,6 +139,16 @@ pub(crate) fn uncovered(solid: &Solid, others: &[&Solid]) -> Solid {
     sheet
 }
 
+/// The area that two outlines have in common.
+pub(crate) fn common_area(a: &[[f64; 2]], b: &[[f64; 2]]) -> f64 {
+    let common = overlay(
+        &vec![vec![a.to_vec()]],
+        &vec![b.to_vec()],
+        OverlayRule::Intersect,
+    );
+    common.iter().flatten().map(|ring| signed_area(ring)).sum()
+}
+
 /// Square millimetres of a common surface that are more than an edge.
 const LEAST: f64 = 1e-7;
 

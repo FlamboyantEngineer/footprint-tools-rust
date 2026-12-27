@@ -12,6 +12,7 @@ mod grid;
 mod headers;
 mod inductors;
 mod lamps;
+mod prefixes;
 mod rounds;
 mod slug;
 mod surface;
@@ -285,14 +286,14 @@ fn lay_out(family: &Family, d: &Dims, pick: Pick, o: &Options) -> Result<Raw, Er
             prefix,
             rows,
             cols,
-            staggered,
             square,
+            ..
         } => {
             let grid = grid::Grid {
                 prefix,
                 rows: *rows,
                 cols: *cols,
-                staggered: *staggered || prefix == "BGAS",
+                staggered: family.is_staggered(),
                 square: *square,
                 ceramic: is_ceramic_grid(family, o.form),
             };

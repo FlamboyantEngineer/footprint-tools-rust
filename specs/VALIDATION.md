@@ -48,7 +48,7 @@ anything is made from it, and what is made before it is drawn. For `explicit`, s
 - **FP-VAL-4.2** `pin1_chamfer` is at most half the shorter side of the body, and `cut_corner` is 1 to 4.
 - **FP-VAL-4.3** Every land has a size above 0 after the pin map.
 - **FP-VAL-4.4** A pin map that names a position the package lacks is an error that names it.
-- **FP-VAL-4.5** The plated hole of an extra pad leaves a ring in its copper.
+- **FP-VAL-4.5** The plated hole of every pad leaves a ring in its copper.
 - **FP-VAL-4.6** Paste windows lie on the exposed pad's land, and every paste and mask opening has a size
   above 0.
 - **FP-VAL-4.7** `pins.exposed.chamfer` is less than the shorter side of the pad, of its land and of its
@@ -58,7 +58,7 @@ anything is made from it, and what is made before it is drawn. For `explicit`, s
 
 ## Known gaps
 
-- Lands that overlap, and pads with the same number, are not reported.
+- Pads with the same number are not reported.
 - A row that no family reads is checked for its size only, not for its order.
 - Whether dimensions suit each other otherwise (a pitch wider than the lead, a foot longer than the
   lead stands out) is not checked.
