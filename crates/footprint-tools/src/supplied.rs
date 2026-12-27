@@ -1008,7 +1008,7 @@ mod file {
     use ecad_model::board::{Board, Model3d, ModelFormat, ModelSource};
     use ecad_model::geometry::{Point3, mm};
     use pcb_scene3d::gzip::{MAX_INFLATED, gunzip};
-    use pcb_scene3d::loaders::{load_bytes, model_format};
+    use pcb_scene3d::loaders::{model_format, read_bytes};
     use pcb_scene3d::mesh::Mesh;
     use pcb_scene3d::refine::{self, Area, Choices, FinishKind, Pieces, RefineError, Survey};
 
@@ -1115,8 +1115,9 @@ mod file {
         if format == ModelFormat::Step {
             return Err(no_step(name));
         }
-        let model = load_bytes(bytes, format)
-            .ok_or_else(|| Error::Parse(format!("{name} is not a STEP, VRML or STL model")))?;
+        let model = read_bytes(bytes, format).map_err(|why| {
+            Error::Parse(format!("{name} is not a STEP, VRML or STL model: {why}"))
+        })?;
         Ok(of_meshes(&model.meshes))
     }
 
@@ -1190,7 +1191,7 @@ mod file {
             Self {
                 format: model_format(&name),
                 name,
-                bytes: gunzip(bytes, MAX_INFLATED).map_or_else(|| Arc::from(bytes), Arc::from),
+                bytes: gunzip(bytes, MAX_INFLATED).map_or_else(|_| Arc::from(bytes), Arc::from),
                 triangles: None,
                 #[cfg(feature = "step")]
                 solids: None,

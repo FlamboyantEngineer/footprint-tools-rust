@@ -330,6 +330,7 @@ pub fn to_board(fp: &Footprint, models: Vec<Model3d>) -> Board {
             ),
         };
         board.graphics.push(Graphic {
+            id: None,
             layer: layer(l),
             shape,
             stroke: Stroke {
@@ -351,6 +352,7 @@ pub fn to_board(fp: &Footprint, models: Vec<Model3d>) -> Board {
             FieldRole::FabReference => TextRole::Plain,
         };
         board.texts.push(BoardText {
+            id: None,
             layer: layer(f.layer),
             text: Text {
                 // The variable is a form of the file: a board holds what it stands for, as the
@@ -414,6 +416,7 @@ pub fn number_pads(board: &mut Board) {
     let texts = largest.into_values().map(|pad| {
         let height = (pad.size.width.min(pad.size.height) * 7 / 10).clamp(mm(0.15), mm(0.8));
         BoardText {
+            id: None,
             layer: Layer::Silkscreen(Side::Top),
             text: Text {
                 text: pad.number.clone(),

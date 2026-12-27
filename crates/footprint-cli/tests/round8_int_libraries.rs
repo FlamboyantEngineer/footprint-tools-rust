@@ -23,7 +23,7 @@ const MORE: [&str; 5] = [
 
 fn kicad(b: &Board) -> String {
     let options = kicad_tools::write::FootprintOptions::default();
-    let written = kicad_tools::write::footprint_with_report(b, &options).expect("a footprint");
+    let written = kicad_tools::write::footprint(b, &options).expect("a footprint");
     written.text
 }
 

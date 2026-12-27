@@ -345,8 +345,8 @@ fn run_extract(args: &[String]) -> Result<(), String> {
     }
 }
 
-/// What the KiCad writer says when a footprint has a height.
-const HEIGHT: &str = "the component height";
+/// The code of what the KiCad writer says when a footprint has a height.
+const HEIGHT: &str = "kicad.lib.height-not-written";
 
 /// What `generate` writes for every pick, or once for the drawing and the report.
 const FORMATS: [&str; 6] = ["step", "wrl", "glb", "stl", "svg", "json"];
@@ -1080,17 +1080,18 @@ fn kicad_library(
             tags: Vec::new(),
             model_paths: vec![format!("${{KIPRJMOD}}/{lib}.3dshapes/{file}")],
             embed_models: embed,
+            ..kicad_tools::write::FootprintOptions::default()
         };
-        let written = kicad_tools::write::footprint_with_report(&board, &options)
+        let written = kicad_tools::write::footprint(&board, &options)
             .map_err(|e| format!("{}: {e}", footprint.name))?;
-        for left in &written.left_out {
+        for left in &written.diagnostics {
             // Nearly every footprint has a height, so it is said once for all of them.
-            if left == HEIGHT && std::mem::replace(&mut plan.height_left_out, true) {
+            if left.code == HEIGHT && std::mem::replace(&mut plan.height_left_out, true) {
                 continue;
             }
             warn(&format!(
-                "fptool: KiCad: {}: left out: {left}",
-                footprint.name
+                "fptool: KiCad: {}: {}",
+                footprint.name, left.message
             ));
         }
         let p = pretty.join(format!("{}.kicad_mod", safe_name(&footprint.name)));

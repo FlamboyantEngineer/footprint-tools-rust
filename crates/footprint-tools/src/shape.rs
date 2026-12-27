@@ -358,6 +358,7 @@ impl FootprintDrawing {
         let least = if self.filled { 0.0 } else { MIN_SIZE };
         let width = length("width", self.width.unwrap_or(usual), least, MAX_WIDTH)?;
         Ok(Graphic {
+            id: None,
             layer: self.layer.board_layer(),
             shape: self.shape.shape(remaining)?,
             stroke: Stroke {

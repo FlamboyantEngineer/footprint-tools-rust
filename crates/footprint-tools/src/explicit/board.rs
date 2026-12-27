@@ -99,6 +99,7 @@ fn openings(l: &Land, pad: &Pad) -> Vec<Pad> {
 
 fn draw(spec: &Spec, board: &mut Board) {
     let graphic = |layer, shape, width| Graphic {
+        id: None,
         layer,
         shape,
         stroke: Stroke {
@@ -123,6 +124,7 @@ fn draw(spec: &Spec, board: &mut Board) {
         Artwork::FABRICATION_STROKE,
     ));
     board.zones.extend(spec.keepouts.iter().map(|k| Zone {
+        id: None,
         layer: Layer::KeepOut,
         net: None,
         outline: k.outline.clone(),

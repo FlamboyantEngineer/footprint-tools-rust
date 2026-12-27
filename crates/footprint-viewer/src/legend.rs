@@ -215,25 +215,14 @@ impl Layers {
     }
 
     /// Takes another scene, and gives what is shown of it.
-    pub(crate) fn follow(
-        &mut self,
-        scene: &pcb_scene3d::Scene,
-        whole: Scene3dData,
-    ) -> Arc<Scene3dData> {
-        // Those without triangles are not in the data; the meshes of models come after them.
-        let mut board = scene.meshes.iter().filter(|m| !m.is_empty());
+    pub(crate) fn follow(&mut self, whole: Scene3dData) -> Arc<Scene3dData> {
         let known = |id: &str| {
             let layer = SCENE.iter().find(|(layer, _)| *layer == id);
             layer.map_or("board", |(layer, _)| layer)
         };
-        let models = whole.meshes.iter().map(|m| m.component.is_some());
-        let layers = models.map(|model| {
-            if model {
-                return (PACKAGE, None);
-            }
-            board.next().map_or(("board", None), |m| {
-                (known(m.layer_id()), m.requires_layer())
-            })
+        let layers = whole.meshes.iter().map(|m| {
+            let layer = m.layer_id().map_or(PACKAGE, known);
+            (layer, m.requires_layer())
         });
         self.meshes = layers.collect();
         self.whole = Arc::new(whole);
