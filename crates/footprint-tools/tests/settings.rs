@@ -400,3 +400,64 @@ fn the_silkscreen_has_three_places() {
         }
     }
 }
+
+/// FP-LAND-4.5 and FP-LAND-6.9: the clearances and the drills of another board house.
+#[test]
+fn a_house_has_its_own_clearances_and_drills() {
+    let qfp = spec("jedec = 'LQFP-48-7x7-0.5'");
+    let gap = |s: Settings| {
+        let made = make(&qfp, s);
+        let row: Vec<_> = made.footprint.lands.iter().take(2).collect();
+        (row[0].center[1] - row[1].center[1]).abs() - row[0].size[1]
+    };
+    assert!(gap(Settings::default()) < 0.2 - 1e-6);
+    let wide = Settings {
+        least_gap: Some(0.2),
+        ..Settings::default()
+    };
+    assert!((gap(wide) - 0.2).abs() < 1e-9);
+
+    let qfn = spec("jedec = 'QFN-32-5x5-0.5'\n[pins.exposed]\nsize = [3.8, 3.8]");
+    let clearance = |s: Settings| {
+        let made = make(&qfn, s);
+        let lands = &made.footprint.lands;
+        let (lead, pad) = (&lands[0], &lands[lands.len() - 1]);
+        (lead.center[0].abs() - lead.size[0] / 2.0) - pad.size[0] / 2.0
+    };
+    assert!((clearance(Settings::default()) - 0.2).abs() < 1e-9);
+    let far = Settings {
+        exposed_clearance: Some(0.25),
+        ..Settings::default()
+    };
+    assert!((clearance(far) - 0.25).abs() < 1e-9);
+
+    let dip = spec("jedec = 'DIP-8'");
+    let drill = |s: Settings| make(&dip, s).footprint.lands[0].drill.expect("a hole");
+    assert!((drill(Settings::default()) - 1.05).abs() < 1e-9);
+    let coarse = Settings {
+        drill_step: Some(0.1),
+        ..Settings::default()
+    };
+    assert!((drill(coarse) - 1.1).abs() < 1e-9);
+
+    for bad in [
+        Settings {
+            least_gap: Some(-0.1),
+            ..Settings::default()
+        },
+        Settings {
+            exposed_clearance: Some(f64::NAN),
+            ..Settings::default()
+        },
+        Settings {
+            drill_step: Some(0.0),
+            ..Settings::default()
+        },
+    ] {
+        let made = generate_with(&dip, Pick::Nom, &BTreeMap::new(), &bad);
+        assert!(
+            matches!(made, Err(footprint_tools::Error::Invalid(_))),
+            "{bad:?}"
+        );
+    }
+}

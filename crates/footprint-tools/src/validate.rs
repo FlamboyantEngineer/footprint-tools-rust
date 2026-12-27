@@ -8,7 +8,7 @@ use crate::Error;
 use crate::dim::{Dim, Pick, Table};
 use crate::family::Dims;
 use crate::package::{Body, BodyKind, LandShape, Pin};
-use crate::spec::{Family, Pin1Mark, PinMap, Spec};
+use crate::spec::{Family, Pin1Mark, PinMap, Settings, Spec};
 
 /// Most lead positions of a leaded or no-lead package: many times the largest one made.
 pub(crate) const MAX_PINS: usize = 4096;
@@ -246,6 +246,24 @@ fn counts(family: &Family, pins: &PinMap) -> Result<(), Error> {
             "pins.exposed.vias.positions has {} entries: at most {MAX_PER_PAD}",
             vias.positions.len()
         ));
+    }
+    Ok(())
+}
+
+/// The clearances and the drill step of a house style.
+pub(crate) fn clearances(house: &Settings) -> Result<(), Error> {
+    for (name, value, at_least) in [
+        ("least_gap", house.least_gap, 0.0),
+        ("exposed_clearance", house.exposed_clearance, 0.0),
+        ("drill_step", house.drill_step, MIN_LENGTH),
+    ] {
+        if let Some(value) = value
+            && !(at_least..=MAX_VALUE).contains(&value)
+        {
+            return invalid(format!(
+                "the setting {name} of {value} mm must be between {at_least} and {MAX_VALUE} mm"
+            ));
+        }
     }
     Ok(())
 }

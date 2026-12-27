@@ -350,12 +350,12 @@ impl Spec {
 }
 
 /// What [`Generated::notes`] says about a spec. `shortened` when lead lands were.
-fn notes(spec: &Spec, family: &spec::Family, shortened: bool) -> Vec<String> {
+fn notes(spec: &Spec, family: &spec::Family, shortened: bool, settings: &Settings) -> Vec<String> {
     let mut out = Vec::new();
     if shortened {
         out.push(format!(
             "the lead lands are shortened to end {} mm from the exposed pad: check the heel joints",
-            ipc::LandPair::EXPOSED_CLEARANCE
+            settings.exposed_clearance()
         ));
     }
     let read: Vec<&str> = (family.symbols())
@@ -454,6 +454,7 @@ pub fn generate_with(
 ) -> Result<Generated, Error> {
     let (family, table, pinmap) = spec.resolved()?;
     validate::spec(spec, &family, &table, &pinmap)?;
+    validate::clearances(settings)?;
     let dims = family::Dims {
         table: &table,
         aliases: &spec.aliases,
@@ -558,7 +559,7 @@ pub fn generate_with(
         removed_pin1: removed_pin1(&family, &raw, &pinmap),
     };
     model::check(&package)?;
-    let mut notes = notes(spec, &family, raw.shortened);
+    let mut notes = notes(spec, &family, raw.shortened, settings);
     notes.extend(raw.notes.iter().cloned());
     let present = pinmap::present(&raw, &pinmap).count();
     // The footprint outlines the largest body.
