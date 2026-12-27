@@ -284,7 +284,7 @@ use ecad_model::board::Board;
 use footprint_tools::edit::{self, FootprintEdit, PadEdit};
 
 /// Longer lands, 0.1 mm further out, and what changed in words.
-fn longer(footprint: &Board) -> Result<(Board, Vec<String>), footprint_tools::Error> {
+fn longer(footprint: &Board) -> Result<(Board, Vec<String>), edit::EditError> {
     let edit = FootprintEdit {
         name: Some("SOIC-8_long".into()),
         pads: vec![PadEdit {
