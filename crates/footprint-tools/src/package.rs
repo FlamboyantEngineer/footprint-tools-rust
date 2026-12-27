@@ -153,27 +153,39 @@ pub struct Land {
     pub side: Option<Side>,
 }
 
+/// A slot is the convex hull of its two round ends. In a convex rounded rectangle the
+/// smaller of their two clearances is the clearance of the whole slot.
+pub(crate) fn rounded_ring(
+    size: [f64; 2],
+    radius: f64,
+    offset: [f64; 2],
+    width: f64,
+    slot: Option<HoleSlot>,
+) -> f64 {
+    let arm = slot.map_or([0.0; 2], |s| s.arm(width));
+    let end = |side: f64| {
+        let [x, y] = [0, 1].map(|k| size[k] / 2.0 - (offset[k] + side * arm[k]).abs());
+        if x < radius && y < radius {
+            radius - (radius - x).hypot(radius - y)
+        } else {
+            x.min(y)
+        }
+    };
+    end(-1.0).min(end(1.0)) - width / 2.0
+}
+
 impl Land {
     /// The least copper around the hole; `None` without one. The size of a free-form land is a
     /// box about its centre that is all copper.
     #[must_use]
     pub fn ring(&self) -> Option<f64> {
         let width = self.drill?;
-        let arm = self.slot.map_or([0.0; 2], |s| s.arm(width).map(f64::abs));
-        let half = self.size.map(|v| v / 2.0);
-        let short = half[0].min(half[1]);
-        let from_edge = match self.shape {
-            // Round ends about the middle line of the land.
-            LandShape::Oval | LandShape::Circle => {
-                let past = [0, 1].map(|k| (arm[k] - (half[k] - short)).max(0.0));
-                short - past[0].hypot(past[1])
-            }
-            LandShape::Rect
-            | LandShape::RoundRect(_)
-            | LandShape::Chamfered { .. }
-            | LandShape::Polygon(_) => (half[0] - arm[0]).min(half[1] - arm[1]),
+        let radius = match self.shape {
+            LandShape::Oval | LandShape::Circle => self.size[0].min(self.size[1]) / 2.0,
+            LandShape::RoundRect(k) => crate::ecad::corner_radius(self, k),
+            LandShape::Rect | LandShape::Chamfered { .. } | LandShape::Polygon(_) => 0.0,
         };
-        Some(from_edge - width / 2.0)
+        Some(rounded_ring(self.size, radius, [0.0; 2], width, self.slot))
     }
 
     /// The opening as a land of its own, for drawing.

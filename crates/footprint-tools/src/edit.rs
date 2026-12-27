@@ -291,13 +291,29 @@ fn change(p: &mut Pad, e: &PadEdit) -> Result<(), Error> {
     {
         return bad(why);
     }
-    if (e.size.is_some() || e.shape.is_some() || hole)
-        && p.has_plated_hole()
-        && land(p).ring().is_some_and(|ring| ring <= 5e-7)
-    {
+    if (look || hole) && p.has_plated_hole() && pad_ring(p).is_some_and(|ring| ring <= 5e-7) {
         return bad("the hole leaves no copper around it: the pad has to be larger");
     }
     Ok(())
+}
+
+/// Keep the offset in the pad frame, where the slot can approach either rounded corner.
+fn pad_ring(p: &Pad) -> Option<f64> {
+    let d = p.drill.as_ref()?;
+    let size = [to_mm(p.size.width), to_mm(p.size.height)];
+    let radius = match p.shape {
+        PadShape::Oval | PadShape::Circle => size[0].min(size[1]) / 2.0,
+        PadShape::RoundRect { corner_radius } => to_mm(corner_radius),
+        PadShape::Rect => 0.0,
+        _ => return land(p).ring(),
+    };
+    Some(crate::package::rounded_ring(
+        size,
+        radius,
+        [to_mm(d.offset.x), to_mm(d.offset.y)],
+        to_mm(d.diameter),
+        slot(d),
+    ))
 }
 
 fn change_hole(drill: &mut Drill, e: &PadEdit) -> Result<(), &'static str> {
@@ -907,12 +923,8 @@ pub fn changes(before: &Board, after: &Board) -> Vec<String> {
         } else if a.shape != b.shape {
             what.push("another shape".to_owned());
         }
-        if a.drill != b.drill {
-            what.push(
-                a.drill
-                    .as_ref()
-                    .map_or_else(|| "no hole".to_owned(), hole_text),
-            );
+        if a.drill != b.drill || slot_angle(a) != slot_angle(b) {
+            what.push(hole_text(a, ""));
         }
         if what.is_empty() {
             what.push("turned".to_owned());
@@ -920,9 +932,14 @@ pub fn changes(before: &Board, after: &Board) -> Vec<String> {
         line(what.join(", "), b.number.as_str());
         false
     });
-    let whole = |p: &Pad, what: &str| match &p.drill {
-        Some(d) if p.kind == PadKind::NonPlated => format!("unplated {} {what}", hole_text(d)),
-        _ => what.to_owned(),
+    let whole = |p: &Pad, what: &str| {
+        if p.kind == PadKind::NonPlated && p.drill.is_some() {
+            format!("unplated {}", hole_text(p, what))
+        } else if slot_angle(p).is_some() {
+            hole_text(p, what)
+        } else {
+            what.to_owned()
+        }
     };
     for p in left {
         line(whole(p, "removed"), &p.number);
@@ -954,11 +971,23 @@ pub fn changes(before: &Board, after: &Board) -> Vec<String> {
     out
 }
 
-fn hole_text(drill: &Drill) -> String {
+fn slot_angle(p: &Pad) -> Option<f64> {
+    let s = slot(p.drill.as_ref()?)?;
+    Some((p.rotation + s.rotation).rem_euclid(180.0))
+}
+
+fn hole_text(p: &Pad, what: &str) -> String {
+    let Some(drill) = &p.drill else {
+        return "no hole".to_owned();
+    };
     let width = to_mm(drill.diameter);
-    match slot(drill) {
-        Some(s) => format!("slot {width:.3} x {:.3} mm", s.length),
-        None => format!("hole {width:.3} mm"),
+    let space = if what.is_empty() { "" } else { " " };
+    match (slot(drill), slot_angle(p)) {
+        (Some(s), Some(angle)) => format!(
+            "slot {width:.3} x {:.3} mm{space}{what} at {angle:.3} degrees",
+            s.length
+        ),
+        _ => format!("hole {width:.3} mm{space}{what}"),
     }
 }
 
@@ -1242,7 +1271,7 @@ mod tests {
         let lines = changes(&before, &slotted).join("\n");
         for text in [
             "slot 0.800 x 1.800 mm",
-            "unplated slot 1.000 x 2.000 mm added",
+            "unplated slot 1.000 x 2.000 mm added at 30.000 degrees",
             "unplated hole 1.000 mm added",
         ] {
             assert!(lines.contains(text), "{lines}");
@@ -1275,6 +1304,33 @@ mod tests {
         assert_eq!((pad.mask, pad.paste), ([true; 2], [false; 2]));
         assert!(pad.has_plated_hole());
         assert_eq!(pad.drill.unwrap().slot_length, Some(2_000_000));
+    }
+
+    /// FP-EDIT-2.7, FP-EDIT-4.2
+    #[test]
+    fn turning_a_slot_or_rounding_its_pad_respects_the_ring() {
+        let before = board("jedec = 'DIP-8'");
+        let first = edit(
+            r#"{"pads":[{"numbers":["1"],"size":[2,2],"rotation":30,"shape":"round_rect",
+            "corner":0.2,"drill":0.6,"slot_length":2.4,"slot_rotation":45}]}"#,
+        );
+        let mut slotted = apply(&before, &first, None).unwrap();
+        let turn = edit(r#"{"pads":[{"numbers":["1"],"slot_rotation":-45}]}"#);
+        let turned = apply(&slotted, &turn, None).unwrap();
+        let lines = changes(&slotted, &turned).join("\n");
+        assert!(
+            lines.contains("slot 0.600 x 2.400 mm at 165.000 degrees"),
+            "{lines}"
+        );
+        let round = edit(r#"{"pads":[{"numbers":["1"],"corner":0.5}]}"#);
+        let e = apply(&slotted, &round, None).unwrap_err().to_string();
+        assert!(e.contains("no copper"), "{e}");
+
+        // Only the negative end of the slot crosses this rounded corner.
+        slotted.pads[0].drill.as_mut().unwrap().offset = Point::from_mm(-0.06, -0.06);
+        let e = apply(&slotted, &first, None).unwrap_err().to_string();
+        assert!(e.contains("no copper"), "{e}");
+        apply(&slotted, &turn, None).unwrap();
     }
 
     #[test]

@@ -37,8 +37,8 @@ anything is made from it, and what is made before it is drawn. For `explicit`, s
 
 - **FP-VAL-3.1** A package has at most 4096 positions, or a grid of at most 128 rows and 128 columns. A
   `dfn` has 2 to 4 terminals, a `round_can` 2 to 16 positions and a `header` 1 to 8 rows.
-- **FP-VAL-3.2** An exposed pad has 1 to 1024 paste windows in its grid, and its grid of vias at most
-  1024.
+- **FP-VAL-3.2** An exposed pad has 1 to 1024 paste windows in its grid and at most 1024 thermal
+  vias, whether on a grid or at specified positions.
 - **FP-VAL-3.3** A `custom` package can have zero pads for a mechanical part. Every other
   family must retain at least one pad after the pin map is applied.
 

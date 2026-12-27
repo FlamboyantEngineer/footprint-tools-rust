@@ -104,11 +104,41 @@ fn counts_are_bounded() {
         "paste_grid = [0, 1]",
         "vias = { drill = 0.2, diameter = 0.4, pitch = 1e-9 }",
         "vias = { drill = nan, diameter = 0.4, pitch = 1.0 }",
+        "vias = { drill = 1e-10, diameter = 0.4, pitch = 1.0 }",
+        "vias = { drill = 0.2, diameter = 0.2000001, pitch = 1.0 }",
     ] {
         refused(&format!(
             "jedec = \"QFN-32-5x5-0.5\"\n[pins.exposed]\n{exposed}"
         ));
     }
+}
+
+#[test]
+fn explicit_vias_obey_the_same_limit_as_a_grid() {
+    let positions = (0..1024)
+        .map(|i| {
+            format!(
+                "[{},{}]",
+                f64::from(i % 32 - 16) / 10.0,
+                f64::from(i / 32 - 16) / 10.0
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    let spec = |extra: &str| {
+        format!(
+            "jedec = 'QFN-32-5x5-0.5'\n[pins.exposed.vias]\n\
+         drill = 0.04\ndiameter = 0.08\npositions = [{positions}{extra}]"
+        )
+    };
+    let made = make(&spec("")).unwrap();
+    let holes = made.footprint.lands.iter().filter(|l| l.drill.is_some());
+    assert_eq!(holes.count(), 1024);
+    let message = refused(&spec(",[1.6,1.6]"));
+    assert!(
+        message.contains("positions") && message.contains("1024"),
+        "{message}"
+    );
 }
 
 /// Whatever one dimension or option is set to, the answer is a footprint or a message.
