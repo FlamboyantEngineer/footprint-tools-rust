@@ -193,8 +193,6 @@ pub struct ViewerApp {
     typed: Option<f64>,
     /// Fit the views to the next footprint: another one was chosen.
     refit: bool,
-    /// The color of the package in the list of layers, where it is not that of its first mesh.
-    package_color: Option<[f32; 4]>,
     pins: pins::Pins,
     wetting: wetting::Wetting,
     /// Show the spec's text next: a draft was read that needs checking.
@@ -247,7 +245,6 @@ impl ViewerApp {
             not_found: None,
             typed: None,
             refit: true,
-            package_color: None,
             pins: pins::Pins::default(),
             wetting: wetting::Wetting::default(),
             show_text: false,
@@ -432,7 +429,6 @@ impl ViewerApp {
         let through = self.pins.through;
         let inside = drawn.is_some() && has_inside(&spec, &g);
         self.pins.follow(board, drawn, inside);
-        self.package_color = detailed.as_ref().map(|_| body_color(&g));
         self.pins.by_class = detailed.is_some();
         if detailed.is_some() {
             // Its die is not what is looked at.
@@ -881,7 +877,7 @@ impl ViewerApp {
             }
         });
         self.wetting.legend(ui, rect, &self.pins.selected);
-        legend::scene(ui, rect, v, &self.pins.board, self.package_color);
+        legend::scene(ui, rect, v, &self.pins.board);
         let count = model_triangles(v.data());
         if count > 0 {
             let corner = rect.shrink2(egui::vec2(10.0, 8.0));
@@ -984,15 +980,6 @@ fn first_lead(g: &Generated) -> String {
     let names = g.model.solids.iter().map(|s| &s.name);
     let mut leads = names.filter(|n| n.starts_with("pin_"));
     leads.next().cloned().unwrap_or_default()
-}
-
-/// The color of the body, or of the first solid of a package without one.
-fn body_color(g: &Generated) -> [f32; 4] {
-    let mut all = g.model.solids.iter();
-    let first = all.clone().next();
-    all.find(|s| s.name == "body")
-        .or(first)
-        .map_or([0.5, 0.5, 0.5, 1.0], |s| s.color)
 }
 
 /// Turns the camera to the isometric direction, where the three axes look equally long in a

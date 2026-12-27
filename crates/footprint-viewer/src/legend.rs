@@ -3,11 +3,10 @@
 use std::sync::Arc;
 
 use ecad_draw::LayerKind;
-use ecad_egui::legend::{LayerAction, LayerList, LegendOptions, ListedLayer, layer_legend_with};
-use ecad_egui::{DrawingView, Scene3dView};
+use ecad_egui::legend::{LegendOptions, layer_legend_with};
+use ecad_egui::{DrawingView, Scene3dView, scene_legend_within};
 use ecad_model::Board;
 use eframe::egui;
-use egui::Color32;
 use pcb_scene3d::SceneLayer;
 use rusty_components::{Disclosure, IndicatorPosition, Theme};
 
@@ -96,37 +95,9 @@ pub(crate) fn color(view: &mut Scene3dView, colors: impl IntoIterator<Item = [f3
     view.set_data(data);
 }
 
-/// The layers of the scene. `package` is the color of the package in the list, where it is not that of
-/// its first mesh.
-pub(crate) fn scene(
-    ui: &egui::Ui,
-    rect: egui::Rect,
-    view: &mut Scene3dView,
-    board: &Board,
-    package: Option<[f32; 4]>,
-) {
-    let layers = view.layer_rows();
-    let rows = layers.iter().map(|row| {
-        let own = package.filter(|_| row.layer == SceneLayer::Models);
-        let own = own.map(|c| c.map(|v| (v * 255.0).round() as u8));
-        ListedLayer {
-            key: row.layer.id().to_owned(),
-            name: row.layer.label(board),
-            color: own.map_or(row.color, |[r, g, b, _]| Color32::from_rgb(r, g, b)),
-            shown: row.visible,
-            active: false,
-        }
-    });
-    let rows: Vec<ListedLayer> = rows.collect();
+/// The layers of the scene.
+pub(crate) fn scene(ui: &egui::Ui, rect: egui::Rect, view: &mut Scene3dView, board: &Board) {
     over(ui, rect, "layers-3d", |ui, height| {
-        match LayerList::new(&rows).max_height(height).show(ui) {
-            Some(LayerAction::ShowAll) => view.layers.set_all(true),
-            Some(LayerAction::HideAll) => view.layers.set_all(false),
-            Some(LayerAction::Only(i)) => view.layers.isolate(layers[i].layer),
-            Some(LayerAction::Toggle(i) | LayerAction::Activate(i)) => {
-                view.layers.set(layers[i].layer, !layers[i].visible);
-            }
-            _ => {}
-        }
+        scene_legend_within(ui, view, board, height);
     });
 }
