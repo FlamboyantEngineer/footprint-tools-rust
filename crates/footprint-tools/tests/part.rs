@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 
+use ecad_model::board::{ModelFormat, ModelSource};
 use footprint_tools::ipc::Density;
 use footprint_tools::part::Drawn;
 use footprint_tools::part::Files;
@@ -85,9 +86,20 @@ fn everything_to_check_is_in_one_list() {
     assert_eq!(mounted.components[0].models, library.components[0].models);
     assert_eq!((library.outlines.len(), mounted.outlines.len()), (0, 1));
 
-    let list = drawn.model_parts(Some(&mut file));
+    let list = drawn.model_parts(Some(&mut file)).expect("parts");
     assert_eq!(list.iter().filter(|p| p.pads.len() == 1).count(), 8);
-    assert_eq!(list, drawn.model_parts(None));
+    assert_eq!(list, drawn.model_parts(None).expect("parts"));
+
+    // A file that no longer reads is not a part without parts.
+    let mut bad = drawn.clone();
+    let model = bad.model.as_mut().expect("placed");
+    model.source = ModelSource::Embedded {
+        name: "a.step".into(),
+        data: b"ISO-10303-21;".to_vec().into(),
+    };
+    assert!(bad.model_parts(None).is_err());
+    bad.model.as_mut().expect("placed").format = ModelFormat::Wrl;
+    assert_eq!(bad.model_parts(None).expect("no parts"), []);
 }
 
 /// FP-PART-1.1
@@ -95,14 +107,16 @@ fn everything_to_check_is_in_one_list() {
 fn a_part_can_be_one_half_only() {
     let drawn = draw(Some(&symbol(2)), None, Files::default()).expect("draws");
     assert!(drawn.symbol.is_some() && drawn.library_board().is_none());
-    assert!(drawn.mounted_board(1.0).is_none() && drawn.model_parts(None).is_empty());
+    assert!(
+        drawn.mounted_board(1.0).is_none() && drawn.model_parts(None).expect("no parts").is_empty()
+    );
     let spec = Spec::from_toml(SOIC).expect("a spec");
     let drawn = draw(None, Some(&spec), Files::default()).expect("draws");
     assert_eq!(drawn.warnings, []);
     let made = drawn.footprint.as_ref().expect("a footprint");
     assert_eq!(drawn.library_board(), Some(ecad::library_board(made)));
     assert_eq!(
-        drawn.model_parts(None),
+        drawn.model_parts(None).expect("parts"),
         parts::of_model(&made.model, &made.footprint)
     );
 }
@@ -121,7 +135,7 @@ fn a_mechanical_part_has_nothing_to_check() {
     assert_eq!(model.rotation, [0.0; 3]);
     let board = drawn.library_board().expect("a footprint");
     assert_eq!(edit::describe(&board).contacts(), 0);
-    assert_ne!(drawn.model_parts(Some(&mut file)).len(), 0);
+    assert_ne!(drawn.model_parts(Some(&mut file)).expect("parts").len(), 0);
 }
 
 /// FP-PART-1.4

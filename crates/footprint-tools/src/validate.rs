@@ -51,6 +51,7 @@ pub(crate) fn spec(
     pins: &PinMap,
 ) -> Result<(), Error> {
     counts(family, pins)?;
+    family.check_prefix()?;
     // Every number of the spec, whatever field it is in.
     let resolved = Spec {
         dims: table.clone(),
@@ -258,19 +259,22 @@ pub(crate) fn spec(
     Ok(())
 }
 
-/// The line widths and text height of a house style.
+/// The lengths of a house style.
 pub(crate) fn settings(house: &Settings) -> Result<(), Error> {
-    for (name, v) in [
-        ("silk_width", house.silk_width),
-        ("fab_width", house.fab_width),
-        ("courtyard_width", house.courtyard_width),
-        ("text_height", house.text_height),
+    for (name, value, least) in [
+        ("silk_width", house.silk_width, MIN_LENGTH),
+        ("fab_width", house.fab_width, MIN_LENGTH),
+        ("courtyard_width", house.courtyard_width, MIN_LENGTH),
+        ("text_height", house.text_height, MIN_LENGTH),
+        ("least_gap", house.least_gap, 0.0),
+        ("exposed_clearance", house.exposed_clearance, 0.0),
+        ("drill_step", house.drill_step, MIN_LENGTH),
     ] {
-        if let Some(v) = v
-            && !(MIN_LENGTH..=MAX_VALUE).contains(&v)
+        if let Some(v) = value
+            && !(least..=MAX_VALUE).contains(&v)
         {
             let at = format!("settings.{name}");
-            let message = format!("{at} is {v}: {MIN_LENGTH} to {MAX_VALUE} mm");
+            let message = format!("{at} is {v}: {least} to {MAX_VALUE} mm");
             return field(at, message);
         }
     }
@@ -417,6 +421,17 @@ pub(crate) fn made(body: &Body, pins: &[Pin]) -> Result<(), Error> {
             && !(hole.is_finite() && hole > 0.0)
         {
             return invalid(format!("the hole of pad {} has no size", land.number));
+        }
+        // The hole of a free-form land was checked with it.
+        if let (Some(hole), None) = (land.drill, land.slot)
+            && !matches!(land.shape, LandShape::Polygon(_))
+            && hole > land.size[0].min(land.size[1]) - 1e-6
+        {
+            let [hole, x, y] = [hole, land.size[0], land.size[1]].map(|v| (v * 1e6).round() / 1e6);
+            return invalid(format!(
+                "the hole of pad {} ({hole} mm) leaves no copper of its {x} x {y} mm pad",
+                land.number
+            ));
         }
         if let (Some(width), Some(slot)) = (land.drill, land.slot) {
             if !slot.length.is_finite() || slot.length <= width || !slot.rotation.is_finite() {

@@ -2,7 +2,7 @@
 
 use super::forms::{PARTS, Place, bent, part, rod};
 use super::rounds;
-use super::surface::land_of;
+use super::surface::{land_of, on_two_feet};
 use super::{Dims, Ipc, LeadFamily, Options, Raw, Slot, hundredths};
 use crate::Error;
 use crate::dim::{Dim, Pick};
@@ -44,8 +44,7 @@ struct Sizes {
 }
 
 pub(super) fn shielded(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Raw, Error> {
-    let (bx, by, a) = (d.need("E")?, d.need("D")?, d.need("A")?);
-    let (l, foot, b) = (d.need("L")?, d.need("Lp")?, d.need("b")?);
+    let ([bx, by, a], [l, foot, b]) = on_two_feet(d, pick)?;
     let form = o.form.unwrap_or(Form::Shielded);
     let height = a.nominal();
     let ipc = Ipc::new(LeadFamily::InwardL { height }, o.ipc);

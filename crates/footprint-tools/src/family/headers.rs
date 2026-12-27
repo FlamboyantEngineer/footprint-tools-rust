@@ -38,6 +38,12 @@ pub(crate) struct Kind {
 }
 
 impl Kind {
+    /// Every prefix that says something else.
+    pub const PREFIXES: &'static [&'static str] = &[
+        "HDRV", "HDRRA", "HDRSV", "HDRSRA", "HDRBV", "HDRBRA", "SMHDRV", "SMHDRVR", "SMHDRRA",
+        "SMHDRSV", "SMHDRSVR", "SMHDRSRA", "SMHDRBV", "SMHDRBVR", "SMHDRBRA",
+    ];
+
     pub fn of(prefix: &str) -> Self {
         let plain = prefix.strip_prefix("SM");
         let rest = plain.unwrap_or(prefix);

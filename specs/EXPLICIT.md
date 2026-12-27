@@ -96,3 +96,5 @@ The limits are constants of `explicit::limits`:
   and mask-defined pads are kept. Angled corners become a polygon.
 - **FP-EXP-5.4** Thermal vias and mask openings of another shape than their land are refused. So is
   everything else that breaks a limit of this profile, by `build`.
+- **FP-EXP-5.5** The origin is that of the [component](COMPONENT.md#7-from-a-generated-package) of the package and of
+  its STEP file, `Generated::body_origin`.

@@ -8,6 +8,8 @@
 use std::marker::PhantomData;
 
 use ecad_model::Diagnostic;
+#[cfg(feature = "models")]
+use ecad_model::board::ModelFormat;
 use ecad_model::board::{Board, Model3d};
 use ecad_model::schematic::SchSymbol;
 use schematic_tools::pads::pad_map;
@@ -222,27 +224,32 @@ impl Drawn {
     }
 
     /// The parts of the 3D model (feature `models`), by whose ids colours are set. With the file that [`draw`] placed
-    /// a STEP model is not read again. Empty for a format without parts.
+    /// a STEP model is not read again. Empty for a format without parts, and without a footprint.
+    ///
+    /// # Errors
+    /// When a STEP file cannot be read, or the feature `step` that reads it is off.
     #[cfg(feature = "models")]
-    pub fn model_parts(&self, file: Option<&mut ModelFile>) -> Vec<Part> {
+    pub fn model_parts(&self, file: Option<&mut ModelFile>) -> Result<Vec<Part>, Error> {
         let Some(made) = &self.footprint else {
-            return Vec::new();
+            return Ok(Vec::new());
         };
         match (&self.model, file) {
-            (None, _) => parts::of_model(&made.model, &made.footprint),
-            (Some(model), Some(file)) => file.parts(model, &made.footprint).unwrap_or_default(),
+            (None, _) => Ok(parts::of_model(&made.model, &made.footprint)),
+            (Some(model), _) if model.format != ModelFormat::Step => Ok(Vec::new()),
+            (Some(model), Some(file)) => file.parts(model, &made.footprint),
             (Some(model), None) => supplied(model, made),
         }
     }
 }
 
 #[cfg(feature = "step")]
-fn supplied(model: &Model3d, made: &Generated) -> Vec<Part> {
-    parts::of_supplied(model, &made.footprint).unwrap_or_default()
+fn supplied(model: &Model3d, made: &Generated) -> Result<Vec<Part>, Error> {
+    parts::of_supplied(model, &made.footprint)
 }
 
-/// Without the STEP reader no model has parts.
 #[cfg(all(feature = "models", not(feature = "step")))]
-fn supplied(_: &Model3d, _: &Generated) -> Vec<Part> {
-    Vec::new()
+fn supplied(_: &Model3d, _: &Generated) -> Result<Vec<Part>, Error> {
+    Err(Error::Invalid(
+        "this build reads no STEP models (feature `step`)".into(),
+    ))
 }

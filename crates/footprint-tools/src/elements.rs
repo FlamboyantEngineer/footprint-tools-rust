@@ -30,6 +30,8 @@
 
 use std::collections::BTreeSet;
 
+use serde::{Deserialize, Serialize};
+
 use crate::Generated;
 use crate::inside;
 use crate::model::Model;
@@ -42,8 +44,9 @@ mod wettable;
 pub use volume::volumes;
 pub use wettable::{Facing, Finish, Flanks, Reach, Surface, SurfaceClass, wettable};
 
-/// What an element is. The order is that of [`of`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+/// What an element is. The order is that of [`of`]. As data it is its [`name`](Self::name).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Kind {
     /// The semiconductor die.
     Die,
@@ -72,6 +75,45 @@ pub enum Kind {
     Encapsulant,
     /// Any other body: ceramic, the plastic of a connector, glass.
     Housing,
+}
+
+impl Kind {
+    /// All of them, in their order.
+    pub const ALL: [Self; 13] = [
+        Self::Die,
+        Self::Resistive,
+        Self::Quartz,
+        Self::Pellet,
+        Self::Frame,
+        Self::Pad,
+        Self::Lead,
+        Self::Ball,
+        Self::Metal,
+        Self::Substrate,
+        Self::Insulator,
+        Self::Encapsulant,
+        Self::Housing,
+    ];
+
+    /// The word for it that starts the [`id`](Element::id) of an element, as `encapsulant`: the key of a
+    /// table of materials.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Die => "die",
+            Self::Resistive => "resistive",
+            Self::Quartz => "quartz",
+            Self::Pellet => "pellet",
+            Self::Frame => "frame",
+            Self::Pad => "pad",
+            Self::Lead => "lead",
+            Self::Ball => "ball",
+            Self::Metal => "metal",
+            Self::Substrate => "substrate",
+            Self::Insulator => "insulator",
+            Self::Encapsulant => "encapsulant",
+            Self::Housing => "housing",
+        }
+    }
 }
 
 /// One closed solid of a package.
@@ -168,21 +210,7 @@ pub fn of(made: &Generated) -> Vec<Element> {
     });
     let mut used = BTreeSet::new();
     for e in &mut elements {
-        let name = match e.kind {
-            Kind::Die => "die",
-            Kind::Resistive => "resistive",
-            Kind::Quartz => "quartz",
-            Kind::Pellet => "pellet",
-            Kind::Frame => "frame",
-            Kind::Pad => "pad",
-            Kind::Lead => "lead",
-            Kind::Ball => "ball",
-            Kind::Metal => "metal",
-            Kind::Substrate => "substrate",
-            Kind::Insulator => "insulator",
-            Kind::Encapsulant => "encapsulant",
-            Kind::Housing => "housing",
-        };
+        let name = e.kind.name();
         let first = (e.pin.as_ref()).map_or_else(|| name.to_owned(), |n| format!("{name}_{n}"));
         let mut id = first.clone();
         let mut n = 1;

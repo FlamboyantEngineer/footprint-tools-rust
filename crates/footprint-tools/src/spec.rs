@@ -34,7 +34,8 @@ pub use schema::schema;
 use serde::{Deserialize, Serialize};
 
 use crate::dim::{Dim, Table, Unit, unique_keys};
-use crate::ipc::{Density, Heels, IpcOverrides};
+pub use crate::family::{bga_row_index, bga_row_name};
+use crate::ipc::{Density, Heels, IpcOverrides, LandPair};
 use crate::package::{HoleSlot, Side};
 use crate::shape::FootprintDrawing;
 use crate::solid::Rgba;
@@ -486,7 +487,8 @@ pub enum Family {
         rows: usize,
         /// Columns (along X).
         cols: usize,
-        /// Every other position is left out, like the fields of one colour on a chessboard.
+        /// Every other position is left out, like the fields of one colour on a chessboard. Those of
+        /// `BGAS` are, whatever this says: a full grid of balls is a [`Family::Bga`].
         #[serde(default)]
         staggered: bool,
         /// Square lands or pillars instead of round ones.
@@ -654,14 +656,13 @@ impl Family {
             Family::TestPoint { .. } => 1,
             Family::Tab { pins, .. } => pins.saturating_add(1),
             Family::Header { rows, pins, .. } => rows.saturating_mul(*pins),
-            Family::GridArray {
-                rows,
-                cols,
-                staggered,
-                ..
-            } => {
+            Family::GridArray { rows, cols, .. } => {
                 let all = rows.saturating_mul(*cols);
-                if *staggered { all.div_ceil(2) } else { all }
+                if self.is_staggered() {
+                    all.div_ceil(2)
+                } else {
+                    all
+                }
             }
             Family::Dfn { pins, .. }
             | Family::Radial { pins, .. }
@@ -1510,6 +1511,43 @@ pub struct Settings {
     /// Height of the designator on the silkscreen and of the name on the fabrication layer, with
     /// lines of 15 % of it: 0.7 mm with lines of 0.1 mm, and 1 mm, when absent.
     pub text_height: Option<f64>,
+    /// Least gap between two calculated lands, mm; [`LandPair::LEAST_GAP`] when absent. A larger
+    /// one than 0.2 mm is also kept where the lands stay 0.2 mm apart without it: from an exposed
+    /// pad, and between the pads of plated holes.
+    pub least_gap: Option<f64>,
+    /// Least gap between calculated lead lands and an exposed pad's land or a tab's, mm;
+    /// [`LandPair::EXPOSED_CLEARANCE`] when absent.
+    pub exposed_clearance: Option<f64>,
+    /// Step that calculated drills are rounded up to, mm; [`Settings::DRILL_STEP`] when absent.
+    pub drill_step: Option<f64>,
+}
+
+impl Settings {
+    /// The usual [`drill_step`](field@Self::drill_step), mm.
+    pub const DRILL_STEP: f64 = 0.05;
+    /// The usual gap where [`least_gap`](field@Self::least_gap) is not enough for a good joint.
+    const WIDE_GAP: f64 = 0.2;
+
+    pub(crate) fn least_gap(&self) -> f64 {
+        self.least_gap.unwrap_or(LandPair::LEAST_GAP)
+    }
+
+    pub(crate) fn exposed_clearance(&self) -> f64 {
+        (self
+            .exposed_clearance
+            .unwrap_or(LandPair::EXPOSED_CLEARANCE))
+        .max(self.least_gap())
+    }
+
+    /// The gap between pads of plated holes, between the lands of flat leads that face each other
+    /// and between those of a chip array.
+    pub(crate) fn wide_gap(&self) -> f64 {
+        self.least_gap().max(Self::WIDE_GAP)
+    }
+
+    pub(crate) fn drill_step(&self) -> f64 {
+        self.drill_step.unwrap_or(Self::DRILL_STEP)
+    }
 }
 
 impl Default for Settings {
@@ -1533,6 +1571,9 @@ impl Default for Settings {
             fab_width: None,
             courtyard_width: None,
             text_height: None,
+            least_gap: None,
+            exposed_clearance: None,
+            drill_step: None,
         }
     }
 }

@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use ecad_model::board::PadShape;
-use footprint_tools::package::{Land, LandShape, Side};
+use footprint_tools::package::{Land, LandShape, Lead, Side};
 use footprint_tools::spec::{Corners, Naming};
 use footprint_tools::{
     Error, Generated, Pick, Settings, Spec, codes, ecad, export, generate, generate_with, jedec,
@@ -487,4 +487,101 @@ fn notes_tell_what_the_spec_did_not_get() {
     let soic = "jedec = \"MS-012-AA\"\ndims = { A3 = 0.2 }\n";
     assert_eq!(notes(&format!("{soic}{terminal}")), [""; 0]);
     assert_eq!(notes(soic), ["rows not used by this family: A3"]);
+}
+
+/// FP-PIN-2.2: joined pins that go through the board keep the hole that each lead needs.
+#[test]
+fn joined_pins_through_the_board_keep_their_holes() {
+    let header = "family = { type = 'header', prefix = 'HDRV', rows = 2, pins = 5 }\ndims = { A = 11.5, e = 2.54 }\n";
+    for part in ["jedec = 'DIP-8'\n", "jedec = 'TO-220-3'\n", header] {
+        let apart = make(part).expect("generates");
+        let merge = "[pins]\nmerge = [{ pins = ['1', '2'] }]";
+        let made = make(&format!("{part}{merge}")).expect("generates");
+        let holes = |g: &Generated| {
+            g.footprint
+                .lands
+                .iter()
+                .filter(|l| l.drill.is_some())
+                .count()
+        };
+        assert_eq!(holes(&made), holes(&apart), "{part}");
+        let joined = &made.package.pins[0];
+        assert_eq!(joined.leads.len(), 2, "{part}");
+        for lead in &joined.leads {
+            let Lead::Formed { seat, .. } = lead else {
+                panic!("{part}: {lead:?}");
+            };
+            let at = seat.center;
+            let own = joined.lands.iter().filter(|l| l.number == "1");
+            let holds = |l: &Land| {
+                let off = (l.center[0] - at[0]).hypot(l.center[1] - at[1]);
+                l.drill.is_some_and(|d| off < d / 4.0)
+            };
+            assert!(own.clone().any(holds), "{part}: no hole at {at:?}");
+        }
+        let note = made.notes.iter().find(|n| n.code == codes::JOINED_THROUGH);
+        assert!(
+            note.is_some_and(|n| n.message.contains("1, 2") && n.items == ["1", "2"]),
+            "{:?}",
+            made.notes
+        );
+    }
+}
+
+/// FP-LAND-4.4: lands that a spec puts over each other are kept, and a note names them.
+#[test]
+fn a_note_names_pads_that_overlap() {
+    let overlap = |text: &str| {
+        let made = make(text).expect("generates");
+        let own = (made.notes.into_iter()).filter(|n| n.code == codes::PADS_OVERLAP);
+        own.map(|n| n.message).collect::<Vec<_>>()
+    };
+    let soic = "jedec = 'MS-012-AA'\n[pins]\n";
+    let over = overlap(&format!("{soic}merge = [{{ pins = ['1', '3'] }}]"));
+    assert_eq!(over, ["pads overlap: 1 and 2"]);
+    assert_eq!(overlap(soic), [""; 0]);
+    // Pads of one number are one contact, and a pad without a number is no contact.
+    let mut both = String::from(CUSTOM);
+    both += &pad("1", "");
+    both += &pad("1", "at = [0.5, 0.0]");
+    both += &pad("", "at = [0.0, 0.5]");
+    assert_eq!(overlap(&both), [""; 0]);
+    // The boxes around these two meet, and they do not.
+    let mut round = String::from(CUSTOM);
+    round += &pad("1", "shape = 'circle'");
+    round += &pad("2", "shape = 'circle'\nat = [0.8, 0.8]");
+    assert_eq!(overlap(&round), [""; 0]);
+    let near = round.replace("0.8, 0.8", "0.6, 0.6");
+    assert_eq!(overlap(&near), ["pads overlap: 1 and 2"]);
+    let many: String = (0..20)
+        .map(|k| pad(&k.to_string(), "at = [0.0, 0.0]"))
+        .collect();
+    let many = overlap(&format!("{CUSTOM}{many}"));
+    assert_eq!(many.len(), 1);
+    assert!(many[0].ends_with("and 180 more"), "{many:?}");
+}
+
+/// FP-LAND-4.4: no built-in outline has lands over each other at any density level.
+#[test]
+fn no_built_in_outline_has_pads_that_overlap() {
+    for outline in jedec::all() {
+        for density in footprint_tools::ipc::Density::ALL {
+            let spec = Spec {
+                jedec: Some(outline.id.clone()),
+                ..Spec::default()
+            };
+            let settings = Settings {
+                density,
+                ..Settings::default()
+            };
+            let made = generate_with(&spec, Pick::Nom, &BTreeMap::new(), &settings);
+            let made = made.expect("generates");
+            assert!(
+                !made.notes.iter().any(|n| n.code == codes::PADS_OVERLAP),
+                "{} {density:?}: {:?}",
+                outline.id,
+                made.notes
+            );
+        }
+    }
 }

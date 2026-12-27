@@ -19,12 +19,8 @@ use crate::plan;
 use crate::solid::{Material, Rgba, Tip};
 use crate::spec::{Face, Finish, Form, MountingHole, Solder};
 
-/// Copper between two pads of a row at the least.
-const PAD_GAP: f64 = 0.2;
 /// Copper around a hole that still makes a joint where the pitch leaves no more.
 const LEAST_RING: f64 = 0.15;
-/// Step of the drills.
-const DRILL_STEP: f64 = 0.05;
 /// Diodes thinner than this are in glass unless the spec says otherwise (DO-34, DO-35, SOD-80).
 pub(super) const GLASS_BELOW: f64 = 2.1;
 /// Grid of the holes for leads that are bent to them.
@@ -131,8 +127,9 @@ pub(super) fn plated_within(
         Pin::Flat(_, c) if longer > 0.0 => c.maximum() * std::f64::consts::SQRT_2,
         Pin::Round(_) | Pin::Square(_) | Pin::Flat(..) => pin.across(),
     };
-    let step = |v: f64| (v / DRILL_STEP - 1e-6).ceil() * DRILL_STEP;
-    let room = pitch.map(|p| p - PAD_GAP);
+    let drills = o.settings.drill_step();
+    let step = |v: f64| (v / drills - 1e-6).ceil() * drills;
+    let room = pitch.map(|p| p - o.settings.wide_gap());
     // How much longer than wide the hole is along X and along Y, for a drill.
     let length = |drill: f64| match t.slot_length {
         Some(l) => Some(l),

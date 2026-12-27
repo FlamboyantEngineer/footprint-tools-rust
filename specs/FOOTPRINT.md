@@ -134,7 +134,8 @@ Main tests: [`tests/settings.rs`](../crates/footprint-tools/tests/settings.rs),
 
 ## 4. House style
 
-`Settings`, the options of `fptool` and the previewer's panel are the same choices.
+`Settings`, the options of `fptool` and the previewer's panel are the same choices, but for the last
+three, which only the library has.
 
 | Setting | Values | Default |
 | --- | --- | --- |
@@ -153,6 +154,8 @@ Main tests: [`tests/settings.rs`](../crates/footprint-tools/tests/settings.rs),
 | `via_drill`, `via_diameter` | millimetres | the spec's |
 | `silk_width`, `fab_width`, `courtyard_width` | millimetres | 0.12, 0.1 and 0.05 |
 | `text_height` | millimetres | 0.7 on the silkscreen, 1 on the fabrication layer |
+| `least_gap`, `exposed_clearance` | 0 to 1000 mm | 0.125, 0.2: see [LANDS.md](LANDS.md#4-clearances) |
+| `drill_step` | 0.001 to 1000 mm | 0.05 |
 
 - **FP-ART-4.1** Rounded pads have a radius of a quarter of their shorter side, at most 0.25 mm. A
   radius that the spec states is not limited to that.

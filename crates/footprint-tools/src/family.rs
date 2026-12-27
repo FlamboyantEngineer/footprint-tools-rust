@@ -12,6 +12,7 @@ mod grid;
 mod headers;
 mod inductors;
 mod lamps;
+mod prefixes;
 mod rounds;
 mod slug;
 mod surface;
@@ -186,14 +187,14 @@ impl Options<'_> {
 pub fn generate(family: &Family, d: &Dims, pick: Pick, o: &Options) -> Result<Raw, Error> {
     let mut raw = lay_out(family, d, pick, o)?;
     if o.drawn.is_none() {
-        part_neighbours(&mut raw);
+        part_neighbours(&mut raw, o.settings.least_gap());
     }
     Ok(raw)
 }
 
-/// Narrows the lands of a row whose fillets leave less than [`LandPair::LEAST_GAP`] between
-/// neighbours, which happens at pitches of 0.4 mm.
-fn part_neighbours(raw: &mut Raw) {
+/// Narrows the lands of a row whose fillets leave less than `least` between neighbours, which
+/// happens at pitches of 0.4 mm.
+fn part_neighbours(raw: &mut Raw, least: f64) {
     let mut noted = false;
     for side in [Side::Left, Side::Bottom, Side::Right, Side::Top] {
         let k = usize::from(side.out()[0] != 0.0);
@@ -205,7 +206,7 @@ fn part_neighbours(raw: &mut Raw) {
             (a.center[k] - b.center[k]).abs() - f64::midpoint(a.size[k], b.size[k])
         };
         let gap = row.windows(2).map(gap).fold(f64::INFINITY, f64::min);
-        let less = LandPair::LEAST_GAP - gap;
+        let less = least - gap;
         if less > 1e-6 {
             for i in row {
                 let width = &mut raw.slots[i].land.size[k];
@@ -216,8 +217,7 @@ fn part_neighbours(raw: &mut Raw) {
     }
     if noted {
         raw.notes.push(shorter(format!(
-            "the lands are narrower than their fillets ask for, to keep {} mm between neighbours",
-            LandPair::LEAST_GAP
+            "the lands are narrower than their fillets ask for, to keep {least} mm between neighbours"
         )));
     }
 }
@@ -294,14 +294,14 @@ fn lay_out(family: &Family, d: &Dims, pick: Pick, o: &Options) -> Result<Raw, Er
             prefix,
             rows,
             cols,
-            staggered,
             square,
+            ..
         } => {
             let grid = grid::Grid {
                 prefix,
                 rows: *rows,
                 cols: *cols,
-                staggered: *staggered || prefix == "BGAS",
+                staggered: family.is_staggered(),
                 square: *square,
                 ceramic: is_ceramic_grid(family, o.form),
             };
@@ -718,23 +718,22 @@ fn no_lead(d: &Dims, pick: Pick, o: &Options, sides: &[(Side, usize)]) -> Result
     let mut pair_y = o.lands(&ipc, &span(dy), &l, &b, true);
     let shortened = clear_exposed_pad(d, o, quad, &mut pair_x, &mut pair_y)?;
     let mut notes = Vec::new();
+    let least = o.settings.least_gap();
     if let (true, None, [(_, left), (_, top), ..]) = (quad, &o.drawn, sides) {
         let reach = |n: usize| (n as f64 - 1.0) / 2.0 * pitch;
-        if clear_corners([reach(*top), reach(*left)], &mut pair_x, &mut pair_y) {
+        if clear_corners([reach(*top), reach(*left)], least, &mut pair_x, &mut pair_y) {
             notes.push(shorter(format!(
-                "the lands at the corners meet at less than {} mm: all are shortened under the \
-                 package to keep it",
-                LandPair::LEAST_GAP
+                "the lands at the corners meet at less than {least} mm: all are shortened under the \
+                 package to keep it"
             )));
         }
     }
     let small = [(&mut pair_x, true), (&mut pair_y, quad)];
     for (pair, _) in small.into_iter().filter(|(_, used)| *used) {
-        if o.drawn.is_none() && pair.g < LandPair::LEAST_GAP - 1e-9 {
-            pair.g = LandPair::LEAST_GAP;
+        if o.drawn.is_none() && pair.g < least - 1e-9 {
+            pair.g = least;
             notes.push(shorter(format!(
-                "the lands across the package are shortened under it, to keep {} mm between them",
-                LandPair::LEAST_GAP
+                "the lands across the package are shortened under it, to keep {least} mm between them"
             )));
         }
     }
@@ -899,16 +898,16 @@ fn room_for_terminals(
 }
 
 /// Pulls the inner ends of the lands of a four-sided package back until those next to a corner
-/// are [`LandPair::LEAST_GAP`] apart. `reach` is how far the last leads are from the middle along
+/// are `least` apart. `reach` is how far the last leads are from the middle along
 /// X, at the top and bottom, and along Y, on the left and right. Says whether that moved any.
-fn clear_corners(reach: [f64; 2], x: &mut LandPair, y: &mut LandPair) -> bool {
+fn clear_corners(reach: [f64; 2], least: f64, x: &mut LandPair, y: &mut LandPair) -> bool {
     let step = 0.01;
     let mut moved = false;
     loop {
         let dx = (x.g / 2.0 - reach[0] - y.x / 2.0).max(0.0);
         let dy = (y.g / 2.0 - reach[1] - x.x / 2.0).max(0.0);
         let short = x.length().min(y.length()) < 0.15;
-        if dx.hypot(dy) >= LandPair::LEAST_GAP - 1e-9 || short {
+        if dx.hypot(dy) >= least - 1e-9 || short {
             return moved;
         }
         x.g += step;
@@ -949,7 +948,7 @@ fn clear_exposed_pad(
         .enumerate()
     {
         let inner = pair.g;
-        pair.keep_heels_from(size[k] / 2.0 + at[k].abs());
+        pair.keep_heels_from(size[k] / 2.0 + at[k].abs(), o.settings.exposed_clearance());
         moved |= pair.g > inner;
     }
     Ok(moved)
@@ -1267,11 +1266,11 @@ fn chip(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Raw, Error> {
     let ipc = Ipc::chip(&across, &t, o.ipc);
     let mut pair = o.lands(&ipc, &l, &band, &across, false);
     let mut notes = Vec::new();
-    if o.drawn.is_none() && pair.g < LandPair::LEAST_GAP {
-        pair.g = LandPair::LEAST_GAP;
+    let least = o.settings.least_gap();
+    if o.drawn.is_none() && pair.g < least {
+        pair.g = least;
         notes.push(shorter(format!(
-            "the lands are shorter than their fillets ask for, to keep {} mm between them",
-            LandPair::LEAST_GAP
+            "the lands are shorter than their fillets ask for, to keep {least} mm between them"
         )));
     }
     let shape = land_shape(o);
@@ -1375,11 +1374,11 @@ fn molded_flat(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Raw, E
     let ipc = Ipc::new(fam, o.ipc);
     let mut pair = o.lands(&ipc, &span, &foot, &b, false);
     let mut notes = Vec::new();
-    if o.drawn.is_none() && pair.g < LandPair::EXPOSED_CLEARANCE {
-        pair.g = LandPair::EXPOSED_CLEARANCE;
+    let least = o.settings.wide_gap();
+    if o.drawn.is_none() && pair.g < least {
+        pair.g = least;
         notes.push(shorter(format!(
-            "the lands are shorter than their fillets ask for, to keep {} mm between them",
-            LandPair::EXPOSED_CLEARANCE
+            "the lands are shorter than their fillets ask for, to keep {least} mm between them"
         )));
     }
     let shape = land_shape(o);
@@ -1442,7 +1441,7 @@ fn molded_flat(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Raw, E
     }
     let mut more = long.nominal() - foot.nominal();
     if o.drawn.is_none() {
-        more = more.min(pair.g - LandPair::EXPOSED_CLEARANCE);
+        more = more.min(pair.g - least);
     }
     let wider = plate.map_or(neck, |(wide, _)| wide).nominal() - b.nominal();
     let mut slots = Vec::new();

@@ -14,6 +14,14 @@ pub const UNUSED_ROW: &str = "footprint.spec.unused-row";
 pub const UNUSED_KEY: &str = "footprint.spec.unused-key";
 /// Extra pads without a contact in the 3D model; the items are their numbers.
 pub const PAD_WITHOUT_CONTACT: &str = "footprint.spec.pad-without-contact";
+/// The family does not know the prefix of its name; the item is the prefix.
+pub const UNKNOWN_PREFIX: &str = "footprint.spec.unknown-prefix";
+/// Joined pins that go through the board keep a hole and a pad each; the items are the pins.
+pub const JOINED_THROUGH: &str = "footprint.pins.joined-through";
+/// Pads of different numbers overlap; the items are the numbers.
+pub const PADS_OVERLAP: &str = "footprint.lands.overlap";
+/// The package has no room for the usual die, so nothing is drawn inside.
+pub const NO_ROOM_INSIDE: &str = "footprint.inside.no-room";
 /// What is drawn inside the package differs from what was asked, or is a guess.
 pub const INSIDE: &str = "footprint.inside.note";
 /// A 3D model fits more than one way around.

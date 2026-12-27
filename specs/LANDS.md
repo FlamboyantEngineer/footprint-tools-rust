@@ -113,7 +113,10 @@ What the symbols of each family are:
   moved apart, for the same 0.125 mm. The neighbouring lands of a `chip_array` are 0.2 mm apart, for a line of solder mask. The facing lands of a `molded_flat` stay 0.2 mm apart, and the leads of a `tab` 0.2 mm from
   its land. A note says so.
 - **FP-LAND-4.4** Drawn lands and `pins` are not moved. Nothing else is moved for clearance.
-  Overlapping lands are not an error.
+  Lands of different numbers that overlap or touch are not an error: one note names up to ten pairs of them.
+- **FP-LAND-4.5** `least_gap` and `exposed_clearance` of the [settings](FOOTPRINT.md#4-house-style) replace the
+  0.125 mm of 4.3 and the 0.2 mm that leads keep from an exposed pad or a tab. A `least_gap` over 0.2 mm also
+  holds everywhere that this file says 0.2 mm.
 
 ## 5. Drawn lands
 
@@ -152,8 +155,9 @@ What the symbols of each family are:
   the calculated length and makes slots for leads of every form; it is more than the width. `hole` is
   the width of a slot, and `pad` that of the pad around it. The pad has the same ring all round, unless
   6.5 leaves it less, and is an oval where a round hole has a circle.
+- **FP-LAND-6.9** `drill_step` of the settings replaces the 0.05 mm that calculated holes and slots are rounded up to.
 
 ## Known gaps
 
 - Paste for pin-in-paste soldering is not calculated. A plated hole gets none.
-- Lands that `pins` or `drawn` put too near each other are not reported.
+- Lands that `pins` or `drawn` put too near each other are only reported when they touch.

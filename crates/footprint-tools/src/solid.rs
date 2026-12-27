@@ -1526,6 +1526,33 @@ impl Solid {
         self
     }
 
+    /// The solid moved by this much, with the surfaces that its facets stand for.
+    #[must_use]
+    pub fn moved(mut self, by: P3) -> Self {
+        for v in &mut self.vertices {
+            *v = add(*v, by);
+        }
+        match &mut self.exact {
+            Some(Exact::Sphere { center, .. } | Exact::Cylinder { center, .. }) => {
+                *center = add(*center, by);
+            }
+            Some(Exact::TruncatedSphere { center, z0, z1, .. }) => {
+                *center = add(*center, by);
+                *z0 += by[2];
+                *z1 += by[2];
+            }
+            None => {}
+        }
+        for c in &mut self.curves {
+            c.center = add(c.center, by);
+        }
+        // The other point of each is a direction.
+        for [at, _] in &mut self.blends {
+            *at = add(*at, by);
+        }
+        self
+    }
+
     /// A flat horizontal surface at height `z` covering a region: polygons, each an outline
     /// with any number of holes (any winding). Each polygon is one upward face with inner
     /// loops, so a letter is a single clean face rather than a stack of pieces.

@@ -128,8 +128,11 @@ A manufacturer's model for a generated footprint is [another thing](SUPPLIED-MOD
 - **FP-COMP-7.1** `from_generated` gives the model that `generate` made of any family as a supplied part:
   every solid bound to its contact, rounded leads included, in the colours of the spec. Markings belong
   to the body.
-- **FP-COMP-7.2** Its bounds are those of the picked dimensions. Its STEP file comes from
-  `export::step`, as it has no exact blocks.
+- **FP-COMP-7.2** Its bounds are those of the picked dimensions. Its origin is `Generated::body_origin`, the
+  middle of the largest body with what sticks out of it. A tab or a row of pins at one side leaves that off the
+  origin of the footprint. Its STEP file, about the same origin, comes from `export::step` of
+  `Generated::model_about_body`, as it has no exact blocks. `Generated::model` is in the frame of the
+  footprint, for a library with both.
 - **FP-COMP-7.3** `drawn` gives the generated model as a view, in the place it has on its footprint, for
   every package, also one whose pads share a number. Each mesh has the number of its pin. The slots
   are 0 for the body, 1 for metal, 2 for markings and 3 for a substrate. `Faces::All` has every face but

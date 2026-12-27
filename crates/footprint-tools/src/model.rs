@@ -151,6 +151,19 @@ impl Model {
         }
         (lo, hi)
     }
+
+    /// The model moved by this much, with its markings.
+    #[must_use]
+    pub fn moved(mut self, by: [f64; 3]) -> Self {
+        self.solids = (self.solids.into_iter()).map(|s| s.moved(by)).collect();
+        for m in &mut self.markings {
+            // On the other sides they count from the middle of the side.
+            if m.face == Face::Top {
+                m.at = [m.at[0] + by[0], m.at[1] + by[1]];
+            }
+        }
+        self
+    }
 }
 
 /// Colours of one model.

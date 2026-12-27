@@ -51,7 +51,7 @@
 //! | Get one from a package name | [`lookup`] |
 //! | Draft one from a datasheet | [`table`], [`drawing`], `pdf` |
 //! | Tell which datasheet it is | [`datasheet`] |
-//! | Lay out the package | [`family`], [`ipc`], [`pinmap`], giving a [`Package`] |
+//! | Lay out the package | [`ipc`] for the lands, giving a [`Package`] |
 //! | Draw the footprint | [`footprint`], and [`shape`] for drawings of its own |
 //! | Build the 3D model | [`model`] from [`solid`], or [`supplied`] for a manufacturer's |
 //! | Name and colour its parts | [`parts`] |
@@ -107,7 +107,7 @@ pub mod explicit;
 pub mod export;
 #[cfg(feature = "models")]
 mod faceted;
-pub mod family;
+mod family;
 pub mod footprint;
 mod inside;
 pub mod ipc;
@@ -123,7 +123,7 @@ pub mod part;
 pub mod parts;
 #[cfg(feature = "pdf")]
 pub mod pdf;
-pub mod pinmap;
+mod pinmap;
 pub mod plan;
 mod resistance;
 mod rows;
@@ -361,6 +361,21 @@ pub struct Generated {
 }
 
 impl Generated {
+    /// The origin of a component of this package, in the frame of its footprint and
+    /// [`model`](Self::model): the middle of the largest body with what sticks out of it. A tab or
+    /// a row of pins at one side leaves it off the origin of the footprint. The lands of
+    /// [`explicit::from_generated`] and the parts of [`component::from_generated`] are about it.
+    pub fn body_origin(&self) -> [f64; 2] {
+        seat::origin(self)
+    }
+
+    /// The model about [`body_origin`](Self::body_origin): what the STEP file of a component of
+    /// this package is written from.
+    pub fn model_about_body(&self) -> Model {
+        let [x, y] = self.body_origin();
+        self.model.clone().moved([-x, -y, 0.0])
+    }
+
     /// Whether the solid `name` of the model is a solder ball.
     pub(crate) fn is_ball(&self, name: &str) -> bool {
         let number = name.strip_prefix("pin_").unwrap_or_default();
@@ -386,12 +401,17 @@ impl Spec {
 }
 
 /// What [`Generated::notes`] says about a spec. `shortened` when lead lands were.
-fn notes(spec: &Spec, family: &spec::Family, shortened: bool) -> Vec<Diagnostic> {
+fn notes(
+    spec: &Spec,
+    family: &spec::Family,
+    shortened: bool,
+    settings: &Settings,
+) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     if shortened {
         let text = format!(
             "the lead lands are shortened to end {} mm from the exposed pad: check the heel joints",
-            ipc::LandPair::EXPOSED_CLEARANCE
+            settings.exposed_clearance()
         );
         out.push(Diagnostic::warning(codes::LANDS_SHORTENED, text));
     }
@@ -426,6 +446,8 @@ fn notes(spec: &Spec, family: &spec::Family, shortened: bool) -> Vec<Diagnostic>
         let note = Diagnostic::warning(codes::PAD_WITHOUT_CONTACT, text);
         out.push(bare.into_iter().fold(note, Diagnostic::about));
     }
+    // Whether it is an error was checked before.
+    out.extend(family.check_prefix().ok().flatten());
     let mut unused = |key: &str| {
         let text = format!("{key} is not used by this family");
         out.push(Diagnostic::warning(codes::UNUSED_KEY, text).about(key));
@@ -557,7 +579,7 @@ pub fn generate_with(
     }
     // Bottom terminals are inside the body, as those of a no-lead family are.
     let terminal = (dims.get("A3").map_or(0.2, |a3| a3.pick(pick))).min(raw.body.z1 * 0.9);
-    let pins = pinmap::apply(&raw, &pinmap, pick, terminal, settings)?;
+    let (pins, joined) = pinmap::apply(&raw, &pinmap, pick, terminal, settings)?;
     if pins.is_empty() && !matches!(family, spec::Family::Custom { .. }) {
         return Err(Error::Invalid("the package has no pads".into()));
     }
@@ -602,8 +624,10 @@ pub fn generate_with(
         removed_pin1: removed_pin1(&family, &raw, &pinmap),
     };
     model::check(&package)?;
-    let mut notes = notes(spec, &family, raw.shortened);
+    let mut notes = notes(spec, &family, raw.shortened, settings);
     notes.extend(raw.notes.iter().cloned());
+    notes.extend(joined);
+    notes.extend(pinmap::overlaps(&package));
     let present = pinmap::present(&raw, &pinmap).count();
     // The footprint outlines the largest body.
     let largest = if pick == Pick::Max {
@@ -777,8 +801,7 @@ pub fn generate_with(
     fields.extend(code.map(|c| ("resistance_code".into(), c)));
     let mut model = model::build(&package, &pin1, &markings, &fields, palette);
     if let Some(asked) = &spec.inside {
-        let said = inside::add(asked, &family, &package, &mut model.solids)?;
-        notes.extend((said.into_iter()).map(|n| Diagnostic::warning(codes::INSIDE, n)));
+        notes.extend(inside::add(asked, &family, &package, &mut model.solids)?);
     }
     // The colours of a supplied model are for its own parts.
     if let Some(own) = spec.model.as_ref().filter(|m| m.file.is_empty()) {

@@ -185,7 +185,7 @@ impl Footprint {
 
 /// Where the silkscreen outline goes.
 #[derive(Debug, Clone, Copy)]
-pub enum SilkOutline<'a> {
+pub(crate) enum SilkOutline<'a> {
     /// A box around the lands and the body.
     Outer,
     /// Along the edge of the largest body.
@@ -196,7 +196,7 @@ pub enum SilkOutline<'a> {
 
 /// Silkscreen and other drawing parameters.
 #[derive(Debug, Clone, Copy)]
-pub struct DrawOptions<'a> {
+pub(crate) struct DrawOptions<'a> {
     /// Where the silkscreen outline goes.
     pub silk: SilkOutline<'a>,
     /// Silkscreen width.
@@ -219,7 +219,7 @@ pub struct DrawOptions<'a> {
 
 /// What marks pin 1 on the silkscreen, besides the angled corner of the outline.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Pin1Silk {
+pub(crate) enum Pin1Silk {
     /// Nothing.
     Bare,
     /// A dot beside its land.
@@ -257,7 +257,7 @@ fn round_out(v: f64, grid: f64) -> f64 {
 }
 
 /// Builds the footprint of a package.
-pub fn build(
+pub(crate) fn build(
     name: &str,
     description: &str,
     tags: &[String],

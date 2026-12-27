@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use footprint_tools::component::{self, Faces, Role};
 use footprint_tools::solid::{Material, Solid};
-use footprint_tools::{Error, Generated, Pick, Spec, generate, jedec};
+use footprint_tools::{Error, Generated, Pick, Spec, codes, generate, jedec};
 
 fn made(text: &str, pick: Pick) -> Result<Generated, Error> {
     generate(&Spec::from_toml(text)?, pick, &BTreeMap::new())
@@ -956,4 +956,28 @@ fn a_small_dfn_has_its_die_on_a_ledge() {
     let (die, own, other) = (bounds(&g, "die"), bounds(&g, "pin_1"), bounds(&g, "pin_2"));
     assert!((die.0[2] - own.1[2]).abs() < 1e-9);
     assert!(own.0[0] < die.0[0] && die.1[0] < own.1[0] && own.1[0] < other.0[0]);
+}
+
+/// FP-BODY-7.27: an estimate that does not fit is left out, and a size that the spec gives is an error.
+#[test]
+fn a_package_without_room_for_the_usual_die_has_no_inside() {
+    let thin = "family = { type = 'tab', pins = 2 }\n\
+                dims = { A = 0.45, E = 9.9, E1 = 6.1, D = 6.6, L = 1.5, b = 0.8, c = 0.4, e = 4.58, E2 = 5.5, D2 = 5.3 }\n";
+    let plain = made(thin, Pick::Nom).expect("generates");
+    let spec = Spec::from_toml(thin).expect("a spec").for_analysis();
+    let with = generate(&spec, Pick::Nom, &BTreeMap::new()).expect("generates");
+    assert_eq!(with.model, plain.model);
+    let notes: Vec<_> = with
+        .notes
+        .iter()
+        .filter(|n| !plain.notes.contains(n))
+        .collect();
+    assert_eq!(notes.len(), 1);
+    assert!(
+        notes[0].message.contains("no room for the usual die"),
+        "{notes:?}"
+    );
+    assert_eq!(notes[0].code, codes::NO_ROOM_INSIDE);
+    let given = made(&format!("{thin}[inside]\ndie_thickness = 0.1"), Pick::Nom);
+    assert!(matches!(given, Err(Error::Invalid(m)) if m.contains("0.100 mm thick")));
 }
