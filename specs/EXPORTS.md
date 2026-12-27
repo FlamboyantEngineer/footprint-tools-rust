@@ -32,8 +32,8 @@ All writers return bytes or text and cannot fail. Heights are measured from the 
 - **FP-FILE-1.5** glTF: one node and mesh per solid, one material per colour. Leads are metallic. The
   root node turns the model to Y up.
 - **FP-FILE-1.6** STL: all solids in one mesh, without names and colours.
-- **FP-FILE-1.7** `export::safe_name` makes a name safe for files: letters, digits, `-`, `_`, `.` and `+`
-  stay, everything else becomes `_`.
+- **FP-FILE-1.7** `export::safe_name` makes a name safe for files: `/ \ : * ? " < > |` and control
+  characters become `_`, everything else stays, blanks at the ends aside.
 - **FP-FILE-1.8** VRML and glTF only draw, so they leave out what no one can see: faces inside or against
   other solids, such as the ends of leads in a body, and solids inside others. A face that is partly
   inside is cut back where that takes no more triangles. Clear solids and ink hide nothing. STEP and STL
