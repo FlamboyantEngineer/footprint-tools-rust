@@ -77,7 +77,7 @@ fn two_specs_of_one_name_write_nothing() {
     let dir = folder("names");
     let spec = |name: &str| format!("jedec = \"0603\"\nname = \"{name}\"\n");
     // The same file on a system that does not tell upper and lower case apart.
-    for (file, name) in [("a", "Part 1"), ("b", "part_1"), ("c", "Part 2")] {
+    for (file, name) in [("a", "Part/1"), ("b", "part_1"), ("c", "Part 2")] {
         std::fs::write(dir.join(file).with_extension("toml"), spec(name)).expect("writes");
     }
     let before = files(&dir);

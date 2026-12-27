@@ -375,12 +375,7 @@ impl ViewerApp {
         };
         // Those of the detailed model, which is made for them alone.
         let detailed = if self.wetting.shown && supplied.is_none() {
-            match generate_with(
-                &spec.for_analysis(),
-                self.pick,
-                &self.edited,
-                &self.settings,
-            ) {
+            match generate_with(&spec.for_analysis(), self.pick, &given, &self.settings) {
                 Ok(detailed) => Some(detailed),
                 Err(e) => {
                     self.status = Err(e.to_string());
@@ -1646,7 +1641,7 @@ mod tests {
     /// The model of the spec as it stands.
     fn made(h: &Harness<'_, ViewerApp>) -> footprint_tools::model::Model {
         let spec = Spec::from_toml(&h.state().spec_text).expect("a spec");
-        let made = generate_with(&spec, Pick::Nom, &BTreeMap::new(), &Settings::default());
+        let made = generate_with(&spec, Pick::Nom, &h.state().values, &Settings::default());
         made.expect("generates").model
     }
 
@@ -1808,7 +1803,8 @@ mod tests {
         let mut h = window([1500.0, 950.0], "0603");
         let made = |package: &str| {
             let spec = Spec::from_toml(&format!("jedec = \"{package}\"")).expect("a spec");
-            let made = generate_with(&spec, Pick::Nom, &BTreeMap::new(), &Settings::default());
+            let example = [("resistance".to_owned(), EXAMPLE_RESISTANCE.to_owned())].into();
+            let made = generate_with(&spec, Pick::Nom, &example, &Settings::default());
             let wrl = export::wrl::write(&made.expect("generates").model);
             let read = read_bytes(wrl.as_bytes(), ModelFormat::Wrl).expect("a model");
             read.meshes.iter().map(|m| m.indices.len() / 3).sum()
