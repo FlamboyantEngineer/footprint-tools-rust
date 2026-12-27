@@ -131,6 +131,30 @@ fn a_position_is_missing_or_merged_only_where_it_is() {
 }
 
 #[test]
+fn a_merge_uses_the_first_listed_position_still_present() {
+    let text = "jedec = 'MS-012-AA'\n[pins]\n\
+        numbers = ['1', '2', '3', '4', 'A', 'B', 'C', '8']\n\
+        missing = ['7']\nmerge = [{ pins = ['7', '6', '5'], pad = 'separate' }]\n";
+    let made = make(text).expect("two joined positions");
+    let pin = &made.package.pins[4];
+    assert_eq!(pin.id, "6");
+    assert_eq!(pin.lands.len(), 2);
+    assert!(pin.lands.iter().all(|l| l.number == "B"));
+    assert_eq!(pin.leads.len(), 2);
+
+    let edits = "rename = { 5 = 'ignored', 6 = 'OUT' }\n\
+        overrides = { 6 = { size = [1.5, 0.5] } }\nno_lead = ['6']";
+    let edited = make(&format!("{text}{edits}")).expect("edits of the merged pin");
+    let pin = &edited.package.pins[4];
+    assert!(pin.leads.is_empty(), "{:?}", pin.leads);
+    assert_eq!(pin.lands.len(), 2);
+    for land in &pin.lands {
+        assert_eq!(land.number, "OUT");
+        assert_eq!(land.size, [1.5, 0.5]);
+    }
+}
+
+#[test]
 fn units_are_for_the_dimension_table_only() {
     let mil =
         "units = \"mil\"\nfamily = { type = \"custom\" }\ndims = { A = 40, D = 200, E = 200 }\n";

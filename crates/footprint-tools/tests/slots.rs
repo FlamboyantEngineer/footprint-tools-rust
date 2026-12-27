@@ -121,6 +121,44 @@ fn an_extra_pad_has_a_slot() {
     assert!(e.contains("no drill"), "{e}");
 }
 
+/// FP-PIN-3.3, FP-PIN-3.6
+#[test]
+fn a_free_form_slot_uses_the_copper_under_the_mask() {
+    let pad = |slot: &str| {
+        custom(&format!(
+            "[[pins.extra]]\nnumber = '1'\nboxes = [[0, 0, 1, 1], [0.5, 0, 1.5, 1]]\n\
+             mask_defined = 0.2\ndrill = 0.3\n{slot}"
+        ))
+    };
+    let g = make(&pad("slot_length = 1.1"));
+    let land = &g.footprint.lands[0];
+    assert!(close(land.ring().unwrap(), 0.15));
+    let made = &ecad::pads(land)[0];
+    assert_eq!(made.mask_margin, Some(-200_000));
+    assert_eq!(made.drill.unwrap().slot_length, Some(1_100_000));
+    let PadShape::Custom { polygons } = &made.shape else {
+        panic!("expected free-form copper");
+    };
+    let bounds = polygons[0].outline.bbox();
+    assert_eq!((bounds.min.x, bounds.max.x), (-700_000, 1_200_000));
+    // A second box can expose both ends while the first still locates the drill.
+    let joined = pad("slot_length = 1.1").replace("[0.5, 0, 1.5, 1]", "[-0.2, 0, 1.2, 1]");
+    let g = make(&joined);
+    assert!(
+        g.footprint.lands[0]
+            .center
+            .into_iter()
+            .all(|v| close(v, 0.5))
+    );
+    for slot in [
+        "slot_length = 1.4",
+        "slot_length = 1.7\nslot_rotation = 45\nradius = 0.6",
+    ] {
+        let error = try_make(&pad(slot)).unwrap_err().to_string();
+        assert!(error.contains("leaves no ring"), "{error}");
+    }
+}
+
 /// FP-PIN-3.3
 #[test]
 fn a_diagonal_slot_must_fit_the_rounded_corners() {

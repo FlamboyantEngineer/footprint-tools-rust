@@ -20,8 +20,9 @@ Main tests: [`tests/rules.rs`](../crates/footprint-tools/tests/rules.rs),
 
 ## 2. Merged pins and overrides
 
-- **FP-PIN-2.1** `merge` joins the listed positions into one pin with the id of its first position. Its
-  `number` is given or, absent or blank, that of the first position.
+- **FP-PIN-2.1** `merge` joins the listed positions into one pin. The first position in the group’s list
+  that remains after `numbers` and `missing` gives the pin its id and, unless `number` is supplied
+  and nonblank, its pad number. Separate lands and leads keep their physical order.
 - **FP-PIN-2.2** `pad = "bbox"` (default) makes one land over the bounds of the lands. Balls of one row
   or column join into an oval, those of several into a rectangle with corners as round as the balls',
   at most 0.25 mm. So the land covers theirs, and where it joins a whole rectangle of the grid it is
@@ -51,11 +52,13 @@ Main tests: [`tests/rules.rs`](../crates/footprint-tools/tests/rules.rs),
 - **FP-PIN-3.3** `drill` makes a plated through hole, with copper and mask openings on both faces and no
   paste. It is smaller than the shorter side of its copper. `slot_length` makes the hole a slot of that
   length and `drill` wide, turned by `slot_rotation` from the X axis of the pad. It is longer than wide,
-  and copper surrounds both ends even at rounded corners. An extra pad may have a blank number, as a
-  mechanical one that no net reaches.
+  and copper surrounds both ends even at rounded corners. On a free-form pad the slot must fit
+  inside the first copper box, including its growth under the mask, and clear every edge of the
+  finished copper polygon. An extra pad may have a blank number, as a mechanical one that no net reaches.
 - **FP-PIN-3.4** `boxes` gives a free-form land as a union of boxes `[x0, y0, x1, y1]` in footprint
   coordinates. It replaces `at`, `size`, `rotation` and `shape`. The boxes must join into one piece
-  without a hole.
+  without a hole. The joined outlines of the copper and any separate opening must each retain
+  positive area after rounding to whole nanometres and removing straight edges.
 - **FP-PIN-3.5** The corners of a free-form land are rounded to `radius`, by default a quarter of the
   narrowest box, at most 0.25 mm. `corner_radii` lists corners with another radius as
   `[x, y, radius]`, matched within 0.001 mm.

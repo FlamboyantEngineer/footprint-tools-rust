@@ -184,9 +184,57 @@ pub(crate) fn rounded_ring(
     end(-1.0).min(end(1.0)) - width / 2.0
 }
 
+/// A slot sweeps a disk along a segment. In its frame, check every copper edge
+/// against the segment, including the chords of rounded corners.
+fn polygon_slot_ring(copper: &[[f64; 2]], slot: HoleSlot, width: f64) -> f64 {
+    use ecad_model::geometry::{mm, to_mm};
+
+    let (sin, cos) = slot.rotation.to_radians().sin_cos();
+    let half = ((slot.length - width) / 2.0).max(0.0);
+    let local = |p: &[f64; 2]| {
+        let [x, y] = p.map(|v| to_mm(mm(v)));
+        [x * cos + y * sin, y * cos - x * sin]
+    };
+    let mut inside = false;
+    let mut distance = f64::INFINITY;
+    for (a, b) in copper.iter().zip(copper.iter().cycle().skip(1)) {
+        let [x, y] = local(a);
+        let [u, v] = local(b);
+        let (dx, dy) = (u - x, v - y);
+        if (y > 0.0) != (v > 0.0) {
+            let crossing = x - y * dx / dy;
+            if crossing.abs() <= half {
+                return -width / 2.0;
+            }
+            inside ^= crossing > 0.0;
+        }
+        // Disjoint segments are closest at an endpoint of at least one of them.
+        distance = distance.min((x.abs() - half).max(0.0).hypot(y));
+        let squared = dx * dx + dy * dy;
+        if squared > 0.0 {
+            for end in [-half, half] {
+                let t = (((end - x) * dx - y * dy) / squared).clamp(0.0, 1.0);
+                distance = distance.min((x + t * dx - end).hypot(y + t * dy));
+            }
+        }
+    }
+    if !inside {
+        return -width / 2.0;
+    }
+    distance - width / 2.0
+}
+
 impl Land {
-    /// The least copper around the hole; `None` without one. The size of a free-form land is a
-    /// box about its centre that is all copper.
+    /// A free-form land grown under the mask keeps the first opening box as its anchor.
+    pub(crate) fn ring_size(&self) -> [f64; 2] {
+        match (&self.shape, self.mask_margin) {
+            (LandShape::Polygon(_), Some(m)) if m < 0.0 => self.size.map(|v| v - 2.0 * m),
+            _ => self.size,
+        }
+    }
+
+    /// The least copper around the hole, limited to the first copper box of a free-form land.
+    /// Returns `None` without a hole.
     #[must_use]
     pub fn ring(&self) -> Option<f64> {
         let width = self.drill?;
@@ -195,7 +243,11 @@ impl Land {
             LandShape::RoundRect(k) => crate::ecad::corner_radius(self, k),
             LandShape::Rect | LandShape::Chamfered { .. } | LandShape::Polygon(_) => 0.0,
         };
-        Some(rounded_ring(self.size, radius, [0.0; 2], width, self.slot))
+        let ring = rounded_ring(self.ring_size(), radius, [0.0; 2], width, self.slot);
+        if let (LandShape::Polygon(copper), Some(slot)) = (&self.shape, self.slot) {
+            return Some(ring.min(polygon_slot_ring(copper, slot, width)));
+        }
+        Some(ring)
     }
 
     /// Its copper as an outline on the footprint, grown by `by` unless it is free-form. Cut corners are

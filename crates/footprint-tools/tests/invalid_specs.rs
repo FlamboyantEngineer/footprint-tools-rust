@@ -130,6 +130,43 @@ fn impossible_pads_and_markings_are_refused() {
 }
 
 #[test]
+fn free_form_copper_and_openings_need_an_outline_after_rounding() {
+    let tiny = "[[0.0, 0.0, 0.00001, 0.00001]]";
+    let full = "[[-0.5, -0.5, 0.5, 0.5]]";
+    for (boxes, metal) in [(tiny, full), (full, tiny)] {
+        let text =
+            format!("{CUSTOM}[[pins.extra]]\nnumber = '1'\nboxes = {boxes}\nmetal = {metal}");
+        let message = refused(&text);
+        assert!(message.contains("pad 1 leave no area"), "{message}");
+    }
+}
+
+#[test]
+fn lands_and_openings_must_survive_rounding_to_board_units() {
+    let extra = |width: &str, more: &str| {
+        format!("{CUSTOM}[[pins.extra]]\nnumber = '1'\nsize = [{width}, 1.0]\n{more}")
+    };
+    assert!(refused(&extra("0.0000004", "")).contains("no size"));
+    let mask = "mask_defined = 0.1000006\nno_paste = true";
+    assert!(refused(&extra("0.0000006", mask)).contains("mask opening"));
+
+    // The remaining width would round to 1 nm if the margin were applied before conversion.
+    let soic = |margin: &str| {
+        format!(
+            "jedec = 'MS-012-AA'\npins.overrides.1.size = [1.0, 0.2]\n\
+            footprint.paste_margin = {margin}"
+        )
+    };
+    assert!(refused(&soic("-0.0999996")).contains("paste_margin"));
+    let made = make(&soic("-0.0999994")).expect("2 nm of paste left");
+    let pad = &ecad::pads(&made.footprint.lands[0])[0];
+    assert_eq!(
+        pad.size.height + 2 * pad.paste_margin.unwrap_or_default(),
+        2
+    );
+}
+
+#[test]
 fn counts_are_bounded() {
     let dims = "dims = { A = 1.0, A1 = 0.1, b = 0.3, e = 0.5, D = 5.0, E = 5.0, E1 = 4.0, D1 = 4.0, L = 0.4 }\n";
     for family in [

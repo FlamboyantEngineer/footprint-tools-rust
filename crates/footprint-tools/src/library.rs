@@ -14,8 +14,8 @@
 //! let mut options = KicadOptions::new("house");
 //! options.model_dir = "${HOUSE_LIBRARY}/house.3dshapes".into();
 //! let files = library::kicad(&[Part::new(vec![made])], &options).expect("a library");
-//! let paths: Vec<_> = files.entries.iter().map(|(path, _)| path.display().to_string()).collect();
-//! assert!(paths[2].starts_with("house.pretty/SOT95P237X112-3"), "{paths:?}");
+//! let footprint = std::path::Path::new("house.pretty/SOT95P237X112-3N.kicad_mod");
+//! assert_eq!(files.entries[2].0, footprint);
 //! # }
 //! # Ok::<(), footprint_tools::Error>(())
 //! ```

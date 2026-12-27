@@ -121,11 +121,11 @@ pub fn apply(
         }
     };
     // Merge groups by their members.
-    let mut group_of: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut group_of: BTreeMap<&str, (usize, usize)> = BTreeMap::new();
     for (g, m) in map.merge.iter().enumerate() {
-        for p in &m.pins {
+        for (rank, p) in m.pins.iter().enumerate() {
             check(p, "pins.merge")?;
-            if group_of.insert(p, g).is_some_and(|other| other != g) {
+            if group_of.entry(p).or_insert((g, rank)).0 != g {
                 return Err(Error::Invalid(format!(
                     "position {p:?} is in two groups of pins.merge"
                 )));
@@ -166,9 +166,15 @@ pub fn apply(
     }
     let mut pins: Vec<Pin> = Vec::new();
     let mut notes = Vec::new();
-    let mut done: HashSet<usize> = HashSet::new();
+    // Keep separate lands and leads in physical order, even when the group names them in reverse.
+    let mut groups = vec![Vec::new(); map.merge.len()];
     for s in &slots {
-        let Some(&g) = group_of.get(s.id.as_str()) else {
+        if let Some(&(g, _)) = group_of.get(s.id.as_str()) {
+            groups[g].push(s);
+        }
+    }
+    for s in &slots {
+        let Some(&(g, _)) = group_of.get(s.id.as_str()) else {
             pins.push(Pin {
                 id: s.id.clone(),
                 lands: vec![s.land.clone()],
@@ -176,13 +182,13 @@ pub fn apply(
             });
             continue;
         };
-        if !done.insert(g) {
+        let members = std::mem::take(&mut groups[g]);
+        let Some(&first) = members.iter().min_by_key(|x| group_of[x.id.as_str()].1) else {
             continue;
-        }
+        };
         let m = &map.merge[g];
-        let members: Vec<&Slot> = slots.iter().filter(|x| m.pins.contains(&x.id)).collect();
-        let number = given(m.number.as_deref())
-            .map_or_else(|| members[0].land.number.clone(), str::to_owned);
+        let number =
+            given(m.number.as_deref()).map_or_else(|| first.land.number.clone(), str::to_owned);
         // One pad over them would have one hole, and none of the leads would go through it.
         let through = members.iter().any(|x| x.land.drill.is_some());
         if through && m.pad == PadJoin::Bbox && members.len() > 1 {
@@ -203,10 +209,10 @@ pub fn apply(
                     number,
                     center: [f64::midpoint(lo[0], hi[0]), f64::midpoint(lo[1], hi[1])],
                     size,
-                    shape: around(&members[0].land, size),
+                    shape: around(&first.land, size),
                     rotation: 0.0,
                     paste: None,
-                    ..members[0].land.clone()
+                    ..first.land.clone()
                 }]
             }
             PadJoin::Bbox | PadJoin::Separate => (members.iter())
@@ -221,7 +227,7 @@ pub fn apply(
             LeadJoin::Fused => fuse(&members),
         };
         pins.push(Pin {
-            id: members[0].id.clone(),
+            id: first.id.clone(),
             lands,
             leads,
         });
@@ -547,27 +553,21 @@ fn custom_pin(
         land.shape = land.shape.usual(land.size);
     }
     land.shape = land.shape.round_as(land.size);
-    if let Some(d) = land.drill {
-        // The box of a free-form land about its centre is that of the opening.
-        let under = match (&land.shape, land.mask_margin) {
-            (LandShape::Polygon(_), Some(m)) => -2.0 * m,
-            _ => 0.0,
-        };
-        let mut metal = land.clone();
-        metal.size = land.size.map(|v| v + under);
-        if metal.ring().is_some_and(|ring| ring <= 5e-7) {
-            let least = metal.size[0].min(metal.size[1]);
-            return Err(Error::Invalid(match c.slot_length {
-                Some(l) => format!(
-                    "the slot of {d} x {l} mm of pad {} leaves no ring in a land of {} x {} mm",
-                    c.number, metal.size[0], metal.size[1]
-                ),
-                None => format!(
-                    "the {d} mm hole of pad {} leaves no ring in a land {least} mm wide",
-                    c.number
-                ),
-            }));
-        }
+    if let Some(d) = land.drill
+        && land.ring().is_some_and(|ring| ring <= 5e-7)
+    {
+        let [x, y] = land.ring_size();
+        return Err(Error::Invalid(match c.slot_length {
+            Some(l) => format!(
+                "the slot of {d} x {l} mm of pad {} leaves no ring in a land of {x} x {y} mm",
+                c.number
+            ),
+            None => format!(
+                "the {d} mm hole of pad {} leaves no ring in a land {} mm wide",
+                c.number,
+                x.min(y)
+            ),
+        }));
     }
     let mut leads: Vec<Lead> = c
         .lead_height
@@ -621,6 +621,12 @@ fn joined(boxes: &[[f64; 4]], number: &str) -> Result<plan::Ring, Error> {
             "the boxes of pad {number} enclose a hole"
         )));
     };
+    // Snapping and removing straight edges can erase an outline even when its first box has size.
+    if crate::solid::signed_area(ring) <= 0.0 {
+        return Err(Error::Invalid(format!(
+            "the boxes of pad {number} leave no area on the nanometre grid"
+        )));
+    }
     Ok(ring.clone())
 }
 
