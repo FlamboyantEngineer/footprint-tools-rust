@@ -120,6 +120,8 @@ Main tests: [`tests/settings.rs`](../crates/footprint-tools/tests/settings.rs),
   SO-8 with four fused pins stays `SOIC-8`. A chip has the code of the size whose code
   or usual measure, such as 2.0 x 1.25 mm for `2012`, is within 0.06 mm of its nominal length and
   width. A BGA with two pitches gives both, X first: `P0.65x0.5mm`, and `C65X50P` in the IPC style.
+  A two-lead part starts with the letters of its class: `C`, `CP` for a polarized capacitor, `D`, `L`,
+  `R`, `RV`, `TH`, `Fuse`, `LED`. A prefix without such a class stands as it is.
   At level A or C, `_DensityA` or `_DensityC` follows.
 - **FP-ART-2.6** The description is the spec's, or the IPC name with the density level, or with
   "lands as drawn". The keywords are `footprint.tags` and the outline's id.
