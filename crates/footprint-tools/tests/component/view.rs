@@ -71,8 +71,8 @@ fn balls_are_smooth_and_keep_their_poles() {
     let c = Component::from(made(&bga()));
     let v = view(&c);
     let ball = &v[1];
-    // 32 around, 16 from pole to pole: two rings of triangles and fourteen of quads.
-    assert_eq!(ball.mesh.indices.len() / 3, 2 * 32 + 14 * 32 * 2);
+    // 16 around, 8 from pole to pole: two rings of triangles and six of quads.
+    assert_eq!(ball.mesh.indices.len() / 3, 2 * 16 + 6 * 16 * 2);
     let z =
         |f: fn(f32, f32) -> f32, from| (ball.mesh.positions.iter()).fold(from, |a, p| f(a, p[2]));
     assert!(z(f32::min, 1.0).abs() < 1e-6 && (z(f32::max, 0.0) - 0.4).abs() < 1e-6);

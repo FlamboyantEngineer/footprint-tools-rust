@@ -11,6 +11,7 @@ use super::{
     Placement, Role, SourceMesh, View, from_ecad,
 };
 use crate::Generated;
+use crate::cover::COVER;
 use crate::inside;
 use crate::seat;
 use crate::solid::{Material, Solid};
@@ -164,10 +165,10 @@ pub fn drawn(made: &Generated, faces: Faces) -> View {
         }
         let contact = (s.name.strip_prefix("pin_")).filter(|n| numbers.contains(n));
         // The metal that a part shows beside its plastic, such as the flange of a TO-220, is neither
-        // its body nor one of its pins.
+        // its body nor one of its pins. A lid or a cover closes the body.
         let metal = contact.is_none()
             && s.material == Material::Metal
-            && !["body", "lid"].contains(&s.name.as_str());
+            && !["body", "lid", COVER].contains(&s.name.as_str());
         let known = !metal && !inside::NAMES.contains(&s.name.as_str());
         let role = known.then(|| role(made, s, contact, ep));
         let (lo, hi) = s.bounds();

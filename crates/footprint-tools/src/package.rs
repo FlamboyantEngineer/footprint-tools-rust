@@ -851,8 +851,37 @@ pub enum BodyKind {
         /// How much of the ceramic is seen around it.
         rim: f64,
     },
+    /// A laminate substrate under a metal cover, as of a flip chip.
+    Covered {
+        /// Substrate thickness, solder mask included.
+        substrate: f64,
+        /// The cover.
+        cover: Cover,
+    },
     /// Made of [`Body::parts`].
     Parts,
+}
+
+/// A metal cover over the die of a grid array.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize))]
+pub struct Cover {
+    /// Its size along X and along Y.
+    pub size: [f64; 2],
+    /// How thick it is at its edges: the brim of a stamped cover, all of a flat one.
+    pub brim: f64,
+    /// The part in the middle that is stamped up to the top of the body; none on a flat cover.
+    pub raised: Option<Raised>,
+}
+
+/// The raised middle of a [`Cover`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize))]
+pub struct Raised {
+    /// Size of the flat at the top, along X and along Y.
+    pub top: [f64; 2],
+    /// Width in plan of the slope all around it, down to the brim.
+    pub slope: f64,
 }
 
 /// The package body.
@@ -944,6 +973,10 @@ impl Body {
             }
             BodyKind::Capped { ledge, draft, .. } => ledge[0].max(ledge[1]) + draft,
             BodyKind::Ceramic { rim, .. } => rim,
+            BodyKind::Covered { cover, .. } => {
+                let top = cover.raised.map_or(cover.size, |r| r.top);
+                (self.x - top[0]).max(self.y - top[1]) / 2.0
+            }
             _ => 0.0,
         }
     }

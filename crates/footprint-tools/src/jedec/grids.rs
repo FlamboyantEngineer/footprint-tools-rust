@@ -50,6 +50,7 @@ pub(super) fn all() -> Vec<Outline> {
     );
     out.extend(staggered());
     out.extend(ceramic());
+    out.extend(covered());
     out.extend(columns());
     out.extend(pins());
     out
@@ -436,6 +437,61 @@ fn ceramic() -> impl Iterator<Item = Outline> {
         .classes(&["CBGA", "BGA"])
         .typical(&["A"])
     })
+}
+
+/// Flip chips on a laminate under a metal cover: full grids of the usual bodies.
+fn covered() -> impl Iterator<Item = Outline> {
+    let fine = [
+        (28, 23.0, n(2.37, 2.47, 2.57), 0.67, 0.58, 17.8),
+        (29, 24.0, n(2.40, 2.60, 2.80), 0.78, 0.58, 18.0),
+        (38, 31.0, n(3.02, 3.18, 3.34), 0.84, 1.10, 22.0),
+    ];
+    let raised = fine
+        .into_iter()
+        .map(|(m, side, high, laminate, brim, top)| {
+            let mut o = flip_chip(m, side, 0.8, high, Form::RaisedCover);
+            let own = [("c", laminate), ("c2", brim), ("E3", top), ("D3", top)];
+            o.rows.extend(own.map(|(symbol, v)| (symbol, bsc(v))));
+            o.typical(&["A", "A1", "b", "c", "c2", "E3", "D3"])
+        });
+    let flat = [(26, 27.0), (34, 35.0), (44, 45.0)];
+    let flat = flat.into_iter().map(|(m, side)| {
+        let mut o = flip_chip(m, side, 1.0, n(3.00, 3.25, 3.50), Form::FlatCover);
+        o.rows.push(("c", bsc(1.10)));
+        o.typical(&["A", "A1", "b", "c"])
+    });
+    raised.chain(flat)
+}
+
+fn flip_chip(m: usize, side: f64, e: f64, high: Dim, form: Form) -> Outline {
+    let (b, a1) = if e < 0.9 {
+        (n(0.45, 0.50, 0.55), n(0.30, 0.40, 0.50))
+    } else {
+        (n(0.50, 0.60, 0.70), n(0.40, 0.50, 0.60))
+    };
+    let look = if form == Form::FlatCover {
+        "flat"
+    } else {
+        "raised"
+    };
+    outline(
+        format!("FCBGA-{}-{side}x{side}-{e:?}", m * m),
+        "Common use (typical)",
+        format!(
+            "BGA with a {look} metal cover, {m} x {m} balls, {side} x {side} mm body, {e} mm pitch"
+        ),
+        Family::Bga { rows: m, cols: m },
+        vec![
+            ("A", high),
+            ("A1", a1),
+            ("b", b),
+            ("D", bsc(side)),
+            ("E", bsc(side)),
+            ("e", bsc(e)),
+        ],
+    )
+    .form(form)
+    .classes(&["FCBGA"])
 }
 
 /// Ceramic packages on columns of solder.

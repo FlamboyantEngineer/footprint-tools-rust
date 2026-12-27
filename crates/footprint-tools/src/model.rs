@@ -10,7 +10,7 @@ use crate::Error;
 use crate::footprint::pin1_mirror;
 use crate::package::{Body, BodyKind, Lead, Outline, Package, PlateAxis, Section, Shape, Side};
 use crate::panel::Panel;
-use crate::solid::{Material, Rgba, Solid};
+use crate::solid::{Curve, CurveShape, Material, Rgba, Solid};
 use crate::spec::{Face, Marking, Pin1Mark};
 
 /// Default colours.
@@ -24,6 +24,10 @@ pub mod colors {
     pub const SOLDER: Rgba = [0.72, 0.73, 0.75, 1.0];
     /// BGA laminate.
     pub const LAMINATE: Rgba = [0.24, 0.30, 0.20, 1.0];
+    /// The edge of a substrate under its solder mask.
+    pub const CORE: Rgba = [0.80, 0.71, 0.53, 1.0];
+    /// Solder mask on a substrate under a metal cover.
+    pub const SOLDER_MASK: Rgba = [0.13, 0.33, 0.25, 1.0];
     /// Ceramic capacitor body.
     pub const CERAMIC: Rgba = [0.70, 0.60, 0.44, 1.0];
     /// Thick-film resistor body.
@@ -266,9 +270,23 @@ pub fn build(
         solids.push(mark.upright());
     } else if let Pin1Mark::Dot { diameter, at } = pin1 {
         let short = b.x.min(b.y);
+        // On a stamped cover it is down on the brim, unless it is asked for within the slope.
+        let brim = match b.kind {
+            BodyKind::Covered { substrate, cover } => (cover.raised)
+                .filter(|r| {
+                    let out = |c: [f64; 2]| {
+                        (0..2).any(|k| (c[k] - b.at[k]).abs() > r.top[k] / 2.0 + r.slope)
+                    };
+                    at.or(b.mark).is_some_and(out)
+                })
+                .map(|_| (b.z0 + substrate + cover.brim, 0.8 * cover.brim_width())),
+            _ => None,
+        };
+        let top = brim.map_or(top, |(z, _)| z);
         let d = diameter.unwrap_or_else(|| {
             let most = 0.6 * (short - 2.0 * rim);
-            (0.12 * short).clamp(0.25, 1.0).min(most)
+            let usual = (0.12 * short).clamp(0.25, 1.0);
+            usual.min(brim.map_or(most, |(_, free)| free))
         });
         let inset = 0.5 * d + 0.08 * short + b.pin1_chamfer * 0.5 + rim;
         let from = |side: f64| side / 2.0 - inset.min(side / 2.0);
@@ -804,6 +822,9 @@ fn body_solids(b: &Body, palette: Palette, mirror: [f64; 2]) -> Vec<Solid> {
                 Solid::prism("lid", colors::CAN, Material::Metal, &cover, edge, b.z1),
             ]
         }
+        BodyKind::Covered { substrate, cover } => {
+            cover.solids(&ring, [b.z0, b.z0 + substrate, b.z1], color)
+        }
         BodyKind::Parts => Vec::new(),
     };
     solids.extend(
@@ -1055,6 +1076,10 @@ fn overlap(body: &Body) -> f64 {
 /// there a ball that is higher than wide is drawn larger.
 const MOST_BALL: f64 = 1.15;
 
+/// How balls are faceted: around, and in bands from the board to the body. A package can have
+/// thousands of them, and they shade smoothly.
+const BALL: (usize, usize) = (8, 3);
+
 fn lead_solid(name: &str, color: Rgba, lead: &Lead, body: &Body) -> Option<Solid> {
     let m = Material::Metal;
     Some(match lead {
@@ -1152,20 +1177,20 @@ fn lead_solid(name: &str, color: Rgba, lead: &Lead, body: &Body) -> Option<Solid
             if *height > MOST_BALL * diameter {
                 // Higher than a ball can be: a column.
                 let foot = [at[0], at[1], 0.0];
-                return Some(Solid::cylinder(
-                    name,
-                    color,
-                    m,
-                    foot,
-                    diameter / 2.0,
-                    *height,
-                    16,
-                ));
+                let r = diameter / 2.0;
+                let mut column = Solid::cylinder(name, color, m, foot, r, *height, BALL.0);
+                column.curves.push(Curve {
+                    shape: CurveShape::Cylinder([0.0, 0.0, 1.0]),
+                    center: foot,
+                    radius: r,
+                    concave: false,
+                });
+                return Some(column);
             }
             // One that is hardly flattened is a little larger, so that it reaches the body.
             let r = (diameter / 2.0).max(height / 1.97);
             let center = [at[0], at[1], 0.999 * r];
-            Solid::truncated_sphere(name, color, m, center, r, (0.0, *height), 16, 6)
+            Solid::truncated_sphere(name, color, m, center, r, (0.0, *height), BALL.0, BALL.1)
         }
         Lead::Box { min, max } => {
             if (0..3).any(|k| max[k] - min[k] <= 0.0) {

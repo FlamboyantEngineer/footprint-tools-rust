@@ -66,6 +66,7 @@ that is how the package is known, and otherwise its common name.
 | `MS-018-AA` to `-AG`, `MS-016-AA` to `-AE`, `MO-047-AH`, `MO-087-…` (PLCC); `LCC-16` to `-84`, `MO-041-…`, `MS-014-…` (LCC) | `chip_carrier` | JEDEC MS-018, MS-016, MO-047, MO-087; MS-004, MO-041, MS-014 |
 | `MO-082-…`, `MO-084-…`, `MO-114-…` (CQFP) | `chip_carrier` | JEDEC MO-082, MO-084, MO-114 |
 | `BGA-…` | `bga`, and `grid_array` for those that end in `-STAGGERED` | JEDEC MS-034, MS-028, MO-192, -195, -205, -207, -210, -211, -216, -225, -234, -246, -261, -275, -276, -284, -285, -295, -298, -301, -304, -307, -308, -311, -313, -317, -318, -321, -322, -323, -328, -330, -336, -338, -342, -344, -350, -352, -360, -361, -363, -365, -367, -373, -376, -377 |
+| `FCBGA-…` (metal cover, raised at 0.8 mm and flat at 1.0 mm) | `bga` | typical |
 | `CBGA-…` (ceramic) | `bga` | JEDEC MO-156, MO-157 |
 | `CGA-…` (columns) | `grid_array`, prefix `CGA` | JEDEC MO-158, MO-159 |
 | `MS-017-AA` to `-AM` (ceramic pin grids) | `grid_array`, prefix `PGA` | JEDEC MS-017 |

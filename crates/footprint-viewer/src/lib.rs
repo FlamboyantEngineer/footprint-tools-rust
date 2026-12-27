@@ -69,6 +69,10 @@ pub const EXAMPLES: &[(&str, &str)] = &[
         include_str!("../../../examples/specs/bga-depop.toml"),
     ),
     (
+        "BGA 27x27, metal cover",
+        include_str!("../../../examples/specs/fcbga-cover.toml"),
+    ),
+    (
         "SOT-223, by hand",
         include_str!("../../../examples/specs/sot223.toml"),
     ),

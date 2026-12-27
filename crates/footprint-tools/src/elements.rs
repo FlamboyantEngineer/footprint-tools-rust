@@ -33,6 +33,7 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 
 use crate::Generated;
+use crate::boolean::join;
 use crate::inside;
 use crate::model::Model;
 use crate::package::BodyKind;
@@ -162,7 +163,7 @@ pub fn of(made: &Generated) -> Vec<Element> {
     let body = &made.package.body;
     let molded = match body.kind {
         BodyKind::Molded { .. } | BodyKind::Capped { .. } | BodyKind::Bga { .. } => true,
-        BodyKind::Chip { .. } | BodyKind::Ceramic { .. } => false,
+        BodyKind::Chip { .. } | BodyKind::Ceramic { .. } | BodyKind::Covered { .. } => false,
         // The halves of a ceramic case, or one with a lid.
         BodyKind::Parts if body.parts.iter().any(|p| ["seam", "lid"].contains(&p.name)) => false,
         BodyKind::Parts => {
@@ -175,7 +176,14 @@ pub fn of(made: &Generated) -> Vec<Element> {
         }
     };
     let kept = |s: &&Solid| !s.sheet && s.material != Material::Marking;
-    let mut elements: Vec<Element> = (made.model.solids.iter().filter(kept))
+    // A substrate and its solder mask are one element: a mesh of such thin layers has no use.
+    let layered = matches!(body.kind, BodyKind::Covered { .. });
+    let layers = |s: &&Solid| layered && s.material == Material::Substrate;
+    let board: Vec<&Solid> = made.model.solids.iter().filter(layers).collect();
+    let board = join(&board);
+    let rest = |s: &&Solid| board.is_none() || !layers(s);
+    let solids = (board.iter()).chain(made.model.solids.iter().filter(kept).filter(rest));
+    let mut elements: Vec<Element> = solids
         .map(|s| {
             let pin = s.name.strip_prefix("pin_");
             let kind = match (pin, s.material) {

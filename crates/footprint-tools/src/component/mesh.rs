@@ -9,7 +9,7 @@ use crate::model::colors;
 use crate::solid::{Material, Mesh, P3, Rgba, Solid};
 
 /// How balls are faceted: around, and from pole to pole.
-const BALL: (usize, usize) = (32, 16);
+const BALL: (usize, usize) = (16, 8);
 
 /// Colour of a solid and the caller's number for its material.
 #[derive(Debug, Clone, Copy, PartialEq)]

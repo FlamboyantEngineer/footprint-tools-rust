@@ -8,6 +8,18 @@ Errors and notes are data that a host can act on: a wrong field has its path, a 
 part fits its body, or the spec is refused. Folders of KiCad and Altium libraries come from the library, not only
 from `fptool`.
 
+### Metal covers
+
+`body.form` of a `bga` or a `grid_array` can be `raised_cover` or `flat_cover`: a flip chip under a metal cover. The
+built-in outlines `FCBGA-…` are such packages. `Form::rows` lists the rows of the dimension table that a form reads
+besides those of its family, and `Spec::form` gives the form with that of the built-in outline. `spec::Form` and
+`package::BodyKind` have new variants: a `match` over them needs these too.
+
+### Balls
+
+Balls have half as many sides: 8 on a generated package and 16 on a component of a ball grid drawing. Volumes and
+STEP files are exact as before; the area that `elements::wettable` gives for a ball is up to 15 % small.
+
 ### Errors
 
 | Before | Now |

@@ -5,6 +5,7 @@
 //! so the min, nominal and max models share one footprint.
 
 mod castellated;
+mod cover;
 mod flanges;
 mod forms;
 pub(crate) use forms::bar;
@@ -1107,7 +1108,9 @@ pub(crate) fn is_ceramic_grid(family: &Family, form: Option<Form>) -> bool {
     let columns = |prefix: &str| !["PGA", "LGA", "BGA"].iter().any(|p| prefix.starts_with(p));
     match family {
         Family::Bga { .. } => form == Some(Form::Ceramic),
-        Family::GridArray { prefix, .. } => form == Some(Form::Ceramic) || columns(prefix),
+        Family::GridArray { prefix, .. } => {
+            form == Some(Form::Ceramic) || columns(prefix) && !form.is_some_and(Form::is_cover)
+        }
         _ => false,
     }
 }
@@ -1214,18 +1217,15 @@ fn bga(d: &Dims, pick: Pick, o: &Options, rows: usize, cols: usize) -> Result<Ra
     let [x, y] = [bx.pick(pick), by.pick(pick)];
     let small = x.min(y);
     let ledge = if small < 18.5 { 0.0 } else { 0.05 * small };
+    let kind = if o.form == Some(Form::Ceramic) {
+        grid::ceramic_kind([x, y], z1 - z0)
+    } else {
+        BodyKind::Bga { substrate, ledge }
+    };
+    let covered = cover::body(d, pick, o, [x, y], [z0, z1])?;
     let body = Body {
         pin1_chamfer: o.body.pin1_chamfer.unwrap_or(0.0),
-        ..Body::new(
-            [x, y],
-            z0,
-            z1,
-            if o.form == Some(Form::Ceramic) {
-                grid::ceramic_kind([x, y], z1 - z0)
-            } else {
-                BodyKind::Bga { substrate, ledge }
-            },
-        )
+        ..covered.unwrap_or_else(|| Body::new([x, y], z0, z1, kind))
     };
     let stem = format!(
         "BGA{{n}}C{}P{}X{}_{}X{}X{}",

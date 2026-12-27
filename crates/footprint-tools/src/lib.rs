@@ -99,6 +99,7 @@ mod boolean;
 pub mod carrier;
 pub mod codes;
 pub mod component;
+mod cover;
 pub mod datasheet;
 pub mod dim;
 pub mod drawing;
@@ -290,6 +291,13 @@ impl Spec {
         toml::to_string(self).map_err(|e| Error::Invalid(format!("cannot write the spec: {e}")))
     }
 
+    /// The form of the body: its own, or that of the built-in outline it is made from. `None` is the
+    /// usual one of the family.
+    pub fn form(&self) -> Option<spec::Form> {
+        let outline = || jedec::find(self.jedec.as_ref()?)?.form;
+        self.body.form.or_else(outline)
+    }
+
     /// The family, table and pin map after the JEDEC outline has filled the gaps, in
     /// millimetres.
     ///
@@ -417,6 +425,7 @@ impl Spec {
 fn notes(
     spec: &Spec,
     family: &spec::Family,
+    form: Option<spec::Form>,
     shortened: bool,
     settings: &Settings,
 ) -> Vec<Diagnostic> {
@@ -428,7 +437,9 @@ fn notes(
         );
         out.push(Diagnostic::warning(codes::LANDS_SHORTENED, text));
     }
+    let own = form.map_or(&[][..], spec::Form::rows);
     let read: Vec<&str> = (family.symbols())
+        .chain(own.iter().map(|r| r.symbol))
         .map(|s| spec.aliases.get(s).map_or(s, String::as_str))
         .collect();
     // Bottom terminals, which extra pads of any family can have, are as thick as `A3`.
@@ -571,7 +582,7 @@ pub fn generate_with(
     body.cut_corner = body.cut_corner.or(corner);
     let opts = family::Options {
         bands: &bands,
-        form: spec.body.form.or(built_in.and_then(|o| o.form)),
+        form: spec.form(),
         ipc: &ipc,
         drawn: spec.footprint.drawn.as_ref(),
         body: &body,
@@ -641,7 +652,7 @@ pub fn generate_with(
         removed_pin1: removed_pin1(&family, &raw, &pinmap),
     };
     model::check(&package)?;
-    let mut notes = notes(spec, &family, raw.shortened, settings);
+    let mut notes = notes(spec, &family, opts.form, raw.shortened, settings);
     notes.extend(raw.notes.iter().cloned());
     notes.extend(joined);
     notes.extend(pinmap::overlaps(&package));
@@ -960,10 +971,9 @@ fn resistance_code(
 
 fn palette(spec: &Spec, family: &spec::Family, own: Option<&jedec::Outline>) -> model::Palette {
     // Metal cases are plated all over.
-    let form = spec.body.form.or(own.and_then(|o| o.form));
+    let form = spec.form();
     let gold_case = form == Some(spec::Form::MetalCase);
     let c = |o: &Option<spec::Color>| o.as_ref().and_then(spec::Color::rgba);
-    let form = own.and_then(|o| o.form);
     let own = own.and_then(|o| o.color);
     let own = own.and_then(|text| spec::Color::Hex(text.to_owned()).rgba());
     let body_default = own.unwrap_or(match family {
@@ -984,8 +994,11 @@ fn palette(spec: &Spec, family: &spec::Family, own: Option<&jedec::Outline>) -> 
         spec::Family::ChipCarrier { prefix, .. } if prefix.starts_with("LCC") => {
             model::colors::DARK_CERAMIC
         }
-        _ if family::is_ceramic_grid(family, spec.body.form.or(form)) => {
-            model::colors::DARK_CERAMIC
+        _ if family::is_ceramic_grid(family, form) => model::colors::DARK_CERAMIC,
+        spec::Family::Bga { .. } | spec::Family::GridArray { .. }
+            if form.is_some_and(spec::Form::is_cover) =>
+        {
+            model::colors::CAN
         }
         spec::Family::Chip { prefix }
             if prefix.starts_with("IND") || prefix.starts_with("BEAD") =>

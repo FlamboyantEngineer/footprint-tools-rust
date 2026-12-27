@@ -121,6 +121,8 @@ fn the_dot_lies_on_the_flat_top_under_the_ink() {
             BodyKind::Molded { draft, .. } => draft,
             BodyKind::Chip { radius, .. } => radius,
             BodyKind::Capped { .. } => b.inset(),
+            // On the brim of the cover, which `metal_covers.rs` tests.
+            BodyKind::Covered { cover, .. } => (b.x - cover.size[0]) / 2.0,
             BodyKind::Bga { .. } | BodyKind::Parts => 0.0,
             BodyKind::Ceramic { rim, .. } => rim,
         };

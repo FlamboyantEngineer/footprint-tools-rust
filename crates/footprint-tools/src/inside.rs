@@ -121,7 +121,10 @@ impl Family {
             Family::Header { .. } => return contacts::is_socket(body),
             Family::ChipCarrier { .. } if carrier::is_lidded(body) => return true,
             Family::Bga { .. } | Family::GridArray { .. }
-                if matches!(body.kind, BodyKind::Ceramic { .. }) =>
+                if matches!(
+                    body.kind,
+                    BodyKind::Ceramic { .. } | BodyKind::Covered { .. }
+                ) =>
             {
                 return true;
             }
@@ -138,7 +141,10 @@ impl Family {
         }
         let molded = match body.kind {
             BodyKind::Molded { .. } | BodyKind::Capped { .. } | BodyKind::Bga { .. } => true,
-            BodyKind::Chip { .. } | BodyKind::Ceramic { .. } | BodyKind::Parts => false,
+            BodyKind::Chip { .. }
+            | BodyKind::Ceramic { .. }
+            | BodyKind::Covered { .. }
+            | BodyKind::Parts => false,
         };
         let framed = match self {
             // Flat packs and oscillators are cases of ceramic or metal.
@@ -615,6 +621,10 @@ fn parts(
         Some(carrier::build(asked, pkg, all)?)
     } else if grid && matches!(pkg.body.kind, BodyKind::Ceramic { .. }) {
         Some(hollow::board(asked, &pkg.body, all)?)
+    } else if grid && let BodyKind::Covered { substrate, cover } = pkg.body.kind {
+        Some(hollow::under_cover(
+            asked, &pkg.body, substrate, &cover, all,
+        )?)
     } else if family.takes_inside(&pkg.body) && dual::is_dip(family, pkg) {
         Some(dual::build(asked, pkg, all)?)
     } else {

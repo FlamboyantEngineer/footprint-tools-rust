@@ -427,7 +427,10 @@ fn is_met(((lo, hi), mesh): &Wall, from: P3, way: P3) -> bool {
 
 fn is_plastic(package: &Package) -> bool {
     match package.body.kind {
-        BodyKind::Molded { .. } | BodyKind::Capped { .. } | BodyKind::Bga { .. } => true,
+        BodyKind::Molded { .. }
+        | BodyKind::Capped { .. }
+        | BodyKind::Bga { .. }
+        | BodyKind::Covered { .. } => true,
         BodyKind::Chip { .. } | BodyKind::Ceramic { .. } | BodyKind::Parts => false,
     }
 }

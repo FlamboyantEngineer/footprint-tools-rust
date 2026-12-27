@@ -2,7 +2,7 @@
 
 use crate::family::{Dims, HeaderKind};
 use crate::jedec;
-use crate::package::Package;
+use crate::package::{BodyKind, Package};
 use crate::spec::{Family, Spec};
 
 /// Metric code, imperial code, nominal length and width of the chip sizes.
@@ -265,8 +265,11 @@ pub fn kicad(spec: &Spec, family: &Family, d: &Dims, pkg: &Package, pins: usize)
             let [x, y] =
                 ["eE", "eD"].map(|s| num(d.get(s).map_or_else(|| nom("e"), |p| p.nominal())));
             let pitch = if x == y { x } else { format!("{x}x{y}") };
+            // It would share the name of the plain one of its size.
+            let covered = matches!(pkg.body.kind, BodyKind::Covered { .. });
+            let class = if covered { "FCBGA" } else { "BGA" };
             format!(
-                "BGA-{pins}_{:.1}x{:.1}mm_Layout{cols}x{rows}_P{pitch}mm",
+                "{class}-{pins}_{:.1}x{:.1}mm_Layout{cols}x{rows}_P{pitch}mm",
                 nom("E"),
                 nom("D"),
             )

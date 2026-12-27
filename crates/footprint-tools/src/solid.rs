@@ -112,9 +112,12 @@ fn reach((size, corner): ([f64; 2], f64), way: [f64; 2]) -> f64 {
     along + (corner * corner - aside * aside).max(0.0).sqrt()
 }
 
-/// Cosine of the most that the normal of a facet leans from its surface's at a corner, 21 degrees. A
-/// flat cut on a round part, whose corners are on the surface too, leans more.
-const FACET: f64 = 0.93;
+/// Cosine of the most that the normal of a facet leans from its surface's at a corner, 23 degrees: half
+/// a side of eight. A flat cut on a round part, whose corners are on the surface too, leans more.
+const FACET: f64 = 0.92;
+
+/// The same for a facet of a sphere, 37 degrees: it leans both ways.
+const SPHERE_FACET: f64 = 0.8;
 
 /// The same for a facet of a [`Solid::blends`] surface, 45 degrees: these bend more in a facet.
 const BLENDED: f64 = 0.7;
@@ -1717,10 +1720,15 @@ impl Solid {
             {
                 return false;
             }
+            let least = if matches!(c.shape, CurveShape::Sphere) {
+                SPHERE_FACET
+            } else {
+                FACET
+            };
             f.iter().all(|&k| {
                 let p = self.vertices[k as usize];
                 let d = c.radial(p);
-                (dot(d, d).sqrt() - c.radius).abs() < 1e-6 && dot(c.normal(p), n) > FACET
+                (dot(d, d).sqrt() - c.radius).abs() < 1e-6 && dot(c.normal(p), n) > least
             })
         })
     }

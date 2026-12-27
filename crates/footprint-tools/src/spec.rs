@@ -1138,9 +1138,24 @@ pub enum Form {
     Base,
     /// Contacts on a grid: one piece of ceramic under a metal lid, not a laminate with a mold cap.
     Ceramic,
+    /// Contacts on a grid: a laminate under a metal cover that is stamped up over the die.
+    RaisedCover,
+    /// Contacts on a grid: a laminate under a metal cover that is flat on top.
+    FlatCover,
 }
 
 impl Form {
+    /// Whether it is a metal cover over a laminate.
+    pub(crate) fn is_cover(self) -> bool {
+        matches!(self, Form::RaisedCover | Form::FlatCover)
+    }
+
+    /// The rows of the dimension table that a body of this form reads besides the
+    /// [rows of its family](Family::rows). None of them is required.
+    pub fn rows(self) -> &'static [Row] {
+        crate::rows::of_form(self)
+    }
+
     /// The forms a body of a family can have.
     pub fn of(family: &Family) -> &'static [Form] {
         match family {
@@ -1155,7 +1170,9 @@ impl Form {
             Family::Can { prefix } if prefix.starts_with("IND") => {
                 &[Form::Shielded, Form::Tower, Form::Corner, Form::Base]
             }
-            Family::Bga { .. } | Family::GridArray { .. } => &[Form::Ceramic],
+            Family::Bga { .. } | Family::GridArray { .. } => {
+                &[Form::Ceramic, Form::RaisedCover, Form::FlatCover]
+            }
             Family::Flange { .. } => &[
                 Form::OpenTab,
                 Form::MetalBack,

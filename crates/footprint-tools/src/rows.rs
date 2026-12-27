@@ -1,7 +1,7 @@
 //! The rows of the dimension table that each family reads, with a label for forms.
 
 use crate::family::HeaderKind;
-use crate::spec::{Family, Row};
+use crate::spec::{Family, Form, Row};
 
 const fn need(symbol: &'static str, label: &'static str) -> Row {
     Row {
@@ -745,6 +745,28 @@ const TEST_POINT: &[Row] = &[
     may("c", "Lead thickness, if it is flat"),
     PINS,
 ];
+
+const SUBSTRATE: Row = may("c", "Substrate thickness, under the metal cover");
+const COVER_X: Row = may("E4", "Metal cover along X");
+const COVER_Y: Row = may("D4", "Metal cover along Y");
+const RAISED_COVER: &[Row] = &[
+    SUBSTRATE,
+    COVER_X,
+    COVER_Y,
+    may("c2", "Thickness of the cover at its brim"),
+    may("E3", "Raised flat of the cover along X"),
+    may("D3", "Raised flat of the cover along Y"),
+    may("S", "Width of the slope around the raised flat, from above"),
+];
+const FLAT_COVER: &[Row] = &[SUBSTRATE, COVER_X, COVER_Y];
+
+pub(crate) fn of_form(form: Form) -> &'static [Row] {
+    match form {
+        Form::RaisedCover => RAISED_COVER,
+        Form::FlatCover => FLAT_COVER,
+        _ => &[],
+    }
+}
 
 pub(crate) fn of(family: &Family) -> &'static [Row] {
     match family {
