@@ -22,11 +22,13 @@ Main tests: the tests of [`src/edit.rs`](../crates/footprint-tools/src/edit.rs).
 | `name` | New name; characters that are not safe in a file name become `_` |
 | `description` | New description |
 | `pads` | Changes to pads, in this order |
-| `add_pads` | New pads: `number`, `center`, `like`, and optionally `size` and `rotation` |
+| `add_pads` | New pads: `number`, `center`, `like`, and optionally `size`, `rotation`, `drill`, `slot_length` and `slot_rotation` |
 | `remove_pads` | Numbers of pads to take out |
 | `remove_drawings` | Drawings to take out, by their index in `edit::describe` |
 | `clear_layers` | Layers to take all drawings from |
 | `add_drawings` | New lines and shapes, as `footprint.drawings` of a [spec](FOOTPRINT.md#1-drawing) |
+| `remove_holes` | Centers of unplated holes to take out |
+| `add_holes` | New unplated holes and slots, as `footprint.holes` of a [spec](FOOTPRINT.md#1-drawing) |
 | `model` | `file`, `rotation`, `offset`, `colors`, `remove` |
 
 ## 2. Pads
@@ -37,8 +39,8 @@ Main tests: the tests of [`src/edit.rs`](../crates/footprint-tools/src/edit.rs).
 - **FP-EDIT-2.2** `at` chooses the pad within 0.005 mm of that place, among several of one number. Where pads
   of one number and different kinds share it, as an exposed pad and the via in its middle, it is the
   largest one. That via cannot be chosen.
-- **FP-EDIT-2.3** `new_number`, `center`, `shift`, `outward`, `size`, `rotation`, `shape`, `corner` and
-  `drill` apply in this order. `center` is for one pad. `outward` moves away from the origin along the
+- **FP-EDIT-2.3** `new_number`, `center`, `shift`, `outward`, `size`, `rotation`, `shape`, `corner`,
+  `drill`, `slot_length` and `slot_rotation` apply in this order. `center` is for one pad. `outward` moves away from the origin along the
   axis on which the pad is farther out, or towards it when negative, but not to it or over it. A new
   number is not blank.
 - **FP-EDIT-2.4** `shape` is `rect`, `round_rect`, `circle` or `oval`. `corner` is the radius of a round
@@ -49,15 +51,19 @@ Main tests: the tests of [`src/edit.rs`](../crates/footprint-tools/src/edit.rs).
 - **FP-EDIT-2.6** A custom, chamfered or trapezoid pad takes a new size or corner only together with a
   new shape. A pad with another shape on some layers (a pad stack) takes no new size, shape or corner.
 - **FP-EDIT-2.7** `drill` changes the hole of a pad that has one. The straight part of a slot keeps its
-  length. Sizes and holes are at least 0.001 mm, and after a new size or hole a plated pad is larger
-  than its hole both ways.
+  length. `slot_length` makes the hole a slot, longer than wide, or changes the slot, and 0 makes it
+  round. `slot_rotation` turns a slot from the X axis of the pad. Sizes and holes are at least 0.001 mm,
+  and after a new size, shape or hole a plated pad has copper all around its hole.
 - **FP-EDIT-2.8** Pads of one number but of different kinds, such as an exposed pad and its vias, are not
   given one size, shape, corner or hole, whichever other pads the edit names. `at` chooses among them.
 - **FP-EDIT-2.9** A new pad copies everything else from the largest pad with the number `like`, as it was
-  before the edit, without its net.
+  before the edit, without its net. With `drill`, the copy of a pad without a hole is a plated
+  through-hole pad: copper and mask openings on both faces, no paste and no openings of its own.
 - **FP-EDIT-2.10** A mask or paste opening of its own shape is a pad without number and copper. It belongs
   to the smallest numbered pad that contains it, to 0.1 mm, a pad without a hole first. It moves, turns,
   is copied and is removed with that pad. A new size or shape for a pad with such openings is an error.
+- **FP-EDIT-2.12** `remove_holes` takes out the unplated holes within 0.005 mm of each place, which is an
+  error where there is none. `add_holes` comes after it, so that a hole can be changed.
 - **FP-EDIT-2.11** Removing every numbered pad can leave a mechanical footprint. Removing
   pads or models must leave at least one pad, hole, graphic or model.
 
@@ -84,13 +90,12 @@ Main tests: the tests of [`src/edit.rs`](../crates/footprint-tools/src/edit.rs).
 
 - **FP-EDIT-4.1** `outline` gives the numbered lands and the unplated holes of a board as a `Footprint`,
   to place models on it and to list their parts. The center of a drilled land is that of its hole, and a
-  free-form pad is the box around its copper. A slot is a round hole of its width there:
-  [`supplied::fit_board`](SUPPLIED-MODELS.md#2-placement) takes the board itself.
+  free-form pad is the box around its copper.
 - **FP-EDIT-4.2** `changes` lists the differences of two versions for people, one line for pads that
-  changed alike and one for each layer whose drawings changed.
+  changed alike and one for each layer whose drawings changed. A slot is told by its width and length.
 - **FP-EDIT-4.3** `edit::describe` gives the name, the description, the pads, the drawings and the models of a footprint
   in the units and the words of an edit. A pad described so and put into an edit changes nothing. It
-  also has what an edit cannot give: the length, direction and offset of a slot, openings without
+  also has what an edit cannot give: the offset of a hole, unplated holes, openings without
   copper, and shapes of their own by their name (`PadShape::as_str` of `ecad-model`). A drawing that
   FP-ART-1.17 cannot say, such as an ellipse, has the box around it instead.
 

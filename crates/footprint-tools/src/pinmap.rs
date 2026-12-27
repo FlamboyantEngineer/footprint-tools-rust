@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, HashSet};
 use crate::Error;
 use crate::dim::Pick;
 use crate::family::{Raw, Slot, bga_row_index, corners, shape_of};
-use crate::package::{Aperture, Body, Land, LandShape, Lead, Pin, Side};
+use crate::package::{Aperture, Body, HoleSlot, Land, LandShape, Lead, Pin, Side};
 use crate::plan;
 use crate::spec::{
     Corners, CustomPad, Family, LeadJoin, PadJoin, PinMap, Settings, Terminal, ViaGrid, Vias,
@@ -375,6 +375,7 @@ fn thermal_vias(ep: &Land, v: &ViaGrid) -> Result<Vec<Land>, Error> {
         rotation: 0.0,
         shape: LandShape::Circle,
         drill: Some(v.drill),
+        slot: None,
         paste: Some(Vec::new()),
         paste_margin: 0.0,
         mask: None,
@@ -454,6 +455,10 @@ fn custom_pin(
             (None, None) => corners(settings.pads),
         },
         drill: c.drill,
+        slot: c.slot_length.map(|length| HoleSlot {
+            length,
+            rotation: c.slot_rotation,
+        }),
         paste: (c.no_paste || c.drill.is_some()).then(Vec::new),
         paste_margin: 0.0,
         mask: None,
@@ -484,18 +489,32 @@ fn custom_pin(
         land.mask_margin = Some(-m);
         land.paste_margin = -m;
     }
+    if c.slot_length.is_some() && c.drill.is_none() {
+        return Err(Error::Invalid(format!(
+            "pad {} gives slot_length but no drill, the width of the slot",
+            c.number
+        )));
+    }
     if let Some(d) = land.drill {
         // The box of a free-form land about its centre is that of the opening.
         let under = match (&land.shape, land.mask_margin) {
             (LandShape::Polygon(_), Some(m)) => -2.0 * m,
             _ => 0.0,
         };
-        let least = land.size[0].min(land.size[1]) + under;
-        if d + 1e-6 >= least {
-            return Err(Error::Invalid(format!(
-                "the {d} mm hole of pad {} leaves no ring in a land {least} mm wide",
-                c.number
-            )));
+        let mut metal = land.clone();
+        metal.size = land.size.map(|v| v + under);
+        if metal.ring().is_some_and(|ring| ring <= 5e-7) {
+            let least = metal.size[0].min(metal.size[1]);
+            return Err(Error::Invalid(match c.slot_length {
+                Some(l) => format!(
+                    "the slot of {d} x {l} mm of pad {} leaves no ring in a land of {} x {} mm",
+                    c.number, metal.size[0], metal.size[1]
+                ),
+                None => format!(
+                    "the {d} mm hole of pad {} leaves no ring in a land {least} mm wide",
+                    c.number
+                ),
+            }));
         }
     }
     if c.radius.is_none() {

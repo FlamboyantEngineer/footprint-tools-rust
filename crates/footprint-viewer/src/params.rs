@@ -27,7 +27,7 @@ pub(crate) struct Params {
     /// The pins of a header by number, removed ones too, and where their pads are.
     pub places: Vec<(String, [f64; 2])>,
     /// The drill of the pins and their pads, on a part with pins through the board.
-    pub hole: Option<[f64; 2]>,
+    pub hole: Option<[Option<f64>; 3]>,
     /// The color of the text on it.
     pub ink: [u8; 3],
     /// The sides of the body that take markings, the usual one first.
@@ -352,19 +352,25 @@ impl Params {
         &mut self,
         ui: &mut egui::Ui,
         spec: &Spec,
-        made: [f64; 2],
+        made: [Option<f64>; 3],
         changed: &mut Option<Spec>,
     ) {
-        let own = [spec.footprint.through.hole, spec.footprint.through.pad];
+        let through = &spec.footprint.through;
+        let own = [through.hole, through.slot_length, through.pad];
         let mut next = own;
-        for (k, label) in ["Pin drill", "Pad diameter"].into_iter().enumerate() {
+        let labels = [
+            ("Pin drill", "mm"),
+            ("Slot length", "round"),
+            ("Pad diameter", "mm"),
+        ];
+        for (k, (label, hint)) in labels.into_iter().enumerate() {
             let field = Line {
                 key: label,
                 label,
-                hint: "mm",
+                hint,
                 width: None,
             };
-            let now = number(own[k].unwrap_or(made[k]));
+            let now = own[k].or(made[k]).map(number).unwrap_or_default();
             let text = PropertyRow::new(label)
                 .overridden(own[k].is_some())
                 .show(ui, |ui| self.text(ui, field, &now, |t| read(t).is_ok()));
@@ -374,7 +380,8 @@ impl Params {
         }
         if next != own {
             let mut s = spec.clone();
-            [s.footprint.through.hole, s.footprint.through.pad] = next;
+            let through = &mut s.footprint.through;
+            [through.hole, through.slot_length, through.pad] = next;
             *changed = Some(s);
         }
     }

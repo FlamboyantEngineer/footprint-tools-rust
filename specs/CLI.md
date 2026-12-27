@@ -54,7 +54,7 @@ fptool extract <datasheet.pdf|table.txt> [--out spec.toml] [--page N] [--dump]
 - **FP-CLI-2.1** Models are `<name>_<pick>.<format>`. The drawing is `<name>.svg`, because the footprint
   is the same for every pick, and the report `<name>.json`.
 - **FP-CLI-2.2** The report is a list with one entry per pick: `pick`, `name`, `ipc_name`, `body`,
-  `lands` (`number`, `at`, `size`, `drill`), `holes`, `markings`, the names of the `solids`, `values`,
+  `lands` (`number`, `at`, `size`, `drill`, and `slot` with its `length` and `rotation`), `holes`, `markings`, the names of the `solids`, `values`,
   [`notes`](CONVENTIONS.md#3-generation) and `supplied_model`. The notes also go to standard error.
 - **FP-CLI-2.3** `--density all` writes a footprint for each level. A spec whose lands are drawn, or
   that states its own level, gives one.

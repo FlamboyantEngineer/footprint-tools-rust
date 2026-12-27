@@ -182,10 +182,7 @@ fn describe_at(
 
 /// Whether a part reaches below the board through a land's hole.
 pub(crate) fn in_hole(part: &[Triangle], land: &Land) -> bool {
-    in_bore(
-        part,
-        &Bore::round(land.center, land.drill.unwrap_or_default()),
-    )
+    Bore::of_land(land).is_some_and(|bore| in_bore(part, &bore))
 }
 
 fn in_bore(part: &[Triangle], bore: &Bore) -> bool {

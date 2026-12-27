@@ -135,6 +135,7 @@ pub(super) fn grid_array(d: &Dims, pick: Pick, o: &Options, g: Grid) -> Result<R
                         LandShape::Circle
                     },
                     drill: None,
+                    slot: None,
                     paste: None,
                     paste_margin: o.paste_margin,
                     mask: None,

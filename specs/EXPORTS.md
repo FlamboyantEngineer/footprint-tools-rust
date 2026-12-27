@@ -41,7 +41,7 @@ All writers return bytes or text and cannot fail. Heights are measured from the 
 
 ## 2. Footprint drawing
 
-- **FP-FILE-2.1** The SVG shows copper, the mask opening (dashed), paste, holes, silkscreen,
+- **FP-FILE-2.1** The SVG shows copper, the mask opening (dashed), paste, holes and slots, silkscreen,
   fabrication and courtyard, pad numbers and the footprint's name, at 60 pixels per millimetre.
 - **FP-FILE-2.2** A pad without a mask margin of its own is drawn with 0.05 mm.
 - **FP-FILE-2.3** An exposed pad with an angled corner is drawn with its other corners rounded, as the
@@ -52,7 +52,7 @@ All writers return bytes or text and cannot fail. Heights are measured from the 
 
 - **FP-FILE-3.1** `ecad::to_board` gives an `ecad_model::Board` with one component, `REF**`, at the
   origin. Mask or paste of another shape than the copper becomes a pad without copper.
-- **FP-FILE-3.2** Unplated holes become unplated pads. Name, height, description and keywords are on
+- **FP-FILE-3.2** Unplated holes and slots become unplated pads of their size. Name, height, description and keywords are on
   the component.
 - **FP-FILE-3.3** `ecad::library_board` attaches the generated model as a STEP file inside the board.
 - **FP-FILE-3.4** `ecad::preview_board` and `ecad::mounted` fit a 1.6 mm thick board around the

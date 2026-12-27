@@ -50,8 +50,8 @@ views between them. The docks and their widgets are those of rusty-components.
   color" replaces the usual color. The code that a resistor has on its own stands there as
   `{resistance_code}`. Emptied fields print nothing, on a resistor too. A package that
   takes no text says so.
-- **FP-VIEW-2.11** "Holes" of a part with pins through the board has the drill and the pad diameter of the
-  pins, `footprint.through.hole` and `pad` of the spec. An emptied one is that for the pin again.
+- **FP-VIEW-2.11** "Holes" of a part with pins through the board has the drill, the length of a slot and
+  the pad diameter of the pins, `footprint.through.hole`, `slot_length` and `pad` of the spec. An emptied one is that for the pin again.
 - **FP-VIEW-2.12** "Mounting" of a package with a flange has it upright, lying on its flange or lying on
   its face. A built-in outline gives way to the one that is mounted so, with its own leads.
 - **FP-VIEW-2.13** "Inside", where the package can have one, has nothing, the die, or the frame and the

@@ -70,7 +70,7 @@ text = "{part}"
 | `merge` | list: `pins`, `number`, `pad` (`bbox`, `separate`), `leads` (`separate`, `fused`) | Joined positions |
 | `rename` | table: id to number | New pad numbers |
 | `overrides` | table by id: `size`, `offset`, `shape`, `land_width`, `lead_width` | Changes to one pad |
-| `extra` | list: `number`, `at`, `size`, `rotation`, `shape`, `boxes`, `radius`, `corner_radii`, `mask_defined`, `metal`, `terminals`, `drill`, `no_paste`, `lead_height` | More pads |
+| `extra` | list: `number`, `at`, `size`, `rotation`, `shape`, `boxes`, `radius`, `corner_radii`, `mask_defined`, `metal`, `terminals`, `drill`, `slot_length`, `slot_rotation`, `no_paste`, `lead_height` | More pads |
 | `exposed` | table: `number`, `omit`, `size`, `at`, `radius`, `chamfer`, `paste_grid`, `paste_size`, `paste_pitch`, `paste_coverage`, `vias` (`drill`, `diameter`, `pitch`, `positions`) | The exposed pad |
 
 ## 4. `body` and `footprint`
@@ -91,6 +91,6 @@ text = "{part}"
 | `footprint.silk_width` | 0.12 | Silkscreen line |
 | `footprint.silk_clearance` | 0.2 | Silkscreen to lands |
 | `footprint.paste_margin` | 0 | Paste of lead lands, negative for less |
-| `footprint.holes` | none | List of `at` and `diameter`: unplated holes |
-| `footprint.through` | by lead | `hole`, `pad`, `solder` (`flow`, `paste`), `board`: [through holes](LANDS.md#6-through-holes) |
+| `footprint.holes` | none | List of `at`, `diameter`, `slot_length` and `slot_rotation`: unplated holes and slots |
+| `footprint.through` | by lead | `hole`, `pad`, `slots`, `slot_length`, `solder` (`flow`, `paste`), `board`: [through holes](LANDS.md#6-through-holes) |
 | `footprint.tags` | none | Keywords |

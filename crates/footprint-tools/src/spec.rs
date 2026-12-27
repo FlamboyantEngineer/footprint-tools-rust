@@ -32,7 +32,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::dim::{Dim, Table, Unit, unique_keys};
 use crate::ipc::{Density, Heels, IpcOverrides};
-use crate::package::Side;
+use crate::package::{HoleSlot, Side};
 use crate::shape::FootprintDrawing;
 use crate::solid::Rgba;
 
@@ -198,14 +198,48 @@ pub struct SuppliedModel {
     pub colors: BTreeMap<String, Color>,
 }
 
-/// An unplated round hole, such as one for a locating peg.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+/// An unplated hole, such as one for a locating peg: round, or a slot.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MountingHole {
     /// Centre.
     pub at: [f64; 2],
-    /// Diameter.
+    /// Diameter; the width of a slot.
     pub diameter: f64,
+    /// Length of a slot from end to end, more than its width.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slot_length: Option<f64>,
+    /// Direction of the slot, degrees counter-clockwise from the X axis.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub slot_rotation: f64,
+}
+
+/// Whether a field has its usual value and need not be written.
+#[allow(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde passes a reference; the lint fires on 64-bit targets only"
+)]
+pub(crate) fn is_zero(v: &f64) -> bool {
+    *v == 0.0
+}
+
+impl MountingHole {
+    /// The slot, if it is one.
+    #[must_use]
+    pub fn slot(&self) -> Option<HoleSlot> {
+        self.slot_length.map(|length| HoleSlot {
+            length,
+            rotation: self.slot_rotation,
+        })
+    }
+
+    /// Whether it can be made: it has a diameter, and a slot is longer than that.
+    pub(crate) fn is_drillable(&self) -> bool {
+        self.diameter.is_finite()
+            && self.diameter > 0.0
+            && self.slot_rotation.is_finite()
+            && (self.slot_length).is_none_or(|l| l.is_finite() && l > self.diameter)
+    }
 }
 
 /// Provenance of the dimensions.
@@ -890,8 +924,12 @@ pub struct CustomPad {
     /// Bottom terminals of the 3D model, joined into one piece. They move with the picked
     /// dimensions, unlike the land.
     pub terminals: Vec<Terminal>,
-    /// Drill diameter for a plated through-hole pad.
+    /// Drill diameter for a plated through-hole pad; the width of a slot.
     pub drill: Option<f64>,
+    /// Length of the slot that the pad has instead of a round hole, more than `drill`.
+    pub slot_length: Option<f64>,
+    /// Direction of the slot, degrees counter-clockwise from the X axis of the pad.
+    pub slot_rotation: f64,
     /// No solder paste on this pad.
     pub no_paste: bool,
     /// The 3D lead under this pad: a box of the land size and this height, when set.
@@ -1267,9 +1305,14 @@ pub enum Automatic {
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Through {
-    /// Finished hole diameter instead of the calculated one.
+    /// Finished hole diameter instead of the calculated one; the width of slots.
     pub hole: Option<f64>,
-    /// Pad diameter instead of the calculated one.
+    /// Slots for flat leads, along their wide side, instead of round holes around them.
+    pub slots: bool,
+    /// Length of the slots from end to end, instead of the calculated one; makes slots for leads
+    /// of every form.
+    pub slot_length: Option<f64>,
+    /// Pad diameter instead of the calculated one; the width of the pad around a slot.
     pub pad: Option<f64>,
     /// How the joints get their solder.
     pub solder: Solder,

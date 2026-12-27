@@ -93,6 +93,25 @@ impl LandShape {
     }
 }
 
+/// What makes a hole a slot: a hole as wide as its drill and longer.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HoleSlot {
+    /// Length from end to end.
+    pub length: f64,
+    /// Direction, degrees counter-clockwise from the X axis.
+    pub rotation: f64,
+}
+
+impl HoleSlot {
+    /// From the middle of a slot `width` wide to the centre of one of its round ends.
+    #[must_use]
+    pub fn arm(self, width: f64) -> [f64; 2] {
+        let half = ((self.length - width) / 2.0).max(0.0);
+        let (s, c) = self.rotation.to_radians().sin_cos();
+        [half * c, half * s]
+    }
+}
+
 /// A solder paste or mask opening, turned with its land.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Aperture {
@@ -117,8 +136,10 @@ pub struct Land {
     pub rotation: f64,
     /// Shape.
     pub shape: LandShape,
-    /// Plated drill diameter for a through-hole pad.
+    /// Plated drill diameter for a through-hole pad, the width of a slot.
     pub drill: Option<f64>,
+    /// The slot that a through-hole pad has instead of a round hole, turned with the land.
+    pub slot: Option<HoleSlot>,
     /// Solder paste apertures; `None` means one aperture of the land's own shape, shrunk by
     /// `paste_margin`, `Some(empty)` means no paste.
     pub paste: Option<Vec<Aperture>>,
@@ -133,6 +154,28 @@ pub struct Land {
 }
 
 impl Land {
+    /// The least copper around the hole; `None` without one. The size of a free-form land is a
+    /// box about its centre that is all copper.
+    #[must_use]
+    pub fn ring(&self) -> Option<f64> {
+        let width = self.drill?;
+        let arm = self.slot.map_or([0.0; 2], |s| s.arm(width).map(f64::abs));
+        let half = self.size.map(|v| v / 2.0);
+        let short = half[0].min(half[1]);
+        let from_edge = match self.shape {
+            // Round ends about the middle line of the land.
+            LandShape::Oval | LandShape::Circle => {
+                let past = [0, 1].map(|k| (arm[k] - (half[k] - short)).max(0.0));
+                short - past[0].hypot(past[1])
+            }
+            LandShape::Rect
+            | LandShape::RoundRect(_)
+            | LandShape::Chamfered { .. }
+            | LandShape::Polygon(_) => (half[0] - arm[0]).min(half[1] - arm[1]),
+        };
+        Some(from_edge - width / 2.0)
+    }
+
     /// The opening as a land of its own, for drawing.
     #[must_use]
     pub fn opening(&self, a: &Aperture) -> Land {
@@ -147,6 +190,7 @@ impl Land {
             rotation: self.rotation,
             shape: a.shape.clone(),
             drill: None,
+            slot: None,
             paste: None,
             paste_margin: 0.0,
             mask: None,
@@ -940,6 +984,7 @@ mod tests {
             rotation: 90.0,
             shape: LandShape::Polygon(vec![[-1.0, -0.5], [4.0, -0.5], [-1.0, 2.0]]),
             drill: None,
+            slot: None,
             paste: None,
             paste_margin: 0.0,
             mask: None,

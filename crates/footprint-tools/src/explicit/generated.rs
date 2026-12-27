@@ -1,12 +1,12 @@
 //! A recommendation from a generated footprint.
 
 use ecad_model::board::{Drill, Hole, PadShape};
-use ecad_model::geometry::{Contour, Coord, Point, Polygon, Size};
+use ecad_model::geometry::{Contour, Coord, Point, Polygon, Size, normalize_degrees};
 
 use super::limits::MIN_COURTYARD;
 use super::{Artwork, Error, Land, Paste, Revision, Rule, Spec, Subject, Window};
 use crate::Generated;
-use crate::package::{Aperture, LandShape};
+use crate::package::{Aperture, HoleSlot, LandShape};
 use crate::seat::{self, even, nm};
 
 /// The recommendation of a footprint that [`crate::generate`] made: its contacts, lands, mask,
@@ -106,9 +106,8 @@ pub fn from_generated(made: &Generated) -> Result<Spec, Error> {
             size,
             shape,
             drill: l.drill.map(|d| Drill {
-                diameter: even(d),
                 plated: true,
-                ..Drill::default()
+                ..drill(d, l.slot)
             }),
             mask: [true, l.drill.is_some()],
             mask_margin: l.mask_margin.map_or(0, nm),
@@ -124,14 +123,21 @@ pub fn from_generated(made: &Generated) -> Result<Spec, Error> {
     spec.holes = (fp.holes.iter())
         .map(|h| Hole {
             position: place(h.at),
-            drill: Drill {
-                diameter: even(h.diameter),
-                ..Drill::default()
-            },
+            drill: drill(h.diameter, h.slot()),
             ..Hole::default()
         })
         .collect();
     Ok(spec)
+}
+
+/// A hole with an even diameter and length, as a recommendation has them.
+fn drill(diameter: f64, slot: Option<HoleSlot>) -> Drill {
+    Drill {
+        diameter: even(diameter),
+        slot_length: slot.map(|s| even(s.length)),
+        slot_rotation: slot.map_or(0.0, |s| normalize_degrees(s.rotation)),
+        ..Drill::default()
+    }
 }
 
 fn window(a: &Aperture) -> Window {

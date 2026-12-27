@@ -25,6 +25,18 @@ pub fn schema() -> Value {
         "Width and height before rotation. A pad with a shape of its own needs shape too.",
     );
     let rotation = said(number.clone(), "Degrees counter-clockwise.");
+    let drill = said(
+        length.clone(),
+        "Hole diameter, less than the size of the pad; the width of a slot.",
+    );
+    let slot_length = said(
+        json!({"type":"number","minimum":0,"maximum":MAX_VALUE}),
+        "Length of a slot from end to end, more than drill. 0 makes the hole round.",
+    );
+    let slot_rotation = said(
+        number.clone(),
+        "Direction of a slot, degrees counter-clockwise from the x axis of the pad.",
+    );
     let color = json!({"anyOf":[
         {"type":"string","description":"#rrggbb"},
         {"type":"array","items":{"type":"number","minimum":0,"maximum":1},"minItems":3,"maxItems":4}
@@ -41,7 +53,9 @@ pub fn schema() -> Value {
             "rotation":rotation,
             "shape":{"type":"string","enum":["rect","round_rect","circle","oval"]},
             "corner":{"type":"number","minimum":0,"maximum":0.5,"description":"Corner radius of a round_rect as a part of the shorter side."},
-            "drill":said(length, "Hole diameter of a pad that has a hole, less than its size.")
+            "drill":drill,
+            "slot_length":slot_length,
+            "slot_rotation":slot_rotation
         }),
         &["numbers"],
     );
@@ -51,9 +65,21 @@ pub fn schema() -> Value {
             "center":list(&number, 2),
             "like":{"type":"string","description":"The pad to copy size, shape, layers and hole from."},
             "size":size,
-            "rotation":rotation
+            "rotation":rotation,
+            "drill":drill,
+            "slot_length":slot_length,
+            "slot_rotation":slot_rotation
         }),
         &["number", "center", "like"],
+    );
+    let hole = object(
+        &json!({
+            "at":said(list(&number, 2), "Center."),
+            "diameter":said(length.clone(), "Diameter; the width of a slot."),
+            "slot_length":said(length, "Length of a slot from end to end, more than its width."),
+            "slot_rotation":said(number.clone(), "Direction of a slot, degrees counter-clockwise from the x axis.")
+        }),
+        &["at", "diameter"],
     );
     let model = object(
         &json!({
@@ -70,11 +96,13 @@ pub fn schema() -> Value {
             "name":{"type":"string","description":"New name in the library."},
             "description":text,
             "pads":{"type":"array","items":pad,"description":"Pads to change, in this order."},
-            "add_pads":{"type":"array","items":new_pad},
+            "add_pads":{"type":"array","items":new_pad,"description":"A drill makes a copy of a pad without a hole a plated through-hole pad."},
             "remove_pads":{"type":"array","items":text,"description":"Numbers of the pads to remove."},
             "remove_drawings":{"type":"array","items":{"type":"integer","minimum":0},"description":"Drawings to take out, by their index in the footprint as it was read. To change one, remove it and add the new one."},
             "clear_layers":{"type":"array","items":{"type":"string","enum":DrawingLayer::ALL},"description":"Layers to take all drawings from before the new ones come. Texts stay."},
             "add_drawings":drawings_schema(),
+            "remove_holes":{"type":"array","items":list(&number, 2),"description":"Centers of the unplated holes to take out."},
+            "add_holes":{"type":"array","items":hole,"description":"Unplated holes and slots to add, such as for a locating peg."},
             "model":said(model, "The 3D model.")
         }),
         &[],

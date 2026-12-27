@@ -42,7 +42,8 @@ Main tests: [`tests/settings.rs`](../crates/footprint-tools/tests/settings.rs),
   0.1 mm above the courtyard; the footprint's name on the fabrication layer, 1 mm high, its middle
   0.6 mm below the courtyard; and `${REFERENCE}` at the centre of the fabrication layer, a quarter of
   the body's shorter side high, 0.2 to 1 mm. The lines of the last two are 15 % of their height.
-- **FP-ART-1.8** `footprint.holes` adds unplated round holes for pegs and screws, open to the mask.
+- **FP-ART-1.8** `footprint.holes` adds unplated holes for pegs and screws, open to the mask. They are round,
+  or slots with a `slot_length` above the `diameter`, turned by `slot_rotation`.
 - **FP-ART-1.17** `footprint.drawings` adds lines and shapes, up to 1024, at any place within 500 mm of the
   origin: `kind` and geometry as in [SYMBOLS.md](SYMBOLS.md#3-graphics), and a `layer`, which is
   `top_` or `bottom_` with `silkscreen`, `fabrication`, `courtyard`, `solder_mask` or `solder_paste`.

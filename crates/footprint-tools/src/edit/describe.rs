@@ -2,12 +2,13 @@
 
 use std::collections::BTreeSet;
 
-use ecad_model::board::{Board, Component, Graphic, ModelSource, Pad, PadShape};
+use ecad_model::board::{Board, Component, Graphic, ModelSource, Pad, PadKind, PadShape};
 use ecad_model::geometry::{Coord, to_mm};
 use serde::Serialize;
 
 use super::corner_ratio;
 use crate::shape::Primitive;
+use crate::spec::is_zero;
 
 /// A footprint as [`FootprintEdit`](super::FootprintEdit) can change it: lengths in millimetres,
 /// x to the right and y up.
@@ -39,11 +40,13 @@ impl FootprintDescription {
     }
 }
 
-/// A pad. `number`, `center`, `size`, `rotation`, `corner` and `drill` can go into a
-/// [`PadEdit`](super::PadEdit) as they are, and `shape` unless `own_shape` is set.
+/// A pad. `number`, `center`, `size`, `rotation`, `corner`, `drill`, `slot_length` and
+/// `slot_rotation` can go into a [`PadEdit`](super::PadEdit) as they are, and `shape` unless
+/// `own_shape` is set.
 #[derive(Debug, Clone, PartialEq, Default, Serialize)]
 pub struct PadDescription {
-    /// Its number; empty for openings and unplated holes, which an edit cannot name.
+    /// Its number; empty for openings and unplated holes. An edit names such a hole by its place, in
+    /// [`FootprintEdit::remove_holes`](super::FootprintEdit::remove_holes).
     #[serde(skip_serializing_if = "String::is_empty")]
     pub number: String,
     /// Center.
@@ -74,6 +77,9 @@ pub struct PadDescription {
     /// Middle of the hole from the pad's center, before rotation, when it is not there.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hole_offset: Option<[f64; 2]>,
+    /// Its hole is not plated.
+    #[serde(skip_serializing_if = "is_false")]
+    pub unplated: bool,
     /// It has no copper: an opening in the mask or the stencil.
     #[serde(skip_serializing_if = "is_false")]
     pub opening: bool,
@@ -114,14 +120,6 @@ pub struct ModelDescription {
     pub offset: [f64; 3],
 }
 
-#[allow(
-    clippy::trivially_copy_pass_by_ref,
-    reason = "serde passes a reference; the lint fires on 64-bit targets only"
-)]
-fn is_zero(v: &f64) -> bool {
-    *v == 0.0
-}
-
 #[expect(
     clippy::trivially_copy_pass_by_ref,
     reason = "serde passes a reference"
@@ -147,6 +145,7 @@ fn corner(pad: &Pad) -> Option<f64> {
 
 fn pad(p: &Pad) -> PadDescription {
     let hole = p.drill.as_ref();
+    let slot = hole.and_then(super::slot);
     PadDescription {
         number: p.number.clone(),
         center: [to_mm(p.position.x), to_mm(p.position.y)],
@@ -163,13 +162,12 @@ fn pad(p: &Pad) -> PadDescription {
             ),
         corner: corner(p),
         drill: hole.map(|d| to_mm(d.diameter)),
-        slot_length: hole.and_then(|d| d.slot_length).map(to_mm),
-        slot_rotation: hole
-            .filter(|d| d.slot_length.is_some())
-            .map(|d| d.slot_rotation),
+        slot_length: slot.map(|s| s.length),
+        slot_rotation: slot.map(|s| s.rotation),
         hole_offset: hole
             .filter(|d| (d.offset.x, d.offset.y) != (0, 0))
             .map(|d| [to_mm(d.offset.x), to_mm(d.offset.y)]),
+        unplated: p.kind == PadKind::NonPlated,
         opening: p.copper.is_none(),
     }
 }

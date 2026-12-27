@@ -73,7 +73,7 @@ A manufacturer's model for a generated footprint is [another thing](SUPPLIED-MOD
   only reported. `Placement::Inferred` turns and moves all of them together until their contacts meet
   the pinout's, by the search of [SUPPLIED-MODELS.md](SUPPLIED-MODELS.md#2-placement), and is an error
   when they do not.
-- **FP-COMP-4.3** `Pinout::holes` are the unplated holes for pegs, of through-hole and surface parts.
+- **FP-COMP-4.3** `Pinout::holes` are the unplated holes and slots for pegs, of through-hole and surface parts.
 - **FP-COMP-4.4** With `polarized`, a model that fits more than one way around is refused until a turn or
   a `Binding` of a contact chooses. A model that fits upright is not taken to be tipped over.
 - **FP-COMP-4.5** A `Binding` says what a part is: its role and, but for the body, its contact. Without

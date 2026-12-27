@@ -10,10 +10,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use ecad_model::board::{Board, Drill, Graphic, Model3d, Pad, PadKind, PadShape};
 use ecad_model::geometry::{BBox, Coord, Point, Point3, mm, normalize_degrees, to_mm};
+use ecad_model::layer::LayerSpan;
 use serde::{Deserialize, Serialize};
 
 use crate::footprint::Footprint;
-use crate::package::{Land, LandShape};
+use crate::package::{HoleSlot, Land, LandShape};
 use crate::shape::{self, DrawingLayer, FootprintDrawing};
 use crate::spec::{MountingHole, SuppliedModel};
 use crate::supplied::Fit;
@@ -53,6 +54,12 @@ pub struct FootprintEdit {
     /// Lines and shapes to draw, after those that are there.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub add_drawings: Vec<FootprintDrawing>,
+    /// Centers of the unplated holes to take out, before the new ones come.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub remove_holes: Vec<[f64; 2]>,
+    /// Unplated holes and slots to add.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub add_holes: Vec<MountingHole>,
     /// The 3D model.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<ModelEdit>,
@@ -93,9 +100,16 @@ pub struct PadEdit {
     /// Corner radius of a rounded rectangle, as a part of the shorter side, up to 0.5.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub corner: Option<f64>,
-    /// Hole diameter of a through-hole pad, less than its size.
+    /// Hole diameter of a through-hole pad, less than its size; the width of a slot, whose
+    /// straight part keeps its length.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub drill: Option<f64>,
+    /// Length of a slot from end to end, more than its width `drill`; 0 makes the hole round.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slot_length: Option<f64>,
+    /// Direction of a slot, degrees counter-clockwise from the X axis of the pad.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slot_rotation: Option<f64>,
 }
 
 /// A pad to add.
@@ -114,6 +128,16 @@ pub struct NewPad {
     /// Degrees counter-clockwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rotation: Option<f64>,
+    /// Hole diameter; the width of a slot. A copy of a pad without a hole becomes a plated
+    /// through-hole pad with it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drill: Option<f64>,
+    /// Length of a slot from end to end, more than its width `drill`; 0 makes the hole round.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slot_length: Option<f64>,
+    /// Direction of a slot, degrees counter-clockwise from the X axis of the pad.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slot_rotation: Option<f64>,
 }
 
 /// The shapes an edit can give a pad.
@@ -197,8 +221,9 @@ fn change(p: &mut Pad, e: &PadEdit) -> Result<(), Error> {
     if look && !p.layer_overrides.is_empty() {
         return bad("it has a different shape on some layers, so it takes no new size or shape");
     }
-    if e.drill.is_some() && p.drill.is_none() {
-        return bad("it has no hole; copy a pad with one through add_pads");
+    let hole = e.drill.is_some() || e.slot_length.is_some() || e.slot_rotation.is_some();
+    if hole && p.drill.is_none() {
+        return bad("it has no hole; add a pad with a `drill` through add_pads");
     }
     let free = matches!(
         p.shape,
@@ -261,35 +286,55 @@ fn change(p: &mut Pad, e: &PadEdit) -> Result<(), Error> {
         }
         p.shape = PadShape::Oval;
     }
-    if let (Some(d), Some(drill)) = (e.drill, &mut p.drill) {
+    if let Some(drill) = &mut p.drill
+        && let Err(why) = change_hole(drill, e)
+    {
+        return bad(why);
+    }
+    if (e.size.is_some() || e.shape.is_some() || hole)
+        && p.has_plated_hole()
+        && land(p).ring().is_some_and(|ring| ring <= 5e-7)
+    {
+        return bad("the hole leaves no copper around it: the pad has to be larger");
+    }
+    Ok(())
+}
+
+fn change_hole(drill: &mut Drill, e: &PadEdit) -> Result<(), &'static str> {
+    if let Some(d) = e.drill {
         // A slot keeps its proportions.
         if let Some(length) = &mut drill.slot_length {
             *length += mm(d) - drill.diameter;
         }
-        *drill = Drill {
-            diameter: mm(d),
-            ..*drill
-        };
+        drill.diameter = mm(d);
     }
-    if (e.size.is_some() || e.drill.is_some())
-        && p.has_plated_hole()
-        && let Some(drill) = &p.drill
-    {
-        let [lo, hi] = copper(p);
-        let hole = opening(drill);
-        if (0..2).any(|k| mm(hi[k] - lo[k]) <= mm(hole[k])) {
-            return bad("the hole leaves no copper around it: the pad has to be larger");
+    match e.slot_length.map(mm) {
+        None => {}
+        Some(0) => {
+            drill.slot_length = None;
+            drill.slot_rotation = 0.0;
+        }
+        Some(l) if l > drill.diameter => drill.slot_length = Some(l),
+        Some(_) => return Err("a slot is longer than wide; a slot_length of 0 makes a round hole"),
+    }
+    if let Some(r) = e.slot_rotation {
+        if slot(drill).is_none() {
+            return Err("only a slot has a slot_rotation; give a slot_length");
+        }
+        if (normalize_degrees(r) - normalize_degrees(drill.slot_rotation)).abs() > 1e-9 {
+            drill.slot_rotation = normalize_degrees(r);
         }
     }
     Ok(())
 }
 
-/// Width and height of a hole in the frame of its pad, mm.
-fn opening(drill: &Drill) -> [f64; 2] {
-    let width = to_mm(drill.diameter);
-    let straight = drill.slot_length.map_or(0.0, |l| to_mm(l) - width).max(0.0);
-    let (s, c) = drill.slot_rotation.to_radians().sin_cos();
-    [c, s].map(|v| straight * v.abs() + width)
+/// The slot that a hole is; `None` for a round one.
+pub(crate) fn slot(drill: &Drill) -> Option<HoleSlot> {
+    let length = drill.slot_length.filter(|l| *l > drill.diameter)?;
+    Some(HoleSlot {
+        length: to_mm(length),
+        rotation: drill.slot_rotation,
+    })
 }
 
 /// The box of a pad's copper in its own frame, mm. The size of a custom pad is only that of its
@@ -397,14 +442,33 @@ fn change_pads(board: &mut Board, edit: &FootprintEdit) -> Result<(), Error> {
         let mut pad = old.clone();
         pad.number.clone_from(&new.number);
         pad.net = None;
+        let drilled = new.drill.filter(|_| old.drill.is_none());
+        if let Some(d) = drilled {
+            pad = Pad {
+                kind: PadKind::ThroughHole,
+                copper: Some(LayerSpan::THROUGH),
+                mask: [true, true],
+                paste: [false, false],
+                drill: Some(Drill {
+                    diameter: mm(d),
+                    plated: true,
+                    ..Drill::default()
+                }),
+                ..pad
+            };
+        }
         let look = PadEdit {
             center: Some(new.center),
             size: new.size,
             rotation: new.rotation,
+            drill: new.drill,
+            slot_length: new.slot_length,
+            slot_rotation: new.slot_rotation,
             ..PadEdit::default()
         };
         change(&mut pad, &look)?;
-        let own: Vec<Pad> = (openings(like))
+        // The openings of a surface mount pad are not those of a pad with a hole.
+        let own: Vec<Pad> = (openings(like).filter(|_| drilled.is_none()))
             .map(|k| {
                 let mut opening = board.pads[k].clone();
                 follow(&mut opening, old, &pad);
@@ -428,10 +492,6 @@ fn change_pads(board: &mut Board, edit: &FootprintEdit) -> Result<(), Error> {
             return invalid("say the numbers of the pads to change");
         }
         let every = e.numbers.iter().any(|n| n == "*");
-        let near = |p: Point, at: [f64; 2]| {
-            let at = pt(at);
-            (p.x - at.x).abs() < 5_000 && (p.y - at.y).abs() < 5_000
-        };
         let mut found: Vec<usize> = (0..was.len())
             .filter(|&i| {
                 let (n, at) = &was[i];
@@ -463,7 +523,12 @@ fn change_pads(board: &mut Board, edit: &FootprintEdit) -> Result<(), Error> {
                 .filter(|&i| !mixed(&was[i].0) || largest(&was[i].0) == Some(i))
                 .collect();
             found = pads;
-        } else if (e.size.is_some() || e.shape.is_some() || e.corner.is_some() || e.drill.is_some())
+        } else if (e.size.is_some()
+            || e.shape.is_some()
+            || e.corner.is_some()
+            || e.drill.is_some()
+            || e.slot_length.is_some()
+            || e.slot_rotation.is_some())
             && let Some((n, _)) = kinds.iter().find(|(_, (_, mixed))| *mixed)
         {
             return invalid(format!(
@@ -490,6 +555,35 @@ fn change_pads(board: &mut Board, edit: &FootprintEdit) -> Result<(), Error> {
     let mut gone = removed.iter();
     (board.pads).retain(|_| !gone.next().is_some_and(|gone| *gone));
     board.pads.extend(added);
+    Ok(())
+}
+
+/// Whether an edit means what is at `p` by the place `at`.
+fn near(p: Point, at: [f64; 2]) -> bool {
+    let at = pt(at);
+    (p.x - at.x).abs() < 5_000 && (p.y - at.y).abs() < 5_000
+}
+
+fn change_holes(board: &mut Board, edit: &FootprintEdit) -> Result<(), Error> {
+    for at in &edit.remove_holes {
+        let count = board.pads.len();
+        (board.pads).retain(|p| p.kind != PadKind::NonPlated || !near(p.position, *at));
+        if board.pads.len() == count {
+            return invalid(format!(
+                "remove_holes: there is no unplated hole at {}, {}",
+                at[0], at[1]
+            ));
+        }
+    }
+    for h in &edit.add_holes {
+        if !h.is_drillable() || h.diameter < MIN_LENGTH {
+            return invalid(
+                "add_holes: a hole has a diameter of at least 0.001 mm, and a slot is longer than \
+                 that",
+            );
+        }
+        board.pads.extend(ecad::hole_pad(h));
+    }
     Ok(())
 }
 
@@ -553,6 +647,7 @@ pub fn apply_with_warnings(
         }
     }
     change_pads(&mut board, edit)?;
+    change_holes(&mut board, edit)?;
     change_drawings(&mut board, edit)?;
     let mut warnings = Vec::new();
     if let Some(model) = &edit.model {
@@ -563,6 +658,7 @@ pub fn apply_with_warnings(
     // changing models so that an edit cannot remove the last pad and body together.
     let drawings_go = !(edit.remove_drawings.is_empty() && edit.clear_layers.is_empty());
     if (!edit.remove_pads.is_empty()
+        || !edit.remove_holes.is_empty()
         || drawings_go
         || edit.model.as_ref().is_some_and(|m| m.remove))
         && board.pads.is_empty()
@@ -712,6 +808,7 @@ fn land(p: &Pad) -> Land {
             _ => LandShape::Rect,
         },
         drill: p.drill.as_ref().map(|d| to_mm(d.diameter)),
+        slot: p.drill.as_ref().and_then(slot),
         paste: None,
         paste_margin: 0.0,
         mask: None,
@@ -722,8 +819,7 @@ fn land(p: &Pad) -> Land {
 
 /// The lands and holes of a footprint a library reader gave, by which 3D models are placed and
 /// their parts told apart. The center of a drilled land is that of its hole. A free-form pad is
-/// the box around its copper. A slot is a round hole of its width here:
-/// [`supplied::fit_board`](crate::supplied::fit_board) knows its length.
+/// the box around its copper.
 pub fn outline(board: &Board) -> Footprint {
     let name = board.components.first().map(|c| c.footprint.clone());
     Footprint {
@@ -738,9 +834,12 @@ pub fn outline(board: &Board) -> Footprint {
             .filter_map(|p| {
                 let drill = p.drill.as_ref()?;
                 let at = drill.center(p.position, p.rotation);
+                let slot = slot(drill);
                 Some(MountingHole {
                     at: [to_mm(at.x), to_mm(at.y)],
                     diameter: to_mm(drill.diameter),
+                    slot_length: slot.map(|s| s.length),
+                    slot_rotation: slot.map_or(0.0, |s| normalize_degrees(p.rotation + s.rotation)),
                 })
             })
             .collect(),
@@ -809,8 +908,11 @@ pub fn changes(before: &Board, after: &Board) -> Vec<String> {
             what.push("another shape".to_owned());
         }
         if a.drill != b.drill {
-            let d = a.drill.as_ref().map_or(0.0, |d| to_mm(d.diameter));
-            what.push(format!("hole {d:.3} mm"));
+            what.push(
+                a.drill
+                    .as_ref()
+                    .map_or_else(|| "no hole".to_owned(), hole_text),
+            );
         }
         if what.is_empty() {
             what.push("turned".to_owned());
@@ -818,11 +920,15 @@ pub fn changes(before: &Board, after: &Board) -> Vec<String> {
         line(what.join(", "), b.number.as_str());
         false
     });
+    let whole = |p: &Pad, what: &str| match &p.drill {
+        Some(d) if p.kind == PadKind::NonPlated => format!("unplated {} {what}", hole_text(d)),
+        _ => what.to_owned(),
+    };
     for p in left {
-        line("removed".to_owned(), &p.number);
+        line(whole(p, "removed"), &p.number);
     }
     for p in fresh {
-        line("added".to_owned(), &p.number);
+        line(whole(p, "added"), &p.number);
     }
     out.extend(lines.into_iter().map(|(what, numbers)| {
         // Mask and paste openings and unplated holes have no number.
@@ -846,6 +952,14 @@ pub fn changes(before: &Board, after: &Board) -> Vec<String> {
         out.push(what.to_owned());
     }
     out
+}
+
+fn hole_text(drill: &Drill) -> String {
+    let width = to_mm(drill.diameter);
+    match slot(drill) {
+        Some(s) => format!("slot {width:.3} x {:.3} mm", s.length),
+        None => format!("hole {width:.3} mm"),
+    }
 }
 
 /// The drawings that came and went, a line for each layer.
@@ -936,6 +1050,10 @@ mod tests {
             let mut before = board(spec);
             // KiCad writes some turns below zero.
             before.pads[0].rotation -= 360.0;
+            if let Some(drill) = &mut before.pads[0].drill {
+                drill.slot_length = Some(drill.diameter + 100_000);
+                drill.slot_rotation = -90.0;
+            }
             let described = describe(&before);
             let pads = described.pads.iter().filter(|p| !p.number.is_empty());
             let pads: Vec<PadEdit> = pads
@@ -949,6 +1067,8 @@ mod tests {
                     shape: serde_json::from_value(p.shape.into()).ok(),
                     corner: p.corner,
                     drill: p.drill,
+                    slot_length: p.slot_length,
+                    slot_rotation: p.slot_rotation,
                     ..PadEdit::default()
                 })
                 .collect();
@@ -1043,6 +1163,8 @@ mod tests {
                 shape: Some(Outline::Rect),
                 corner: Some(0.1),
                 drill: Some(0.1),
+                slot_length: Some(0.2),
+                slot_rotation: Some(0.0),
             }],
             add_pads: vec![NewPad {
                 number: "3".into(),
@@ -1050,6 +1172,9 @@ mod tests {
                 like: "1".into(),
                 size: Some([1.0; 2]),
                 rotation: Some(0.0),
+                drill: Some(0.1),
+                slot_length: Some(0.2),
+                slot_rotation: Some(0.0),
             }],
             remove_pads: vec!["4".into()],
             remove_drawings: vec![0],
@@ -1062,6 +1187,13 @@ mod tests {
                 },
                 width: Some(0.1),
                 filled: false,
+            }],
+            remove_holes: vec![[0.0; 2]],
+            add_holes: vec![MountingHole {
+                at: [0.0; 2],
+                diameter: 1.0,
+                slot_length: Some(2.0),
+                slot_rotation: 45.0,
             }],
             model: Some(ModelEdit {
                 file: "a.step".into(),
@@ -1085,6 +1217,91 @@ mod tests {
             r#"{"pads":[{"numbers":["1"]}],"add_pads":[{"number":"1","center":[0,0],"like":"1"}],"model":{}}"#,
         );
         assert_eq!(pads["required"], serde_json::json!(["numbers"]));
+    }
+
+    /// FP-EDIT-2.7, FP-EDIT-2.9, FP-EDIT-2.12
+    #[test]
+    fn slots_are_made_changed_and_taken_out() {
+        let before = board("jedec = 'DIP-8'");
+        let first = edit(
+            r#"{"pads":[{"numbers":["1"],"size":[1.6,2.6],"shape":"oval","drill":0.8,
+            "slot_length":1.8,"slot_rotation":90}],
+            "add_holes":[{"at":[0,1],"diameter":1,"slot_length":2,"slot_rotation":30},
+            {"at":[0,-1],"diameter":1}]}"#,
+        );
+        let slotted = apply(&before, &first, None).unwrap();
+        let hole = slotted.pads[0].drill.unwrap();
+        assert_eq!(
+            (hole.diameter, hole.slot_length),
+            (800_000, Some(1_800_000))
+        );
+        assert!((hole.slot_rotation - 90.0).abs() < 1e-9 && hole.plated);
+        let free = slotted.pads.iter().filter(|p| p.kind == PadKind::NonPlated);
+        let free: Vec<_> = free.map(|p| (p.size.width, p.size.height)).collect();
+        assert_eq!(free, [(2_000_000, 1_000_000), (1_000_000, 1_000_000)]);
+        let lines = changes(&before, &slotted).join("\n");
+        for text in [
+            "slot 0.800 x 1.800 mm",
+            "unplated slot 1.000 x 2.000 mm added",
+            "unplated hole 1.000 mm added",
+        ] {
+            assert!(lines.contains(text), "{lines}");
+        }
+        let lands = outline(&slotted);
+        assert_eq!(lands.lands[0].slot.map(|s| s.length), Some(1.8));
+        assert_eq!(lands.holes[0].slot_length, Some(2.0));
+        assert!((lands.holes[0].slot_rotation - 30.0).abs() < 1e-6);
+
+        let back =
+            edit(r#"{"pads":[{"numbers":["1"],"slot_length":0}],"remove_holes":[[0,1],[0,-1]]}"#);
+        let round = apply(&slotted, &back, None).unwrap();
+        assert_eq!(round.pads[0].drill.unwrap().slot_length, None);
+        assert_eq!(round.pads.len(), before.pads.len());
+    }
+
+    /// FP-EDIT-2.9
+    #[test]
+    fn a_surface_mount_pad_is_copied_with_a_slot() {
+        let new = edit(
+            r#"{"add_pads":[{"number":"9","like":"1","center":[0,0],"size":[3,2],"drill":1,
+            "slot_length":2}]}"#,
+        );
+        let after = apply(&soic(), &new, None).unwrap();
+        let pad = after.pads.last().unwrap();
+        assert_eq!(
+            (pad.kind, pad.copper),
+            (PadKind::ThroughHole, Some(LayerSpan::THROUGH))
+        );
+        assert_eq!((pad.mask, pad.paste), ([true; 2], [false; 2]));
+        assert!(pad.has_plated_hole());
+        assert_eq!(pad.drill.unwrap().slot_length, Some(2_000_000));
+    }
+
+    #[test]
+    fn impossible_slots_are_refused() {
+        let b = board("jedec = 'DIP-8'");
+        for (json, why) in [
+            (
+                r#"{"pads":[{"numbers":["1"],"slot_length":0.5}]}"#,
+                "longer than wide",
+            ),
+            (
+                r#"{"pads":[{"numbers":["1"],"slot_rotation":90}]}"#,
+                "only a slot",
+            ),
+            (
+                r#"{"pads":[{"numbers":["1"],"slot_length":9}]}"#,
+                "no copper",
+            ),
+            (
+                r#"{"add_holes":[{"at":[0,0],"diameter":1,"slot_length":1}]}"#,
+                "longer than",
+            ),
+            (r#"{"remove_holes":[[0,0]]}"#, "no unplated hole"),
+        ] {
+            let e = apply(&b, &edit(json), None).expect_err(json).to_string();
+            assert!(e.contains(why), "{json}: {e}");
+        }
     }
 
     #[test]
