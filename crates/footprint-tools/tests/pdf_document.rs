@@ -300,7 +300,7 @@ fn a_drawing_is_read_from_its_page() {
 #[cfg(feature = "pdf-render")]
 mod pictures {
     use super::*;
-    use footprint_tools::pdf::{MAX_SIDE, Picture};
+    use footprint_tools::pdf::{MAX_PAGE_SIDE, MAX_SIDE, Picture};
 
     const WHOLE: [f64; 4] = [0.0, 0.0, 1.0, 1.0];
 
@@ -342,10 +342,57 @@ mod pictures {
             ([f64::NAN, 0.0, 1.0, 1.0], 400),
             (WHOLE, 0),
             (WHOLE, MAX_SIDE + 1),
+            ([0.0, 0.0, 0.01, 0.01], MAX_PAGE_SIDE + 1),
         ] {
             let made = doc.render(1, region, side);
             assert!(matches!(made, Err(PdfError::View(_))), "{region:?} {side}");
         }
+    }
+
+    /// FP-PDF-1.8: a part is as sharp as it is asked for, and costs only itself.
+    #[test]
+    fn a_small_part_is_drawn_sharper_than_the_page() {
+        // A red square of 6 points, a hundredth of the page's width, 30 points from the corner.
+        let bytes = document(&["1 0 0 rg 30 764 6 6 re f"], "", &[]);
+        let doc = Document::open(bytes).expect("opens");
+        let part = doc.render(1, [0.0, 0.0, 0.1, 0.1], 16_384).expect("draws");
+        assert_eq!((part.width, part.height), (1229, 1639));
+        // 20.48 pixels a point.
+        for (x, y, red) in [
+            (620, 620, true),
+            (730, 730, true),
+            (608, 620, false),
+            (745, 730, false),
+        ] {
+            let color = if red { [255, 0, 0, 255] } else { [255; 4] };
+            assert_eq!(pixel(&part, x, y), color, "{x}, {y}");
+        }
+        let whole = doc.render(1, WHOLE, 16_384);
+        assert!(matches!(whole, Err(PdfError::View(_))), "{whole:?}");
+        // The same pixels as in the picture of the page.
+        let whole = doc.render(1, WHOLE, 4000).expect("draws");
+        let part = doc
+            .render(1, [0.04, 0.03, 0.05, 0.05], 4000)
+            .expect("draws");
+        for (x, y) in [(29, 29), (30, 30), (31, 40), (59, 59), (60, 60)] {
+            assert_eq!(pixel(&part, x, y), pixel(&whole, x + 120, y + 120));
+        }
+    }
+
+    /// FP-PDF-1.9: a host sets the budget of a picture too.
+    #[test]
+    fn the_budget_of_a_picture_can_be_set() {
+        let form = stream(
+            "/Type /XObject /Subtype /Form /BBox [0 0 9 9]",
+            "0 0 9 9 re f",
+        );
+        let bytes = document(&["/X Do /X Do"], X, &[form]);
+        let doc = Document::open(bytes).expect("opens");
+        assert!(doc.render(1, WHOLE, 100).is_ok());
+        let mut limits = pdf::Limits::default();
+        limits.forms = 1;
+        let made = doc.with_limits(limits).render(1, WHOLE, 100);
+        assert_eq!(made, Err(PdfError::TooMuch { page: 1 }));
     }
 
     /// FP-PDF-1.9: what draws itself over and over is refused, by whatever way it does.

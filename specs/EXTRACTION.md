@@ -17,7 +17,8 @@ are read from `table::Page` values. These come from a PDF with the feature `pdf`
   Bold made of an outline over the filled text counts once.
 - **FP-PDF-1.3** `pdf::pages` and `pdf::pages_in` give `Error::Parse` for what `pdf::Document` tells
   apart as `PdfError`: bytes that are no readable PDF, one that needs a password, one without pages or
-  with more than 20,000, a page that does not exist, and a page that asks for too much (1.9).
+  with more than 20,000, a page that does not exist, one that asks for too much (1.9), and one that is
+  damaged (1.10).
 - **FP-PDF-1.4** `Page::from_text` reads pasted text. Character columns stand in for positions, so the
   columns of the table must line up. `|` separates words.
 - **FP-PDF-1.5** A `pdf::Document` is opened once, from bytes it can share with the caller, and reads only
@@ -32,12 +33,15 @@ are read from `table::Page` values. These come from a PDF with the feature `pdf`
 - **FP-PDF-1.7** `Document::header_text` is the upright text in the top part of a page. What stands more
   than 1.5 type sizes apart on a line is on lines of its own.
 - **FP-PDF-1.8** With the feature `pdf-render`, `Document::render` draws a page upright on white, or a region
-  of it in fractions of the page, at most 4096 pixels along the page's longest side. A region outside
+  of it in fractions of the page. The size asked for is that of the whole page's longest side, up to
+  65,536 pixels, and the picture has at most 4096 on a side. Only the region is drawn, so a small part
+  of a large drawing can be as sharp as it has to be. A region outside
   the page, and a page more than 100 times as long as it is wide, are errors.
 - **FP-PDF-1.9** Every call has one budget for the pages it reads, counted before a page is interpreted. A
   page beyond it is `PdfError::TooMuch` with its number: a file of a few kilobytes can repeat itself
   without end. The pages of `Document::texts` share one budget, so that a search through a document
-  ends, and so do those that one `Document::reader` reads, in any order.
+  ends, and so do those that one `Document::reader` reads, in any order. `Document::with_limits` sets
+  other limits than those of the table, which are `Limits::default()`.
 
 | Limit | For | Counted |
 | --- | --- | --- |
@@ -48,6 +52,10 @@ are read from `table::Page` values. These come from a PDF with the feature `pdf`
 | 20 million items | words, text | Characters, and segments of coloured lines |
 | 2^28 pixels an image | pictures | The size that the image and its mask state: the renderer makes room for it before it reads data |
 | 2^30 colour values | pictures | All images and masks, each time they are drawn, one for each pixel and ink |
+
+- **FP-PDF-1.10** A file or page that the PDF interpreter panics on is an error, not a panic of the caller:
+  `PdfError::NotPdf` on opening and `PdfError::Damaged` with the number of the page. This holds where
+  panics unwind, so not on `wasm32` or with `panic = "abort"`.
 
 ## 2. Tables
 
