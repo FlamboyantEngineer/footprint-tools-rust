@@ -131,4 +131,5 @@ fptool extract <datasheet.pdf|table.txt> [--out spec.toml] [--page N] [--dump]
 
 - **FP-CLI-7.1** `survey FILE` prints the [colours and marks](SUPPLIED-MODELS.md#4-finishes-and-marks) of a STEP or VRML
   model: the key of each colour, how much of the surface has it and the recommended finish, and the id of
-  each mark with whether it should go, its form and its size. It changes nothing.
+  each mark with whether it should go, its form and its size, then the
+  id of each body and volume with its faces and size. It changes nothing.

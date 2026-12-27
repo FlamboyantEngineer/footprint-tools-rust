@@ -639,7 +639,7 @@ mod refined {
     use std::collections::{BTreeMap, BTreeSet};
 
     use ecad_model::board::{Model3d, ModelSource};
-    use footprint_tools::spec::SuppliedModel;
+    use footprint_tools::spec::{ModelArea, SuppliedModel};
     use footprint_tools::supplied::{ModelFile, to_step};
     use footprint_tools::{Generated, export, parts};
     use pcb_scene3d::loaders::load_bytes;
@@ -773,15 +773,55 @@ mod refined {
         }
     }
 
+    /// FP-SUP-4.6: pieces get a metal or plastic of their own, whatever their colour.
+    #[test]
+    fn pieces_get_finishes_of_their_own() {
+        let made = part();
+        for mut file in files(&made) {
+            let mut spec = SuppliedModel::default();
+            let found = file.pieces(&spec).expect("pieces");
+            let last = found.parts.last().expect("a part").id.clone();
+            let area = |pieces: &[&str], finish: &str| ModelArea {
+                name: String::new(),
+                pieces: pieces.iter().map(|p| (*p).to_owned()).collect(),
+                finish: finish.to_owned(),
+            };
+            spec.areas = Some(vec![
+                area(&["*"], "plastic-signal-blue"),
+                area(&[&last], "gold"),
+            ]);
+            let (model, _) = file.place(&spec, &made.footprint).expect("fits");
+            let expected = [("gold", true), ("plastic-signal-blue", false)];
+            let expected = expected.map(|(name, is_metal)| (name.to_owned(), is_metal));
+            assert_eq!(materials(&model), BTreeSet::from(expected));
+            if let Ok(listed) = file.parts(&model, &made.footprint) {
+                let read = parts::of_supplied(&model, &made.footprint).expect("parts");
+                let colors = |all: &[parts::Part]| all.iter().map(|p| p.color).collect::<Vec<_>>();
+                assert_eq!(colors(&listed), colors(&read));
+                let [.., before, gold] = &colors(&listed)[..] else {
+                    panic!("two parts");
+                };
+                assert_ne!(before, gold);
+            }
+            spec.areas = Some(vec![area(&["1", "99"], "gold")]);
+            let e = file.place(&spec, &made.footprint).expect_err("refused");
+            let e = e.to_string();
+            assert!(e.contains("no piece 99; there are 1, "), "{e}");
+            assert!(e.contains("and the faces f1 to f"), "{e}");
+        }
+    }
+
     /// FP-SUP-4.2: the spec says it in both formats, and a key twice is a mistake.
     #[test]
     fn a_spec_names_finishes_and_marks() {
         use footprint_tools::Spec;
         let text = "jedec = 'SOT-23'\n[model]\nfile = 'a.step'\nremove_marks = ['W1']\n\
+                    [[model.areas]]\npieces = ['1.*', 'f3']\nfinish = 'gold'\n\
                     [model.finishes]\n'#c0c0c0' = 'metal'\n";
         let spec = Spec::from_toml(text).expect("a spec");
         let own = spec.model.clone().expect("a model");
         assert_eq!(own.choices().finishes["#c0c0c0"], "metal");
+        assert_eq!(own.choices().areas[0].pieces, ["1.*", "f3"]);
         assert_eq!(own.choices().remove, BTreeSet::from(["W1".to_owned()]));
         let again = Spec::from_toml(&spec.to_toml().expect("text")).expect("a spec");
         assert_eq!(again.model, spec.model);

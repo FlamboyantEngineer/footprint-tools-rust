@@ -353,7 +353,10 @@ fn a_survey_says_what_a_model_can_become() {
     let out = fptool(&dir, &["survey", "a.wrl"]);
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     let text = String::from_utf8_lossy(&out.stdout);
-    assert_eq!(text, "#bfbfbf  100.0 %  metal\n");
+    assert_eq!(
+        text,
+        "#bfbfbf  100.0 %  metal\n1        faces f1 to f1, 2.54 x 2.54 x 0.00 mm\n"
+    );
     refused(&dir, &["survey"], "one STEP or VRML model");
     refused(&dir, &["survey", "b.wrl"], "b.wrl");
 }
