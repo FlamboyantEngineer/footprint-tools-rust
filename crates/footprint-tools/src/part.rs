@@ -120,6 +120,7 @@ fn place(
         return Ok(Some(placed));
     }
     #[cfg(not(feature = "models"))]
+    // Only the reader of 3D models needs these.
     let _ = (made, files, warnings);
     Err(Error::Invalid(format!(
         "3D model: {} was not read",
