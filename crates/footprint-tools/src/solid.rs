@@ -1498,6 +1498,25 @@ impl Solid {
         s
     }
 
+    /// One solid of all of the space that `parts` take, with the name and the look of the first. Parts may overlap,
+    /// or touch with their faces. `None` when what they make has no closed surface, as parts that meet in an edge only.
+    ///
+    /// ```
+    /// use footprint_tools::model::colors::FERRITE;
+    /// use footprint_tools::solid::{Material, Solid};
+    ///
+    /// let block = |min, max| Solid::cuboid("core", FERRITE, Material::Body, min, max);
+    /// let plate = block([0.0; 3], [9.0, 3.0, 1.0]);
+    /// let leg = block([0.0, 0.0, 1.0], [2.0, 3.0, 4.0]);
+    /// let core = Solid::joined(&[&plate, &leg]).unwrap();
+    /// assert!(core.is_closed());
+    /// // The side of the leg goes on in that of the plate.
+    /// assert_eq!(core.faces.len(), 8);
+    /// ```
+    pub fn joined(parts: &[&Self]) -> Option<Self> {
+        crate::boolean::join(parts)
+    }
+
     /// The solid tilted up by a quarter turn: its Y becomes Z, and its Z points along -Y.
     #[must_use]
     pub fn upright(self) -> Self {

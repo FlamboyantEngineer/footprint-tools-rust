@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use footprint_tools::Model;
 use footprint_tools::export::{step, stl, wrl};
 use footprint_tools::model::append;
+use footprint_tools::plan::rect;
 use footprint_tools::solid::{Material, Solid};
 
 const C: [f32; 4] = [0.5, 0.5, 0.5, 1.0];
@@ -157,4 +158,29 @@ fn appended_shells_and_holes_reach_every_format() {
         })
         .sum();
     assert!((area - 25.0).abs() < 1e-6, "{area}");
+}
+
+/// FP-BODY-1.9: legs that are flush with a side of their plate, or round, and two that overlap.
+#[test]
+fn joined_parts_are_one_closed_solid() {
+    let prism = |ring: &[[f64; 2]], z0, z1| Solid::prism("core", C, Material::Body, ring, z0, z1);
+    let plate = prism(&rect([0.0, 0.0, 20.0, 10.0]), 0.0, 2.0);
+    let flush = prism(&rect([0.0, 0.0, 3.0, 10.0]), 2.0, 4.0);
+    let round: Vec<_> = (0..48)
+        .map(|i| f64::from(i) * std::f64::consts::TAU / 48.0)
+        .map(|t| [15.0 + 5.0 * t.cos(), 5.0 + 5.0 * t.sin()])
+        .collect();
+    let round = prism(&round, 2.0, 4.0);
+    let across = prism(&rect([8.0, 4.0, 11.0, 6.0]), 1.0, 4.0);
+    let core = Solid::joined(&[&plate, &flush, &round, &across]).expect("one solid");
+    assert!(core.is_closed() && mesh_is_closed(&core));
+    let apart = 400.0 + 60.0 + round.volume() + 12.0;
+    // The bar reaches almost 1 mm into the round leg over its width of 2 mm and 2 mm of height.
+    let shared = apart - core.volume();
+    assert!((3.8..3.9).contains(&shared), "{shared}");
+    let step = step_of(core);
+    assert_eq!(step.matches("MANIFOLD_SOLID_BREP").count(), 1);
+    // The round leg stays round.
+    assert!(step.contains("CYLINDRICAL_SURFACE"));
+    assert!(Solid::joined(&[]).is_none());
 }

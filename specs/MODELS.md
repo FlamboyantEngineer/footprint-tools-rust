@@ -25,6 +25,8 @@ Main tests: the tests of [`src/model.rs`](../crates/footprint-tools/src/model.rs
   [SUPPLIED-MODELS.md](SUPPLIED-MODELS.md#3-parts-and-colours).
 - **FP-BODY-1.8** `Model::moved` moves a model with the surfaces that its facets stand for. A marking on the top
   moves with it; one on another side counts from the middle of that side and stays.
+- **FP-BODY-1.9** `Solid::joined` makes one closed solid of several that overlap or touch with their faces. Sides that go on
+  in each other become one, and curved surfaces stay exact. It has the name and the look of the first.
 
 ## 2. Leads
 
