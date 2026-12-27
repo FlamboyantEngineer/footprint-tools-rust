@@ -190,8 +190,8 @@ pub struct ViewerApp {
     typed: Option<f64>,
     /// Fit the views to the next footprint: another one was chosen.
     refit: bool,
-    /// Layers over the 2D view that start hidden: kind, label, shown.
-    layers: legend::Layers,
+    /// The color of the package in the list of layers, where it is not that of its first mesh.
+    package_color: Option<[f32; 4]>,
     pins: pins::Pins,
     wetting: wetting::Wetting,
     /// Show the spec's text next: a draft was read that needs checking.
@@ -244,7 +244,7 @@ impl ViewerApp {
             not_found: None,
             typed: None,
             refit: true,
-            layers: legend::Layers::new(),
+            package_color: None,
             pins: pins::Pins::default(),
             wetting: wetting::Wetting::default(),
             show_text: false,
@@ -428,18 +428,19 @@ impl ViewerApp {
         let through = self.pins.through;
         let inside = drawn.is_some() && has_inside(&spec, &g);
         self.pins.follow(board, drawn, inside);
-        self.layers.package = detailed.as_ref().map(|_| body_color(&g));
+        self.package_color = detailed.as_ref().map(|_| body_color(&g));
         self.pins.by_class = detailed.is_some();
         if detailed.is_some() {
             // Its die is not what is looked at.
             self.pins.through = through;
         }
-        let data = self.layers.follow(whole);
+        let data = Arc::new(whole);
         if let Some(v) = &mut self.view3d {
             v.set_data(data);
         } else {
             let mut v = Scene3dView::new(data);
             isometric(&mut v);
+            legend::first_scene_layers(&mut v);
             self.view3d = Some(v);
         }
         if std::mem::take(&mut self.refit) {
@@ -596,6 +597,11 @@ impl ViewerApp {
     /// everything as it is and gives a message.
     pub fn open_bytes(&mut self, name: &str, bytes: Vec<u8>) {
         self.open_files(vec![(name.to_owned(), Ok(bytes))]);
+    }
+
+    /// Says why a file could not be read, where [`Self::open_bytes`] says that one does not parse.
+    pub fn report(&mut self, name: &str, message: impl Into<String>) {
+        self.open_files(vec![(name.to_owned(), Err(message.into()))]);
     }
 
     /// Opens files that came together. A spec takes the model shown away, so models come last.
@@ -840,7 +846,7 @@ impl ViewerApp {
     fn model_view(&mut self, ui: &mut egui::Ui) {
         let Some(v) = &mut self.view3d else { return };
         if let Some(colors) = self.pins.colors() {
-            v.set_data(self.layers.color(colors.into_iter()));
+            legend::color(v, colors);
         }
         let rect = ui.max_rect();
         ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
@@ -870,8 +876,8 @@ impl ViewerApp {
             }
         });
         self.wetting.legend(ui, rect, &self.pins.selected);
-        self.layers.show(ui, rect, v);
-        let count = model_triangles(self.layers.whole());
+        legend::scene(ui, rect, v, &self.pins.board, self.package_color);
+        let count = model_triangles(v.data());
         if count > 0 {
             let corner = rect.shrink2(egui::vec2(10.0, 8.0));
             let layout = egui::Layout::left_to_right(egui::Align::Max);
@@ -1190,7 +1196,7 @@ mod tests {
             app.list.opened(&next);
             assert!(seen.insert(next.clone()), "{next} is there twice");
         }
-        for o in footprint_tools::jedec::all() {
+        for o in footprint_tools::jedec::outlines() {
             app.list.opened(&o.id);
             let row = app.list.open.clone().expect("a row");
             assert!(seen.contains(&row), "{} is not listed", o.id);
@@ -1612,25 +1618,37 @@ mod tests {
         };
         let models = |h: &Harness<'_, ViewerApp>| {
             let view = h.state().view3d.as_ref().expect("a 3D view");
-            view.data().meshes.iter().any(|m| m.component.is_some())
+            view.layers.is_visible(pcb_scene3d::SceneLayer::Models)
         };
         assert!(copper(&h) && models(&h));
-        click(&mut h, "Package visibility");
+        click(&mut h, "Show Models");
         assert!(copper(&h) && !models(&h));
         assert!(h.state_mut().open_listed("MS-012-AA"));
         h.run_steps(4);
         assert!(!models(&h));
-        click(&mut h, "Package visibility");
+        click(&mut h, "Show Models");
         assert!(models(&h));
-        let first = |h: &mut Harness<'_, ViewerApp>, label: &str| {
-            let all: Vec<_> = h.get_all_by_label(label).collect();
-            all[0].click();
+        // The 2D list comes first of the two with this row.
+        let menu = |h: &mut Harness<'_, ViewerApp>, item: &str| {
+            let eyes: Vec<_> = h.get_all_by_label("Show Top copper").collect();
+            eyes[0].click_secondary();
             h.run_steps(4);
+            click(h, item);
         };
-        first(&mut h, "Hide all");
+        menu(&mut h, "Hide all");
         assert!(!copper(&h) && models(&h));
-        first(&mut h, "Show all");
+        menu(&mut h, "Show all");
         assert!(copper(&h));
+    }
+
+    /// FP-VIEW-1.1: a file that cannot be read is said, and is not taken for the example shown.
+    #[test]
+    fn an_unreadable_file_is_said() {
+        let mut h = window([1500.0, 1300.0], "0603");
+        h.state_mut().report("part.toml", "permission denied");
+        h.run_steps(4);
+        let said = "part.toml: permission denied";
+        h.get_by_role_and_label(egui::accesskit::Role::Alert, said);
     }
 
     /// The model of the spec as it stands.
@@ -1807,7 +1825,7 @@ mod tests {
         let label = h.get_by_label(&small).rect();
         let window = h.ctx.content_rect();
         assert!(label.bottom() > window.bottom() - 30.0, "{label}");
-        click(&mut h, "Package visibility");
+        click(&mut h, "Show Models");
         assert!(h.query_by_label(&small).is_some());
         assert!(h.state_mut().open_listed("MS-012-AA"));
         h.run_steps(4);
