@@ -2,9 +2,9 @@
 
 #![cfg(feature = "symbols")]
 
-use footprint_tools::Error;
 use footprint_tools::shape::Primitive;
 use footprint_tools::symbol::{SymbolEdit, SymbolSpec, apply, build, describe_shapes, edit_schema};
+use footprint_tools::{Error, Spec, part};
 use schematic_tools::shape::Primitive as Shape;
 use schematic_tools::symbol::{SymbolSpec as Original, build as original};
 use serde_json::{Value, json};
@@ -58,6 +58,25 @@ fn errors_become_those_of_this_crate() {
     assert_eq!(ours.to_string().matches("invalid").count(), 1, "{ours}");
     let why = |text: &str| text.split_once(": ").unwrap().1.to_owned();
     assert_eq!(why(&ours.to_string()), why(&reason));
+}
+
+/// FP-PART-1.1 and FP-PART-1.3: a part needs no reader of 3D models, unless its footprint names one.
+#[test]
+fn a_part_is_drawn_with_the_generated_model() {
+    let symbol: SymbolSpec = serde_json::from_value(capacitor()).unwrap();
+    let draw = |footprint: Value| {
+        let footprint: Spec = serde_json::from_value(footprint).unwrap();
+        part::draw(Some(&symbol), Some(&footprint), part::Files::default())
+    };
+    let drawn = draw(json!({"jedec": "MS-012-AA"})).unwrap();
+    assert_eq!(drawn.library_board().unwrap().pads.len(), 8);
+    let spare: Vec<_> = drawn.warnings.iter().map(|w| w.items.len()).collect();
+    assert_eq!(spare, [6], "{:?}", drawn.warnings);
+    let error = draw(json!({"jedec": "MS-012-AA", "model": {"file": "a.step"}})).unwrap_err();
+    assert!(
+        error.to_string().contains("3D model: a.step was not read"),
+        "{error}"
+    );
 }
 
 /// FP-SYM-2.1: the shapes of footprints and of symbols are one type.

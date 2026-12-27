@@ -114,7 +114,7 @@ pub mod model;
 mod naming;
 pub mod package;
 pub mod panel;
-#[cfg(all(feature = "symbols", feature = "models"))]
+#[cfg(feature = "symbols")]
 pub mod part;
 pub mod parts;
 #[cfg(feature = "pdf")]
@@ -182,7 +182,7 @@ impl From<schematic_tools::Error> for Error {
     fn from(e: schematic_tools::Error) -> Self {
         match e {
             schematic_tools::Error::Parse(why) => Self::Parse(why),
-            schematic_tools::Error::Invalid(why) => Self::Invalid(why),
+            other => Self::Invalid(other.reason()),
         }
     }
 }

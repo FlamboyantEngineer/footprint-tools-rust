@@ -10,6 +10,8 @@ documentation = "https://github.com/FlamboyantEngineer/footprint-tools-rust/tree
 readme = "../../README.md"
 keywords = ["pcb", "footprint", "land-pattern", "step", "jedec"]
 categories = ["science", "graphics"]
+# The test data has material of others, see THIRD-PARTY.md.
+exclude = ["/tests"]
 
 [dependencies]
 schematic-tools = { workspace = true }
