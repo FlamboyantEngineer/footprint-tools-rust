@@ -55,7 +55,7 @@
 
 mod check;
 mod drawing;
-mod ecad;
+pub(crate) mod ecad;
 mod exchange;
 mod generated;
 mod marking;

@@ -1,0 +1,246 @@
+//! Turns a triangle model (VRML, STL) into a STEP file, for programs that take no other.
+//!
+//! Such a model is seldom closed, so each connected piece of it becomes an open shell of flat
+//! faces: a surface model, not a solid. Triangles in one plane become one face, which makes the
+//! file a fraction of the size.
+
+use std::collections::{HashMap, HashSet};
+
+use ecad_model::board::{Model3d, ModelFormat, ModelSource};
+use pcb_scene3d::loaders::load_bytes;
+use pcb_scene3d::mesh::Mesh;
+
+use crate::Error;
+use crate::component::ecad::srgb;
+use crate::export::step::{self, StepInfo};
+use crate::model::Model;
+use crate::solid::{Material, P3, Rgba, Solid, cross, dot, scale, sub};
+
+/// How far a corner may lie off the plane of its face, mm: the rounding of the coordinates.
+const FLAT: f64 = 5e-6;
+/// Area below which a triangle has no direction, mm2.
+const NO_AREA: f64 = 1e-9;
+
+/// The model as an embedded STEP file with its place and colours. A model that is a STEP file
+/// stays as it is.
+///
+/// VRML and STL files hold triangles only, so the STEP file has their flat faces as surfaces and
+/// no solids: it shows the part, but has no volume to measure.
+///
+/// # Errors
+/// When the model is not embedded, or does not read as a VRML or STL model.
+pub fn to_step(model: &Model3d) -> Result<Model3d, Error> {
+    if model.format == ModelFormat::Step {
+        return Ok(model.clone());
+    }
+    let ModelSource::Embedded { name, data } = &model.source else {
+        return Err(Error::Invalid("the 3D model is not embedded".into()));
+    };
+    let read = load_bytes(data, model.format)
+        .ok_or_else(|| Error::Parse(format!("{name} is not a VRML or STL model")))?;
+    let solids: Vec<Solid> = (read.meshes.iter().enumerate())
+        .map(|(i, mesh)| {
+            let color = (read.materials.get(mesh.material)).map_or([0.7, 0.7, 0.7, 1.0], |m| {
+                let [r, g, b, a] = m.color;
+                [srgb(r), srgb(g), srgb(b), a]
+            });
+            let name = if mesh.name.is_empty() {
+                format!("part_{}", i + 1)
+            } else {
+                mesh.name.clone()
+            };
+            sheet(name, color, mesh)
+        })
+        .filter(|s| !s.faces.is_empty())
+        .collect();
+    if solids.is_empty() {
+        return Err(Error::Invalid(format!("{name} has no surface")));
+    }
+    let stem = name
+        .rsplit_once('.')
+        .map_or(name.as_str(), |(stem, _)| stem);
+    let info = StepInfo {
+        name: stem.to_owned(),
+        ..StepInfo::default()
+    };
+    let text = step::write(
+        &Model {
+            solids,
+            markings: Vec::new(),
+        },
+        &info,
+    );
+    Ok(Model3d {
+        source: ModelSource::Embedded {
+            name: format!("{stem}.step"),
+            data: text.into_bytes().into(),
+        },
+        format: ModelFormat::Step,
+        ..model.clone()
+    })
+}
+
+/// A mesh as a surface with its flat faces whole.
+fn sheet(name: String, color: Rgba, mesh: &Mesh) -> Solid {
+    let (vertices, triangles) = welded(mesh);
+    let mut faces = Vec::new();
+    let mut holes = Vec::new();
+    for region in regions(&vertices, &triangles) {
+        if let Some((outline, inner)) = outlines(&vertices, &triangles, &region) {
+            faces.push(outline);
+            holes.push(inner);
+        } else {
+            for t in region {
+                faces.push(triangles[t].to_vec());
+                holes.push(Vec::new());
+            }
+        }
+    }
+    Solid {
+        name,
+        color,
+        material: Material::Body,
+        vertices,
+        faces,
+        holes,
+        sheet: true,
+        exact: None,
+        curves: Vec::new(),
+        blends: Vec::new(),
+    }
+}
+
+/// The triangles over shared corners, without those that have no area or are there twice, as the
+/// back of a two-sided face is. Where more than two meet in an edge, or two that face opposite ways,
+/// the later one gets corners of its own: an edge of a STEP shell has a face on each side.
+fn welded(mesh: &Mesh) -> (Vec<P3>, Vec<[u32; 3]>) {
+    let mut vertices: Vec<P3> = Vec::new();
+    let mut known: HashMap<[u32; 3], u32> = HashMap::new();
+    let mut index = Vec::with_capacity(mesh.positions.len());
+    for p in &mesh.positions {
+        // Adding 0 makes one zero of both.
+        let next = vertices.len() as u32;
+        let at = *known.entry(p.map(|v| (v + 0.0).to_bits())).or_insert(next);
+        if at == next {
+            vertices.push(p.map(f64::from));
+        }
+        index.push(at);
+    }
+    let mut seen = HashSet::new();
+    let mut sides = HashSet::new();
+    let mut triangles = Vec::new();
+    for t in mesh.indices.as_chunks::<3>().0 {
+        let mut t = t.map(|i| index[i as usize]);
+        let mut key = t;
+        key.sort_unstable();
+        if !seen.insert(key) || length(normal(&vertices, t)) < 2.0 * NO_AREA {
+            continue;
+        }
+        if edges(t).iter().any(|e| sides.contains(e)) {
+            t = t.map(|v| {
+                vertices.push(vertices[v as usize]);
+                vertices.len() as u32 - 1
+            });
+        }
+        sides.extend(edges(t));
+        triangles.push(t);
+    }
+    (vertices, triangles)
+}
+
+fn edges([a, b, c]: [u32; 3]) -> [(u32, u32); 3] {
+    [(a, b), (b, c), (c, a)]
+}
+
+/// Across the triangle, twice its area long.
+fn normal(vertices: &[P3], t: [u32; 3]) -> P3 {
+    let [a, b, c] = t.map(|v| vertices[v as usize]);
+    cross(sub(b, a), sub(c, a))
+}
+
+fn length(v: P3) -> f64 {
+    dot(v, v).sqrt()
+}
+
+/// Groups of triangles that hang together in one plane.
+fn regions(vertices: &[P3], triangles: &[[u32; 3]]) -> Vec<Vec<usize>> {
+    let left: HashMap<(u32, u32), usize> = (triangles.iter().enumerate())
+        .flat_map(|(i, t)| edges(*t).map(|e| (e, i)))
+        .collect();
+    let mut taken = vec![false; triangles.len()];
+    let mut out = Vec::new();
+    for first in 0..triangles.len() {
+        if taken[first] {
+            continue;
+        }
+        taken[first] = true;
+        let n = normal(vertices, triangles[first]);
+        let n = scale(n, 1.0 / length(n));
+        let from = vertices[triangles[first][0] as usize];
+        let mut region = vec![first];
+        let mut next = 0;
+        while let Some(&t) = region.get(next) {
+            next += 1;
+            for (a, b) in edges(triangles[t]) {
+                let Some(&other) = left.get(&(b, a)) else {
+                    continue;
+                };
+                let flat = |v: u32| dot(sub(vertices[v as usize], from), n).abs() <= FLAT;
+                if !taken[other]
+                    && triangles[other].into_iter().all(flat)
+                    && dot(normal(vertices, triangles[other]), n) > 0.0
+                {
+                    taken[other] = true;
+                    region.push(other);
+                }
+            }
+        }
+        out.push(region);
+    }
+    out
+}
+
+/// The outline of a region and those of the holes in it; `None` where it touches itself in a
+/// corner, which leaves more than one way around.
+fn outlines(
+    vertices: &[P3],
+    triangles: &[[u32; 3]],
+    region: &[usize],
+) -> Option<(Vec<u32>, Vec<Vec<u32>>)> {
+    let sides: Vec<(u32, u32)> = region.iter().flat_map(|t| edges(triangles[*t])).collect();
+    let own: HashSet<(u32, u32)> = sides.iter().copied().collect();
+    let border: Vec<(u32, u32)> = (sides.into_iter())
+        .filter(|(a, b)| !own.contains(&(*b, *a)))
+        .collect();
+    let mut next: HashMap<u32, u32> = border.iter().copied().collect();
+    if next.len() < border.len() {
+        return None;
+    }
+    let n = normal(vertices, triangles[*region.first()?]);
+    let mut outer = None;
+    let mut holes = Vec::new();
+    for (start, _) in border {
+        let mut v = start;
+        let mut outline = Vec::new();
+        while let Some(b) = next.remove(&v) {
+            outline.push(v);
+            v = b;
+        }
+        if outline.is_empty() {
+            continue;
+        }
+        let origin = vertices[start as usize];
+        let area: f64 = (outline.iter().zip(outline.iter().cycle().skip(1)))
+            .map(|(a, b)| {
+                let [a, b] = [a, b].map(|v| sub(vertices[*v as usize], origin));
+                dot(cross(a, b), n)
+            })
+            .sum();
+        if area <= 0.0 {
+            holes.push(outline);
+        } else if outer.replace(outline).is_some() {
+            return None;
+        }
+    }
+    Some((outer?, holes))
+}

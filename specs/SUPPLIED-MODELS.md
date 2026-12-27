@@ -15,6 +15,9 @@ on triangles and needs no feature. Reading files needs `models`, and STEP files 
   was compressed or the spec colours its parts.
 - **FP-SUP-1.4** `ModelFile` reads its file once, to place it on several footprints, to colour it and to
   list its parts (`ModelFile::parts`). It keeps the last colouring.
+- **FP-SUP-1.5** `supplied::to_step` makes a STEP file of a placed VRML or STL model, with its place,
+  names and colours. Triangles that lie in one plane become one flat face. The faces are surfaces, not
+  solids: such files are seldom closed. A STEP model stays as it is.
 
 ## 2. Placement
 
@@ -27,8 +30,9 @@ on triangles and needs no feature. Reading files needs `models`, and STEP files 
   Without lands, `place` and `place_on_board` use the model's own frame. Each missing transform
   defaults to zero and no contact fit is returned.
 - **FP-SUP-2.4** On a footprint with plated holes, the model is cut at each level from its lowest point
-  up. Every piece of a cut must stand in a hole of its own, plated or not. The highest cut with the
-  most pieces gives the position, and the first level where something fits no hole is the seating
+  up. Every piece of a cut must stand in a hole of its own, plated or not. Only where that fails may
+  pieces share a hole: the prongs of a forked leg, which fit into it together and count as one. The
+  highest cut with the most pieces gives the position, and the first level where something fits no hole is the seating
   plane. A drilled land whose middle lies in a larger land of its number without a hole is a via, such
   as a thermal via of an exposed pad: it is no hole for a pin.
 - **FP-SUP-2.5** That fit needs a piece in every plated hole and at most 0.25 mm from any hole's centre.
@@ -74,6 +78,8 @@ on triangles and needs no feature. Reading files needs `models`, and STEP files 
 
 ## Known gaps
 
+- Two pins of a wrong part can pass for a forked leg when one hole has room for both and every hole
+  has a pin.
 - glTF, OBJ, IGES and native CAD files are not read.
 - A surface part whose body starts at the height of its contacts needs `rotation` and `offset`: the
   two are one piece in every cut.
