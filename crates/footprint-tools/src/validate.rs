@@ -239,6 +239,37 @@ fn counts(family: &Family, pins: &PinMap) -> Result<(), Error> {
             "pins.exposed.paste_grid of {x} x {y} windows: 1 to {MAX_PER_PAD}"
         ));
     }
+    if let Some(vias) = &pins.exposed.vias
+        && vias.positions.len() > MAX_PER_PAD
+    {
+        return invalid(format!(
+            "pins.exposed.vias.positions has {} entries: at most {MAX_PER_PAD}",
+            vias.positions.len()
+        ));
+    }
+    Ok(())
+}
+
+/// Check the final drill and ring after the house style has changed their sizes.
+pub(crate) fn thermal_via(drill: f64, diameter: f64) -> Result<(), Error> {
+    use ecad_model::geometry::mm;
+
+    if !(MIN_LENGTH..=MAX_VALUE).contains(&drill) {
+        return invalid(format!(
+            "a thermal via drill of {drill} mm must be between {MIN_LENGTH} and {MAX_VALUE} mm"
+        ));
+    }
+    if !(MIN_LENGTH..=MAX_VALUE).contains(&diameter) {
+        return invalid(format!(
+            "a thermal via diameter of {diameter} mm must be between {MIN_LENGTH} and {MAX_VALUE} mm"
+        ));
+    }
+    // A positive difference in millimetres may disappear on the board's nanometre grid.
+    if mm(diameter) <= mm(drill) {
+        return invalid(format!(
+            "a via of {diameter} mm with a {drill} mm drill has no ring"
+        ));
+    }
     Ok(())
 }
 

@@ -356,14 +356,8 @@ fn vias(own: Option<&ViaGrid>, settings: &Settings) -> Result<Option<ViaGrid>, E
     let ring = v.diameter - v.drill;
     v.drill = settings.via_drill.unwrap_or(v.drill);
     v.diameter = settings.via_diameter.unwrap_or(v.drill + ring);
-    if v.drill > 0.0 && v.diameter > v.drill && v.diameter.is_finite() {
-        Ok(Some(v))
-    } else {
-        Err(Error::Invalid(format!(
-            "a via of {} mm with a {} mm drill has no ring",
-            v.diameter, v.drill
-        )))
-    }
+    crate::validate::thermal_via(v.drill, v.diameter)?;
+    Ok(Some(v))
 }
 
 /// Plated holes inside the exposed pad, at the given positions or on a grid, sharing its number, without paste.
@@ -396,7 +390,7 @@ fn thermal_vias(ep: &Land, v: &ViaGrid) -> Result<Vec<Land>, Error> {
             v.pitch
         ))
     })?;
-    let mut out = Vec::new();
+    let mut out = Vec::with_capacity(nx * ny);
     for j in 0..ny {
         for i in 0..nx {
             let x = (i as f64 - (nx as f64 - 1.0) / 2.0) * v.pitch;
@@ -495,6 +489,10 @@ fn custom_pin(
             c.number
         )));
     }
+    if c.radius.is_none() {
+        land.shape = land.shape.usual(land.size);
+    }
+    land.shape = land.shape.round_as(land.size);
     if let Some(d) = land.drill {
         // The box of a free-form land about its centre is that of the opening.
         let under = match (&land.shape, land.mask_margin) {
@@ -517,10 +515,6 @@ fn custom_pin(
             }));
         }
     }
-    if c.radius.is_none() {
-        land.shape = land.shape.usual(land.size);
-    }
-    land.shape = land.shape.round_as(land.size);
     let mut leads: Vec<Lead> = c
         .lead_height
         .map(|h| {
