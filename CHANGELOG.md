@@ -95,4 +95,5 @@ sharper. The picture itself has at most 4096 a side. `Document::with_limits` set
   `ModelFile::{view, view_on_board}`.
 - `supplied::{fits, fits_board}`: all ways that a model fits.
 - `edit::diff`: the differences of two footprints as data.
+- `Solid::joined`: one solid of several that overlap or touch.
 - `elements::Kind::{ALL, name}`.
