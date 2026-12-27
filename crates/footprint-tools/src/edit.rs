@@ -176,6 +176,9 @@ pub struct ModelEdit {
     /// Writing and signs to take off it, as in [`SuppliedModel::remove_marks`].
     #[serde(skip_serializing_if = "Option::is_none")]
     pub remove_marks: Option<BTreeSet<String>>,
+    /// Metals and plastics for pieces of it, as in [`SuppliedModel::areas`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub areas: Option<Vec<crate::spec::ModelArea>>,
     /// Takes the model out.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub remove: bool,
@@ -720,7 +723,8 @@ fn change_model(
         let mut model = first.clone();
         let is_finished = e.finishes.as_ref().is_some_and(|f| !f.is_empty());
         let is_cleaned = e.remove_marks.as_ref().is_some_and(|m| !m.is_empty());
-        if !e.colors.is_empty() || is_finished || is_cleaned {
+        let has_areas = e.areas.as_ref().is_some_and(|a| !a.is_empty());
+        if !e.colors.is_empty() || is_finished || is_cleaned || has_areas {
             model = color(&model, e, board)?;
         }
         if let Some(r) = e.rotation {
@@ -746,6 +750,7 @@ fn change_model(
         colors: e.colors.clone(),
         finishes: e.finishes.clone(),
         remove_marks: e.remove_marks.clone(),
+        areas: e.areas.clone(),
     };
     let (model, fit) = supplied(&spec, bytes, board)?;
     warnings.extend(fit.and_then(|f| f.warning()).map(str::to_owned));
@@ -777,6 +782,7 @@ fn color(model: &Model3d, e: &ModelEdit, board: &Board) -> Result<Model3d, Error
         colors: e.colors.clone(),
         finishes: e.finishes.clone(),
         remove_marks: e.remove_marks.clone(),
+        areas: e.areas.clone(),
     };
     let (colored, _) = supplied(&spec, data, board)?;
     Ok(Model3d {
@@ -1246,6 +1252,11 @@ mod tests {
                 )]),
                 finishes: Some(BTreeMap::from([("#808080".into(), "metal".into())])),
                 remove_marks: Some(BTreeSet::from(["W1".into()])),
+                areas: Some(vec![crate::spec::ModelArea {
+                    name: "Contacts".into(),
+                    pieces: vec!["1.*".into()],
+                    finish: "gold".into(),
+                }]),
                 remove: true,
             }),
         };

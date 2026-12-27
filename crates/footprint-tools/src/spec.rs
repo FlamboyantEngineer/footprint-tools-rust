@@ -211,6 +211,25 @@ pub struct SuppliedModel {
     /// or empty.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub remove_marks: Option<BTreeSet<String>>,
+    /// Bodies, volumes and faces of a supplied STEP or VRML model with a metal or plastic of their
+    /// own, for a model that comes in one colour or the wrong ones. They go over `finishes`, and a later
+    /// one over an earlier one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub areas: Option<Vec<ModelArea>>,
+}
+
+/// Some pieces of a supplied model and what they are made of.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModelArea {
+    /// What they are, such as `Contacts`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
+    /// Which ones: `1` for a body, `1.2` for a volume on it, `1.*` for all of those, `f12` for a
+    /// face and `f12-f40` for faces in a row. `supplied::ModelFile::pieces` gives them.
+    pub pieces: Vec<String>,
+    /// The id of a `pcb_scene3d::refine::Finish`, such as `gold`.
+    pub finish: String,
 }
 
 /// A map that may be left out, and that has each key once when it is there.

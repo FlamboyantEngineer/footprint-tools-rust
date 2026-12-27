@@ -372,7 +372,16 @@ remove_marks = ["W1"]                              # a maker's name or a waterma
 ```
 
 `fptool survey header.step` lists the colours and the writing of a model, with a recommendation for each.
-Without `finishes` and `remove_marks` the model stays as its maker made it.
+It also lists the bodies and volumes, for a model that comes in one colour:
+
+```toml
+[[model.areas]]
+name = "Contacts"
+pieces = ["1.*", "f12-f20"]                        # a body, volumes on it, faces
+finish = "gold"
+```
+
+Without `areas`, `finishes` and `remove_marks` the model stays as its maker made it.
 
 See [specs/SUPPLIED-MODELS.md](specs/SUPPLIED-MODELS.md).
 

@@ -81,6 +81,14 @@ pub fn schema() -> Value {
         }),
         &["at", "diameter"],
     );
+    let area = object(
+        &json!({
+            "name":{"type":"string","description":"What it is, such as Contacts."},
+            "pieces":{"type":"array","items":text,"description":"1 for a body, 1.2 for a volume on it, 1.* for all of those, f12 for a face, f12-f40 for faces in a row."},
+            "finish":{"type":"string","description":"The metal or plastic, such as metal, gold or plastic-jet-black."}
+        }),
+        &["pieces", "finish"],
+    );
     let model = object(
         &json!({
             "file":{"type":"string","description":"STEP, VRML or STL file to use instead; it is embedded."},
@@ -89,6 +97,7 @@ pub fn schema() -> Value {
             "colors":{"type":"object","additionalProperties":color,"description":"Colors by part id; an id ending in * is for every part that starts so."},
             "finishes":{"type":"object","additionalProperties":{"type":"string"},"description":"The metal or plastic, such as metal, gold or plastic-jet-black, that each color of a STEP or VRML model becomes, by the color as #rrggbb."},
             "remove_marks":{"type":"array","items":text,"description":"Ids of writing and signs to take off a STEP or VRML model."},
+            "areas":{"type":"array","items":area,"description":"Metals and plastics for bodies, volumes and faces of a STEP or VRML model, whatever their color. A later one goes over an earlier one."},
             "remove":{"type":"boolean","description":"Takes the model out; no other key beside it."}
         }),
         &[],

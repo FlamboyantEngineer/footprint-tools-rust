@@ -1010,13 +1010,16 @@ mod file {
     use pcb_scene3d::gzip::{MAX_INFLATED, gunzip};
     use pcb_scene3d::loaders::{load_bytes, model_format};
     use pcb_scene3d::mesh::Mesh;
-    use pcb_scene3d::refine::{self, Choices, FinishKind, RefineError, Survey};
+    use pcb_scene3d::refine::{self, Area, Choices, FinishKind, Pieces, RefineError, Survey};
 
     use super::{Fit, Footprint, MAX_WORK, Site, Triangle, Work, possible, search};
     use crate::Error;
-    use crate::spec::{Color, SuppliedModel};
+    use crate::spec::{Color, ModelArea, SuppliedModel};
 
     type Colors = BTreeMap<String, Color>;
+
+    /// How many parts an error names.
+    const MAX_LISTED: usize = 40;
 
     /// STEP files take the `step` feature: says so instead of calling the file broken.
     #[cfg(not(feature = "step"))]
@@ -1026,12 +1029,39 @@ mod file {
         ))
     }
 
+    impl From<ModelArea> for Area {
+        fn from(area: ModelArea) -> Self {
+            Self {
+                name: area.name,
+                pieces: area.pieces,
+                finish: area.finish,
+            }
+        }
+    }
+
+    impl From<Area> for ModelArea {
+        fn from(area: Area) -> Self {
+            Self {
+                name: area.name,
+                pieces: area.pieces,
+                finish: area.finish,
+            }
+        }
+    }
+
     impl SuppliedModel {
         /// What it does to the file besides [`Self::colors`].
         pub fn choices(&self) -> Choices {
             Choices {
                 finishes: self.finishes.clone().unwrap_or_default(),
                 remove: self.remove_marks.clone().unwrap_or_default(),
+                areas: self
+                    .areas
+                    .iter()
+                    .flatten()
+                    .cloned()
+                    .map(Area::from)
+                    .collect(),
             }
         }
 
@@ -1055,7 +1085,9 @@ mod file {
 
         /// Takes over what [`Self::recommended`] gives, where the spec says nothing itself.
         pub fn recommend(&mut self, survey: &Survey) {
-            let Choices { finishes, remove } = self.recommended(survey);
+            let Choices {
+                finishes, remove, ..
+            } = self.recommended(survey);
             self.finishes.get_or_insert(finishes);
             self.remove_marks.get_or_insert(remove);
         }
@@ -1241,7 +1273,15 @@ mod file {
             out.data = refined.map_err(|e| self.refused(&e, &out.data))?.into();
             out.choices = choices.clone();
             #[cfg(feature = "step")]
-            if self.format == ModelFormat::Step {
+            if self.format == ModelFormat::Step && !choices.areas.is_empty() {
+                #[cfg(test)]
+                {
+                    self.reads += 1;
+                }
+                // A part can have several finishes now: the reader says which one it shows.
+                let read = crate::parts::read_step(&self.name, self.format, &out.data)?;
+                out.parts = read.iter().map(|p| p.color).collect();
+            } else if self.format == ModelFormat::Step {
                 let own = self.solids()?;
                 out.parts.resize(own.len(), None);
                 for (color, part) in out.parts.iter_mut().zip(own) {
@@ -1280,6 +1320,15 @@ mod file {
                 RefineError::NoFinish(_) => {
                     Some((refine::FINISHES.iter()).map(|f| f.id.to_owned()).collect())
                 }
+                RefineError::NoPiece(_) => refine::pieces(data, self.format).ok().map(|p| {
+                    let mut all: Vec<String> = p.parts.into_iter().map(|p| p.id).collect();
+                    if all.len() > MAX_LISTED {
+                        all.truncate(MAX_LISTED);
+                        all.push("…".to_owned());
+                    }
+                    all.push(format!("and the faces f1 to f{}", p.faces.len()));
+                    all
+                }),
                 _ => None,
             };
             let has = has.map_or_else(String::new, |has| {
@@ -1303,12 +1352,39 @@ mod file {
             if self.format == ModelFormat::Step {
                 return Err(no_step(&self.name));
             }
-            let own = self.look(&spec.colors, &Choices::default())?;
+            let (data, format) = self.source(spec)?;
             #[cfg(test)]
             {
                 self.reads += 1;
             }
-            refine::survey(&own.data, self.format).map_err(|e| self.refused(&e, &own.data))
+            refine::survey(&data, format).map_err(|e| self.refused(&e, &data))
+        }
+
+        /// The file as the finishes, areas and removals of `spec` find it: with its `colors` alone.
+        ///
+        /// # Errors
+        /// When the file lacks the parts that the spec colours.
+        pub fn source(&mut self, spec: &SuppliedModel) -> Result<(Arc<[u8]>, ModelFormat), Error> {
+            let own = self.look(&spec.colors, &Choices::default())?;
+            Ok((own.data, self.format))
+        }
+
+        /// The bodies, volumes and faces of the model with the spec's `colors` in it: what
+        /// [`SuppliedModel::areas`] can name. They are in the frame of the file.
+        ///
+        /// # Errors
+        /// As [`Self::survey`].
+        pub fn pieces(&mut self, spec: &SuppliedModel) -> Result<Pieces, Error> {
+            #[cfg(not(feature = "step"))]
+            if self.format == ModelFormat::Step {
+                return Err(no_step(&self.name));
+            }
+            let (data, format) = self.source(spec)?;
+            #[cfg(test)]
+            {
+                self.reads += 1;
+            }
+            refine::pieces(&data, format).map_err(|e| self.refused(&e, &data))
         }
 
         #[cfg(not(feature = "step"))]

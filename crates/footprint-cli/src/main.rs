@@ -116,8 +116,9 @@ fn run_survey(args: &[String]) -> Result<(), String> {
         return Err("give one STEP or VRML model".to_owned());
     };
     let bytes = std::fs::read(name).map_err(|e| format!("{name}: {e}"))?;
-    let survey = ModelFile::new(name, &bytes).survey(&SuppliedModel::default());
-    let survey = survey.map_err(|e| e.to_string())?;
+    let (mut file, spec) = (ModelFile::new(name, &bytes), SuppliedModel::default());
+    let survey = file.survey(&spec).map_err(|e| e.to_string())?;
+    let pieces = file.pieces(&spec).map_err(|e| e.to_string())?;
     for c in &survey.colors {
         let part = c.share * 100.0;
         let to = c.color.map_or("stays", |_| c.suggested.id);
@@ -129,6 +130,16 @@ fn run_survey(args: &[String]) -> Result<(), String> {
         say(&format!(
             "{:<8} {advice:<7}  {:?} {:?}, {} pieces, {width:.2} x {height:.2} x {depth:.3} mm",
             m.id, m.form, m.kind, m.pieces
+        ))?;
+    }
+    for p in &pieces.parts {
+        let faces = p.faces.clone().collect();
+        let [low, high] = pieces.bounds(&faces).unwrap_or_default();
+        let [x, y, z] = [0, 1, 2].map(|k| high[k] - low[k]);
+        let (first, last) = (p.faces.start + 1, p.faces.end);
+        say(&format!(
+            "{:<8} faces f{first} to f{last}, {x:.2} x {y:.2} x {z:.2} mm",
+            p.id
         ))?;
     }
     Ok(())

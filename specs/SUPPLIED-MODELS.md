@@ -92,6 +92,10 @@ What the finishes and marks are, how they are recommended and what changes in th
   them, which are those of the survey.
 - **FP-SUP-4.4** A colour, finish or mark that is not there is an error that lists those there are. An STL model has
   neither finishes nor removals.
+- **FP-SUP-4.6** `model.areas` gives bodies, volumes and faces a metal or plastic whatever their colour, for a model
+  that comes in one colour: a list of tables with `pieces` (`1`, `1.2`, `1.*`, `f12`, `f12-f40`), `finish` and an
+  optional `name`. They go over the finishes by colour, and a later one over an earlier one. `ModelFile::pieces` lists
+  what can be named. A piece that is not there is an error.
 - **FP-SUP-4.5** The place on the footprint is found with the file as it was given.
 
 ## Known gaps
