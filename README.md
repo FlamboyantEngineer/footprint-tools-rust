@@ -48,15 +48,11 @@ for repo in footprint-tools-rust pcb-viewer-rust rusty-components kicad-tools-ru
   git clone https://github.com/FlamboyantEngineer/$repo
 done
 cd footprint-tools-rust
-python ../pcb-dev.py --help
-python ../pcb-dev.py footprint build --release -p fptool -p footprint-viewer
+cargo build --locked --release -p fptool -p footprint-viewer
 ```
 
-For a standalone checkout without the launcher, use
-`python scripts/clean-build.py build --locked --release -p fptool -p footprint-viewer`.
-With the parent launcher, run the tool with `python ../pcb-dev.py footprint run --release -p fptool -- list`.
-For a system installation, install the built binary on your PATH. The examples below
-assume `fptool` is on PATH.
+`cargo run --locked --release -p fptool -- list` runs the tool. To have `fptool` and `fpview` on your PATH, as the examples below
+assume, take them from `target/release`, or run `cargo install --locked --path crates/footprint-cli`.
 
 As a library:
 
@@ -410,34 +406,29 @@ Other files in `dist/web` stay in place.
 ## Documentation
 
 - [specs/](specs/README.md): what everything does, with units, defaults, limits and known gaps.
-- API: `python ../pcb-dev.py footprint doc -p footprint-tools --all-features --no-deps --open`
+- API: `cargo doc --locked -p footprint-tools --all-features --no-deps --open`
 - [Changes](CHANGELOG.md): what a program has to change for a new version.
 - [docs/ipc-sources.md](docs/ipc-sources.md): which IPC table or section each land pattern value comes from.
 
 ## Build and test
 
-Use Python 3.11+ and check `python ../pcb-dev.py --help` for `footprint` before local builds.
-With v2.2, local development and tests reuse shared incremental outputs.
-Use `python ../pcb-dev.py footprint --full-debug test` when debugging.
-Inspect storage with `python ../pcb-dev.py storage`. For CI or standalone work with the sibling
-viewer available, replace `python ../pcb-dev.py footprint` with `python scripts/clean-build.py`
-and pass `--locked` to each stage. This explicitly cleans the private target once per
-invocation. Chain stages with `:::` to reuse intermediates. See [AGENTS.md](AGENTS.md).
+With the checkouts of [Install](#install) beside this one, plain Cargo is all it takes:
+
+```sh
+cargo check --locked -p footprint-tools
+cargo test --locked --workspace --all-features
+cargo clippy --locked --workspace --all-features --all-targets -- -D warnings
+```
+
+The packaging scripts need Python 3.11 or newer:
 
 ```sh
 python -B scripts/test-package.py
-python ../pcb-dev.py footprint check -p footprint-tools ::: check -p footprint-tools --features pdf
-python ../pcb-dev.py footprint check -p footprint-tools --features models ::: check -p footprint-tools --features step
-python ../pcb-dev.py footprint check --workspace --all-features
-python -B scripts/package.py --debug --verify
-python ../pcb-dev.py footprint test --workspace --all-features
-python ../pcb-dev.py footprint clippy --workspace --all-features --all-targets -- -D warnings
+python -B scripts/package.py --cold --debug --verify
 ```
 
-If you have an old private target, run the shared checks twice, then review
-`python ../pcb-dev.py retire footprint`. For confirmed disposable output only,
-run `python ../pcb-dev.py retire footprint --apply`. This leaves other libraries
-and the shared cache alone.
+CI builds through `python scripts/clean-build.py`, which starts each build with a clean `target` and takes the same
+commands without `cargo`, with `:::` between stages that share one cleanup.
 
 [AGENTS.md](AGENTS.md) lists every check that CI runs. [docs/images](docs/images/README.md) says how
 the pictures are made.

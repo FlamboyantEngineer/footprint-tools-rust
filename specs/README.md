@@ -38,4 +38,4 @@ same commit. What is not supported is said so in the area it belongs to, under "
   the complete reference.
 - [docs/ipc-sources.md](../docs/ipc-sources.md) names the IPC section or table behind each rule of
   [LANDS.md](LANDS.md).
-- The API documentation: `python ../pcb-dev.py footprint doc -p footprint-tools --all-features --no-deps --open`.
+- The API documentation: `cargo doc --locked -p footprint-tools --all-features --no-deps --open`.
