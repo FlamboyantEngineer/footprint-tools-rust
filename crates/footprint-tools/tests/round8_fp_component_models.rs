@@ -4,11 +4,13 @@
 #[path = "component/fixture.rs"]
 mod fixture;
 
+use std::collections::BTreeSet;
+
 use ecad_model::board::Model3d;
 use ecad_model::geometry::{Point, Size};
 use fixture::{all, chip, header, made, mini4, soic};
 use footprint_tools::component::*;
-use footprint_tools::explicit::{Contact, Mounting};
+use footprint_tools::explicit::Contact;
 use footprint_tools::spec::MountingHole;
 
 const INFERRED: Placement = Placement::Inferred {
@@ -51,7 +53,7 @@ fn pegged() -> Pinout {
     Pinout {
         contacts: vec![contact("1", -750_000), contact("2", 750_000)],
         first_contact: "1".into(),
-        mounting: Mounting::Surface,
+        through: BTreeSet::new(),
         holes: vec![MountingHole {
             at: [0.0, 0.0],
             diameter: 0.9,
@@ -135,15 +137,12 @@ fn bound(d: &Drawing) -> (Vec<SourceMesh>, Pinout) {
             contact: s.contact.clone(),
         })
         .collect();
-    let mounting = if d.template == Template::Header {
-        Mounting::Through
-    } else {
-        Mounting::Surface
-    };
+    let posts = g.contacts.iter().filter(|_| d.template == Template::Header);
+    let through = posts.map(|c| c.id.clone()).collect();
     let pinout = Pinout {
         contacts: g.contacts.clone(),
         first_contact: g.first_contact,
-        mounting,
+        through,
         holes: Vec::new(),
         bindings,
     };

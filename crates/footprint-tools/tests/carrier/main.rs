@@ -1,6 +1,6 @@
 //! Reels with loaded tape, of synthetic packages on a synthetic 8 mm tape.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use ecad_model::Side;
 use ecad_model::board::Model3d;
@@ -15,7 +15,6 @@ use footprint_tools::component::{
     Placement, Rule, Selection, SourceMesh, Subject, Visibility, build, from_ecad, glb, mark,
     meshes,
 };
-use footprint_tools::explicit::Mounting;
 
 #[allow(dead_code, reason = "shared with the tests of `component`")]
 #[path = "../component/fixture.rs"]
@@ -73,7 +72,7 @@ fn film(width: i64) -> Film {
 type Change = fn(&mut Tape);
 
 fn top(rotation: f64) -> Presentation {
-    Presentation::Known {
+    Presentation {
         up: Side::Top,
         rotation,
     }
@@ -104,6 +103,7 @@ impl Case {
             appearance,
             marking: Some(&self.marking),
             envelope: self.envelope,
+            polarized: true,
         }
     }
 
@@ -324,7 +324,7 @@ fn bottom_up_on_a_reversed_tape_with_holes_below() {
     t.first_pocket = Point::new(1_000_000, 5_250_000);
     t.holes.row = Row::Lower;
     t.holes.pitch = 2_000_000;
-    let up = Presentation::Known {
+    let up = Presentation {
         up: Side::Bottom,
         rotation: 0.0,
     };
@@ -541,18 +541,19 @@ fn an_ecad_model_loads_like_a_drawn_one() {
     let pinout = Pinout {
         contacts: d.contacts.clone(),
         first_contact: d.first_contact,
-        mounting: Mounting::Surface,
+        through: BTreeSet::new(),
         holes: Vec::new(),
         bindings: Vec::new(),
     };
     let place = |p: &Placement| from_ecad(&[model], &pinout, p).expect("placed");
-    let load = |component: &Component| {
+    let load = |component: &Component, polarized| {
         let look = Appearance::default();
         let package = Package {
             component,
             appearance: &look,
             marking: None,
             envelope: case.envelope,
+            polarized,
         };
         build_reel(
             &reel(180, 1000),
@@ -563,7 +564,7 @@ fn an_ecad_model_loads_like_a_drawn_one() {
         )
     };
     let placed = place(&Placement::Given).into();
-    let (a, b) = (load(&case.component), load(&placed));
+    let (a, b) = (load(&case.component, true), load(&placed, true));
     let (a, b) = (a.expect("drawn"), b.expect("supplied"));
     assert_eq!(a.pockets.len(), b.pockets.len());
     for (i, (p, q)) in (0..).zip(a.pockets.iter().zip(&b.pockets)) {
@@ -585,23 +586,20 @@ fn an_ecad_model_loads_like_a_drawn_one() {
         turn: None,
         polarized: false,
     });
-    assert_eq!(
-        load(&either.into()).expect_err("refused").rule,
-        Rule::Ambiguous
-    );
+    let either = either.into();
+    let refused = load(&either, true).expect_err("refused");
+    assert_eq!(refused.rule, Rule::Ambiguous);
+    // But for a part that has no pin 1 to look for, which then shows none.
+    let load = load(&either, false).expect("either way will do");
+    assert_eq!((load.pockets.len(), first(&load)), (a.pockets.len(), 0));
 }
 
 #[test]
 fn unclear_or_impossible_loads_are_refused() {
     let case = Case::new(&mini4());
     let (r, t, s) = (reel(180, 1000), tape(MINI), Sample::new(34));
-    for p in [
-        Presentation::Unknown,
-        Presentation::Conflicting,
-        top(f64::NAN),
-        top(f64::INFINITY),
-    ] {
-        let expected = (Rule::Ambiguous, Subject::Package);
+    for p in [top(f64::NAN), top(f64::INFINITY)] {
+        let expected = (Rule::Range, Subject::Package);
         assert_eq!(case.refused(&r, &t, &p, &s), expected);
     }
     // The largest package is 3.02 mm long: across the pocket, or 45° in it, it does not fit.

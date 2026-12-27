@@ -111,6 +111,8 @@ pub struct NamedMesh {
     pub contact: Option<String>,
     /// Its colour and material slot.
     pub finish: Finish,
+    /// What it is made of, when known: metal shines.
+    pub material: Option<Material>,
     /// Its triangles.
     pub mesh: Mesh,
     /// Lowest and highest corner of its bounding box.
@@ -140,6 +142,37 @@ impl View {
             self.meshes.push(marking.mesh.clone());
         }
         self
+    }
+
+    /// The view with one mesh for each finish and material, in the order in which they come first:
+    /// for a scene that repeats a part many times. Its meshes no longer tell the contacts apart.
+    #[must_use]
+    pub fn by_finish(&self) -> View {
+        let mut meshes: Vec<NamedMesh> = Vec::new();
+        for m in &self.meshes {
+            let same = |o: &&mut NamedMesh| o.finish == m.finish && o.material == m.material;
+            let Some(joined) = meshes.iter_mut().find(same) else {
+                meshes.push(NamedMesh {
+                    name: format!("slot_{}", m.finish.slot),
+                    contact: None,
+                    ..m.clone()
+                });
+                continue;
+            };
+            let first = joined.mesh.positions.len() as u32;
+            joined.mesh.positions.extend(&m.mesh.positions);
+            joined.mesh.normals.extend(&m.mesh.normals);
+            (joined.mesh.indices).extend(m.mesh.indices.iter().map(|i| first + i));
+            joined.role = joined.role.filter(|role| Some(*role) == m.role);
+            joined.bounds = [
+                std::array::from_fn(|k| joined.bounds[0][k].min(m.bounds[0][k])),
+                std::array::from_fn(|k| joined.bounds[1][k].max(m.bounds[1][k])),
+            ];
+        }
+        View {
+            meshes,
+            bounds: self.bounds,
+        }
     }
 }
 
@@ -176,6 +209,7 @@ pub fn meshes(
                     role: Some(s.role),
                     contact: s.contact.clone(),
                     finish,
+                    material: Some(made_of(s.role)),
                     mesh: solid(s, finish.color).mesh(),
                     bounds: s.shape.bounds().map(to_mm),
                 }
@@ -195,6 +229,8 @@ pub fn meshes(
                     role: p.role,
                     contact: p.contact.clone(),
                     finish,
+                    // What stands on a contact and nothing else is its lead.
+                    material: (p.role.map(made_of)).or(p.contact.as_ref().map(|_| Material::Metal)),
                     mesh: p.mesh.clone(),
                     bounds: p.bounds,
                 }
@@ -218,12 +254,16 @@ pub fn meshes(
     Ok(View { meshes, bounds })
 }
 
+fn made_of(role: Role) -> Material {
+    match role {
+        Role::Body => Material::Body,
+        Role::Terminal | Role::ExposedPad | Role::Ball => Material::Metal,
+    }
+}
+
 /// The solid that stands for an exact one.
 pub(super) fn solid(s: &Primitive, color: Rgba) -> Solid {
-    let material = match s.role {
-        Role::Body => Material::Body,
-        _ => Material::Metal,
-    };
+    let material = made_of(s.role);
     match s.shape {
         Shape::Block { min, max } => {
             Solid::cuboid(&s.name, color, material, to_mm(min), to_mm(max))

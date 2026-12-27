@@ -257,7 +257,7 @@ fn blades_go_into_slots() {
         t
     };
     let f = fit_board(&model([0.6, 0.15]), &b, None).expect("fits");
-    assert_eq!(f.matched, 2);
+    assert_eq!(f.matched, 3);
     assert!(stays(&f, 1e-6), "{f:?}");
     // Across the slots they do not go in.
     fit_board(&model([0.15, 0.6]), &b, Some([0.0; 3])).expect_err("too wide");

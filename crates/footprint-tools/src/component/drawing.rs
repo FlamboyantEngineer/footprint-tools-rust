@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use ecad_model::geometry::Coord;
 
+use super::template::{COPLANARITY, EXPOSED_SIDE, EXPOSED_SIDES};
 use super::{Error, MAX_ID, Rule, Subject, Template};
 use crate::Pick;
 use crate::explicit::limits::{CONTACTS, MAX_FEATURE, MAX_POSITION};
@@ -30,7 +31,9 @@ pub struct Drawing {
     pub first_contact: String,
     /// Id of the exposed pad, for [`Template::NoLead`].
     pub exposed_contact: Option<String>,
-    /// The dimensions that [`Template::dimensions`] lists, each once, in any order.
+    /// The dimensions that [`Template::dimensions`] lists, each once, in any order. `coplanarity` may
+    /// be left out, and an exposed pad that is not square has `exposed_width` (X) and `exposed_depth`
+    /// (Y) in the place of `exposed_side`.
     pub dimensions: Vec<Dimension>,
     /// No coordinate of the package may lie farther from the origin than this, up to 500 mm.
     pub reach: Coord,
@@ -103,30 +106,15 @@ pub enum Tolerance {
     Bilateral,
 }
 
-/// One number of a drawing, in nanometres.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Reading {
-    /// The drawing gives this value.
-    Given(Coord),
-    /// Somebody or something read this value but is not sure of it. It is refused, not used.
-    Uncertain(Coord),
-    /// The drawing gives none. It is refused, never calculated from the others.
-    Missing,
-}
-
 /// A dimension of a drawing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Dimension {
     /// Its id, from [`Template::dimensions`].
     pub id: String,
-    /// What it measures.
-    pub feature: Feature,
-    /// From where.
-    pub datum: Datum,
     /// How its limits are given.
     pub tolerance: Tolerance,
-    /// Minimum, nominal and maximum.
-    pub readings: [Reading; 3],
+    /// Minimum, nominal and maximum, nanometres.
+    pub readings: [Coord; 3],
     /// Bounds on its difference to other dimensions.
     pub dependencies: Vec<Dependency>,
 }
@@ -168,16 +156,25 @@ impl Dimension {
     }
 
     fn with(id: &str, tolerance: Tolerance, values: [Coord; 3]) -> Result<Self, Error> {
-        let (feature, datum) = super::template::meaning(id)
-            .ok_or_else(|| fail(Rule::Unknown, id, "no template has this dimension"))?;
+        if super::template::meaning(id).is_none() {
+            return Err(fail(Rule::Unknown, id, "no template has this dimension"));
+        }
         Ok(Self {
             id: id.to_owned(),
-            feature,
-            datum,
             tolerance,
-            readings: values.map(Reading::Given),
+            readings: values,
             dependencies: Vec::new(),
         })
+    }
+
+    /// What it measures; `None` for an id that no template has.
+    pub fn feature(&self) -> Option<Feature> {
+        super::template::meaning(&self.id).map(|(feature, _)| feature)
+    }
+
+    /// What it is measured from; `None` for an id that no template has.
+    pub fn datum(&self) -> Option<Datum> {
+        super::template::meaning(&self.id).map(|(_, datum)| datum)
     }
 
     /// Bounds its difference to the dimension `id`.
@@ -194,20 +191,9 @@ impl Dimension {
     /// Minimum, nominal and maximum.
     ///
     /// # Errors
-    /// When one is missing or uncertain, out of range or out of order.
+    /// When one is out of range or out of order.
     pub fn limits(&self) -> Result<[Coord; 3], Error> {
-        let mut values = [0; 3];
-        for (value, reading) in values.iter_mut().zip(self.readings) {
-            *value = match reading {
-                Reading::Given(v) => v,
-                Reading::Uncertain(_) => {
-                    return Err(fail(Rule::Uncertain, &self.id, "a reading is uncertain"));
-                }
-                Reading::Missing => {
-                    return Err(fail(Rule::Missing, &self.id, "a reading is missing"));
-                }
-            };
-        }
+        let values = self.readings;
         let [min, nominal, max] = values;
         if values.iter().any(|v| !(0..=MAX_POSITION).contains(v)) {
             return Err(fail(Rule::Range, &self.id, "readings must be 0 to 500 mm"));
@@ -378,9 +364,20 @@ pub(super) fn select(
 
 /// The limits of every dimension: exactly those of the template, each once and with its meaning.
 fn limits(drawing: &Drawing) -> Result<BTreeMap<&str, [Coord; 3]>, Error> {
-    let expected = drawing
+    let has = |id: &str| drawing.dimensions.iter().any(|d| d.id == id);
+    // The exposed pad has one side, or two that differ.
+    let sides = EXPOSED_SIDES.iter().any(|id| has(id)) && !has(EXPOSED_SIDE);
+    let mut expected: Vec<&str> = Vec::new();
+    for &id in drawing
         .template
-        .dimensions(drawing.exposed_contact.is_some());
+        .dimensions(drawing.exposed_contact.is_some())
+    {
+        if id == EXPOSED_SIDE && sides {
+            expected.extend(EXPOSED_SIDES);
+        } else if id != COPLANARITY || has(id) {
+            expected.push(id);
+        }
+    }
     if drawing.dimensions.len() > expected.len() + 1 {
         return Err(Error::new(
             Rule::Count,
@@ -395,13 +392,6 @@ fn limits(drawing: &Drawing) -> Result<BTreeMap<&str, [Coord; 3]>, Error> {
                 Rule::Unknown,
                 &d.id,
                 "the template has no such dimension",
-            ));
-        }
-        if super::template::meaning(&d.id) != Some((d.feature, d.datum)) {
-            return Err(fail(
-                Rule::Layout,
-                &d.id,
-                "the feature or datum is not the one the template measures",
             ));
         }
         if limits.insert(d.id.as_str(), d.limits()?).is_some() {

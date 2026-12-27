@@ -40,10 +40,11 @@ use crate::visible::{visible, without_walls};
 /// # Errors
 /// When two pads share a number, or there are more or fewer contacts than a component has.
 pub fn from_generated(made: &Generated) -> Result<Component, Error> {
-    let contacts: Vec<_> = seat::contacts(made)
-        .into_iter()
-        .map(|s| s.contact)
+    let seated = seat::contacts(made);
+    let through = (seated.iter().filter(|s| s.land.drill.is_some()))
+        .map(|s| s.contact.id.clone())
         .collect();
+    let contacts: Vec<_> = seated.into_iter().map(|s| s.contact).collect();
     let origin = seat::origin(made);
     let ep = exposed(made);
     let mut meshes = Vec::new();
@@ -84,12 +85,9 @@ pub fn from_generated(made: &Generated) -> Result<Component, Error> {
         entry: &entry,
         data: ModelData::Meshes(&meshes),
     };
-    let first = (contacts.iter())
-        .find(|c| ["1", "A1"].contains(&c.id.as_str()))
-        .or(contacts.first());
     let pinout = Pinout {
-        first_contact: first.map(|c| c.id.clone()).unwrap_or_default(),
-        mounting: seat::mounting(made),
+        first_contact: super::ecad::first_of(&contacts),
+        through,
         holes: (made.footprint.holes.iter())
             .map(|h| MountingHole {
                 at: [h.at[0] - origin[0], h.at[1] - origin[1]],
@@ -186,6 +184,7 @@ pub fn drawn(made: &Generated, faces: Faces) -> View {
                 slot,
                 color: s.color,
             },
+            material: Some(s.material),
             mesh,
             bounds: [lo, hi],
         });

@@ -263,8 +263,8 @@ fn step_refuses_what_it_cannot_carry() {
         g
     };
     assert_eq!(rule(&named(0)), Rule::Count);
-    ok(&named(256));
-    assert_eq!(rule(&named(257)), Rule::Count);
+    ok(&named(2048));
+    assert_eq!(rule(&named(2049)), Rule::Count);
 
     ok(&with(&[(&"n".repeat(128), cube(2_000))]));
     for name in ["", "a b", "a'b", "é", "a#1", &"n".repeat(129)] {
@@ -419,7 +419,7 @@ fn glb_materials_follow_the_slots() {
 fn step_comes_back_as_a_supplied_model() {
     use ecad_model::board::Model3d;
     use footprint_tools::component::{EcadModel, ModelData, Pinout, Placement, from_ecad};
-    use footprint_tools::explicit::Mounting;
+    use std::collections::BTreeSet;
 
     for d in [bga(), qfn()] {
         let g = made(&d);
@@ -432,7 +432,7 @@ fn step_comes_back_as_a_supplied_model() {
         let pinout = Pinout {
             contacts: g.contacts.clone(),
             first_contact: g.first_contact.clone(),
-            mounting: Mounting::Surface,
+            through: BTreeSet::new(),
             holes: Vec::new(),
             bindings: Vec::new(),
         };
@@ -448,4 +448,31 @@ fn step_comes_back_as_a_supplied_model() {
             assert!((a - b).abs() < 1e-4, "{}: {a} {b}", d.name);
         }
     }
+}
+
+/// FP-COMP-6.1: metal is metal in the file too.
+#[test]
+fn metal_shines_in_a_glb() {
+    use footprint_tools::component::{Faces, drawn};
+    use footprint_tools::{Pick, Spec, generate};
+    let spec = Spec::from_toml("jedec = \"TO-220-3\"").expect("a spec");
+    let made = generate(&spec, Pick::Nom, &BTreeMap::new()).expect("generates");
+    let view = drawn(&made, Faces::All);
+    let (doc, _) = chunks(&glb(&view, "TO-220"));
+    let metal = |name: &str| {
+        let i = view.meshes.iter().position(|m| m.name == name);
+        let i = i.unwrap_or_else(|| panic!("no {name}"));
+        let at = doc["meshes"][i]["primitives"][0]["material"].as_u64();
+        let look = &doc["materials"][at.expect("a material") as usize]["pbrMetallicRoughness"];
+        look["metallicFactor"].as_f64().expect("a factor")
+    };
+    assert!((metal("flange") - 0.9).abs() < 1e-6 && (metal("pin_1") - 0.9).abs() < 1e-6);
+    assert!(metal("body").abs() < 1e-6);
+}
+
+/// FP-COMP-6.3: a package of a hundred leads in three pieces each.
+#[test]
+fn a_large_leaded_package_is_a_step_file() {
+    let text = step(&made(&crate::fixture::qfp100())).expect("written");
+    assert_eq!(text.matches("MANIFOLD_SOLID_BREP").count(), 301);
 }

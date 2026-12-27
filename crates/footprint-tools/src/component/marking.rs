@@ -165,6 +165,7 @@ fn lay_out(
             role: Some(Role::Body),
             contact: None,
             finish,
+            material: Some(Material::Marking),
             mesh: sheet.mesh(),
             bounds,
         },

@@ -114,7 +114,7 @@ fn place(
     #[cfg(feature = "models")]
     if let Some(file) = files.model {
         let placed = file.place(own, &made.footprint);
-        let (placed, fit) = placed.map_err(|e| within("3D model", e))?;
+        let (placed, fit) = placed.map_err(|e| within("3D model", e.into()))?;
         let fit = fit.and_then(|f| f.warning());
         warnings.extend(fit.map(|why| Diagnostic::warning(MODEL_FIT, why)));
         return Ok(Some(placed));
@@ -133,6 +133,10 @@ fn within(what: &str, e: Error) -> Error {
     match e {
         Error::Invalid(s) => Error::Invalid(format!("{what}: {s}")),
         Error::Parse(s) => Error::Parse(format!("{what}: {s}")),
+        Error::Model(mut e) => {
+            e.detail.insert_str(0, &format!("{what}: "));
+            Error::Model(e)
+        }
         e @ (Error::MissingDimension(_) | Error::UnknownOutline(_) | Error::UnknownName(_)) => e,
     }
 }

@@ -15,7 +15,7 @@ STEP file or measurements and claims no compliance with a standard. It needs no 
 - **FP-CAR-1.3** Reel, winding, tape, cover film and the package of each pocket are separate groups of
   named meshes. `Loaded::view` joins them for `component::glb`.
 - **FP-CAR-1.4** All plastic of the reel is material slot 0, all of the tape slot 1, the first contact
-  of every package slot 2 and a cover film slot 3. The package's own slots follow from 4.
+  of every polarized package slot 2 and a cover film slot 3. The package's own slots follow from 4.
 - **FP-CAR-1.5** `set_colors` changes the colours of slots 0 to 2 and nothing else. The defaults are
   `#3EB2F2` for the reel and `#444E5A` for the tape.
 
@@ -36,8 +36,9 @@ STEP file or measurements and claims no compliance with a standard. It needs no 
 - **FP-CAR-3.1** A package with its bottom up is turned 180° about X. Then every package is turned
   counter-clockwise about Z, moved with its origin to the centre of the pocket and lowered until it
   lies on the floor. It is never scaled.
-- **FP-CAR-3.2** An unknown or conflicting orientation is refused, and so is a supplied model that does
-  not pass `Supplied::check` as polarized.
+- **FP-CAR-3.2** A supplied model that does not pass `Supplied::check` is refused. `Package::polarized` says
+  whether pin 1 matters: without it a model that fits either way around goes on the tape, and no contact is
+  drawn as the first.
 - **FP-CAR-3.3** The largest envelope, turned, fits the smallest cavity in X, Y and depth. The envelope
   contains the package that is drawn.
 - **FP-CAR-3.4** A marking is left out of parts that lie on it.

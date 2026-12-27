@@ -763,7 +763,7 @@ fn supplied(
     bytes: &[u8],
     board: &Board,
 ) -> Result<(Model3d, Option<Fit>), Error> {
-    crate::supplied::place_on_board(spec, bytes, board)
+    Ok(crate::supplied::place_on_board(spec, bytes, board)?)
 }
 
 #[cfg(feature = "models")]

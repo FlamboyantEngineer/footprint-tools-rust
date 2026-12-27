@@ -60,6 +60,8 @@ fn every_outline_is_a_component() {
             let d = &s.diagnostics;
             assert!(d.unbound.is_empty(), "{}: {:?}", o.id, d.unbound);
             assert!(d.conflicts.is_empty(), "{}: {:?}", o.id, d.conflicts);
+            // FP-COMP-4.8: each contact has something on it, also under a chip that lies flat.
+            assert_eq!(s.check(true), Ok(()), "{}", o.id);
             let (lo, hi) = made.model.bounds();
             // The origin of a component is the middle of its body, that of a footprint is not.
             let [from, to] = made.largest.envelope();

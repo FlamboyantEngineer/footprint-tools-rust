@@ -4,13 +4,15 @@
 //!
 //! `python ../pcb-dev.py footprint run -p footprint-tools --example component_ecad`
 
+use std::collections::BTreeSet;
+
 use ecad_model::board::Model3d;
 use ecad_model::geometry::{Point, Size};
 use footprint_tools::component::{
     self, Appearance, Binding, Component, EcadModel, Error, ModelData, Pinout, Placement, Role,
     SourceMesh, Visibility,
 };
-use footprint_tools::explicit::{Contact, Mounting};
+use footprint_tools::explicit::Contact;
 use footprint_tools::solid::{Material, Solid};
 
 /// A box of the library's model, drawn from its corner instead of its centre.
@@ -53,7 +55,7 @@ fn main() -> Result<(), Error> {
     let mut pinout = Pinout {
         contacts: vec![contact("1", -625_000), contact("2", 625_000)],
         first_contact: "1".into(),
-        mounting: Mounting::Surface,
+        through: BTreeSet::new(),
         holes: Vec::new(),
         bindings: Vec::new(),
     };

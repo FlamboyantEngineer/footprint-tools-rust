@@ -11,11 +11,12 @@
 //! files. `to_step` makes a STEP file of the others, for Altium libraries. A `ModelFile` keeps what it read, to place one file several times.
 
 use std::collections::HashMap;
+use std::fmt;
 
 use ecad_model::board::{Board, Drill, PadKind};
 use ecad_model::geometry::{Point, to_mm};
+use serde::{Deserialize, Serialize};
 
-use crate::Error;
 use crate::footprint::Footprint;
 use crate::package::{HoleSlot, Land};
 
@@ -43,12 +44,67 @@ pub struct Fit {
 impl Fit {
     /// What to tell the user about the placement; `None` when only one turn fits.
     pub fn warning(&self) -> Option<&'static str> {
-        (self.alternatives > 0).then_some(
-            "The 3D model fits the footprint more than one way around: check pin 1, and set \
-             model.rotation if it is wrong.",
-        )
+        (self.alternatives > 0).then_some(FITS_TURNED)
     }
 }
+
+pub(crate) const FITS_TURNED: &str = "The 3D model fits the footprint more than one way around: \
+     check pin 1, and set model.rotation if it is wrong.";
+
+/// Why a supplied model was refused.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelError {
+    /// The kind of reason.
+    pub reason: ModelReason,
+    /// The sentence for the user.
+    pub detail: String,
+}
+
+/// The kinds of reasons to refuse a supplied model.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum ModelReason {
+    /// The file does not read as a STEP, VRML or STL model.
+    Unreadable,
+    /// Reading such a file takes a feature that this build is without.
+    FormatNotBuilt,
+    /// The entry on the board only names a file and does not hold it.
+    NotEmbedded,
+    /// It has no triangles, or reaches too far from its origin.
+    Geometry,
+    /// The rotation or offset is not a number or out of range.
+    Placement,
+    /// Its contacts do not meet those of the footprint.
+    DoesNotFit,
+    /// It has too much detail to be placed by its contacts.
+    TooMuchDetail,
+    /// It lacks the part, colour, marking or face that a colour, finish or removal names, or cannot
+    /// take it.
+    Look,
+}
+
+impl ModelError {
+    pub(crate) fn new(reason: ModelReason, detail: impl Into<String>) -> Self {
+        Self {
+            reason,
+            detail: detail.into(),
+        }
+    }
+
+    #[cfg(feature = "models")]
+    pub(crate) fn not_embedded() -> Self {
+        Self::new(ModelReason::NotEmbedded, "the 3D model is not embedded")
+    }
+}
+
+impl fmt::Display for ModelError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.detail)
+    }
+}
+
+impl std::error::Error for ModelError {}
 
 /// How far coplanar contacts may lie apart.
 pub(crate) const COPLANARITY: f64 = 0.1;
@@ -98,13 +154,22 @@ pub fn fit(
     triangles: &[Triangle],
     footprint: &Footprint,
     rotation: Option<[f64; 3]>,
-) -> Result<Fit, Error> {
-    search(
-        triangles,
-        &Site::of(footprint),
-        rotation,
-        &mut Work(MAX_WORK),
-    )
+) -> Result<Fit, ModelError> {
+    let site = Site::of(footprint);
+    search(triangles, &site, rotation, &mut Work(MAX_WORK)).map(|(best, _)| best)
+}
+
+/// Every placement that [`fit`] counts as equal, first the one that it gives: a part that looks the
+/// same turned around has one for each way, and a pin 1 mark or the user tells which is right.
+///
+/// # Errors
+/// As [`fit`].
+pub fn fits(
+    triangles: &[Triangle],
+    footprint: &Footprint,
+    rotation: Option<[f64; 3]>,
+) -> Result<Vec<Fit>, ModelError> {
+    every(triangles, &Site::of(footprint), rotation)
 }
 
 /// Like [`fit`], on a footprint that a library reader gave, by the holes its pads really have:
@@ -116,121 +181,142 @@ pub fn fit_board(
     triangles: &[Triangle],
     board: &Board,
     rotation: Option<[f64; 3]>,
-) -> Result<Fit, Error> {
-    search(
-        triangles,
-        &Site::of_board(board),
-        rotation,
-        &mut Work(MAX_WORK),
-    )
+) -> Result<Fit, ModelError> {
+    let site = Site::of_board(board);
+    search(triangles, &site, rotation, &mut Work(MAX_WORK)).map(|(best, _)| best)
 }
 
-fn check_geometry(triangles: &[Triangle]) -> Result<(), Error> {
+/// Like [`fits`], on a footprint that a library reader gave.
+///
+/// # Errors
+/// As [`fit`].
+pub fn fits_board(
+    triangles: &[Triangle],
+    board: &Board,
+    rotation: Option<[f64; 3]>,
+) -> Result<Vec<Fit>, ModelError> {
+    every(triangles, &Site::of_board(board), rotation)
+}
+
+fn every(
+    triangles: &[Triangle],
+    site: &Site,
+    rotation: Option<[f64; 3]>,
+) -> Result<Vec<Fit>, ModelError> {
+    let (best, others) = search(triangles, site, rotation, &mut Work(MAX_WORK))?;
+    Ok(std::iter::once(best).chain(others).collect())
+}
+
+fn check_geometry(triangles: &[Triangle]) -> Result<(), ModelError> {
     if triangles.iter().flatten().flatten().any(|v| !v.is_finite()) || triangles.is_empty() {
-        return Err(Error::Invalid("the 3D model has no geometry".into()));
+        return Err(ModelError::new(
+            ModelReason::Geometry,
+            "the 3D model has no geometry",
+        ));
     }
     if (triangles.iter().flatten().flatten()).any(|v| v.abs() > MAX_REACH) {
-        return Err(Error::Invalid(format!(
-            "the 3D model reaches farther than {MAX_REACH} mm from its origin"
-        )));
+        return Err(ModelError::new(
+            ModelReason::Geometry,
+            format!("the 3D model reaches farther than {MAX_REACH} mm from its origin"),
+        ));
     }
     Ok(())
 }
 
+/// The best placement, and the others that are as good.
 fn search(
     triangles: &[Triangle],
     site: &Site,
     rotation: Option<[f64; 3]>,
     work: &mut Work,
-) -> Result<Fit, Error> {
+) -> Result<(Fit, Vec<Fit>), ModelError> {
     check_geometry(triangles)?;
     if let Some(r) = rotation {
         possible("rotation", r)?;
     }
     let holes = Holes::new(site);
     let lands: Vec<Area> = (site.lands.iter())
-        .filter(|l| !is_via(l, &site.lands))
-        .map(|l| Area {
-            at: l.center,
-            bounds: l.bounds(),
-        })
+        .filter(|l| l.drill.is_none())
+        .map(Area::of)
         .collect();
     let through = holes.needed > 0;
-    let turns = rotation.map_or_else(quarter_turns, |r| vec![r]);
-    let mut best: Option<Fit> = None;
-    // Parts can have metal on top that looks like their terminals: one that stands as it is
-    // is not tipped over.
-    let tipped = |f: &Fit| f.rotation[0] != 0.0 || f.rotation[1] != 0.0;
-    for rotation in turns {
+    let mut found = Vec::new();
+    for rotation in rotation.map_or_else(quarter_turns, |r| vec![r]) {
         // Turning, and sorting by height.
         work.spend(20 * triangles.len())?;
         let turned: Vec<Triangle> = triangles.iter().map(|t| turn(t, rotation)).collect();
-        let found = if through {
-            in_holes(&turned, &holes, work)?
+        let place = if through {
+            in_holes(&turned, &lands, &holes, work)?
         } else {
             on_lands(&turned, &lands, &holes, work)?
         };
-        let Some(m) = found else { continue };
-        let fit = Fit {
+        found.extend(place.map(|m| Fit {
             rotation,
             offset: [m.shift[0], m.shift[1], -m.seat],
             matched: m.count,
             error: m.error,
             alternatives: 0,
-        };
-        best = Some(match best {
-            None => fit,
-            Some(b)
-                if fit.matched == b.matched
-                    && ((fit.error - b.error).abs() < JOIN
-                        || tipped(&fit) && !tipped(&b) && fit.error < b.error) =>
-            {
-                Fit {
-                    alternatives: b.alternatives + 1,
-                    ..b
-                }
-            }
-            Some(b) if fit.matched != b.matched => {
-                if fit.matched > b.matched {
-                    fit
-                } else {
-                    b
-                }
-            }
-            Some(b) if fit.error < b.error => fit,
-            Some(b) => b,
-        });
+        }));
     }
-    best.ok_or_else(|| {
-        Error::Invalid(format!(
-            "the 3D model's contacts do not match the footprint's {} in any quarter turn; \
-             give its rotation and offset",
-            if through { "holes" } else { "lands" }
-        ))
+    equal(&found).ok_or_else(|| {
+        ModelError::new(
+            ModelReason::DoesNotFit,
+            format!(
+                "the 3D model's contacts do not match the footprint's {} in any quarter turn; \
+                 give its rotation and offset",
+                if through { "holes" } else { "lands" }
+            ),
+        )
     })
 }
 
+/// The best of the placements found, and those that are as good.
+fn equal(all: &[Fit]) -> Option<(Fit, Vec<Fit>)> {
+    let most = all.iter().map(|f| f.matched).max()?;
+    let all = all.iter().filter(|f| f.matched == most);
+    // Parts can have metal on top that looks like their terminals: one that stands as it is
+    // is not tipped over.
+    let tipped = |f: &Fit| f.rotation[0] != 0.0 || f.rotation[1] != 0.0;
+    let as_good = |f: &Fit, best: &Fit| {
+        (f.error - best.error).abs() < JOIN || tipped(f) && !tipped(best) && f.error < best.error
+    };
+    let best = (all.clone()).reduce(|best, f| {
+        if f.error < best.error && !as_good(f, best) {
+            f
+        } else {
+            best
+        }
+    })?;
+    let others: Vec<&Fit> = (all.filter(|f| !std::ptr::eq(*f, best) && as_good(f, best))).collect();
+    let counted = |f: &Fit| Fit {
+        alternatives: others.len(),
+        ..*f
+    };
+    Some((counted(best), others.iter().map(|f| counted(f)).collect()))
+}
+
 /// Refuses a rotation or an offset that is not a number or out of reach.
-fn possible(what: &str, v: [f64; 3]) -> Result<(), Error> {
+fn possible(what: &str, v: [f64; 3]) -> Result<(), ModelError> {
     // Also refuses NaN.
     if v.iter().all(|v| v.abs() <= MAX_PLACEMENT) {
         return Ok(());
     }
-    Err(Error::Invalid(format!(
-        "the 3D model's {what} is {v:?}: finite numbers of at most {MAX_PLACEMENT}"
-    )))
+    Err(ModelError::new(
+        ModelReason::Placement,
+        format!("the 3D model's {what} is {v:?}: finite numbers of at most {MAX_PLACEMENT}"),
+    ))
 }
 
 /// The steps a search may still take.
 struct Work(u64);
 
 impl Work {
-    fn spend(&mut self, steps: usize) -> Result<(), Error> {
+    fn spend(&mut self, steps: usize) -> Result<(), ModelError> {
         self.0 = self.0.checked_sub(steps as u64).ok_or_else(|| {
-            Error::Invalid(
+            ModelError::new(
+                ModelReason::TooMuchDetail,
                 "the 3D model has too much detail to be placed by its contacts; \
-                 give its rotation and offset"
-                    .into(),
+                 give its rotation and offset",
             )
         })?;
         Ok(())
@@ -335,7 +421,7 @@ impl Site {
 
 /// Whether a drilled land is a via in a larger land of its number, such as a thermal via of an
 /// exposed pad: no pin goes into it and no contact stands on it.
-fn is_via(land: &Land, lands: &[Land]) -> bool {
+pub(crate) fn is_via(land: &Land, lands: &[Land]) -> bool {
     let area = |l: &Land| {
         let [lo, hi] = l.bounds();
         (hi[0] - lo[0]) * (hi[1] - lo[1])
@@ -398,11 +484,12 @@ impl Turn {
     }
 }
 
-/// How far what stands on each land, or in its hole, is from the land's centre, for a model
-/// already in place; `None` where nothing does. The model is cut just below the seating plane
-/// at height 0 for drilled lands, and within the coplanarity above `lowest` for the others.
+/// How far what stands on each land, or in its hole, is from the land's centre, for the parts of a
+/// model already in place; `None` where nothing does. The parts are cut just below the seating
+/// plane at height 0 for drilled lands, and within the coplanarity above `lowest` for the others.
+/// Each is cut by itself, as the terminals of a chip meet its body in every cut.
 pub(crate) fn standing(
-    triangles: &[Triangle],
+    parts: &[Vec<Triangle>],
     footprint: &Footprint,
     lowest: f64,
 ) -> Vec<Option<f64>> {
@@ -418,10 +505,9 @@ pub(crate) fn standing(
         if !(0..out.len()).any(|i| wanted(i) && out[i].is_none()) {
             continue;
         }
-        // Three cuts at most, so without a limit.
-        let Ok(pieces) = cut(triangles, z, &mut Work(u64::MAX)) else {
-            continue;
-        };
+        // Four cuts at most, so without a limit.
+        let cuts = (parts.iter()).filter_map(|part| cut(part, z, &mut Work(u64::MAX)).ok());
+        let pieces: Vec<Piece> = cuts.flatten().collect();
         for (i, land) in footprint.lands.iter().enumerate() {
             if !wanted(i) || out[i].is_some() {
                 continue;
@@ -432,6 +518,15 @@ pub(crate) fn standing(
                 .map(|c| distance(c, land.center))
                 .min_by(f64::total_cmp);
         }
+        // A chip that is one solid lies on both of its lands with its middle on neither.
+        if !drilled
+            && (0..2).all(&wanted)
+            && out.iter().all(Option::is_none)
+            && let [a, b] = footprint.lands.as_slice()
+            && let Some(off) = flush(&pieces, &[Area::of(a), Area::of(b)], [0.0; 2])
+        {
+            return vec![Some(off); 2];
+        }
     }
     out
 }
@@ -440,6 +535,15 @@ pub(crate) fn standing(
 struct Area {
     at: [f64; 2],
     bounds: [[f64; 2]; 2],
+}
+
+impl Area {
+    fn of(land: &Land) -> Self {
+        Self {
+            at: land.center,
+            bounds: land.bounds(),
+        }
+    }
 }
 
 /// The holes that pins and pegs go into.
@@ -554,8 +658,14 @@ impl Piece {
 /// Follows pins and pegs up from their tips for as long as every piece of the cut stands in a
 /// hole. Pins are straight where they enter the body, so the highest cut that shows the most of
 /// them gives the position, whatever retention kinks they have below. What stands in no hole
-/// begins at the seat, and so does a shoulder that is too wide for its hole.
-fn follow(triangles: &[Triangle], holes: &Holes, work: &mut Work) -> Result<Option<Match>, Error> {
+/// begins at the seat, and so does a shoulder that is too wide for its hole, unless there are lands
+/// `beside` the holes for contacts of their own.
+fn follow(
+    triangles: &[Triangle],
+    holes: &Holes,
+    beside: bool,
+    work: &mut Work,
+) -> Result<Option<Match>, ModelError> {
     let heights = heights(triangles);
     // Triangles from the lowest, and those that the cut at hand goes through.
     let mut rising: Vec<(f64, f64, &Triangle)> = (triangles.iter())
@@ -605,20 +715,36 @@ fn follow(triangles: &[Triangle], holes: &Holes, work: &mut Work) -> Result<Opti
         }
         last = pieces;
     }
+    // A contact beside the holes stands on the board, whatever the pins do above it.
+    let seat = if beside {
+        seat.or(shoulder)
+    } else {
+        shoulder.or(seat)
+    };
     Ok(best
-        .zip(shoulder.or(seat))
+        .zip(seat)
         .filter(|(best, _)| best.error <= CLEARANCE)
         .map(|(best, seat)| Match { seat, ..best }))
 }
 
 /// Sets the pins of a through-hole part into the holes. Every plated hole has one, and pegs come
-/// on top of them.
+/// on top of them. The contacts of a part that also stands on lands count where each has one: they
+/// tell which way around a shell with the same tabs on both sides goes.
 fn in_holes(
     triangles: &[Triangle],
+    lands: &[Area],
     holes: &Holes,
     work: &mut Work,
-) -> Result<Option<Match>, Error> {
-    Ok(follow(triangles, holes, work)?.filter(|m| m.filled == holes.needed))
+) -> Result<Option<Match>, ModelError> {
+    let beside = !lands.is_empty();
+    let pins = follow(triangles, holes, beside, work)?.filter(|m| m.filled == holes.needed);
+    match pins {
+        Some(pins) if beside => {
+            let standing = stand(triangles, lands, Some((&pins, holes)), work)?;
+            Ok(Some(standing.unwrap_or(pins)))
+        }
+        pins => Ok(pins),
+    }
 }
 
 /// Sets a surface part on the lands: by its pegs when it has some that go into the holes, or
@@ -628,8 +754,8 @@ fn on_lands(
     lands: &[Area],
     holes: &Holes,
     work: &mut Work,
-) -> Result<Option<Match>, Error> {
-    if let Some(pegs) = follow(triangles, holes, work)?
+) -> Result<Option<Match>, ModelError> {
+    if let Some(pegs) = follow(triangles, holes, false, work)?
         && let Some(m) = stand(triangles, lands, Some((&pegs, holes)), work)?
     {
         return Ok(Some(m));
@@ -645,7 +771,7 @@ fn stand(
     lands: &[Area],
     pegs: Option<(&Match, &Holes)>,
     work: &mut Work,
-) -> Result<Option<Match>, Error> {
+) -> Result<Option<Match>, ModelError> {
     let heights = heights(triangles);
     let Some(&lowest) = heights.first() else {
         return Ok(None);
@@ -738,7 +864,7 @@ fn cover(
     lands: &[Area],
     shift: [f64; 2],
     work: &mut Work,
-) -> Result<Option<f64>, Error> {
+) -> Result<Option<f64>, ModelError> {
     let mut covered = vec![false; lands.len()];
     let mut error = 0.0_f64;
     for p in pieces {
@@ -767,7 +893,7 @@ fn distance(a: [f64; 2], b: [f64; 2]) -> f64 {
 /// The shift that puts every piece into a hole: into one of its own, or where that fails with the
 /// prongs of a forked leg together in one. The shift that fills the most plated holes counts, and of
 /// those the one that leaves the smallest distance.
-fn align(pieces: &[Piece], holes: &Holes, work: &mut Work) -> Result<Option<Match>, Error> {
+fn align(pieces: &[Piece], holes: &Holes, work: &mut Work) -> Result<Option<Match>, ModelError> {
     let Some(first) = pieces.first() else {
         return Ok(None);
     };
@@ -803,7 +929,7 @@ fn align_from(
     holes: &Holes,
     forked: bool,
     work: &mut Work,
-) -> Result<Option<Match>, Error> {
+) -> Result<Option<Match>, ModelError> {
     let first = first.center();
     let mut best: Option<Match> = None;
     // The start that took a hole last, and what it put there.
@@ -898,7 +1024,7 @@ fn cut<'a>(
     triangles: impl IntoIterator<Item = &'a Triangle>,
     z: f64,
     work: &mut Work,
-) -> Result<Vec<Piece>, Error> {
+) -> Result<Vec<Piece>, ModelError> {
     let mut segments: Vec<[[f64; 2]; 2]> = Vec::new();
     let mut looked = 0;
     for t in triangles {
@@ -957,7 +1083,7 @@ fn cut<'a>(
 }
 
 /// The pieces with those joined whose boxes meet, until none do.
-fn merged(mut pieces: Vec<Piece>, work: &mut Work) -> Result<Vec<Piece>, Error> {
+fn merged(mut pieces: Vec<Piece>, work: &mut Work) -> Result<Vec<Piece>, ModelError> {
     loop {
         // From left to right, against those that reach as far.
         pieces.sort_by(|a, b| a.0[0][0].total_cmp(&b.0[0][0]));
@@ -1008,12 +1134,16 @@ mod file {
     use ecad_model::board::{Board, Model3d, ModelFormat, ModelSource};
     use ecad_model::geometry::{Point3, mm};
     use pcb_scene3d::gzip::{MAX_INFLATED, gunzip};
-    use pcb_scene3d::loaders::{model_format, read_bytes};
+    use pcb_scene3d::loaders::{ModelError as ModelError3d, model_format, read_bytes};
     use pcb_scene3d::mesh::Mesh;
     use pcb_scene3d::refine::{self, Area, Choices, FinishKind, Pieces, RefineError, Survey};
 
-    use super::{Fit, Footprint, MAX_WORK, Site, Triangle, Work, possible, search};
-    use crate::Error;
+    use super::{
+        Fit, Footprint, MAX_WORK, ModelError, ModelReason, Site, Triangle, Work, possible, search,
+    };
+    use crate::component::ecad::srgb;
+    use crate::component::{Finish, NamedMesh, View};
+    use crate::solid::Material;
     use crate::spec::{Color, ModelArea, SuppliedModel};
 
     type Colors = BTreeMap<String, Color>;
@@ -1023,10 +1153,11 @@ mod file {
 
     /// STEP files take the `step` feature: says so instead of calling the file broken.
     #[cfg(not(feature = "step"))]
-    fn no_step(name: &str) -> Error {
-        Error::Invalid(format!(
-            "{name}: this build reads no STEP models (feature `step`)"
-        ))
+    fn no_step(name: &str) -> ModelError {
+        ModelError::new(
+            ModelReason::FormatNotBuilt,
+            format!("{name}: this build reads no STEP models (feature `step`)"),
+        )
     }
 
     impl From<ModelArea> for Area {
@@ -1109,15 +1240,13 @@ mod file {
     ///
     /// # Errors
     /// When the file does not read as a model.
-    pub fn triangles(name: &str, bytes: &[u8]) -> Result<Vec<Triangle>, Error> {
+    pub fn triangles(name: &str, bytes: &[u8]) -> Result<Vec<Triangle>, ModelError> {
         let format = model_format(name);
         #[cfg(not(feature = "step"))]
         if format == ModelFormat::Step {
             return Err(no_step(name));
         }
-        let model = read_bytes(bytes, format).map_err(|why| {
-            Error::Parse(format!("{name} is not a STEP, VRML or STL model: {why}"))
-        })?;
+        let model = read_bytes(bytes, format).map_err(|why| unreadable(name, &why))?;
         Ok(of_meshes(&model.meshes))
     }
 
@@ -1144,7 +1273,7 @@ mod file {
         spec: &SuppliedModel,
         bytes: &[u8],
         footprint: &Footprint,
-    ) -> Result<(Model3d, Option<Fit>), Error> {
+    ) -> Result<(Model3d, Option<Fit>), ModelError> {
         ModelFile::new(&spec.file, bytes).place(spec, footprint)
     }
 
@@ -1157,7 +1286,7 @@ mod file {
         spec: &SuppliedModel,
         bytes: &[u8],
         board: &Board,
-    ) -> Result<(Model3d, Option<Fit>), Error> {
+    ) -> Result<(Model3d, Option<Fit>), ModelError> {
         ModelFile::new(&spec.file, bytes).place_on_board(spec, board)
     }
 
@@ -1177,6 +1306,57 @@ mod file {
         /// How often the file was read.
         #[cfg(test)]
         pub(super) reads: usize,
+    }
+
+    fn unreadable(name: &str, why: &ModelError3d) -> ModelError {
+        ModelError::new(
+            ModelReason::Unreadable,
+            format!("{name} is not a STEP, VRML or STL model: {why}"),
+        )
+    }
+
+    /// The meshes of a file, each with whether the file says that it is metal, as the parts that they
+    /// are on the footprint.
+    fn drawn<'a>(
+        meshes: impl Iterator<Item = (&'a Mesh, bool)>,
+        parts: &[crate::parts::Part],
+    ) -> View {
+        let mut bounds = [[f64::INFINITY; 3], [f64::NEG_INFINITY; 3]];
+        let mut out = Vec::with_capacity(parts.len());
+        for ((mesh, metal), part) in meshes.zip(parts) {
+            let contact = match part.pads.as_slice() {
+                [number] => Some(number.clone()),
+                _ => None,
+            };
+            let Some((lo, hi)) = mesh.bounds() else {
+                continue;
+            };
+            let own = [lo, hi].map(|p| p.map(f64::from));
+            for k in 0..3 {
+                bounds[0][k] = bounds[0][k].min(own[0][k]);
+                bounds[1][k] = bounds[1][k].max(own[1][k]);
+            }
+            out.push(NamedMesh {
+                name: part.id.clone(),
+                role: None,
+                finish: Finish {
+                    slot: usize::from(contact.is_some()),
+                    color: part.color.unwrap_or([0.7, 0.7, 0.7, 1.0]),
+                },
+                material: (metal || contact.is_some()).then_some(Material::Metal),
+                contact,
+                mesh: crate::solid::Mesh {
+                    positions: mesh.positions.clone(),
+                    normals: mesh.normals.clone(),
+                    indices: mesh.indices.clone(),
+                },
+                bounds: own,
+            });
+        }
+        View {
+            meshes: out,
+            bounds,
+        }
     }
 
     impl ModelFile {
@@ -1201,8 +1381,26 @@ mod file {
             }
         }
 
+        /// Refuses a file that is no model, before it goes into a library. Without a reader of STEP
+        /// files such a file has at least to say that it is one.
+        fn check_readable(&mut self) -> Result<(), ModelError> {
+            #[cfg(not(feature = "step"))]
+            if self.format == ModelFormat::Step {
+                let text = self.bytes.trim_ascii_start();
+                let text = text.strip_prefix(b"\xef\xbb\xbf").unwrap_or(text);
+                if text.starts_with(b"ISO-10303-21") {
+                    return Ok(());
+                }
+                return Err(ModelError::new(
+                    ModelReason::Unreadable,
+                    format!("{} is not a STEP model", self.name),
+                ));
+            }
+            super::check_geometry(self.triangles()?)
+        }
+
         /// Its triangles, read once.
-        fn triangles(&mut self) -> Result<&[Triangle], Error> {
+        fn triangles(&mut self) -> Result<&[Triangle], ModelError> {
             let read = match self.triangles.take() {
                 Some(read) => read,
                 None => self.read_triangles()?,
@@ -1210,7 +1408,7 @@ mod file {
             Ok(self.triangles.insert(read))
         }
 
-        fn read_triangles(&mut self) -> Result<Vec<Triangle>, Error> {
+        fn read_triangles(&mut self) -> Result<Vec<Triangle>, ModelError> {
             #[cfg(feature = "step")]
             if self.format == ModelFormat::Step {
                 let meshes = self.solids()?.iter().map(|p| &p.mesh);
@@ -1225,7 +1423,7 @@ mod file {
 
         /// The parts of a STEP file, read once.
         #[cfg(feature = "step")]
-        fn solids(&mut self) -> Result<&[pcb_scene3d::step::StepPart], Error> {
+        fn solids(&mut self) -> Result<&[pcb_scene3d::step::StepPart], ModelError> {
             let read = if let Some(read) = self.solids.take() {
                 read
             } else {
@@ -1239,7 +1437,7 @@ mod file {
         }
 
         #[cfg(feature = "step")]
-        fn color(&mut self, colors: &Colors) -> Result<Colored, Error> {
+        fn color(&mut self, colors: &Colors) -> Result<Colored, ModelError> {
             let (name, bytes) = (self.name.clone(), self.bytes.clone());
             let (data, parts) = crate::parts::color_text(&name, &bytes, self.solids()?, colors)?;
             Ok(Colored {
@@ -1251,7 +1449,7 @@ mod file {
         }
 
         /// The file with the colours, finishes and removals of a spec.
-        fn look(&mut self, colors: &Colors, choices: &Choices) -> Result<Colored, Error> {
+        fn look(&mut self, colors: &Colors, choices: &Choices) -> Result<Colored, ModelError> {
             let mut out = if colors.is_empty() {
                 Colored {
                     colors: Colors::new(),
@@ -1308,7 +1506,7 @@ mod file {
         }
 
         /// Says what the file has instead of what a spec names.
-        fn refused(&self, e: &RefineError, data: &[u8]) -> Error {
+        fn refused(&self, e: &RefineError, data: &[u8]) -> ModelError {
             let survey = || refine::survey(data, self.format).ok();
             let has = match e {
                 RefineError::NoColor(_) => survey().map(|s| {
@@ -1339,7 +1537,7 @@ mod file {
                     format!("; there are {}", has.join(", "))
                 }
             });
-            Error::Invalid(format!("{}: {e}{has}", self.name))
+            ModelError::new(ModelReason::Look, format!("{}: {e}{has}", self.name))
         }
 
         /// Which colours and which writing the model has once the spec's `colors` are in it, with
@@ -1348,7 +1546,7 @@ mod file {
         ///
         /// # Errors
         /// When the file does not read, or lacks the parts the spec colours.
-        pub fn survey(&mut self, spec: &SuppliedModel) -> Result<Survey, Error> {
+        pub fn survey(&mut self, spec: &SuppliedModel) -> Result<Survey, ModelError> {
             #[cfg(not(feature = "step"))]
             if self.format == ModelFormat::Step {
                 return Err(no_step(&self.name));
@@ -1365,7 +1563,10 @@ mod file {
         ///
         /// # Errors
         /// When the file lacks the parts that the spec colours.
-        pub fn source(&mut self, spec: &SuppliedModel) -> Result<(Arc<[u8]>, ModelFormat), Error> {
+        pub fn source(
+            &mut self,
+            spec: &SuppliedModel,
+        ) -> Result<(Arc<[u8]>, ModelFormat), ModelError> {
             let own = self.look(&spec.colors, &Choices::default())?;
             Ok((own.data, self.format))
         }
@@ -1375,7 +1576,7 @@ mod file {
         ///
         /// # Errors
         /// As [`Self::survey`].
-        pub fn pieces(&mut self, spec: &SuppliedModel) -> Result<Pieces, Error> {
+        pub fn pieces(&mut self, spec: &SuppliedModel) -> Result<Pieces, ModelError> {
             #[cfg(not(feature = "step"))]
             if self.format == ModelFormat::Step {
                 return Err(no_step(&self.name));
@@ -1389,7 +1590,7 @@ mod file {
         }
 
         #[cfg(not(feature = "step"))]
-        fn color(&mut self, _: &Colors) -> Result<Colored, Error> {
+        fn color(&mut self, _: &Colors) -> Result<Colored, ModelError> {
             Err(no_step(&self.name))
         }
 
@@ -1402,7 +1603,7 @@ mod file {
             &mut self,
             placed: &Model3d,
             footprint: &Footprint,
-        ) -> Result<Vec<crate::parts::Part>, Error> {
+        ) -> Result<Vec<crate::parts::Part>, ModelError> {
             #[cfg(not(feature = "step"))]
             {
                 // Only the STEP reader uses them.
@@ -1412,7 +1613,7 @@ mod file {
             #[cfg(feature = "step")]
             {
                 let ModelSource::Embedded { data, .. } = &placed.source else {
-                    return Err(Error::Invalid("the 3D model is not embedded".into()));
+                    return Err(ModelError::not_embedded());
                 };
                 let colored = self.colored.as_ref();
                 let colors = colored.filter(|c| Arc::ptr_eq(&c.data, data));
@@ -1428,6 +1629,77 @@ mod file {
             }
         }
 
+        /// The parts of the model that [`ModelFile::place`] put on the footprint, ready to draw, as
+        /// [`component::of_model`](crate::component::of_model) gives them, without reading the file
+        /// again where nothing was taken off it.
+        ///
+        /// # Errors
+        /// When the model does not hold its file, or that does not read.
+        pub fn view(
+            &mut self,
+            placed: &Model3d,
+            footprint: &Footprint,
+        ) -> Result<View, ModelError> {
+            self.view_at(placed, &Site::of(footprint))
+        }
+
+        /// Like [`ModelFile::view`], on a footprint that a library reader gave.
+        ///
+        /// # Errors
+        /// As [`ModelFile::view`].
+        pub fn view_on_board(
+            &mut self,
+            placed: &Model3d,
+            board: &Board,
+        ) -> Result<View, ModelError> {
+            self.view_at(placed, &Site::of_board(board))
+        }
+
+        #[cfg_attr(
+            not(feature = "step"),
+            expect(clippy::unused_self, reason = "it keeps the parts of STEP files only")
+        )]
+        fn view_at(&mut self, placed: &Model3d, site: &Site) -> Result<View, ModelError> {
+            let ModelSource::Embedded { name, data } = &placed.source else {
+                return Err(ModelError::not_embedded());
+            };
+            #[cfg(feature = "step")]
+            if placed.format == ModelFormat::Step {
+                use crate::parts::{placed as described, read_step};
+                let colored = (self.colored.as_ref())
+                    .filter(|c| c.choices.is_empty() && Arc::ptr_eq(&c.data, data));
+                let colors = colored.map(|c| c.parts.clone());
+                if colors.is_some() || Arc::ptr_eq(&self.bytes, data) {
+                    let found = self.solids()?;
+                    let parts = described(found, &colors.unwrap_or_default(), placed, site);
+                    return Ok(drawn(found.iter().map(|p| (&p.mesh, false)), &parts));
+                }
+                let found = read_step(name, placed.format, data)?;
+                let parts = described(&found, &[], placed, site);
+                return Ok(drawn(found.iter().map(|p| (&p.mesh, false)), &parts));
+            }
+            #[cfg(not(feature = "step"))]
+            if placed.format == ModelFormat::Step {
+                return Err(no_step(name));
+            }
+            let model = read_bytes(data, placed.format).map_err(|why| unreadable(name, &why))?;
+            let meshes: Vec<&Mesh> = model.meshes.iter().filter(|m| !m.is_empty()).collect();
+            let material = |m: &Mesh| model.materials.get(m.material);
+            let shapes = (meshes.iter().enumerate()).map(|(i, m)| {
+                // An STL file has no colours.
+                let color = material(m).filter(|_| placed.format != ModelFormat::Stl);
+                let color = color.map(|m| {
+                    let [r, g, b, a] = m.color;
+                    [srgb(r), srgb(g), srgb(b), a]
+                });
+                let triangles = crate::parts::where_put(placed, m);
+                ((i + 1).to_string(), m.name.clone(), color, triangles)
+            });
+            let parts = crate::parts::describe_at(shapes.collect(), site);
+            let metal = |m: &&Mesh| material(m).is_some_and(|m| m.metallic > 0.5);
+            Ok(drawn(meshes.iter().map(|m| (*m, metal(m))), &parts))
+        }
+
         /// Like [`place`], for this file whatever `spec.file` says. With the same colours and
         /// finishes as the last time, the model holds the same allocation of the file's contents.
         ///
@@ -1437,7 +1709,7 @@ mod file {
             &mut self,
             spec: &SuppliedModel,
             footprint: &Footprint,
-        ) -> Result<(Model3d, Option<Fit>), Error> {
+        ) -> Result<(Model3d, Option<Fit>), ModelError> {
             self.place_at(spec, &Site::of(footprint))
         }
 
@@ -1450,7 +1722,7 @@ mod file {
             &mut self,
             spec: &SuppliedModel,
             board: &Board,
-        ) -> Result<(Model3d, Option<Fit>), Error> {
+        ) -> Result<(Model3d, Option<Fit>), ModelError> {
             self.place_at(spec, &Site::of_board(board))
         }
 
@@ -1458,7 +1730,7 @@ mod file {
             &mut self,
             spec: &SuppliedModel,
             site: &Site,
-        ) -> Result<(Model3d, Option<Fit>), Error> {
+        ) -> Result<(Model3d, Option<Fit>), ModelError> {
             if let Some(r) = spec.rotation {
                 possible("rotation", r)?;
             }
@@ -1466,7 +1738,10 @@ mod file {
                 possible("offset", o)?;
             }
             let (rotation, offset, found) = match (spec.rotation, spec.offset) {
-                (Some(r), Some(o)) => (r, o, None),
+                (Some(r), Some(o)) => {
+                    self.check_readable()?;
+                    (r, o, None)
+                }
                 (rotation, offset) => {
                     let geometry = self.triangles()?;
                     if site.lands.is_empty() {
@@ -1478,7 +1753,7 @@ mod file {
                             None,
                         )
                     } else {
-                        let found = search(geometry, site, rotation, &mut Work(MAX_WORK))?;
+                        let (found, _) = search(geometry, site, rotation, &mut Work(MAX_WORK))?;
                         (found.rotation, offset.unwrap_or(found.offset), Some(found))
                     }
                 }
@@ -1628,7 +1903,7 @@ mod tests {
             })
         };
         let mut work = Work(MAX_WORK);
-        let m = follow(&t, &holes, &mut work).expect("few steps");
+        let m = follow(&t, &holes, false, &mut work).expect("few steps");
         let m = m.expect("fits");
         assert_eq!((m.count, m.seat), (n * n, 0.0));
         MAX_WORK - work.0

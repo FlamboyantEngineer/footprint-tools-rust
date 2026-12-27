@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use super::{Error, Finish, NamedMesh, Role, Rule, Subject, View};
-use crate::solid::Rgba;
+use crate::solid::{P3, Rgba, cross, dot, sub};
 
 /// How a pin, or another part of a component, differs from its own look.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -123,6 +123,13 @@ impl PinStyles {
     }
 }
 
+impl NamedMesh {
+    /// Whether it has triangles: a viewer leaves out a mesh without any.
+    pub(super) fn is_drawn(&self) -> bool {
+        !self.mesh.indices.is_empty()
+    }
+}
+
 impl View {
     /// The finish of every mesh under `styles`, in the order of [`View::meshes`]. The slots are
     /// those of the view.
@@ -136,6 +143,41 @@ impl View {
             ..m.finish
         };
         Ok(self.meshes.iter().map(styled).collect())
+    }
+
+    /// The meshes whose colour `styles` change, with their new one. They are counted as those of
+    /// `View::scene_model`: from 0, without the ones that have no triangles.
+    ///
+    /// # Errors
+    /// As [`View::finishes`].
+    pub fn restyled(&self, styles: &PinStyles) -> Result<Vec<(usize, Rgba)>, Error> {
+        let finishes = self.finishes(styles)?;
+        let drawn = (self.meshes.iter().zip(finishes)).filter(|(m, _)| m.is_drawn());
+        Ok((drawn.enumerate())
+            .filter(|(_, (m, now))| m.finish != *now)
+            .map(|(i, (_, now))| (i, now.color))
+            .collect())
+    }
+
+    /// As [`View::pick`], for a view that stands in a scene by `transform`, a matrix in column order
+    /// such as that of a mesh in the 3D viewers, and a ray in that scene. Nothing is hit when the
+    /// matrix makes the part flat.
+    pub fn pick_in(
+        &self,
+        styles: &PinStyles,
+        transform: &[f32; 16],
+        origin: P3,
+        direction: P3,
+    ) -> Option<&NamedMesh> {
+        let column = |c: usize| [0, 1, 2].map(|k| f64::from(transform[4 * c + k]));
+        let [x, y, z] = [column(0), column(1), column(2)];
+        let volume = dot(x, cross(y, z));
+        if !volume.is_normal() {
+            return None;
+        }
+        let rows = [cross(y, z), cross(z, x), cross(x, y)];
+        let local = |v: P3| rows.map(|row| dot(row, v) / volume);
+        self.pick(styles, local(sub(origin, column(3))), local(direction))
     }
 
     /// The mesh that a ray meets first, whichever way its surface faces. Meshes that `styles` or
