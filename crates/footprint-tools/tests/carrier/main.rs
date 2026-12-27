@@ -91,7 +91,7 @@ impl Case {
         let largest = build(d, &Selection::Pick(Pick::Max)).expect("the largest");
         let glyph = [31, 17, 17, 17, 17, 17, 31];
         Self {
-            marking: mark(&g, &[glyph; 2], INK).expect("a marking"),
+            marking: mark(&g, &[glyph; 2], None, INK).expect("a marking"),
             envelope: largest.bounds(),
             component: g.into(),
         }

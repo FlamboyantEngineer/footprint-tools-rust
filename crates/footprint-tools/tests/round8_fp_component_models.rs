@@ -229,7 +229,7 @@ fn a_colour_outside_its_range_is_refused() {
             let e = e.expect_err("no colour");
             assert_eq!((e.rule, e.subject), (Rule::Range, Subject::View), "{bad}");
         }
-        let e = mark(&g, &[], finish).expect_err("no colour");
+        let e = mark(&g, &[], None, finish).expect_err("no colour");
         assert_eq!((e.rule, e.subject), (Rule::Range, Subject::Marking));
 
         // A mesh of the caller's own still makes a file that reads.

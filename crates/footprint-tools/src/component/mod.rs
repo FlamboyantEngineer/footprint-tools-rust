@@ -81,7 +81,7 @@ pub use ecad::{
 };
 pub use exchange::{MIN_STEP_LENGTH, glb, step};
 pub use generated::{Faces, drawn, from_generated};
-pub use marking::{Glyph, Marking, mark, mark_text};
+pub use marking::{Glyph, Marking, mark, mark_text, print, text};
 pub use measure::{Face, FaceReport, SolidReport, measure};
 pub use mesh::{Appearance, Finish, NamedMesh, View, Visibility, meshes};
 #[cfg(feature = "models")]
