@@ -7,7 +7,7 @@ use ecad_model::geometry::{Point, Shape, to_mm};
 use ecad_model::layer::{Layer as BoardLayer, Side};
 
 use crate::footprint::{Draw, Footprint, Layer};
-use crate::package::{Land, LandShape};
+use crate::package::{HoleSlot, Land, LandShape};
 use crate::plan;
 
 fn color(l: Layer) -> &'static str {
@@ -16,6 +16,28 @@ fn color(l: Layer) -> &'static str {
         Layer::Fab => "#c8a85a",
         Layer::Courtyard => "#ff4fd8",
     }
+}
+
+/// A round hole or a slot `width` wide, turned with a land at `rotation`.
+fn hole_path(
+    at: [f64; 2],
+    width: f64,
+    slot: Option<HoleSlot>,
+    rotation: f64,
+    style: &str,
+) -> String {
+    let (x, y, r) = (at[0], -at[1], width / 2.0);
+    let Some(slot) = slot else {
+        return format!("<circle cx=\"{x:.4}\" cy=\"{y:.4}\" r=\"{r:.4}\"{style}/>");
+    };
+    format!(
+        "<rect x=\"{:.4}\" y=\"{:.4}\" width=\"{:.4}\" height=\"{width:.4}\" rx=\"{r:.4}\" \
+         transform=\"rotate({} {x} {y})\"{style}/>",
+        x - slot.length / 2.0,
+        y - r,
+        slot.length,
+        -(rotation + slot.rotation)
+    )
 }
 
 fn land_path(l: &Land, grow: f64) -> String {
@@ -143,24 +165,13 @@ pub fn write(fp: &Footprint) -> String {
     s.push_str("</g><g fill=\"#000\">");
     for l in &fp.lands {
         if let Some(d) = l.drill {
-            let _ = write!(
-                s,
-                "<circle cx=\"{:.4}\" cy=\"{:.4}\" r=\"{:.4}\"/>",
-                l.center[0],
-                -l.center[1],
-                d / 2.0
-            );
+            s.push_str(&hole_path(l.center, d, l.slot, l.rotation, ""));
         }
     }
     // Unplated holes have no copper to show them: they get a rim.
     for h in &fp.holes {
-        let _ = write!(
-            s,
-            "<circle cx=\"{:.4}\" cy=\"{:.4}\" r=\"{:.4}\" stroke=\"#9fb3c8\" stroke-width=\"0.03\"/>",
-            h.at[0],
-            -h.at[1],
-            h.diameter / 2.0
-        );
+        let rim = " stroke=\"#9fb3c8\" stroke-width=\"0.03\"";
+        s.push_str(&hole_path(h.at, h.diameter, h.slot(), 0.0, rim));
     }
     s.push_str("</g>");
     for d in &fp.draws {

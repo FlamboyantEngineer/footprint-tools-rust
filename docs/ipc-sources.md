@@ -52,6 +52,8 @@ Two values come from other editions:
 - The outer fillet of inward and castellated terminals is called the toe. Tables 3-6 and 3-8 call it
   the heel.
 - Lands of neighbouring leads are kept 0.125 mm apart (FP-LAND-4.3), which is this library's choice.
+- The size of a slot for a flat lead (FP-LAND-6.8) is this library's own rule, made from the hole for a
+  lead.
 - The 0.2 mm between lead lands and an exposed pad (FP-LAND-4.1) is KiCad's, not IPC's.
 
 ## Adding a value

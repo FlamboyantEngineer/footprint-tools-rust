@@ -8,7 +8,9 @@ use crate::Error;
 use crate::dim::{Dim, Pick};
 use crate::ipc::{self, Density};
 use crate::model::colors;
-use crate::package::{Body, Land, LandShape, Lead, Outline, Part, PlateAxis, Seat, Section, Shape};
+use crate::package::{
+    Body, HoleSlot, Land, LandShape, Lead, Outline, Part, PlateAxis, Seat, Section, Shape,
+};
 use crate::panel::Panel;
 use crate::plan;
 use crate::solid::{Material, Rgba, Tip};
@@ -37,6 +39,14 @@ impl Pin {
     /// Round, or flat when the drawing gives a thickness.
     fn of(b: Dim, c: Option<Dim>) -> Self {
         c.map_or(Pin::Round(b), |c| Pin::Flat(b, c))
+    }
+
+    /// How much wider than thick it is, when it is flat.
+    fn flatness(self) -> f64 {
+        match self {
+            Pin::Round(_) | Pin::Square(_) => 0.0,
+            Pin::Flat(b, c) => (b.maximum() - c.maximum()).max(0.0),
+        }
     }
 
     /// The largest measure across it.
@@ -84,6 +94,7 @@ impl Pin {
 #[derive(Clone, Copy)]
 pub(super) struct Plated {
     drill: f64,
+    slot: Option<HoleSlot>,
     size: [f64; 2],
 }
 
@@ -91,23 +102,39 @@ pub(super) struct Plated {
 /// for none. Where the pitch leaves no ring around the usual hole, that for a fixed amount of
 /// solder is used.
 pub(super) fn plated(o: &Options, pin: Pin, pitch: [f64; 2], notes: &mut Vec<String>) -> Plated {
-    plated_within(o, pin, pitch, f64::INFINITY, notes)
+    plated_within(o, (pin, 0), pitch, f64::INFINITY, notes)
 }
 
-/// The same with a hole of `most` at the usual, for a pin that goes through one.
+/// The same with a hole of `most` at the usual, for a pin that goes through one, and with the axis,
+/// 0 for X, that the wide side of the pin lies along.
 pub(super) fn plated_within(
     o: &Options,
-    pin: Pin,
+    (pin, axis): (Pin, usize),
     pitch: [f64; 2],
     most: f64,
     notes: &mut Vec<String>,
 ) -> Plated {
     let flat = matches!(pin, Pin::Flat(..));
-    let across = pin.across();
-    let step = |v: f64| (v / DRILL_STEP - 1e-6).ceil() * DRILL_STEP;
     let t = o.through;
+    // A slot is the hole for a square pin as thick as the flat one, drawn out by what the flat
+    // one is wider.
+    let longer = if t.slots { pin.flatness() } else { 0.0 };
+    let across = match pin {
+        Pin::Flat(_, c) if longer > 0.0 => c.maximum() * std::f64::consts::SQRT_2,
+        Pin::Round(_) | Pin::Square(_) | Pin::Flat(..) => pin.across(),
+    };
+    let step = |v: f64| (v / DRILL_STEP - 1e-6).ceil() * DRILL_STEP;
     let room = pitch.map(|p| p - PAD_GAP);
-    let least = room[0].min(room[1]);
+    // How much longer than wide the hole is along X and along Y, for a drill.
+    let length = |drill: f64| match t.slot_length {
+        Some(l) => Some(l),
+        None if longer > 0.0 => Some(step(drill + longer)),
+        None => None,
+    };
+    let more = |drill: f64| {
+        let extra = length(drill).map_or(0.0, |l| (l - drill).max(0.0));
+        [0, 1].map(|k| if k == axis { extra } else { 0.0 })
+    };
     let paste = step(ipc::hole_for_paste(across, flat));
     let paste = if across < most {
         paste.min(most)
@@ -116,7 +143,8 @@ pub(super) fn plated_within(
     };
     let flow = step(ipc::hole_for_lead(across, flat) + t.board.map_or(0.0, ipc::hole_for_board));
     let flow = if across < most { flow.min(most) } else { flow };
-    let tight = t.solder == Solder::Flow && t.hole.is_none() && least < flow + 2.0 * LEAST_RING;
+    let narrow = (room.iter().zip(more(flow))).any(|(r, m)| *r < flow + m + 2.0 * LEAST_RING);
+    let tight = t.solder == Solder::Flow && t.hole.is_none() && narrow;
     let drill = t.hole.unwrap_or(if tight || t.solder == Solder::Paste {
         paste
     } else {
@@ -128,19 +156,24 @@ pub(super) fn plated_within(
         notes.push(note.into());
     }
     let pad = t.pad.unwrap_or_else(|| ipc::pad_for_hole(drill));
+    let more = more(drill);
     let size = if t.pad.is_some() {
-        [pad; 2]
+        more.map(|m| pad + m)
     } else {
-        room.map(|r| pad.min(r).max(drill + 0.1))
+        [0, 1].map(|k| (pad + more[k]).min(room[k]).max(drill + more[k] + 0.1))
     };
-    Plated { drill, size }
+    let slot = length(drill).map(|length| HoleSlot {
+        length,
+        rotation: if axis == 0 { 0.0 } else { 90.0 },
+    });
+    Plated { drill, slot, size }
 }
 
 impl Plated {
     /// The pad at `center`. The `first` one of a part with a polarity is square.
     pub(super) fn land(self, id: &str, center: [f64; 2], first: bool, o: &Options) -> Land {
         let shape = if o.shape.is_some() {
-            land_shape(o)
+            land_shape(o).round_as(self.size)
         } else if first && o.polarized {
             corners(o.settings.pads)
         } else if (self.size[0] - self.size[1]).abs() < 1e-6 {
@@ -155,6 +188,7 @@ impl Plated {
             rotation: 0.0,
             shape,
             drill: Some(self.drill),
+            slot: self.slot,
             paste: Some(Vec::new()),
             paste_margin: 0.0,
             mask: None,
@@ -987,7 +1021,8 @@ pub(super) fn dual_in_line(
         sealed(&mut package, leaves, (1.6 * thick).min(0.3 * high));
     }
     let mut notes = Vec::new();
-    let hole = plated(o, pin, [row, e], &mut notes);
+    // The leads of a row have their wide side along it.
+    let hole = plated_within(o, (pin, 1), [row, e], f64::INFINITY, &mut notes);
     let wide = (d.get("b1").map_or(2.6 * b.pick(pick), |v| v.pick(pick)))
         .min(0.75 * e)
         .max(b.pick(pick));
@@ -1464,6 +1499,7 @@ fn rhombic(d: &Dims, pick: Pick, o: &Options, prefix: &str, e: Dim) -> Result<Ra
             .map(|x| MountingHole {
                 at: [x, 0.0],
                 diameter: hole.nominal() + 0.2,
+                ..MountingHole::default()
             })
             .to_vec(),
         ..Raw::new(slots, package, courtyard(o), stem)
@@ -1608,6 +1644,7 @@ pub(super) fn round_can(
         holes.extend(screw.map(|p| MountingHole {
             at: [0.0; 2],
             diameter: p.nominal(),
+            ..MountingHole::default()
         }));
     } else {
         // Moulded plastic, as round bridge rectifiers are.

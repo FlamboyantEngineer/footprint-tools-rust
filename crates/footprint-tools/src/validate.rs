@@ -114,6 +114,7 @@ pub(crate) fn spec(
     for c in &pins.extra {
         let name = |field: &str| format!("{field} of pad {}", c.number);
         least(&name("drill"), c.drill, MIN_LENGTH)?;
+        least(&name("slot_length"), c.slot_length, MIN_LENGTH)?;
         least(&name("lead_height"), c.lead_height, MIN_LENGTH)?;
         least(&name("radius"), c.radius, 0.0)?;
         least(&name("mask_defined"), c.mask_defined, 0.0)?;
@@ -139,6 +140,7 @@ pub(crate) fn spec(
     least("footprint.ipc.round_off", f.ipc.round_off, 1e-6)?;
     let t = &f.through;
     least("footprint.through.hole", t.hole, 0.01)?;
+    least("footprint.through.slot_length", t.slot_length, 0.01)?;
     least("footprint.through.board", t.board, 0.0)?;
     if let (Some(hole), Some(pad)) = (t.hole, t.pad)
         && pad <= hole
@@ -309,6 +311,22 @@ pub(crate) fn made(body: &Body, pins: &[Pin]) -> Result<(), Error> {
             && !(hole.is_finite() && hole > 0.0)
         {
             return invalid(format!("the hole of pad {} has no size", land.number));
+        }
+        if let (Some(width), Some(slot)) = (land.drill, land.slot) {
+            if !slot.length.is_finite() || slot.length <= width || !slot.rotation.is_finite() {
+                return invalid(format!(
+                    "the slot of pad {} is {} mm long and {width} mm wide: it has to be longer \
+                     than wide",
+                    land.number, slot.length
+                ));
+            }
+            if land.ring().is_some_and(|ring| ring <= 5e-7) {
+                return invalid(format!(
+                    "the slot of {width} x {} mm of pad {} leaves no ring in a land of {:.3} x \
+                     {:.3} mm",
+                    slot.length, land.number, land.size[0], land.size[1]
+                ));
+            }
         }
         // Without windows of its own, the paste is the land less the margin. That of a free-form
         // land is its own mask opening, which was checked with it.

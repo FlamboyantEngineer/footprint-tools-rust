@@ -487,7 +487,7 @@ impl House<'_> {
         let one = |n: usize, p: f64| if n > 1 { p } else { f64::INFINITY };
         let pitch = [one(rows, across), one(pins, e)];
         // A strip gets the hole of the square pin that it takes the place of.
-        let hole = plated_within(o, Pin::Square(b), pitch, DRILL, notes);
+        let hole = plated_within(o, (Pin::Square(b), 0), pitch, DRILL, notes);
         (self.places().enumerate())
             .map(|(i, (row, at))| {
                 let id = (i + 1).to_string();

@@ -4,8 +4,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use ecad_model::board::{
-    Board, BoardText, Component, Drill, Graphic, Model3d, ModelFormat, ModelSource, Pad, PadCopper,
-    PadKind, PadShape, TextRole,
+    Board, BoardText, Component, Drill, Graphic, Hole, Model3d, ModelFormat, ModelSource, Pad,
+    PadCopper, PadKind, PadShape, TextRole,
 };
 use ecad_model::geometry::{
     BBox, Contour, HAlign, Point, Polygon, Shape, Size, Stroke, Text, TextStyle, VAlign, mm,
@@ -14,8 +14,9 @@ use ecad_model::layer::{Layer, LayerSpan, Side};
 
 use crate::footprint::{self, Draw, FieldRole, Footprint};
 use crate::inside;
-use crate::package::{Aperture, Land, LandShape};
+use crate::package::{Aperture, HoleSlot, Land, LandShape};
 use crate::solid::Material;
+use crate::spec::MountingHole;
 
 fn pt(p: [f64; 2]) -> Point {
     Point::from_mm(p[0], p[1])
@@ -99,9 +100,8 @@ pub fn pads(l: &Land) -> Vec<Pad> {
         mask_margin: l.mask_margin.map(mm),
         paste_margin: (l.paste_margin != 0.0 && l.paste.is_none()).then(|| mm(l.paste_margin)),
         drill: l.drill.map(|d| Drill {
-            diameter: mm(d),
             plated: true,
-            ..Drill::default()
+            ..drill(d, l.slot)
         }),
         ..Pad::default()
     });
@@ -165,6 +165,29 @@ pub fn pads_for_pins(board: &Board, numbers: &[String]) -> BTreeSet<usize> {
         })
         .map(|(index, _)| index)
         .collect()
+}
+
+/// A hole of `diameter`, or a slot of that width.
+fn drill(diameter: f64, slot: Option<HoleSlot>) -> Drill {
+    Drill {
+        diameter: mm(diameter),
+        slot_length: slot.map(|s| mm(s.length)),
+        slot_rotation: slot.map_or(0.0, |s| s.rotation),
+        ..Drill::default()
+    }
+}
+
+/// The pad of an unplated hole; `None` for one without a size.
+pub(crate) fn hole_pad(h: &MountingHole) -> Option<Pad> {
+    let hole = Hole {
+        position: pt(h.at),
+        drill: drill(h.diameter, h.slot()),
+        ..Hole::default()
+    };
+    Some(Pad {
+        component: Some(0),
+        ..hole.bare_pad()?
+    })
 }
 
 fn contour(points: &[[f64; 2]]) -> Contour {
@@ -263,20 +286,7 @@ pub fn to_board(fp: &Footprint, models: Vec<Model3d>) -> Board {
         board.pads.extend(pads(l));
     }
     // An unplated hole is a pad without copper around it, the form footprint libraries have.
-    board.pads.extend(fp.holes.iter().map(|h| Pad {
-        component: Some(0),
-        kind: PadKind::NonPlated,
-        position: pt(h.at),
-        shape: PadShape::Circle,
-        size: size([h.diameter; 2]),
-        copper: Some(LayerSpan::THROUGH),
-        mask: [true, true],
-        drill: Some(Drill {
-            diameter: mm(h.diameter),
-            ..Drill::default()
-        }),
-        ..Pad::default()
-    }));
+    board.pads.extend(fp.holes.iter().filter_map(hole_pad));
     for d in &fp.draws {
         let (l, shape, width, filled) = match d {
             Draw::Line {

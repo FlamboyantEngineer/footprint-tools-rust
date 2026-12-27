@@ -46,7 +46,9 @@ Main tests: [`tests/rules.rs`](../crates/footprint-tools/tests/rules.rs),
 - **FP-PIN-3.2** The corner radius of a round rectangle is `radius`, at most half the shorter side.
   Without it, it is a quarter of the shorter side, at most 0.25 mm.
 - **FP-PIN-3.3** `drill` makes a plated through hole, with copper and mask openings on both faces and no
-  paste. It is smaller than the shorter side of its copper. An extra pad may have a blank number, as a
+  paste. It is smaller than the shorter side of its copper. `slot_length` makes the hole a slot of that
+  length and `drill` wide, turned by `slot_rotation` from the X axis of the pad. It is longer than wide,
+  and copper surrounds it. An extra pad may have a blank number, as a
   mechanical one that no net reaches.
 - **FP-PIN-3.4** `boxes` gives a free-form land as a union of boxes `[x0, y0, x1, y1]` in footprint
   coordinates. It replaces `at`, `size`, `rotation` and `shape`. The boxes must join into one piece

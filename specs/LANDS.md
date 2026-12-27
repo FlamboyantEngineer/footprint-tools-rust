@@ -146,6 +146,12 @@ What the symbols of each family are:
   changes: 0.50 / 0.25 / 0.10 mm.
 - **FP-LAND-6.7** The pad of pin 1 is square with rounded corners on a part with a polarity. The others
   are round. `footprint.shape` changes all of them.
+- **FP-LAND-6.8** `footprint.through.slots` gives flat leads slots along their wide side instead of round
+  holes around them. A slot is as wide as the hole for a square lead of the flat one's thickness, and
+  longer than wide by what the lead is wider than thick, rounded up to 0.05 mm. `slot_length` replaces
+  the calculated length and makes slots for leads of every form; it is more than the width. `hole` is
+  the width of a slot, and `pad` that of the pad around it. The pad has the same ring all round, unless
+  6.5 leaves it less, and is an oval where a round hole has a circle.
 
 ## Known gaps
 

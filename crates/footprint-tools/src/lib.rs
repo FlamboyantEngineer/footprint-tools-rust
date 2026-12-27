@@ -607,11 +607,14 @@ pub fn generate_with(
         },
     };
     let holes = &[spec.footprint.holes.as_slice(), &largest.holes].concat();
-    if let Some(h) = (holes.iter()).find(|h| !h.diameter.is_finite() || h.diameter <= 0.0) {
-        return Err(Error::Invalid(format!(
-            "a hole of {} mm cannot be drilled",
-            h.diameter
-        )));
+    if let Some(h) = holes.iter().find(|h| !h.is_drillable()) {
+        return Err(Error::Invalid(match h.slot_length {
+            Some(l) => format!(
+                "a slot {} mm wide and {l} mm long cannot be made: it is longer than wide",
+                h.diameter
+            ),
+            None => format!("a hole of {} mm cannot be drilled", h.diameter),
+        }));
     }
     let mut fp = footprint::build(
         &name,

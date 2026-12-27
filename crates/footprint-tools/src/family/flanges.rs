@@ -463,6 +463,7 @@ pub(super) fn flange(
         (Some((s, _)), Some(p)) if lying => vec![MountingHole {
             at: [0.0, start + s],
             diameter: p.nominal(),
+            ..MountingHole::default()
         }],
         _ => Vec::new(),
     };

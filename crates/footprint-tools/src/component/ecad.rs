@@ -403,12 +403,14 @@ fn holes(holes: &[MountingHole]) -> Result<(), Error> {
     let reach = to_mm(MAX_POSITION);
     // Also refuses NaN.
     let good = |h: &MountingHole| {
-        h.at.iter().all(|v| v.abs() <= reach) && h.diameter > 0.0 && h.diameter <= reach
+        h.at.iter().all(|v| v.abs() <= reach)
+            && h.is_drillable()
+            && h.slot_length.unwrap_or(h.diameter) <= reach
     };
     if !holes.iter().all(good) {
         return fail(
             Rule::Range,
-            "a free hole must have a diameter and lie within 500 mm",
+            "a free hole must have a diameter, be longer than wide as a slot and lie within 500 mm",
         );
     }
     Ok(())
@@ -432,6 +434,7 @@ fn footprint(pinout: &Pinout) -> Footprint {
                 Envelope::Rect => size[0].hypot(size[1]),
                 Envelope::Circle => size[0],
             }),
+            slot: None,
             paste: None,
             paste_margin: 0.0,
             mask: None,

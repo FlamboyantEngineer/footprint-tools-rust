@@ -975,7 +975,8 @@ fn outputs(
             "ipc_name": g.package.ipc_name,
             "body": { "x": g.package.body.x, "y": g.package.body.y, "z0": g.package.body.z0, "z1": g.package.body.z1 },
             "lands": g.footprint.lands.iter().map(|l| serde_json::json!({
-                "number": l.number, "at": l.center, "size": l.size, "drill": l.drill })).collect::<Vec<_>>(),
+                "number": l.number, "at": l.center, "size": l.size, "drill": l.drill,
+                "slot": l.slot.map(|s| serde_json::json!({ "length": s.length, "rotation": s.rotation })) })).collect::<Vec<_>>(),
             "holes": g.footprint.holes,
             "markings": g.model.markings.iter().map(|m| serde_json::json!({
                 "name": m.name, "template": m.template, "text": m.text, "parameters": m.parameters,

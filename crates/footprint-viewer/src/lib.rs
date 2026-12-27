@@ -475,7 +475,12 @@ impl ViewerApp {
             Vec::new()
         };
         let first = g.footprint.lands.first();
-        self.params.hole = first.and_then(|l| Some([l.drill?, l.size[0].max(l.size[1])]));
+        // The pad of a slot is as wide as its shorter side.
+        self.params.hole = first.and_then(|l| {
+            let [x, y] = l.size;
+            let pad = if l.slot.is_some() { x.min(y) } else { x.max(y) };
+            Some([Some(l.drill?), l.slot.map(|s| s.length), Some(pad)])
+        });
         let family = spec.resolved().map(|r| r.0);
         self.params.core = family.as_ref().map_or("die", Family::core_name);
         let mut cores = (g.model.solids.iter()).filter(|s| s.name == self.params.core);
@@ -1555,15 +1560,20 @@ mod tests {
         assert!((at(&h, "2") - two).length() < 1.0);
     }
 
-    /// FP-VIEW-2.11: the drill and the pad of the pins are there to change; FP-LAND-6.1: a header
+    /// FP-VIEW-2.11: the drill, the slot and the pad of the pins are there to change; FP-LAND-6.1: a header
     /// has a drill of 1 mm.
     #[test]
     fn the_holes_of_pins_are_changed() {
         let mut h = window([1500.0, 2400.0], "PinHeader_2x05_P2.54mm_Vertical");
-        let hole = |h: &Harness<'_, ViewerApp>| h.state().params.hole.expect("a hole")[0];
-        assert!((hole(&h) - 1.0).abs() < 1e-9);
-        for (typed, drill) in [("1.1", 1.1), ("", 1.0)] {
-            h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Pin drill")
+        let hole = |h: &Harness<'_, ViewerApp>| h.state().params.hole.expect("a hole");
+        assert_eq!(hole(&h)[..2], [Some(1.0), None]);
+        for (field, typed, made) in [
+            ("Pin drill", "1.1", [Some(1.1), None]),
+            ("Pin drill", "", [Some(1.0), None]),
+            ("Slot length", "1.5", [Some(1.0), Some(1.5)]),
+            ("Slot length", "", [Some(1.0), None]),
+        ] {
+            h.get_by_role_and_label(egui::accesskit::Role::TextInput, field)
                 .click();
             h.run_steps(2);
             h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
@@ -1571,7 +1581,7 @@ mod tests {
             h.event(egui::Event::Text(typed.into()));
             h.run_steps(4);
             name(h.state());
-            assert!((hole(&h) - drill).abs() < 1e-9, "{typed}: {}", hole(&h));
+            assert_eq!(hole(&h)[..2], made, "{field}: {typed}");
         }
         assert!(h.state_mut().open_listed("0603"));
         h.run_steps(4);
@@ -1588,7 +1598,9 @@ mod tests {
         let mut h = window([1500.0, 2400.0], "DIN0207");
         assert_eq!(count(&h, "band_"), 5);
         for (choice, bands) in [("6", 6), ("3", 3), ("By value", 5)] {
-            click(&mut h, choice);
+            h.get_by_role_and_label(egui::accesskit::Role::RadioButton, choice)
+                .click();
+            h.run_steps(4);
             assert_eq!(count(&h, "band_"), bands, "{choice}");
         }
         let mut h = window([1500.0, 2400.0], "INDAD1200W60L900D350B");

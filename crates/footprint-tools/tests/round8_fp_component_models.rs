@@ -55,6 +55,7 @@ fn pegged() -> Pinout {
         holes: vec![MountingHole {
             at: [0.0, 0.0],
             diameter: 0.9,
+            ..MountingHole::default()
         }],
         bindings: Vec::new(),
     }

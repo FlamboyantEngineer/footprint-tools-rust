@@ -17,7 +17,7 @@ use ecad_model::geometry::{Point, to_mm};
 
 use crate::Error;
 use crate::footprint::Footprint;
-use crate::package::Land;
+use crate::package::{HoleSlot, Land};
 
 /// A triangle of a model, millimetres.
 pub type Triangle = [[f64; 3]; 3];
@@ -245,23 +245,29 @@ pub(crate) struct Bore {
 }
 
 impl Bore {
-    pub(crate) fn round(at: [f64; 2], diameter: f64) -> Self {
+    /// A hole `diameter` wide about `at`; a slot counts its turn from the X axis of `rotation`.
+    fn new(at: [f64; 2], diameter: f64, slot: Option<HoleSlot>, rotation: f64) -> Self {
+        let turned = |s: HoleSlot| HoleSlot {
+            rotation: s.rotation + rotation,
+            ..s
+        };
+        let arm = slot.map_or([0.0; 2], |s| turned(s).arm(diameter));
         Self {
-            ends: [at; 2],
+            ends: [-1.0, 1.0].map(|k| [at[0] + k * arm[0], at[1] + k * arm[1]]),
             radius: diameter / 2.0,
         }
+    }
+
+    /// The hole of a land.
+    pub(crate) fn of_land(l: &Land) -> Option<Self> {
+        Some(Self::new(l.center, l.drill?, l.slot, l.rotation))
     }
 
     fn of_pad(drill: &Drill, position: Point, rotation: f64) -> Self {
         let at = drill.center(position, rotation);
         let at = [to_mm(at.x), to_mm(at.y)];
-        let long = drill.slot_length.unwrap_or(0).max(drill.diameter);
-        let half = to_mm(long - drill.diameter) / 2.0;
-        let (s, c) = (rotation + drill.slot_rotation).to_radians().sin_cos();
-        Self {
-            ends: [-half, half].map(|h| [at[0] + h * c, at[1] + h * s]),
-            radius: to_mm(drill.diameter) / 2.0,
-        }
+        let slot = crate::edit::slot(drill);
+        Self::new(at, to_mm(drill.diameter), slot, rotation)
     }
 
     fn center(&self) -> [f64; 2] {
@@ -301,11 +307,9 @@ impl Site {
     pub(crate) fn of(footprint: &Footprint) -> Self {
         Self {
             lands: footprint.lands.clone(),
-            bores: (footprint.lands.iter())
-                .map(|l| Some(Bore::round(l.center, l.drill?)))
-                .collect(),
+            bores: (footprint.lands.iter()).map(Bore::of_land).collect(),
             pegs: (footprint.holes.iter())
-                .map(|h| Bore::round(h.at, h.diameter))
+                .map(|h| Bore::new(h.at, h.diameter, h.slot(), 0.0))
                 .collect(),
         }
     }
@@ -1294,7 +1298,7 @@ mod tests {
         let site = Site {
             lands: Vec::new(),
             bores: Vec::new(),
-            pegs: vec![Bore::round([0.0; 2], 1.0)],
+            pegs: vec![Bore::new([0.0; 2], 1.0, None, 0.0)],
         };
         let t = vec![[[0.0; 3], [0.1, 0.0, 1.0], [0.0, 0.1, 1.0]]; 100];
         let e = search(&t, &site, None, &mut Work(10_000)).expect_err("ends");
@@ -1351,7 +1355,9 @@ mod tests {
             ..Holes::new(&Site {
                 lands: Vec::new(),
                 bores: Vec::new(),
-                pegs: pins.iter().map(|p| Bore::round(*p, 0.6)).collect(),
+                pegs: (pins.iter())
+                    .map(|p| Bore::new(*p, 0.6, None, 0.0))
+                    .collect(),
             })
         };
         let mut work = Work(MAX_WORK);

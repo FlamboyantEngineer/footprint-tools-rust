@@ -282,6 +282,7 @@ fn an_asymmetric_header_goes_in_one_way() {
     p.holes = vec![MountingHole {
         at: [0.0, 1.27],
         diameter: 1.0,
+        ..MountingHole::default()
     }];
     let mut parts = vec![cuboid("housing", [-2.5, -1.3, 0.0], [2.5, 3.8, 2.5])];
     for c in &contacts {
@@ -328,6 +329,7 @@ fn a_surface_part_goes_in_by_its_pegs() {
     p.holes = vec![MountingHole {
         at: [0.4, 1.2],
         diameter: 0.6,
+        ..MountingHole::default()
     }];
     let mut parts = model_of(&Component::from(made(&chip("Passive"))), |p| p);
     parts.push(cuboid("frame", [0.2, 0.3, 0.2], [0.6, 1.4, 0.5]));
@@ -598,6 +600,7 @@ fn bindings_name_what_is_there() {
             holes: vec![MountingHole {
                 at: [0.0; 2],
                 diameter,
+                ..MountingHole::default()
             }],
             ..two_contacts()
         };
