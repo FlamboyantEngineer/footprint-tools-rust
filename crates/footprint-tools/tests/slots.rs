@@ -121,6 +121,21 @@ fn an_extra_pad_has_a_slot() {
     assert!(e.contains("no drill"), "{e}");
 }
 
+/// FP-PIN-3.3
+#[test]
+fn a_diagonal_slot_must_fit_the_rounded_corners() {
+    let pad = |radius: &str| {
+        custom(&format!(
+            "[[pins.extra]]\nnumber = '1'\nsize = [2, 2]\nshape = 'roundrect'\n\
+            drill = 0.6\nslot_length = 2.4\nslot_rotation = 45\n{radius}"
+        ))
+    };
+    let g = make(&pad(""));
+    assert!(g.footprint.lands[0].ring().unwrap() > 0.0);
+    let e = try_make(&pad("radius = 1")).unwrap_err().to_string();
+    assert!(e.contains("leaves no ring"), "{e}");
+}
+
 /// FP-ART-1.8, FP-FILE-2.1, FP-FILE-3.2
 #[test]
 fn an_unplated_slot_reaches_the_board_and_the_drawing() {

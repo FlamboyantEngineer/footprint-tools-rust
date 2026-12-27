@@ -308,8 +308,10 @@ fn vias_are_optional_and_resizable() {
         9,
         (0.3, 0.6)
     ));
-    let bad = with(Vias::Package, Some(0.5), Some(0.4));
-    assert!(generate_with(&spec(ti), Pick::Nom, &BTreeMap::new(), &bad).is_err());
+    for (drill, diameter) in [(0.5, 0.4), (0.2, 0.200_000_1), (1e-10, 0.3), (0.2, 1e20)] {
+        let bad = with(Vias::Package, Some(drill), Some(diameter));
+        assert!(generate_with(&spec(ti), Pick::Nom, &BTreeMap::new(), &bad).is_err());
+    }
 }
 
 /// The silkscreen lines of a footprint.

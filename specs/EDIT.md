@@ -53,7 +53,8 @@ Main tests: the tests of [`src/edit.rs`](../crates/footprint-tools/src/edit.rs).
 - **FP-EDIT-2.7** `drill` changes the hole of a pad that has one. The straight part of a slot keeps its
   length. `slot_length` makes the hole a slot, longer than wide, or changes the slot, and 0 makes it
   round. `slot_rotation` turns a slot from the X axis of the pad. Sizes and holes are at least 0.001 mm,
-  and after a new size, shape or hole a plated pad has copper all around its hole.
+  and after a new size, shape, corner or hole a plated pad has copper all around its hole. Checks
+  against rounded edges include the hole offset and both ends of a slot.
 - **FP-EDIT-2.8** Pads of one number but of different kinds, such as an exposed pad and its vias, are not
   given one size, shape, corner or hole, whichever other pads the edit names. `at` chooses among them.
 - **FP-EDIT-2.9** A new pad copies everything else from the largest pad with the number `like`, as it was
@@ -92,7 +93,8 @@ Main tests: the tests of [`src/edit.rs`](../crates/footprint-tools/src/edit.rs).
   to place models on it and to list their parts. The center of a drilled land is that of its hole, and a
   free-form pad is the box around its copper.
 - **FP-EDIT-4.2** `changes` lists the differences of two versions for people, one line for pads that
-  changed alike and one for each layer whose drawings changed. A slot is told by its width and length.
+  changed alike and one for each layer whose drawings changed. A slot is told by its width, length
+  and direction on the footprint, including the turn of the pad.
 - **FP-EDIT-4.3** `edit::describe` gives the name, the description, the pads, the drawings and the models of a footprint
   in the units and the words of an edit. A pad described so and put into an edit changes nothing. It
   also has what an edit cannot give: the offset of a hole, unplated holes, openings without

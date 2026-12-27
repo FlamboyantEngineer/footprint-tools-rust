@@ -48,7 +48,7 @@ Main tests: [`tests/rules.rs`](../crates/footprint-tools/tests/rules.rs),
 - **FP-PIN-3.3** `drill` makes a plated through hole, with copper and mask openings on both faces and no
   paste. It is smaller than the shorter side of its copper. `slot_length` makes the hole a slot of that
   length and `drill` wide, turned by `slot_rotation` from the X axis of the pad. It is longer than wide,
-  and copper surrounds it. An extra pad may have a blank number, as a
+  and copper surrounds both ends even at rounded corners. An extra pad may have a blank number, as a
   mechanical one that no net reaches.
 - **FP-PIN-3.4** `boxes` gives a free-form land as a union of boxes `[x0, y0, x1, y1]` in footprint
   coordinates. It replaces `at`, `size`, `rotation` and `shape`. The boxes must join into one piece
@@ -102,7 +102,9 @@ Main tests: [`tests/rules.rs`](../crates/footprint-tools/tests/rules.rs),
 - **FP-PIN-5.3** The setting `vias = "always"` adds a grid of 0.3 mm holes in 0.6 mm pads at 1.1 mm
   pitch where the spec has none. `"never"` leaves all out.
 - **FP-PIN-5.4** `via_drill` and `via_diameter` of the settings replace the spec's. With only the drill
-  given, the ring around it keeps its width. A via without a ring is an error.
+  given, the ring around it keeps its width. After those settings, the drill and diameter must
+  each be between 0.001 and 1000 mm. The diameter must exceed the drill after rounding both to
+  whole nanometres for the board.
 
 ## 6. Paste corners
 
