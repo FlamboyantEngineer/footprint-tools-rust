@@ -94,6 +94,9 @@ pub const EXAMPLES: &[(&str, &str)] = &[
     ),
 ];
 
+/// The resistance that a resistor shows until it is given one, `10k` with its usual tolerance.
+const EXAMPLE_RESISTANCE: &str = "10k";
+
 /// What the previewer opens with.
 const FIRST: &str = "0603";
 
@@ -339,7 +342,13 @@ impl ViewerApp {
         if let (Some(own), Some((name, _))) = (&mut spec.model, &self.supplied) {
             own.file.clone_from(name);
         }
-        let g = match generate_with(&spec, self.pick, &self.edited, &self.settings) {
+        let mut given = self.edited.clone();
+        let resistor = (spec.resolved())
+            .is_ok_and(|(family, ..)| family.prefix().is_some_and(|p| p.starts_with("RES")));
+        if resistor && !values.contains_key("resistance") {
+            given.insert("resistance".into(), EXAMPLE_RESISTANCE.into());
+        }
+        let g = match generate_with(&spec, self.pick, &given, &self.settings) {
             Ok(g) => g,
             Err(e) => {
                 // Every field stays, to correct the one that is wrong.
@@ -355,7 +364,7 @@ impl ViewerApp {
             }
         }
         self.values = values;
-        self.made_notes.clone_from(&g.notes);
+        self.made_notes = g.notes.iter().map(|n| n.message.clone()).collect();
         self.placed.clear();
         let supplied = match self.place_supplied(&spec, &g.footprint) {
             Ok(m) => m,
@@ -627,10 +636,11 @@ impl ViewerApp {
         }
         if bytes.starts_with(b"%PDF") {
             let pages = footprint_tools::pdf::pages(bytes).map_err(|e| e.to_string())?;
-            let (spec, notes) = footprint_tools::drawing::draft(&pages, name)?;
+            let (spec, notes) =
+                footprint_tools::drawing::draft(&pages, name).map_err(|e| e.to_string())?;
             let text = spec.to_toml().map_err(|e| e.to_string())?;
             self.load(name, text);
-            self.notes = notes;
+            self.notes = notes.into_iter().map(|n| n.message).collect();
             self.show_text = true;
             return Ok(());
         }

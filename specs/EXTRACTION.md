@@ -70,7 +70,8 @@ are read from `table::Page` values. These come from a PDF with the feature `pdf`
   `N` gives the pin count.
 - **FP-PDF-2.7** Without any header, lines that look like rows are read in the order minimum, nominal,
   maximum.
-- **FP-PDF-2.8** The table with the most well-known symbols on any page wins.
+- **FP-PDF-2.8** The table with the most well-known symbols on any page wins, the first page of those with as
+  many. `draft_at` prefers a table on its first page. Another page with at least half as many is noted.
 - **FP-PDF-2.9** Values are converted to millimetres. Each row keeps the text it was read from.
 
 ## 3. The draft from a table
@@ -107,9 +108,13 @@ are read from `table::Page` values. These come from a PDF with the feature `pdf`
 - **FP-PDF-4.7** Vias in the exposed pad are taken with their drills. Their pads are assumed 0.2 mm
   larger, with a note.
 - **FP-PDF-4.8** `drawing::draft` tries a drawing first, then a table. With neither, the error says what
-  was looked for.
+  was looked for: `DraftError` tells `Nothing` from a page that does not read. When there is a drawing
+  that cannot be read, a table is taken instead, with a note of why.
 - **FP-PDF-4.9** `drawing::draft_at` does so for the page of an open document that has the outline, and
   reads that page and the two behind it, where makers put the board layout and the stencil.
+- **FP-PDF-4.10** A draft has what the document gives. It has no markings and no values: what is printed on
+  a part is up to the caller.
+- **FP-PDF-4.11** Every note has a code of the module `codes`, and names the rows or the page it is about.
 
 ## Known gaps
 

@@ -48,8 +48,8 @@ views between them. The docks and their widgets are those of rusty-components.
 - **FP-VIEW-2.10** "Markings" has the lines of text on the body, one field more than there are lines, up
   to four. An emptied last line is gone. "Side" offers the sides of the body that take text, and "Text
   color" replaces the usual color. The code that a resistor has on its own stands there as
-  `{resistance_code}`. Emptied fields print nothing, on a resistor too. A package that
-  takes no text says so.
+  `{resistance_code}`. A resistor whose spec has no resistance shows that of 10k as an example, to
+  edit. Emptied fields print nothing, on a resistor too. A package that takes no text says so.
 - **FP-VIEW-2.11** "Holes" of a part with pins through the board has the drill, the length of a slot and
   the pad diameter of the pins, `footprint.through.hole`, `slot_length` and `pad` of the spec. An emptied one is that for the pin again.
 - **FP-VIEW-2.12** "Mounting" of a package with a flange has it upright, lying on its flange or lying on
