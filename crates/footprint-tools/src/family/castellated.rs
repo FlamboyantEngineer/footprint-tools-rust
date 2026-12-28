@@ -4,7 +4,6 @@
 use super::forms::{PARTS, Place, block, body};
 use crate::package::{Body, Lead, Shape, Side};
 use crate::panel::Panel;
-use crate::solid::signed_area;
 use crate::spec::Face;
 
 /// Thickness of the metal of a terminal, mm.
@@ -38,7 +37,7 @@ impl Bite {
 
     /// Its line, `inset` from it towards the open: how far in from the edge and along the side from
     /// its middle, from one end to the other.
-    fn line(&self, inset: f64) -> Vec<[f64; 2]> {
+    pub fn line(&self, inset: f64) -> Vec<[f64; 2]> {
         let (half, deep) = (self.half - inset, self.deep - inset);
         let r = half.min(deep);
         let quarter = |k: usize| {
@@ -141,19 +140,7 @@ pub(super) fn terminal(
 ) -> Lead {
     let bite = Bite::hole(place, radius);
     let half = place.width / 2.0;
-    // From how far in and how far along the side to a place in plan.
-    let (out, along) = (place.side.out(), place.side.along());
-    let at = |[deep, v]: [f64; 2]| {
-        let (s, w) = (edge - deep, place.along + v);
-        [out[0] * s + along[0] * w, out[1] * s + along[1] * w]
-    };
-    let ring = |points: Vec<[f64; 2]>| {
-        let mut ring: Vec<[f64; 2]> = points.into_iter().map(at).collect();
-        if signed_area(&ring) < 0.0 {
-            ring.reverse();
-        }
-        ring
-    };
+    let ring = |points: Vec<[f64; 2]>| place.ring(edge, points);
     let mut plate = vec![[length, -half], [0.0, -half]];
     plate.extend(bite.line(METAL));
     plate.extend([[0.0, half], [length, half]]);

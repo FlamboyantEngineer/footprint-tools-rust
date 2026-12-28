@@ -39,6 +39,8 @@ table or section behind each value. Earlier versions took their goals from KiCad
 - **FP-LAND-1.10** A terminal wholly under its body (`dfn`, `LGA`) and the metal of a `tab` have a land
   of the greatest size plus the goal on every side, about the same centre.
 - **FP-LAND-1.11** `corner_concave` lands follow 1.1 both along X and along Y.
+- **FP-LAND-1.12** `chip_feedthrough` lands follow 1.1 both along X, from `L`, `t` and `W` or `b`, and along
+  Y, from `W`, `t1` and `b1`. The width of the chip picks the end-cap row of 2.2 for all of them.
 
 What the symbols of each family are:
 
@@ -110,7 +112,8 @@ What the symbols of each family are:
 - **FP-LAND-4.3** The lands of neighbouring leads are at least 0.125 mm apart: a row whose side fillets
   leave less gets narrower lands. The lands beside the corners of a four-sided no-lead package or `LCC`
   are shortened under it, and the facing ends of a chip's, `chip_array`'s, `dfn`'s or no-lead package's lands
-  moved apart, for the same 0.125 mm. The neighbouring lands of a `chip_array` are 0.2 mm apart, for a line of solder mask. The facing lands of a `molded_flat` stay 0.2 mm apart, and the leads of a `tab` 0.2 mm from
+  moved apart, for the same 0.125 mm, as those of a `chip_feedthrough` on both axes. Its lands at the ends stay
+  0.2 mm from those on the sides: the ones get shorter and the others narrower, each by half of what lacks. The neighbouring lands of a `chip_array` are 0.2 mm apart, for a line of solder mask. The facing lands of a `molded_flat` stay 0.2 mm apart, and the leads of a `tab` 0.2 mm from
   its land. A note says so.
 - **FP-LAND-4.4** Drawn lands and `pins` are not moved. Nothing else is moved for clearance.
   Lands of different numbers that overlap or touch are not an error: one note names up to ten pairs of them.

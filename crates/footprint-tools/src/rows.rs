@@ -49,6 +49,15 @@ const CHIP: &[Row] = &[
     need("t", "Length of the end terminals"),
     may("b", "Width of the terminals on top and under it"),
 ];
+const CHIP_FEEDTHROUGH: &[Row] = &[
+    need("L", "Length"),
+    need("W", "Width"),
+    need("T", "Height"),
+    need("t", "Length of the end terminals"),
+    need("b1", "Width of the terminals on the long sides, along X"),
+    need("t1", "How far those reach over the top and the underside"),
+    may("b", "Width of the end terminals, narrower than the chip"),
+];
 const CHIP_LAMP: &[Row] = &[
     need("L", "Length"),
     need("W", "Width"),
@@ -785,6 +794,7 @@ pub(crate) fn of(family: &Family) -> &'static [Row] {
         Family::Dfn { pins: 3, .. } => DFN_3,
         Family::Dfn { pins: 4, .. } => DFN_4,
         Family::Dfn { .. } => DFN,
+        Family::ChipFeedthrough { .. } => CHIP_FEEDTHROUGH,
         Family::ChipArray { pins: 2, prefix } if prefix.starts_with("DIO") => CHIP_BOARD,
         Family::ChipArray { pins: 2, .. } | Family::CornerConcave { .. } => CERAMIC_2,
         Family::ChipArray { .. } => CHIP_ARRAY,

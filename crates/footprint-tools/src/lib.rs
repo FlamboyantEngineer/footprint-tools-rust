@@ -770,7 +770,9 @@ pub fn generate_with(
             Some(package::Lead::Formed { shapes, .. })
                 if matches!(
                     family,
-                    spec::Family::Chip { .. } | spec::Family::ChipArray { .. }
+                    spec::Family::Chip { .. }
+                        | spec::Family::ChipArray { .. }
+                        | spec::Family::ChipFeedthrough { .. }
                 ) =>
             {
                 for shape in shapes {
@@ -994,6 +996,7 @@ fn palette(spec: &Spec, family: &spec::Family, own: Option<&jedec::Outline>) -> 
         spec::Family::ChipCarrier { prefix, .. } if prefix.starts_with("LCC") => {
             model::colors::DARK_CERAMIC
         }
+        spec::Family::ChipFeedthrough { .. } => model::colors::DARK_CERAMIC,
         _ if family::is_ceramic_grid(family, form) => model::colors::DARK_CERAMIC,
         spec::Family::Bga { .. } | spec::Family::GridArray { .. }
             if form.is_some_and(spec::Form::is_cover) =>

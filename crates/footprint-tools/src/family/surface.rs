@@ -75,7 +75,7 @@ fn even_pins(pins: usize) -> Result<(), Error> {
 }
 
 /// Two terminals of the length `each` at the ends of `whole` leave something between them.
-fn keep_apart(whole: &Dim, each: &Dim, pick: Pick) -> Result<(), Error> {
+pub(super) fn keep_apart(whole: &Dim, each: &Dim, pick: Pick) -> Result<(), Error> {
     for (whole, each) in [
         (whole.nominal(), each.nominal()),
         (whole.pick(pick), each.pick(pick)),
@@ -413,7 +413,7 @@ fn posts([hx, hy]: [f64; 2], r: f64, [z0, z1]: [f64; 2]) -> Vec<Part> {
 
 /// Moves the facing edges of the lands of a small body apart to `least`. Says whether that
 /// changed any.
-fn part_terminals(slots: &mut [Slot], least: f64) -> bool {
+pub(super) fn part_terminals(slots: &mut [Slot], least: f64) -> bool {
     let mut changed = false;
     for k in 0..2 {
         // The least gap across the middle, which all of them face.

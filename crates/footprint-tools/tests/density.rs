@@ -57,7 +57,10 @@ fn every_outline_has_three_levels() {
             let (large, small) = (area(&x.lands[0]), area(&y.lands[0]));
             let same = matches!(
                 o.family(),
-                Family::Chip { .. } | Family::Dfn { .. } | Family::ChipArray { .. }
+                Family::Chip { .. }
+                    | Family::Dfn { .. }
+                    | Family::ChipArray { .. }
+                    | Family::ChipFeedthrough { .. }
             );
             // No-lead terminals that are pulled back from the edge are under the body too.
             let pulled_back = matches!(

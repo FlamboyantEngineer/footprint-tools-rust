@@ -505,7 +505,7 @@ fn height_row(family: &Family, t: &Table) -> Option<Dim> {
 /// The symbol of the height that a name gives, where the family has one.
 fn height_symbol(family: &Family) -> Option<&'static str> {
     match family {
-        Family::Chip { .. } => Some("T"),
+        Family::Chip { .. } | Family::ChipFeedthrough { .. } => Some("T"),
         // A cylinder is as high as wide, and axial names have the height among the sizes.
         Family::Melf { .. } | Family::Axial { .. } => None,
         _ => Some("A"),
@@ -720,6 +720,7 @@ fn describe(family: &Family, pins: usize) -> String {
         Family::TestPoint { .. } => return "Test point".into(),
         Family::Dfn { .. } => "terminals under a small body",
         Family::ChipArray { .. } => "terminals on two sides of a ceramic body",
+        Family::ChipFeedthrough { .. } => return "Three-terminal feedthrough chip".into(),
         Family::CornerConcave { .. } => "terminals in the corners",
         Family::SmallOutline { prefix, .. } => match prefix.as_str() {
             p if p.ends_with('J') => "J-leads on two sides",

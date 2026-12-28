@@ -30,6 +30,7 @@ impl Family {
         | Family::Can { prefix }
         | Family::Dfn { prefix, .. }
         | Family::ChipArray { prefix, .. }
+        | Family::ChipFeedthrough { prefix }
         | Family::CornerConcave { prefix }
         | Family::Axial { prefix, .. }
         | Family::Radial { prefix, .. }

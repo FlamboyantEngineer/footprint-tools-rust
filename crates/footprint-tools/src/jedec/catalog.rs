@@ -181,6 +181,11 @@ const KINDS: &[(&str, &[Row])] = &[
                 Chips("C", &[("Array 4X0603-FLAT", "CAPCAF80P160X320X60-8N")]),
             ),
             (
+                "Chip, feedthrough",
+                "three-terminal 3-terminal ceramic filter EMI",
+                Outlines(&["FEEDTHROUGH-*"]),
+            ),
+            (
                 "Molded",
                 "tantalum polymer",
                 More(
@@ -1122,6 +1127,10 @@ fn title(o: &Outline) -> String {
     let after = |starts: &[&str]| starts.iter().find_map(|s| id.strip_prefix(s));
     if let Some(sizes) = first.strip_prefix("Chip ") {
         sizes.to_owned()
+    } else if let Some(size) = after(&["FEEDTHROUGH-"]) {
+        // `0603 wide, 1.6 x 0.8 mm`.
+        let sizes = rest.rsplit(", ").next().unwrap_or(rest);
+        format!("{}, {sizes}", size.replace("-WIDE", " wide"))
     } else if named.iter().any(|n| first.starts_with(n)) {
         first.to_owned()
     } else if after(&["MS-", "MO-"]).is_some() {

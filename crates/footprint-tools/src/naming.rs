@@ -311,6 +311,16 @@ pub fn kicad(spec: &Spec, family: &Family, d: &Dims, pkg: &Package, pins: usize)
             }
             full(&class, nom("E"), nom("D"), pkg.pitch)
         }
+        Family::ChipFeedthrough { prefix } => {
+            let class = format!("{}_Feedthrough", class_of(prefix));
+            match outline
+                .as_deref()
+                .and_then(|id| id.strip_prefix("FEEDTHROUGH-"))
+            {
+                Some(size) => format!("{class}_{size}"),
+                None => format!("{class}_{}x{}mm", num(nom("L")), num(nom("W"))),
+            }
+        }
         Family::SmallOutline { prefix, .. } if prefix.starts_with("LED") => match &outline {
             Some(id) => id.replacen("LED-", "LED_", 1),
             None => full(prefix, nom("E1"), nom("D"), pkg.pitch),

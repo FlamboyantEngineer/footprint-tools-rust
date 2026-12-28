@@ -45,6 +45,7 @@ impl Family {
                 "OSCDFN",
             ],
             Family::ChipArray { .. } => &["CAV", "SC", "LCC", "CAF", "SF", "CAXE", "CAXS"],
+            Family::ChipFeedthrough { .. } => &["CAPFT"],
             Family::CornerConcave { .. } => &["OSCCC"],
             Family::SmallOutline { .. } => &[
                 "SOJ", "SOTFL", "SOL", "DIPB", "CFP", "OSCJ", "OSCL", "LEDSOL", "LEDSOFL",

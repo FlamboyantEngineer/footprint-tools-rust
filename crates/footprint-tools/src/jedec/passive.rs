@@ -1,6 +1,8 @@
-//! Outlines of chips, molded capacitors, MELF parts, electrolytic capacitors and chip arrays.
+//! Outlines of chips, molded capacitors, MELF parts, electrolytic capacitors, chip arrays and
+//! feedthrough capacitors.
 
 use super::{Outline, max, n, outline, r, tol};
+use crate::dim::Dim;
 use crate::spec::Family;
 
 pub(super) fn all() -> Vec<Outline> {
@@ -9,6 +11,7 @@ pub(super) fn all() -> Vec<Outline> {
     out.extend(melf());
     out.extend(electrolytic());
     out.extend(arrays());
+    out.extend(feedthrough());
     out
 }
 
@@ -369,6 +372,153 @@ fn arrays() -> Vec<Outline> {
                 Family::ChipArray {
                     prefix: prefix.into(),
                     pins,
+                },
+                rows,
+            )
+            .names(names)
+            .typical(&["*"])
+        })
+        .collect()
+}
+
+/// Feedthrough capacitors with three terminals: length, width, height, length of the end terminals,
+/// width of those on the sides and how far these reach over the chip. The last one is the width of end
+/// terminals that are narrower than the chip.
+fn feedthrough() -> Vec<Outline> {
+    type Size = (&'static str, [Dim; 6], Option<Dim>, &'static [&'static str]);
+    let sizes: [Size; 8] = [
+        (
+            "0402",
+            [
+                tol(1.00, 0.05),
+                tol(0.55, 0.05),
+                tol(0.30, 0.05),
+                tol(0.15, 0.06),
+                tol(0.30, 0.10),
+                tol(0.15, 0.10),
+            ],
+            None,
+            &["C_FEEDTHROUGH_0402"],
+        ),
+        (
+            "0603",
+            [
+                tol(1.60, 0.10),
+                tol(0.80, 0.10),
+                tol(0.60, 0.10),
+                tol(0.25, 0.10),
+                tol(0.40, 0.10),
+                tol(0.20, 0.10),
+            ],
+            None,
+            &["C_FEEDTHROUGH_0603"],
+        ),
+        (
+            "0603-WIDE",
+            [
+                tol(1.60, 0.10),
+                tol(0.80, 0.10),
+                tol(0.60, 0.10),
+                tol(0.15, 0.10),
+                n(0.70, 0.80, 1.00),
+                tol(0.15, 0.10),
+            ],
+            Some(tol(0.40, 0.10)),
+            &["C_FEEDTHROUGH_0603-WIDE"],
+        ),
+        (
+            "0805",
+            [
+                tol(2.00, 0.20),
+                tol(1.25, 0.10),
+                tol(0.85, 0.10),
+                tol(0.30, 0.20),
+                tol(0.60, 0.20),
+                tol(0.25, 0.20),
+            ],
+            None,
+            &["C_FEEDTHROUGH_0805"],
+        ),
+        (
+            "1205",
+            [
+                tol(3.20, 0.20),
+                tol(1.25, 0.20),
+                tol(0.70, 0.20),
+                tol(0.30, 0.20),
+                tol(1.10, 0.30),
+                tol(0.25, 0.20),
+            ],
+            None,
+            &["C_FEEDTHROUGH_1205"],
+        ),
+        (
+            "1206",
+            [
+                tol(3.20, 0.20),
+                tol(1.60, 0.20),
+                tol(1.30, 0.20),
+                tol(0.40, 0.30),
+                tol(1.10, 0.30),
+                tol(0.30, 0.20),
+            ],
+            None,
+            &["C_FEEDTHROUGH_1206"],
+        ),
+        (
+            "1806",
+            [
+                tol(4.50, 0.30),
+                tol(1.60, 0.30),
+                tol(1.00, 0.20),
+                tol(0.40, 0.30),
+                tol(1.50, 0.30),
+                n(0.10, 0.30, 0.60),
+            ],
+            None,
+            &["C_FEEDTHROUGH_1806"],
+        ),
+        (
+            "2220",
+            [
+                tol(5.70, 0.30),
+                tol(5.00, 0.30),
+                tol(2.20, 0.30),
+                tol(0.30, 0.20),
+                n(1.50, 1.70, 2.00),
+                tol(0.30, 0.20),
+            ],
+            Some(n(4.40, 4.70, 5.20)),
+            &["C_FEEDTHROUGH_2220"],
+        ),
+    ];
+    (sizes.into_iter())
+        .map(|(size, [l, w, t, end, middle, over], narrow, names)| {
+            let (code, wide) = size.split_once('-').unwrap_or((size, ""));
+            let form = if wide.is_empty() {
+                ""
+            } else {
+                ", wide side terminals"
+            };
+            let mut rows = vec![
+                ("L", l),
+                ("W", w),
+                ("T", t),
+                ("t", end),
+                ("b1", middle),
+                ("t1", over),
+            ];
+            rows.extend(narrow.map(|b| ("b", b)));
+            outline(
+                format!("FEEDTHROUGH-{size}"),
+                "Common use (typical)",
+                format!(
+                    "Feedthrough capacitor {code}, three terminals{form}, {} x {} mm",
+                    l.nominal(),
+                    w.nominal()
+                ),
+                Family::ChipFeedthrough {
+                    prefix: "CAPFT".into(),
                 },
                 rows,
             )

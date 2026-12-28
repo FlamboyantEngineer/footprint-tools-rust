@@ -6,6 +6,7 @@
 
 mod castellated;
 mod cover;
+mod feedthrough;
 mod flanges;
 mod forms;
 pub(crate) use forms::bar;
@@ -283,6 +284,7 @@ fn lay_out(family: &Family, d: &Dims, pick: Pick, o: &Options) -> Result<Raw, Er
         Family::Can { prefix } => surface::can(d, pick, o, prefix),
         Family::Dfn { prefix, pins } => surface::dfn(d, pick, o, prefix, *pins),
         Family::ChipArray { prefix, pins } => surface::chip_array(d, pick, o, prefix, *pins),
+        Family::ChipFeedthrough { prefix } => feedthrough::chip(d, pick, o, prefix),
         Family::CornerConcave { prefix } => surface::corner_concave(d, pick, o, prefix),
         Family::SmallOutline { prefix, pins } => surface::small_outline(d, pick, o, prefix, *pins),
         Family::ChipCarrier {
