@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use footprint_tools::component::{self, Faces, PinStyles, Style};
 use footprint_tools::elements::{self, Kind};
+use footprint_tools::package::BodyKind;
 use footprint_tools::solid::Solid;
 use footprint_tools::spec::Form;
 use footprint_tools::{Generated, Pick, Spec, codes, generate, jedec};
@@ -277,4 +278,89 @@ fn the_cover_fades_with_the_body() {
         }
         assert!(alpha("die") > 0.99, "{form}");
     }
+}
+
+/// FP-FAM-2.11: where the brim is too narrow for the mark of ball A1, it is on the raised flat.
+#[test]
+fn the_mark_of_ball_a1_is_never_in_the_air() {
+    for side in [5.0, 6.0, 8.0, 10.0, 12.0, 14.0, 16.0, 20.0, 30.0] {
+        let text =
+            small("raised_cover", "").replace("D = 10\nE = 12", &format!("D = {side}\nE = {side}"));
+        let g = made(&text);
+        let (lo, hi) = solid(&g, "pin1_mark").bounds();
+        let cover = solid(&g, "cover");
+        let reach = lo[0].abs().max(hi[1].abs());
+        let inner = hi[0].abs().min(lo[1].abs());
+        let top = cover.bounds().1[2];
+        if near(lo[2], top) {
+            assert!(
+                reach <= at(cover, top)[0],
+                "{side}: {reach} is beyond the flat"
+            );
+        } else {
+            // On the brim: between its edge and the foot of the slope.
+            let BodyKind::Covered { substrate, cover } = g.package.body.kind else {
+                panic!("a cover");
+            };
+            let raised = cover.raised.expect("a raised one");
+            assert!(near(lo[2], g.package.body.z0 + substrate + cover.brim));
+            assert!(
+                reach < cover.size[0] / 2.0,
+                "{side}: {reach} is beyond the cover"
+            );
+            let foot = raised.top[0] / 2.0 + raised.slope;
+            assert!(
+                inner > foot,
+                "{side}: {inner} is on the slope, up to {foot}"
+            );
+        }
+        let corner = lo[0] < 0.0 && hi[1] > 0.0;
+        assert!(corner, "{side}: {lo:?} {hi:?}");
+    }
+}
+
+/// FP-FAM-2.11: a cover as large as the body has the size that the body has at each pick.
+#[test]
+fn a_reference_size_of_the_cover_follows_the_body() {
+    for form in ["flat_cover", "raised_cover"] {
+        let rows = "E4 = 12\nD4 = 10";
+        let body = "D = [9.9, 10, 10.1]\nE = [11.9, 12, 12.1]";
+        let text = small(form, rows).replace("D = 10\nE = 12", body);
+        for (pick, x) in [(Pick::Min, 11.9), (Pick::Nom, 12.0), (Pick::Max, 12.0)] {
+            let (lo, hi) = solid(&made_at(&text, pick), "cover").bounds();
+            assert!(near(hi[0] - lo[0], x), "{form} {pick:?}: {}", hi[0] - lo[0]);
+        }
+        let large = text.replace("E4 = 12", "E4 = 12.5");
+        let spec = Spec::from_toml(&large).expect("a spec");
+        let refused = generate(&spec, Pick::Nom, &BTreeMap::new());
+        assert!(
+            refused
+                .unwrap_err()
+                .to_string()
+                .contains("larger than the body")
+        );
+    }
+}
+
+/// FP-NAME-2.2
+#[test]
+fn a_plain_name_of_a_grid_of_balls_has_no_metal_cover() {
+    for name in [
+        "BGA841C80P29X29_2400X2400X180N",
+        "BGA1936C100P44X44_4500X4500X260N",
+        "BGA841C80P29X29_2400X2400X240N",
+    ] {
+        let found = footprint_tools::lookup::find(name).expect(name);
+        assert!(!found.is_empty(), "{name}");
+        for c in found {
+            let made = generate(&c.spec, Pick::Nom, &BTreeMap::new()).expect(name);
+            assert!(
+                !made.model.solids.iter().any(|s| s.name == "cover"),
+                "{name}"
+            );
+        }
+    }
+    let lids = footprint_tools::lookup::find("FCBGA-841-24x24-0.8").expect("a built-in outline");
+    let made = generate(&lids[0].spec, Pick::Nom, &BTreeMap::new()).expect("a package");
+    solid(&made, "cover");
 }

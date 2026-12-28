@@ -54,6 +54,13 @@ pub(super) fn body(
     let mut cover = [0.0; 2];
     for (k, symbol) in ["E4", "D4"].into_iter().enumerate() {
         cover[k] = row(symbol).unwrap_or(size[k] - 2.0 * ledge);
+        // A cover as large as the body follows its tolerance: a drawing gives one of the two.
+        let nominal = |symbol: &str| d.get(symbol).map(|v: Dim| v.nominal());
+        if let (Some(own), Some(body)) = (nominal(symbol), nominal(["E", "D"][k]))
+            && own <= body + 1e-9
+        {
+            cover[k] = cover[k].min(size[k]);
+        }
         if cover[k] > size[k] + 1e-9 {
             return refuse(
                 symbol,
@@ -122,7 +129,7 @@ pub(super) fn body(
     // The mark of ball A1 is in the corner of the brim, as far from its edges as from the slope.
     let free = beside.map(|b| b - slope);
     let mark = (free[0].min(free[1]) > 0.04 * short)
-        .then(|| [-(cover[0] - beside[0]) / 2.0, (cover[1] - beside[1]) / 2.0]);
+        .then(|| [-(cover[0] - free[0]) / 2.0, (cover[1] - free[1]) / 2.0]);
     Ok(Some(Body {
         mark,
         panels: Some(vec![Panel::flat(Face::Top, [0.0, 0.0, z1], top)]),

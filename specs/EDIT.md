@@ -79,7 +79,7 @@ Main tests: the tests of [`src/edit.rs`](../crates/footprint-tools/src/edit.rs).
   are written into it when it is an embedded STEP file. The other models stay.
 - **FP-EDIT-3.3** `remove` takes all models out. Another key beside it but `index` is an error.
 - **FP-EDIT-3.4** `edit::apply_with_warnings` also returns what to check: that a new model fits more than
-  one way around, unless the edit gives its rotation. A `Warning` is data, and as text a sentence.
+  one way around, unless the edit gives its rotation, and what a new IGES model lost when it was converted. A `Warning` is data, and as text a sentence.
 - **FP-EDIT-3.5** `index` chooses one of several models, counted from 0 as in `edit::describe`: only that one
   is replaced, changed or taken out. `scale` is the size against that of the file along its X, Y and Z, not
   0. A new file with it needs a rotation and an offset.

@@ -354,10 +354,15 @@ pub fn altium(parts: &[Part], name: &str) -> Result<Files, Error> {
                 let said = Diagnostic::info(MODEL_CONVERTED, message).in_file(file);
                 files.files.diagnostics.push(said);
             }
-            let step = crate::supplied::to_step(own).map_err(|source| Error::Model {
+            let (step, notes) = crate::supplied::to_step(own).map_err(|source| Error::Model {
                 file: file.clone(),
                 source,
             })?;
+            files.files.diagnostics.extend(
+                notes
+                    .into_iter()
+                    .filter(|n| n.code == crate::supplied::LEFT_OUT),
+            );
             (&first.footprint, step)
         } else {
             let steps = part.steps(&mut files, &shapes)?;

@@ -11,6 +11,8 @@ use hayro_interpret::hayro_syntax::object::{
 
 use super::{Document, PdfError, guarded};
 
+/// The most bytes that a file of a document can have, unpacked.
+pub const MAX_FILE_BYTES: usize = 1 << 28;
 /// The most files of a document, and the most entries looked at to find them. A tree can list
 /// its branches again and again.
 const MAX_FILES: usize = 10_000;
@@ -55,15 +57,95 @@ impl Document {
     /// The contents of a file of this document.
     ///
     /// # Errors
-    /// [`PdfError::BadFile`] when they cannot be read.
+    /// [`PdfError::BadFile`] when they cannot be read, and [`PdfError::FileTooLarge`] when they are, or could be,
+    /// larger than [`MAX_FILE_BYTES`].
     pub fn file_bytes(&self, file: &EmbeddedFile) -> Result<Vec<u8>, PdfError> {
         let read = guarded(|| {
             let stream = self.pdf.xref().get::<Stream<'_>>(file.stream)?;
-            stream.decoded().ok().map(std::borrow::Cow::into_owned)
+            if !fits(&stream, MAX_FILE_BYTES) {
+                return Some(None);
+            }
+            Some(Some(stream.decoded().ok()?.into_owned()))
         });
-        read.flatten().ok_or_else(|| PdfError::BadFile {
-            name: file.name.clone(),
-        })
+        let name = || file.name.clone();
+        match read.flatten() {
+            Some(Some(bytes)) if bytes.len() <= MAX_FILE_BYTES => Ok(bytes),
+            Some(_) => Err(PdfError::FileTooLarge { name: name() }),
+            None => Err(PdfError::BadFile { name: name() }),
+        }
+    }
+}
+
+/// Whether a stream unpacks to at most `most` bytes. The PDF reader unpacks to the end, whatever that is, so this is
+/// known before: by unpacking piece by piece what is packed once, as files are, and by the most that other
+/// filters can make of so many bytes.
+fn fits(stream: &Stream<'_>, most: usize) -> bool {
+    let raw = stream.raw_data();
+    let dict = stream.dict();
+    // The reader knows the short key too.
+    let named = [keys::FILTER, keys::F].into_iter().map(|key| {
+        let one = dict.get::<Name<'_>>(key).into_iter();
+        let all = dict.get::<Array<'_>>(key).into_iter();
+        one.chain(all.flat_map(|all| all.iter::<Name<'_>>()))
+            .map(|name| name.to_vec())
+            .collect::<Vec<_>>()
+    });
+    let filters = named
+        .into_iter()
+        .find(|all| !all.is_empty())
+        .unwrap_or_default();
+    if let [one] = filters.as_slice()
+        && matches!(one.as_slice(), b"FlateDecode" | b"Fl")
+    {
+        return raw.len().saturating_mul(1_032) <= most || unpacks_within(&raw, most);
+    }
+    let grows = |filter: &Vec<u8>| match filter.as_slice() {
+        b"Crypt" | b"ASCIIHexDecode" | b"AHx" => 1,
+        b"ASCII85Decode" | b"A85" => 4,
+        b"RunLengthDecode" | b"RL" => 64,
+        b"FlateDecode" | b"Fl" => 1_032,
+        // A code of nine bits or more for a string of up to 4,096 bytes.
+        b"LZWDecode" | b"LZW" => 3_641,
+        // Pictures, which files are not packed as.
+        _ => usize::MAX,
+    };
+    let times = filters.iter().map(grows).fold(1, usize::saturating_mul);
+    raw.len().saturating_mul(times) <= most
+}
+
+/// Whether zlib data, or as much of it as reads, unpacks to at most `most` bytes.
+fn unpacks_within(data: &[u8], most: usize) -> bool {
+    use miniz_oxide::inflate::stream::{InflateState, inflate};
+    use miniz_oxide::{DataFormat, MZError, MZFlush};
+
+    let [cmf, flags, ..] = data else {
+        return true;
+    };
+    // The PDF reader also takes data without the header of zlib.
+    let has_header = cmf & 0x0f == 8 && u16::from_be_bytes([*cmf, *flags]).is_multiple_of(31);
+    let format = if has_header {
+        DataFormat::ZLibIgnoreChecksum
+    } else {
+        DataFormat::Raw
+    };
+    let mut state = InflateState::new_boxed(format);
+    let mut piece = vec![0; 1 << 16];
+    let (mut rest, mut total) = (data, 0_usize);
+    loop {
+        let step = inflate(&mut state, rest, &mut piece, MZFlush::None);
+        total = total.saturating_add(step.bytes_written);
+        rest = rest.get(step.bytes_consumed..).unwrap_or_default();
+        if total > most {
+            return false;
+        }
+        let moved = step.bytes_written > 0 || step.bytes_consumed > 0;
+        let goes_on = matches!(
+            step.status,
+            Ok(miniz_oxide::MZStatus::Ok) | Err(MZError::Buf)
+        );
+        if !(moved && goes_on) {
+            return true;
+        }
     }
 }
 
@@ -112,16 +194,16 @@ impl Search {
             return;
         }
         if let Some(names) = node.get::<Array<'_>>(keys::NAMES) {
-            let mut items = names.flex_iter();
-            while items.next::<PdfString<'_>>().is_some() && self.goes_on() {
-                let Some(spec) = items.next::<Dict<'_>>() else {
-                    break;
-                };
+            // The names between the files say nothing, and one that does not read hides no other.
+            for spec in names.filter_iter::<Dict<'_>>() {
+                if !self.goes_on() {
+                    return;
+                }
                 self.found.extend(described(&spec, None));
             }
         }
         if let Some(kids) = node.get::<Array<'_>>(keys::KIDS) {
-            for kid in kids.iter::<Dict<'_>>() {
+            for kid in kids.filter_iter::<Dict<'_>>() {
                 if !self.goes_on() {
                     return;
                 }
@@ -136,7 +218,7 @@ impl Search {
         page: usize,
         pinned: &mut HashSet<ObjectIdentifier>,
     ) {
-        for annotation in annotations.iter::<Dict<'_>>() {
+        for annotation in annotations.filter_iter::<Dict<'_>>() {
             if !self.goes_on() {
                 return;
             }

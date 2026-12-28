@@ -287,8 +287,14 @@ pub fn build(
             _ => None,
         };
         let top = brim.map_or(top, |(z, _)| z);
+        // Where the brim is too narrow it is in the corner of the raised flat.
+        let flat = match b.kind {
+            BodyKind::Covered { cover, .. } => cover.raised.map(|r| r.top),
+            _ => None,
+        };
+        let sides = flat.unwrap_or([b.x, b.y]);
         let d = diameter.unwrap_or_else(|| {
-            let most = 0.6 * (short - 2.0 * rim);
+            let most = 0.6 * (sides[0].min(sides[1]) - 2.0 * rim);
             let usual = (0.12 * short).clamp(0.25, 1.0);
             usual.min(brim.map_or(most, |(_, free)| free))
         });
@@ -296,7 +302,7 @@ pub fn build(
         let from = |side: f64| side / 2.0 - inset.min(side / 2.0);
         let c = at.or(b.mark).unwrap_or_else(|| {
             let [x, y] = match b.outline {
-                Outline::Rect => [from(b.x), from(b.y)],
+                Outline::Rect => sides.map(from),
                 // Within the round part.
                 _ => [0.25 * b.x, 0.2 * b.y],
             };

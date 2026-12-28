@@ -12,23 +12,31 @@ const FONT: &str =
 
 /// A PDF file of these objects, numbered from 1. The first is the catalogue.
 fn file(objects: &[String]) -> Vec<u8> {
-    let mut out = "%PDF-1.7\n".to_owned();
+    let objects: Vec<&[u8]> = objects.iter().map(String::as_bytes).collect();
+    file_of(&objects)
+}
+
+fn file_of(objects: &[&[u8]]) -> Vec<u8> {
+    let mut out = b"%PDF-1.7\n".to_vec();
     let mut at = Vec::new();
     for (i, o) in objects.iter().enumerate() {
         at.push(out.len());
-        let _ = write!(out, "{} 0 obj\n{o}\nendobj\n", i + 1);
+        out.extend(format!("{} 0 obj\n", i + 1).bytes());
+        out.extend(*o);
+        out.extend(b"\nendobj\n");
     }
     let table = out.len();
     let n = objects.len() + 1;
-    let _ = write!(out, "xref\n0 {n}\n0000000000 65535 f \n");
+    let mut end = format!("xref\n0 {n}\n0000000000 65535 f \n");
     for a in at {
-        let _ = writeln!(out, "{a:010} 00000 n ");
+        let _ = writeln!(end, "{a:010} 00000 n ");
     }
     let _ = write!(
-        out,
+        end,
         "trailer\n<< /Size {n} /Root 1 0 R >>\nstartxref\n{table}\n%%EOF\n"
     );
-    out.into_bytes()
+    out.extend(end.bytes());
+    out
 }
 
 fn stream(dict: &str, body: &str) -> String {
@@ -553,4 +561,88 @@ fn the_files_that_a_pdf_carries_are_listed_and_read() {
             name: "read me.txt".to_owned()
         })
     );
+}
+
+/// FP-PDF-1.11: what cannot be read hides nothing behind it.
+#[test]
+fn a_damaged_entry_hides_no_other_file() {
+    let objects: Vec<String> = [
+        "<< /Type /Catalog /Pages 2 0 R /Names << /EmbeddedFiles << /Kids [99 0 R 5 0 R] >> >> >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 90 90] /Annots [99 0 R 7 0 R] >>",
+        "null",
+        "<< /Names [(a) 99 0 R (b) null 6 0 R (d) 6 0 R] >>",
+        "<< /Type /Filespec /F (b.stl) /EF << /F 8 0 R >> >>",
+        "<< /Type /Annot /Subtype /FileAttachment /Rect [0 0 9 9] /FS << /F (n.txt) /EF << /F 9 0 R >> >> >>",
+    ]
+    .map(str::to_owned)
+    .into_iter()
+    .chain([
+        stream("/Type /EmbeddedFile", "solid"),
+        stream("/Type /EmbeddedFile", "a note"),
+    ])
+    .collect();
+    let files = Document::open(file(&objects)).unwrap().files();
+    let names: Vec<_> = files.iter().map(|f| f.name.as_str()).collect();
+    assert_eq!(names, ["b.stl", "b.stl", "n.txt"]);
+}
+
+/// Zlib data of `count` times 258 zeros and one more.
+fn zeros(count: usize) -> Vec<u8> {
+    let (mut out, mut bits, mut used) = (vec![0x78, 0x01], 0_u64, 0_u32);
+    let mut put = |value: u64, wide: u32, out: &mut Vec<u8>| {
+        bits |= value << used;
+        used += wide;
+        while used >= 8 {
+            out.push(bits as u8);
+            bits >>= 8;
+            used -= 8;
+        }
+    };
+    // The last block, with the fixed codes; then a zero, and the codes of 258 bytes from one before.
+    put(0b011, 3, &mut out);
+    put(0b0000_1100, 8, &mut out);
+    for _ in 0..count {
+        put(0b1010_0011, 8, &mut out);
+        put(0, 5, &mut out);
+    }
+    // The end, and as many bits as fill the last byte.
+    put(0, 7 + 7, &mut out);
+    out
+}
+
+/// FP-PDF-1.12
+#[test]
+fn an_attached_file_without_end_is_refused() {
+    let most = pdf::MAX_FILE_BYTES;
+    let read = |filter: &str, body: &[u8]| {
+        let mut packed = format!(
+            "<< /Type /EmbeddedFile /Filter {filter} /Length {} >>\nstream\n",
+            body.len()
+        )
+        .into_bytes();
+        packed.extend(body);
+        packed.extend(b"\nendstream");
+        let document = Document::open(file_of(&[
+            b"<< /Type /Catalog /Pages 2 0 R /Names << /EmbeddedFiles 4 0 R >> >>",
+            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 90 90] >>",
+            b"<< /Names [(z) << /F (z.bin) /EF << /F 5 0 R >> >>] >>",
+            &packed,
+        ]))
+        .unwrap();
+        let files = document.files();
+        assert_eq!(files.len(), 1);
+        document.file_bytes(&files[0]).map(|bytes| bytes.len())
+    };
+    // One that could be too large but is not, and one that is.
+    let near = most / 258 / 8;
+    assert_eq!(read("/FlateDecode", &zeros(near)), Ok(near * 258 + 1));
+    let name = "z.bin".to_owned();
+    let refused = Err(PdfError::FileTooLarge { name });
+    assert_eq!(read("/FlateDecode", &zeros(most / 258 + 1)), refused);
+    // Packed twice, a small file can become any size.
+    let twice = "[/FlateDecode /FlateDecode]";
+    assert_eq!(read(twice, &zeros(200)), refused);
+    assert_eq!(read("/ASCIIHexDecode", b"00 01>"), Ok(2));
 }

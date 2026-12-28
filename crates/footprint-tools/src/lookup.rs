@@ -25,7 +25,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::dim::{Dim, Table};
 use crate::jedec::{self, Outline};
-use crate::spec::{Family, Naming, PinMap, Settings, Spec};
+use crate::spec::{Family, Form, Naming, PinMap, Settings, Spec};
 use crate::{Error, Pick, generate_with, ipc::Density};
 
 pub use note::Note;
@@ -398,6 +398,9 @@ impl Family {
     }
 }
 
+/// How far all sizes of a name may be off together, mm, for it to mean this very package.
+const EXACT: f64 = 0.011;
+
 /// How far a nominal value of a name may be from the outline's to mean the same package.
 fn slack(family: &Family) -> f64 {
     match family {
@@ -438,6 +441,10 @@ fn complete(n: Named, fits: impl Fn(&Outline) -> bool) -> Result<Vec<Candidate>,
             }
             if let (Some(h), Some(a)) = (n.height, height_row(&n.family, &t)) {
                 off += (a.maximum() - h).abs();
+                // A name says nothing of a metal cover, so only one of these very sizes has it.
+                if off >= EXACT && o.form.is_some_and(Form::is_cover) {
+                    return None;
+                }
             }
             Some((off, o))
         })
@@ -450,8 +457,8 @@ fn complete(n: Named, fits: impl Fn(&Outline) -> bool) -> Result<Vec<Candidate>,
     found.sort_by(|a, b| a.0.total_cmp(&b.0));
     // One that fits to the hundredth leaves no doubt about the others.
     let given = !n.given.is_empty() && n.height.is_some();
-    if given && found.first().is_some_and(|f| f.0 < 0.011) {
-        found.retain(|f| f.0 < 0.011);
+    if given && found.first().is_some_and(|f| f.0 < EXACT) {
+        found.retain(|f| f.0 < EXACT);
     }
     if found.is_empty() {
         return Ok(vec![assumed(n)]);

@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 
+use ecad_model::Diagnostic;
 use ecad_model::board::{Board, Model3d, ModelSource};
 use ecad_model::geometry::{Color, Contour, Coord, Point, Size, to_mm};
 #[cfg(feature = "serde")]
@@ -194,6 +195,8 @@ pub struct Supplied {
     pub bounds: [P3; 2],
     /// How well they fit.
     pub diagnostics: Diagnostics,
+    /// What the conversion of an IGES model left out, with the code `footprint.model.left-out`.
+    pub notes: Vec<Diagnostic>,
 }
 
 /// A part of a placed model. Its shape is a surface somebody else made: it says nothing about
@@ -412,10 +415,10 @@ pub fn from_ecad(
         };
         return Err(Error::new(rule, Subject::Pinout, "expected 1 to 32 models"));
     }
-    let mut raw = Vec::new();
+    let (mut raw, mut notes) = (Vec::new(), Vec::new());
     let mut budget = Budget::default();
     for (i, m) in models.iter().enumerate().filter(|(_, m)| m.entry.visible) {
-        load(i, m, &mut budget, &mut raw)?;
+        load(i, m, &mut budget, &mut raw, &mut notes)?;
     }
     if raw.is_empty() {
         return Err(Error::new(
@@ -470,6 +473,7 @@ pub fn from_ecad(
         pinout,
         &footprint,
         (pose, orientation, alternatives),
+        notes,
     ))
 }
 
@@ -622,6 +626,7 @@ fn load(
     model: &EcadModel,
     budget: &mut Budget,
     out: &mut Vec<Raw>,
+    notes: &mut Vec<Diagnostic>,
 ) -> Result<(), Error> {
     let e = model.entry;
     let offset = [e.offset.x, e.offset.y, e.offset.z];
@@ -647,11 +652,15 @@ fn load(
     let meshes = match (model.data, &e.source) {
         (ModelData::Meshes(meshes), _) => meshes,
         (ModelData::Bytes(bytes), _) => {
-            read = file(index, &source, e, bytes)?;
+            let (meshes, lost) = file(index, &source, e, bytes)?;
+            notes.extend(lost);
+            read = meshes;
             &read
         }
         (ModelData::Embedded, ModelSource::Embedded { data, .. }) => {
-            read = file(index, &source, e, data)?;
+            let (meshes, lost) = file(index, &source, e, data)?;
+            notes.extend(lost);
+            read = meshes;
             &read
         }
         (
@@ -799,8 +808,11 @@ fn sound(m: &SourceMesh) -> Result<(), &'static str> {
     Ok(())
 }
 
+/// The parts of a model file, and what was left out of them.
+type Read = (Vec<SourceMesh>, Vec<Diagnostic>);
+
 #[cfg(not(feature = "models"))]
-fn file(index: usize, _: &str, _: &Model3d, _: &[u8]) -> Result<Vec<SourceMesh>, Error> {
+fn file(index: usize, _: &str, _: &Model3d, _: &[u8]) -> Result<Read, Error> {
     Err(Error::new(
         Rule::Format,
         Subject::Model(index),
@@ -810,7 +822,7 @@ fn file(index: usize, _: &str, _: &Model3d, _: &[u8]) -> Result<Vec<SourceMesh>,
 
 /// The parts of a model file, in millimetres.
 #[cfg(feature = "models")]
-fn file(index: usize, name: &str, entry: &Model3d, bytes: &[u8]) -> Result<Vec<SourceMesh>, Error> {
+fn file(index: usize, name: &str, entry: &Model3d, bytes: &[u8]) -> Result<Read, Error> {
     use ecad_model::board::ModelFormat;
     use pcb_scene3d::gzip::{gunzip, is_gzip};
     use pcb_scene3d::loaders::{ModelError, model_format, read_bytes};
@@ -849,9 +861,13 @@ fn file(index: usize, name: &str, entry: &Model3d, bytes: &[u8]) -> Result<Vec<S
     match format {
         #[cfg(feature = "step")]
         ModelFormat::Step | ModelFormat::Iges => {
+            let mut lost = Vec::new();
             let parts = if format == ModelFormat::Iges {
-                pcb_scene3d::iges::to_step(bytes)
-                    .and_then(|made| pcb_scene3d::step::parts(made.step.as_bytes()))
+                crate::supplied::converted(name, bytes).and_then(|(step, said)| {
+                    let is_lost = |note: &Diagnostic| note.code == crate::supplied::LEFT_OUT;
+                    lost.extend(said.into_iter().filter(is_lost));
+                    pcb_scene3d::step::parts(step.as_bytes())
+                })
             } else {
                 pcb_scene3d::step::parts(bytes)
             };
@@ -859,9 +875,9 @@ fn file(index: usize, name: &str, entry: &Model3d, bytes: &[u8]) -> Result<Vec<S
                 Ok(parts) => parts,
                 Err(why) => return unread(why, "the file does not read as a STEP or IGES model"),
             };
-            Ok((parts.into_iter())
-                .map(|p| mesh(p.id, p.name, p.color, p.mesh))
-                .collect())
+            let parts = parts.into_iter();
+            let meshes = parts.map(|p| mesh(p.id, p.name, p.color, p.mesh));
+            Ok((meshes.collect(), lost))
         }
         #[cfg(not(feature = "step"))]
         ModelFormat::Step | ModelFormat::Iges => fail(
@@ -880,13 +896,11 @@ fn file(index: usize, name: &str, entry: &Model3d, bytes: &[u8]) -> Result<Vec<S
                 (format == ModelFormat::Wrl).then_some([srgb(r), srgb(g), srgb(b), a])
             };
             let meshes = model.meshes.iter().filter(|m| !m.is_empty()).cloned();
-            Ok(meshes
-                .enumerate()
-                .map(|(i, m)| {
-                    let color = color(m.material);
-                    mesh((i + 1).to_string(), m.name.clone(), color, m)
-                })
-                .collect())
+            let meshes = meshes.enumerate().map(|(i, m)| {
+                let color = color(m.material);
+                mesh((i + 1).to_string(), m.name.clone(), color, m)
+            });
+            Ok((meshes.collect(), Vec::new()))
         }
         _ => fail(
             Rule::Format,
@@ -1114,6 +1128,7 @@ fn finish(
     pinout: &Pinout,
     footprint: &Footprint,
     (pose, orientation, alternatives): (Pose, Orientation, Vec<Pose>),
+    notes: Vec<Diagnostic>,
 ) -> Supplied {
     let through = (pinout.contacts.iter()).all(|c| pinout.through.contains(&c.id));
     let bounds = around(triangles.iter().flatten().copied());
@@ -1179,6 +1194,7 @@ fn finish(
         first_contact: pinout.first_contact.clone(),
         parts,
         bounds,
+        notes,
         diagnostics: Diagnostics {
             orientation,
             pose,
