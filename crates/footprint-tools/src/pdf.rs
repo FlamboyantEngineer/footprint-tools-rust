@@ -42,7 +42,7 @@ use budget::Budget;
 use read::Collector;
 
 pub use budget::Limits;
-pub use files::EmbeddedFile;
+pub use files::{EmbeddedFile, MAX_FILE_BYTES};
 pub use hayro_interpret::hayro_syntax::PdfData;
 #[cfg(feature = "pdf-render")]
 pub use render::{MAX_PAGE_SIDE, MAX_SIDE, Picture};
@@ -87,6 +87,11 @@ pub enum PdfError {
         /// The name of the file.
         name: String,
     },
+    /// A file that the PDF carries is larger than [`MAX_FILE_BYTES`], or could be.
+    FileTooLarge {
+        /// The name of the file.
+        name: String,
+    },
     /// The view that was asked for cannot be drawn, and why.
     View(String),
 }
@@ -106,6 +111,11 @@ impl fmt::Display for PdfError {
             Self::TooMuch { page } => write!(f, "page {page} draws too much to be read"),
             Self::Damaged { page } => write!(f, "page {page} is damaged and cannot be read"),
             Self::BadFile { name } => write!(f, "the attached file {name} cannot be read"),
+            Self::FileTooLarge { name } => write!(
+                f,
+                "the attached file {name} is too large: it can have {} MiB at most",
+                MAX_FILE_BYTES >> 20
+            ),
             Self::View(why) => f.write_str(why),
         }
     }

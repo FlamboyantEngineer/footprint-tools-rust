@@ -17,6 +17,9 @@ from `fptool`.
 A supplied model can be an `.igs` or `.iges` file, with the feature `step`: it is made a STEP file when it is opened, so
 that KiCad and Altium libraries get exact solids. `ModelFile::notes` says what was converted and what could not be read.
 
+`supplied::to_step` gives the model and these notes, `(Model3d, Vec<Diagnostic>)`, where it gave the model alone.
+`component::Supplied::notes` and `edit::Warning::ModelLeftOut` say what a model lost.
+
 ### Metal covers
 
 `body.form` of a `bga` or a `grid_array` can be `raised_cover` or `flat_cover`: a flip chip under a metal cover. The
@@ -50,7 +53,7 @@ arrays, chip LEDs, bodies that lie on the board with metal under them, and other
 | `Error` from `supplied::{fit, fit_board, place, place_on_board, triangles, to_step}`, `ModelFile` and `parts::of_supplied` | `supplied::ModelError`, with a `reason`. `Error::Model` holds it, so `?` still works |
 | `Error` from `edit::apply` and `apply_with_warnings` | `edit::EditError`, with the reason and the entry of the edit. Its sentence no longer starts with `invalid spec:` |
 | `String` from `drawing::{draft, draft_at, read}` | `drawing::DraftError`; `to_string()` gives the sentence |
-| `PdfError` | Has `Damaged { page }` |
+| `PdfError` | Has `Damaged { page }` and `FileTooLarge { name }`, for an attached file over `pdf::MAX_FILE_BYTES` |
 
 `Error`, `ModelReason`, `EditReason`, `PdfError` and `explicit::Mounting` are `#[non_exhaustive]`: a `match` needs a
 `_` arm.

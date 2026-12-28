@@ -18,12 +18,13 @@ on triangles and needs no feature. Reading files needs `models`, and STEP and IG
 - **FP-SUP-1.5** `supplied::to_step` makes a STEP file of a placed VRML or STL model, with its place,
   names, colours and finishes. Triangles that lie in one plane become one flat face. The faces are surfaces, not
   solids: such files are seldom closed. A STEP model stays as it is.
+  With the model it returns the notes of the conversion, which are those of FP-SUP-1.8 for an IGES file.
 - **FP-SUP-1.6** A STEP file whose names are in another encoding than UTF-8 is read and coloured, and keeps
   the bytes of its names.
 - **FP-SUP-1.8** An IGES file (`.igs`, `.iges`) becomes a STEP file when it is opened, with its exact surfaces, its loose
   faces joined into solids, its colours and its names. From then on it is that file, with the extension `.step`: in
   libraries, for colours, finishes and marks, and for the names of parts. `ModelFile::notes` says so, and what could not be
-  read. How it is converted is in the [specification](https://github.com/FlamboyantEngineer/pcb-viewer-rust/blob/dev/specs/IGES.md) of `pcb-scene3d`.
+  read, with the code `footprint.model.left-out`. The same notes are in what `library::altium` and `component::from_ecad` return. How it is converted is in the [specification](https://github.com/FlamboyantEngineer/pcb-viewer-rust/blob/dev/specs/IGES.md) of `pcb-scene3d`.
 - **FP-SUP-1.7** A refusal is a `ModelError`: a `ModelReason` for the program and a sentence for the user.
 
 ## 2. Placement

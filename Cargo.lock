@@ -896,6 +896,7 @@ dependencies = [
  "hayro-interpret",
  "i_overlay",
  "kicad-tools",
+ "miniz_oxide 0.9.1",
  "pcb-scene3d",
  "schematic-tools",
  "serde",

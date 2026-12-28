@@ -74,7 +74,7 @@ A manufacturer's model for a generated footprint is [another thing](SUPPLIED-MOD
 - **FP-COMP-4.1** `from_ecad` takes 1 to 32 `EcadModel`s: the entry on the component (scale, then turns
   about X, Y and Z, then offset) with its embedded file, the bytes of a file, or meshes. A path in an
   entry is never opened. Entries that are not visible are left out. The block of an entry that has an
-  outline and heights instead of a file is a part where it is drawn.
+  outline and heights instead of a file is a part where it is drawn. `Supplied::notes` says what an IGES file lost.
 - **FP-COMP-4.2** `Placement::Given` keeps the models where their entries put them, and a bad fit is
   only reported. `Placement::Inferred` turns and moves all of them together until their contacts meet
   the pinout's, by the search of [SUPPLIED-MODELS.md](SUPPLIED-MODELS.md#2-placement), and is an error

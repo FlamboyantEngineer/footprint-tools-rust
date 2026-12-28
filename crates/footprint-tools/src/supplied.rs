@@ -1136,6 +1136,9 @@ fn merged(mut pieces: Vec<Piece>, work: &mut Work) -> Result<Vec<Piece>, ModelEr
 #[cfg(feature = "models")]
 pub use crate::faceted::to_step;
 #[cfg(feature = "models")]
+#[cfg(feature = "step")]
+pub(crate) use file::converted;
+#[cfg(feature = "models")]
 pub use file::{CONVERTED, LEFT_OUT, ModelFile, place, place_on_board, triangles};
 
 #[cfg(feature = "models")]
@@ -1288,7 +1291,8 @@ mod file {
     /// default to zero. The file is embedded as it is, inflated when it was compressed
     /// (`.stpz`, `.wrz`) and as STEP when it is an IGES file (`.igs`, `.iges`), with the spec's colours and finishes written into it and without the marks
     /// that it removes. [`ModelFile::place`] does the
-    /// same several times without reading the file again.
+    /// same several times without reading the file again, and [`ModelFile::notes`] says what the conversion of an
+    /// IGES file left out.
     ///
     /// # Errors
     /// When the file does not read, does not fit and the spec gives no placement, or lacks the
@@ -1302,7 +1306,7 @@ mod file {
     }
 
     /// Like [`place`], on a footprint that a library reader gave, as [`fit_board`](super::fit_board)
-    /// does.
+    /// does. [`ModelFile::notes`] says what the conversion of an IGES file left out.
     ///
     /// # Errors
     /// As [`place`].
@@ -1386,7 +1390,10 @@ mod file {
 
     /// The STEP file made of an IGES file, and what to say about it.
     #[cfg(feature = "step")]
-    fn converted(name: &str, bytes: &[u8]) -> Result<(String, Vec<Diagnostic>), ModelError3d> {
+    pub(crate) fn converted(
+        name: &str,
+        bytes: &[u8],
+    ) -> Result<(String, Vec<Diagnostic>), ModelError3d> {
         let made = pcb_scene3d::iges::to_step(bytes)?;
         let count = |n: usize, what: &str| match n {
             0 => None,

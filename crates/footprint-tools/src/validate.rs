@@ -30,8 +30,8 @@ const POSITIVE: [&str; 41] = [
     "b3", "F1", "j", "k", "b4", "b5", "L4", "c2",
 ];
 /// Family symbols of distances and lengths that may be zero.
-const NOT_NEGATIVE: [&str; 12] = [
-    "F", "H1", "L1", "L3", "Q", "Q1", "Q2", "R", "R1", "e1", "e2", "L2",
+const NOT_NEGATIVE: [&str; 13] = [
+    "F", "H1", "L1", "L3", "Q", "Q1", "Q2", "R", "R1", "e1", "e2", "L2", "t1",
 ];
 
 fn invalid<T>(message: String) -> Result<T, Error> {

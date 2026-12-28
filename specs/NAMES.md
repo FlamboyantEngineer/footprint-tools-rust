@@ -33,6 +33,7 @@ where the datasheet differs and generated. It needs no feature.
 - **FP-NAME-2.2** The built-in outlines of that family, those pins and those sizes are the candidates, to
   0.05 mm (0.11 mm for chips and molded parts, whose names have one decimal). When one fits in height
   too, only it is given. When none fits, one package is made with assumed values.
+  No name tells of a metal cover, so one with a height gives an outline with a cover only when all its sizes are the same.
 - **FP-NAME-2.3** A manufacturer's abbreviation in front, a lead length and width (`L60X24`), a ball
   diameter (`D43`), an exposed pad (`T345`, `T365X200`) and a count of positions behind the pins
   (`-19_15`) are read. Names do not say which positions are empty: a note asks for them, or to compare

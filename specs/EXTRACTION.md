@@ -61,6 +61,10 @@ are read from `table::Page` values. These come from a PDF with the feature `pdf`
   number, a file pinned twice once. A file has its name without folders (`UF`, otherwise `F`), its
   description and the size that the PDF states. At most 10,000 files, 100,000 entries and 32 levels of the
   tree are read. `Document::file_bytes` unpacks one file, or gives `PdfError::BadFile` with its name.
+  An entry, a page or an annotation that cannot be read hides none of the others.
+- **FP-PDF-1.12** A file that unpacks to more than `MAX_FILE_BYTES`, 256 MiB, is `PdfError::FileTooLarge` with its name. This is
+  known before the file is in memory: data packed once is unpacked piece by piece and counted, and for other
+  filters the most that they can make of so many bytes counts.
 
 ## 2. Tables
 

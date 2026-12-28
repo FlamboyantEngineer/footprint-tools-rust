@@ -6,6 +6,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use ecad_model::Diagnostic;
 use ecad_model::board::{Model3d, ModelFormat, ModelSource};
 use pcb_scene3d::loaders::read_bytes;
 use pcb_scene3d::mesh::Mesh;
@@ -14,6 +15,8 @@ use crate::component::ecad::srgb;
 use crate::export::step::{self, StepInfo};
 use crate::model::Model;
 use crate::solid::{Material, P3, Rgba, Solid, cross, dot, scale, sub};
+#[cfg(feature = "step")]
+use crate::supplied::converted;
 use crate::supplied::{ModelError, ModelReason};
 
 /// How far a corner may lie off the plane of its face, mm: the rounding of the coordinates.
@@ -27,32 +30,37 @@ const NO_AREA: f64 = 1e-9;
 /// VRML and STL files hold triangles only, so the STEP file has their flat faces as surfaces and
 /// no solids: it shows the part, but has no volume to measure.
 ///
+/// The notes say what an IGES file was made of and what it lost, as [`ModelFile::notes`] does.
+///
+/// [`ModelFile::notes`]: crate::supplied::ModelFile::notes
+///
 /// # Errors
 /// When the model is not embedded, or does not read as an IGES, VRML or STL model.
-pub fn to_step(model: &Model3d) -> Result<Model3d, ModelError> {
+pub fn to_step(model: &Model3d) -> Result<(Model3d, Vec<Diagnostic>), ModelError> {
     if model.format == ModelFormat::Step {
-        return Ok(model.clone());
+        return Ok((model.clone(), Vec::new()));
     }
     let ModelSource::Embedded { name, data } = &model.source else {
         return Err(ModelError::not_embedded());
     };
     #[cfg(feature = "step")]
     if model.format == ModelFormat::Iges {
-        let made = pcb_scene3d::iges::to_step(data).map_err(|why| {
+        let (step, notes) = converted(name, data).map_err(|why| {
             let detail = format!("{name} is not an IGES model: {why}");
             ModelError::new(ModelReason::Unreadable, detail)
         })?;
         let stem = name
             .rsplit_once('.')
             .map_or(name.as_str(), |(stem, _)| stem);
-        return Ok(Model3d {
+        let made = Model3d {
             source: ModelSource::Embedded {
                 name: format!("{stem}.step"),
-                data: made.step.into_bytes().into(),
+                data: step.into_bytes().into(),
             },
             format: ModelFormat::Step,
             ..model.clone()
-        });
+        };
+        return Ok((made, notes));
     }
     let read = read_bytes(data, model.format).map_err(|why| {
         let detail = format!("{name} is not a VRML or STL model: {why}");
@@ -106,14 +114,15 @@ pub fn to_step(model: &Model3d) -> Result<Model3d, ModelError> {
         &info,
         finish_of,
     );
-    Ok(Model3d {
+    let made = Model3d {
         source: ModelSource::Embedded {
             name: format!("{stem}.step"),
             data: text.into_bytes().into(),
         },
         format: ModelFormat::Step,
         ..model.clone()
-    })
+    };
+    Ok((made, Vec::new()))
 }
 
 /// A mesh as a surface with its flat faces whole.

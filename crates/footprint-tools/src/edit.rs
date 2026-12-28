@@ -853,12 +853,18 @@ pub enum Warning {
         /// How many more.
         alternatives: usize,
     },
+    /// The new 3D model lacks something that its file has.
+    ModelLeftOut {
+        /// What, in words.
+        what: String,
+    },
 }
 
 impl fmt::Display for Warning {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Warning::ModelFitsTurned { .. } => f.write_str(crate::supplied::FITS_TURNED),
+            Warning::ModelLeftOut { what } => f.write_str(what),
         }
     }
 }
@@ -981,7 +987,7 @@ fn change_model(
         let is_cleaned = e.remove_marks.as_ref().is_some_and(|m| !m.is_empty());
         let has_areas = e.areas.as_ref().is_some_and(|a| !a.is_empty());
         if !e.colors.is_empty() || is_finished || is_cleaned || has_areas {
-            model = color(&model, e, board)?;
+            model = color(&model, e, board, warnings)?;
         }
         model.scale = e.scale.unwrap_or(model.scale);
         model.rotation = e.rotation.unwrap_or(model.rotation);
@@ -1012,7 +1018,7 @@ fn change_model(
         remove_marks: e.remove_marks.clone(),
         areas: e.areas.clone(),
     };
-    let (mut model, fit) = supplied(&spec, bytes, board)?;
+    let (mut model, fit) = supplied(&spec, bytes, board, warnings)?;
     model.scale = e.scale.unwrap_or(model.scale);
     let turned = fit.map(|f| f.alternatives).filter(|n| *n > 0);
     warnings.extend(turned.map(|alternatives| Warning::ModelFitsTurned { alternatives }));
@@ -1024,12 +1030,25 @@ fn supplied(
     spec: &SuppliedModel,
     bytes: &[u8],
     board: &Board,
+    warnings: &mut Vec<Warning>,
 ) -> Result<(Model3d, Option<Fit>), EditError> {
-    Ok(crate::supplied::place_on_board(spec, bytes, board)?)
+    let mut file = crate::supplied::ModelFile::new(&spec.file, bytes);
+    let placed = file.place_on_board(spec, board)?;
+    let lost = file.notes().iter();
+    let lost = lost.filter(|note| note.code == crate::supplied::LEFT_OUT);
+    warnings.extend(lost.map(|note| Warning::ModelLeftOut {
+        what: note.message.clone(),
+    }));
+    Ok(placed)
 }
 
 #[cfg(feature = "models")]
-fn color(model: &Model3d, e: &ModelEdit, board: &Board) -> Result<Model3d, EditError> {
+fn color(
+    model: &Model3d,
+    e: &ModelEdit,
+    board: &Board,
+    warnings: &mut Vec<Warning>,
+) -> Result<Model3d, EditError> {
     use ecad_model::board::ModelSource;
     let ModelSource::Embedded { name, data } = &model.source else {
         return refuse(
@@ -1047,7 +1066,7 @@ fn color(model: &Model3d, e: &ModelEdit, board: &Board) -> Result<Model3d, EditE
         remove_marks: e.remove_marks.clone(),
         areas: e.areas.clone(),
     };
-    let (colored, _) = supplied(&spec, data, board)?;
+    let (colored, _) = supplied(&spec, data, board, warnings)?;
     Ok(Model3d {
         source: colored.source,
         ..model.clone()
@@ -1055,7 +1074,12 @@ fn color(model: &Model3d, e: &ModelEdit, board: &Board) -> Result<Model3d, EditE
 }
 
 #[cfg(not(feature = "models"))]
-fn supplied(_: &SuppliedModel, _: &[u8], _: &Board) -> Result<(Model3d, Option<Fit>), EditError> {
+fn supplied(
+    _: &SuppliedModel,
+    _: &[u8],
+    _: &Board,
+    _: &mut Vec<Warning>,
+) -> Result<(Model3d, Option<Fit>), EditError> {
     refuse(
         EditReason::Model(ModelReason::FormatNotBuilt),
         "3D model files need the feature `models`",
@@ -1063,7 +1087,12 @@ fn supplied(_: &SuppliedModel, _: &[u8], _: &Board) -> Result<(Model3d, Option<F
 }
 
 #[cfg(not(feature = "models"))]
-fn color(_: &Model3d, _: &ModelEdit, _: &Board) -> Result<Model3d, EditError> {
+fn color(
+    _: &Model3d,
+    _: &ModelEdit,
+    _: &Board,
+    _: &mut Vec<Warning>,
+) -> Result<Model3d, EditError> {
     refuse(
         EditReason::Model(ModelReason::FormatNotBuilt),
         "coloring a 3D model needs the feature `models`",
