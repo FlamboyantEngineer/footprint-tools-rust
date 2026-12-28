@@ -579,8 +579,17 @@ pub(super) fn dfn(
             Some(_) => hx.min((end - at[0].abs()).max(0.0)),
             None => hx,
         };
-        let min = [at[0] - hx, at[1] - hy, 0.0];
-        let max = [at[0] + hx, at[1] + hy, z + 0.05];
+        // Metal that ends at a side of the body stands out of it.
+        let out = |v: f64, half: f64| {
+            if (v.abs() - half).abs() < super::SHOWN {
+                (half + super::SHOWN).copysign(v)
+            } else {
+                v
+            }
+        };
+        let deep = by.pick(pick) / 2.0;
+        let min = [out(at[0] - hx, end), out(at[1] - hy, deep), 0.0];
+        let max = [out(at[0] + hx, end), out(at[1] + hy, deep), z + 0.05];
         let lead = match flank {
             Some([wide, high]) => {
                 // Metal on the end of the body, joined to the terminal by a neck as wide.
@@ -784,7 +793,8 @@ pub(super) fn chip_array(
                     .map(move |along| Bite {
                         side,
                         along,
-                        half,
+                        // The sides of the metal are in front of those of the recess.
+                        half: half + super::SHOWN,
                         deep: 0.7 * long,
                     })
             })
@@ -903,10 +913,17 @@ pub(super) fn chip_array(
             let high = base + if lamp { 0.0 } else { castellated::METAL };
             castellated::terminal(place, [edge, long], hole, high, true)
         } else {
+            // The metal at an end of the body stands out of it there too.
+            let width = w.pick(pick);
+            let more = if ((along.abs() + width / 2.0) - body.y / 2.0).abs() < super::SHOWN {
+                super::SHOWN
+            } else {
+                0.0
+            };
             Lead::NoLead {
                 side,
-                along,
-                width: w.pick(pick),
+                along: along + (more / 2.0).copysign(along),
+                width: width + more,
                 length: long,
                 thickness: base + 0.01,
                 edge,
@@ -1122,7 +1139,8 @@ pub(super) fn small_outline(
     let (mut body, height_of_j) = if j {
         j_body(d, pick, o, size, thick)
     } else {
-        let z0 = d.or("A1", Dim::basic(standoff)).pick(pick);
+        let low = d.or("A1", Dim::basic(standoff)).pick(pick);
+        let z0 = if flat { low.max(super::SHOWN) } else { low };
         let body = molded_body(d, pick, o, size[0], size[1], z0);
         let exit = f64::midpoint(body.z0, body.z1);
         (body, exit)
@@ -1133,7 +1151,8 @@ pub(super) fn small_outline(
         None
     };
     if kind.starts_with("LED") {
-        body = lamps::housing(d, pick, o, [body.x, body.y], [body.z0, body.z1], pins);
+        let heights = [body.z0.max(super::SHOWN), body.z1];
+        body = lamps::housing(d, pick, o, [body.x, body.y], heights, pins);
     }
     let height = d.get("A").map_or(body.z1, |a| a.maximum());
     let inner = contact_span(d, "E2", e);
@@ -1158,8 +1177,12 @@ pub(super) fn small_outline(
         let ipc = Ipc::new(family, o.ipc);
         (ipc, o.lands(&ipc, &e, &d.need("L")?, &b, false))
     };
-    let (t, tip) = (c.pick(pick), e.pick(pick) / 2.0);
     let edge = body.x / 2.0;
+    let (t, mut tip) = (c.pick(pick), e.pick(pick) / 2.0);
+    // Leads that end at the sides of the body stand out of them.
+    if (tip - edge).abs() < super::SHOWN {
+        tip = edge + super::SHOWN;
+    }
     if flat {
         super::split_at_leads(&mut body, t, o);
     }

@@ -21,6 +21,8 @@ const PAD_RIM: f64 = 0.08;
 const METAL: f64 = 0.6;
 /// Share of a ceramic body over the pad that is hollow, where no lid is closer.
 const CAVITY: f64 = 0.7;
+/// Nearer to a side of the hollow than this, mm, that of a lead would be in one plane with it.
+const FLUSH: f64 = 0.005;
 /// Widest part of a lead inside, as a share of the pitch.
 const ARM: f64 = 0.5;
 /// Pitch of a DIP whose leads are formed to gull wings, mm, and the least height of its body, which
@@ -132,22 +134,38 @@ pub(super) fn build(asked: &Inside, pkg: &Package, all: &mut [Solid]) -> Result<
         ceiling(b, wall) - support.top
     };
     let thick = thickness(asked, most)?;
-    if let BodyKind::Parts = b.kind {
-        // The case of ceramic is hollow over the pad and the ends of the leads.
-        let area = pad.grown(gap + PAD_RIM * short).within(room);
-        let high = CAVITY * (b.z1 - support.top);
-        hollow::cavity(
-            all,
-            area,
-            [support.top, ceiling(b, 0.0).min(support.top + high)],
-        );
-    }
     let mut solids = Vec::new();
     if asked.leadframe {
         for side in [Side::Left, Side::Right] {
             frame.along_body(side, pad);
         }
         solids = frame.solids;
+    }
+    if let BodyKind::Parts = b.kind {
+        // The case of ceramic is hollow over the pad and the ends of the leads.
+        let mut area = pad.grown(gap + PAD_RIM * short).within(room);
+        let is_flush = |area: Area| {
+            let mut corners = solids.iter().flat_map(|s| &s.vertices);
+            corners.any(|p| {
+                (0..2).any(|k| {
+                    [area.lo[k], area.hi[k]]
+                        .iter()
+                        .any(|v| (p[k] - v).abs() < FLUSH)
+                })
+            })
+        };
+        // A side that a lead ends at, or runs along, is a little further out.
+        for _ in 0..4 {
+            if is_flush(area) {
+                area = area.grown(2.0 * FLUSH).within(room);
+            }
+        }
+        let high = CAVITY * (b.z1 - support.top);
+        hollow::cavity(
+            all,
+            area,
+            [support.top, ceiling(b, 0.0).min(support.top + high)],
+        );
     }
     let z = [support.top, support.top + thick];
     solids.push(die.solid(DIE, colors::SILICON, Material::Body, z));

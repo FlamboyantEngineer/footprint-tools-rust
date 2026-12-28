@@ -76,6 +76,8 @@ impl Frame {
     }
 }
 
+/// Thickness of the plastic between the screw and the metal in the back of a body, mm.
+const LINING: f64 = 0.2;
 /// Smaller notches are not drawn.
 const MIN_NOTCH: f64 = 0.01;
 
@@ -315,7 +317,12 @@ impl Case {
             [below, end - 0.06 * end],
             [0.12 * self.width; 2],
         );
-        let plate = f.across(plate, self.holes(), [-0.01, 0.2]);
+        // Plastic lines the hole.
+        let mut holes = self.holes();
+        for (_, across) in &mut holes {
+            *across += 2.0 * LINING;
+        }
+        let plate = f.across(plate, holes, [-0.01, 0.2]);
         parts.push(part("flange", Some(colors::CAN), Material::Metal, plate));
         parts
     }

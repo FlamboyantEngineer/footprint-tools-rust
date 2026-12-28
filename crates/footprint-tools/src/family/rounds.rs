@@ -608,6 +608,9 @@ pub(super) enum Foot {
     Block([f64; 2]),
 }
 
+/// How far the flat of a flange is from the lens: a lead under the edge of the lens stays inside.
+pub(super) const BESIDE: f64 = 0.03;
+
 /// The outline of a flange in plan: a circle cut off at `flat` on the left.
 pub(super) fn flange(diameter: f64, flat: f64) -> Vec<[f64; 2]> {
     let r = diameter / 2.0;
@@ -642,7 +645,7 @@ pub(super) fn lamp(
         lens.to(h - rise, r).arc([h, 0.0], [h - ball, 0.0])
     };
     let ring = match foot {
-        Foot::Flange(wide) => flange(wide, r + 0.02),
+        Foot::Flange(wide) => flange(wide, r + BESIDE),
         Foot::Block([x, y]) => crate::plan::rect([-x / 2.0, -y / 2.0, x / 2.0, y / 2.0]),
     };
     let color = Some(color);

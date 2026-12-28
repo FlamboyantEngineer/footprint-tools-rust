@@ -25,6 +25,12 @@ besides those of its family, and `Spec::form` gives the form with that of the bu
 Balls have half as many sides: 8 on a generated package and 16 on a component of a ball grid drawing. Volumes and
 STEP files are exact as before; the area that `elements::wettable` gives for a ball is up to 15 % small.
 
+### Faces in one place
+
+No two solids of another colour show a face in the same place any more, where they flickered: recesses of convex
+arrays, chip LEDs, bodies that lie on the board with metal under them, and others. Such a side or underside moved by
+0.005 mm. The plastic of a `metal_back` lines the screw hole, 0.2 mm thick. Lands and names are the same; the flat of a round lamp with a flange is 0.01 mm further out, on the silkscreen too.
+
 ### Errors
 
 | Before | Now |
