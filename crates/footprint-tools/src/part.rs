@@ -19,7 +19,7 @@ use crate::codes;
 use crate::parts::{self, Part};
 use crate::spec::SuppliedModel;
 #[cfg(feature = "models")]
-use crate::supplied::ModelFile;
+use crate::supplied::{LEFT_OUT, ModelFile};
 use crate::symbol::{SymbolSpec, build};
 use crate::{Error, Generated, Pick, Settings, Spec, ecad, generate_with, resistance};
 
@@ -111,7 +111,7 @@ pub fn draw(
         #[cfg(not(feature = "models"))]
         let ([shown, detailed], Files { .. }) = ([PhantomData; 2], files);
         if let Some(own) = spec.model.as_ref().filter(|m| !m.file.is_empty()) {
-            let (placed, fits) = place(own, &g, shown, "3D model")?;
+            let (placed, fits) = place(own, &g, shown, "3D model", &mut warnings)?;
             warnings.extend(fits.map(|why| Diagnostic::warning(codes::MODEL_FIT, why)));
             model = Some(placed);
         }
@@ -124,7 +124,7 @@ pub fn draw(
                     warnings.push(Diagnostic::warning(codes::NO_ANALYSIS, NOTHING_INSIDE));
                 }
             } else {
-                let (placed, fits) = place(own, &g, detailed, "analysis model")?;
+                let (placed, fits) = place(own, &g, detailed, "analysis model", &mut warnings)?;
                 let note = |_| Diagnostic::warning(codes::ANALYSIS_FIT, FITS_SEVERAL_WAYS);
                 warnings.extend(fits.map(note));
                 analysis = Some(placed);
@@ -159,15 +159,19 @@ fn made_for(
     Ok(generate_with(spec, Pick::Nom, &values, settings).unwrap_or(own))
 }
 
-/// A file on the pads, and what to say when it fits several ways. `what` it is, for an error.
+/// A file on the pads, and what to say when it fits several ways. `what` it is, for an error. What of the
+/// file could not be read goes to the warnings.
 #[cfg(feature = "models")]
 fn place(
     own: &SuppliedModel,
     made: &Generated,
     file: Option<&mut ModelFile>,
     what: &str,
+    warnings: &mut Vec<Diagnostic>,
 ) -> Result<(Model3d, Option<&'static str>), Error> {
     let file = file.ok_or_else(|| unread(own, what))?;
+    let lost = file.notes().iter().filter(|n| n.code == LEFT_OUT);
+    warnings.extend(lost.cloned());
     let (placed, fit) = (file.place(own, &made.footprint)).map_err(|e| within(what, e.into()))?;
     Ok((placed, fit.and_then(|f| f.warning())))
 }
@@ -179,6 +183,7 @@ fn place(
     _: &Generated,
     _: PhantomData<()>,
     what: &str,
+    _: &mut Vec<Diagnostic>,
 ) -> Result<(Model3d, Option<&'static str>), Error> {
     Err(unread(own, what))
 }
@@ -254,6 +259,6 @@ fn supplied(model: &Model3d, made: &Generated) -> Result<Vec<Part>, Error> {
 #[cfg(all(feature = "models", not(feature = "step")))]
 fn supplied(_: &Model3d, _: &Generated) -> Result<Vec<Part>, Error> {
     Err(Error::Invalid(
-        "this build reads no STEP models (feature `step`)".into(),
+        "this build reads no STEP or IGES models (feature `step`)".into(),
     ))
 }

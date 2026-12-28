@@ -22,13 +22,13 @@ const FLAT: f64 = 5e-6;
 const NO_AREA: f64 = 1e-9;
 
 /// The model as an embedded STEP file with its place and colours. A model that is a STEP file
-/// stays as it is.
+/// stays as it is, and one that is an IGES file keeps its exact surfaces (feature `step`).
 ///
 /// VRML and STL files hold triangles only, so the STEP file has their flat faces as surfaces and
 /// no solids: it shows the part, but has no volume to measure.
 ///
 /// # Errors
-/// When the model is not embedded, or does not read as a VRML or STL model.
+/// When the model is not embedded, or does not read as an IGES, VRML or STL model.
 pub fn to_step(model: &Model3d) -> Result<Model3d, ModelError> {
     if model.format == ModelFormat::Step {
         return Ok(model.clone());
@@ -36,6 +36,24 @@ pub fn to_step(model: &Model3d) -> Result<Model3d, ModelError> {
     let ModelSource::Embedded { name, data } = &model.source else {
         return Err(ModelError::not_embedded());
     };
+    #[cfg(feature = "step")]
+    if model.format == ModelFormat::Iges {
+        let made = pcb_scene3d::iges::to_step(data).map_err(|why| {
+            let detail = format!("{name} is not an IGES model: {why}");
+            ModelError::new(ModelReason::Unreadable, detail)
+        })?;
+        let stem = name
+            .rsplit_once('.')
+            .map_or(name.as_str(), |(stem, _)| stem);
+        return Ok(Model3d {
+            source: ModelSource::Embedded {
+                name: format!("{stem}.step"),
+                data: made.step.into_bytes().into(),
+            },
+            format: ModelFormat::Step,
+            ..model.clone()
+        });
+    }
     let read = read_bytes(data, model.format).map_err(|why| {
         let detail = format!("{name} is not a VRML or STL model: {why}");
         ModelError::new(ModelReason::Unreadable, detail)

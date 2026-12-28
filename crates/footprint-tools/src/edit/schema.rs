@@ -92,7 +92,7 @@ pub fn schema() -> Value {
     let model = object(
         &json!({
             "index":{"type":"integer","minimum":0,"description":"Which 3D model, counted from 0, when the footprint has several. Left out, file and remove are for all of them and the other keys for the first."},
-            "file":{"type":"string","description":"STEP, VRML or STL file to use instead; it is embedded."},
+            "file":{"type":"string","description":"STEP, IGES, VRML or STL file to use instead; it is embedded, an IGES file as STEP."},
             "rotation":said(list(&number, 3), "Degrees about X, then Y, then Z. For a new file, found when left out."),
             "offset":said(list(&number, 3), "Offset after the turn."),
             "scale":said(list(&number, 3), "Size against that of the file along X, Y and Z, before the turn; 1 for its own. A new file with it needs rotation and offset."),

@@ -95,9 +95,9 @@ views between them. The docks and their widgets are those of rusty-components.
 - **FP-VIEW-4.1** A `.toml` or `.json` spec replaces the current one.
 - **FP-VIEW-4.2** A PDF becomes a [draft](EXTRACTION.md), with "Spec" open and its notes in the
   properties.
-- **FP-VIEW-4.3** A STEP, VRML or STL file is placed on the footprint shown, in place of the generated
+- **FP-VIEW-4.3** A STEP, IGES, VRML or STL file is placed on the footprint shown, in place of the generated
   model, until "Use the generated model" is pressed or another package is opened. The properties say
-  how it was placed.
+  how it was placed, and that an IGES file was converted.
 - **FP-VIEW-4.4** A spec that names a model file asks for it to be dropped. The previewer does not open
   it by itself. Of files dropped together the models are opened last, so that a spec and its model may
   come in any order.

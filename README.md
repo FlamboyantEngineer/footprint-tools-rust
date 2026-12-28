@@ -33,7 +33,7 @@ a command line tool (`fptool`) and a previewer (`fpview`, also for the web).
 | Footprint pins | Missing, joined, renamed and resized pins, free-form and mask-defined pads, exposed pads with paste windows and vias | |
 | [Schematic symbols](specs/SYMBOLS.md) | Rust library with `symbols`. Named electrical pins, automatic layout or custom graphics and pin positions | Symbol commands in `fptool` or a symbol editor in `fpview` |
 | Lands | IPC-7352 levels A, B and C, kept clear of the exposed pad, or the datasheet's own | Clearance checks between lands you place yourself |
-| 3D | Leads, balls, body, pin 1 mark, text markings, resistance codes; or a supplied STEP, VRML or STL model | Logos; glTF or OBJ as input |
+| 3D | Leads, balls, body, pin 1 mark, text markings, resistance codes; or a supplied STEP, IGES, VRML or STL model | Logos; glTF or OBJ as input |
 | Component models | [Exact solids from a dimensioned drawing, or ECAD models placed over their contacts](specs/COMPONENT.md), in one frame | Rounded bends in drawings |
 | Library footprints | [Changes to the name, description, pads and 3D model](specs/EDIT.md), for KiCad and Altium | Changes to artwork, mask and paste |
 | Datasheets | Dimension tables in PDF or text, and scale drawings of packages with captions, as a draft to check | Scanned pages |
@@ -345,7 +345,7 @@ fn supplied(models: &[EcadModel], pinout: &Pinout, how: &Placement) -> Result<Vi
 ```
 
 It needs no feature and runs on `wasm32-unknown-unknown`; reading model files takes `models` (VRML,
-STL) or `step`. See [specs/COMPONENT.md](specs/COMPONENT.md),
+STL) or `step` (STEP, IGES). See [specs/COMPONENT.md](specs/COMPONENT.md),
 [`examples/component_drawing.rs`](crates/footprint-tools/examples/component_drawing.rs)
 and [`examples/component_ecad.rs`](crates/footprint-tools/examples/component_ecad.rs).
 

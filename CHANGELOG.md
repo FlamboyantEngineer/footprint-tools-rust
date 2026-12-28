@@ -8,6 +8,11 @@ Errors and notes are data that a host can act on: a wrong field has its path, a 
 part fits its body, or the spec is refused. Folders of KiCad and Altium libraries come from the library, not only
 from `fptool`.
 
+### IGES models
+
+A supplied model can be an `.igs` or `.iges` file, with the feature `step`: it is made a STEP file when it is opened, so
+that KiCad and Altium libraries get exact solids. `ModelFile::notes` says what was converted and what could not be read.
+
 ### Metal covers
 
 `body.form` of a `bga` or a `grid_array` can be `raised_cover` or `flat_cover`: a flip chip under a metal cover. The

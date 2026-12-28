@@ -6,7 +6,7 @@
 //! fptool generate --jedec MS-012-AA [options]
 //! fptool find NAME [--out spec.toml] [--json]
 //! fptool parts <spec.toml|spec.json> | --jedec ID [--model FILE] [--json]
-//! fptool survey <model.step|model.wrl>
+//! fptool survey <model.step|model.igs|model.wrl>
 //! fptool extract <datasheet.pdf|table.txt> [--out spec.toml] [--page N] [--dump]
 //! ```
 //!
@@ -44,7 +44,7 @@ use footprint_tools::pdf::Document;
 use footprint_tools::spec::{
     Corners, MarkingDirection, Naming, Row, SilkPolarity, Silkscreen, SuppliedModel, Vias,
 };
-use footprint_tools::supplied::{Fit, ModelFile};
+use footprint_tools::supplied::{CONVERTED, Fit, ModelFile};
 use footprint_tools::{Generated, Pick, Settings, Spec, generate_with, jedec};
 
 const USAGE: &str = "usage:
@@ -52,7 +52,7 @@ const USAGE: &str = "usage:
   fptool kinds [--json]
   fptool find NAME [--out FILE] [--json]
   fptool parts <spec.toml|spec.json> | --jedec ID [--model FILE] [--json]
-  fptool survey <model.step|model.wrl>
+  fptool survey <model.step|model.igs|model.wrl>
   fptool generate <spec.toml|spec.json>... [--jedec ID]... [--out DIR] [--pick min|nom|max|all] [--format step,wrl,glb,stl,svg,json] [--set KEY=VALUE]... [--kicad DIR] [--model-dir PATH] [--embed] [--altium DIR] [--model FILE] [--analysis] [--analysis-model FILE] [--lib NAME] [--density A|B|C|all] [--heels goals|equation] [--naming ipc|kicad] [--pads rounded|square] [--exposed-pads rounded|square] [--paste rounded|square] [--exposed-pin1-corner yes|no] [--silkscreen outer|edge|under] [--silk-pin1-corner yes|no] [--silk-polarity plus|half] [--markings along|across] [--vias package|always|never] [--via-drill MM] [--via-diameter MM] [--least-gap MM] [--exposed-clearance MM] [--drill-step MM] [--silk-width MM] [--fab-width MM] [--courtyard-width MM] [--text-height MM]
   fptool extract <datasheet.pdf|table.txt> [--out spec.toml] [--page N] [--dump]";
 
@@ -181,10 +181,13 @@ fn run_kinds(args: &[String]) -> Result<(), String> {
 /// Lists what a supplied model can lose or become.
 fn run_survey(args: &[String]) -> Result<(), String> {
     let [name] = args else {
-        return Err("give one STEP or VRML model".to_owned());
+        return Err("give one STEP, IGES or VRML model".to_owned());
     };
     let bytes = std::fs::read(name).map_err(|e| format!("{name}: {e}"))?;
     let (mut file, spec) = (ModelFile::new(name, &bytes), SuppliedModel::default());
+    for note in file.notes() {
+        say(&note.message)?;
+    }
     let survey = file.survey(&spec).map_err(|e| e.to_string())?;
     let pieces = file.pieces(&spec).map_err(|e| e.to_string())?;
     for c in &survey.colors {
@@ -920,6 +923,7 @@ impl Supplied {
         };
         Ok(Placed {
             given: self.spec.file.clone(),
+            notes: self.file.notes().to_vec(),
             file: name.clone(),
             data: data.clone(),
             model,
@@ -938,13 +942,26 @@ struct Placed {
     model: Model3d,
     /// How it was found to fit, when it was searched for.
     fit: Option<Fit>,
+    /// What became of the file when it was read.
+    notes: Vec<ecad_model::Diagnostic>,
 }
 
 /// Says where a supplied model goes.
 fn report_supplied(plan: &mut Plan, placed: &Placed) -> serde_json::Value {
     let Placed {
-        given, model, fit, ..
+        given,
+        model,
+        fit,
+        notes,
+        ..
     } = placed;
+    for note in notes {
+        if note.code == CONVERTED {
+            plan.lines.push(note.message.clone());
+        } else {
+            warn(&format!("fptool: {}", note.message));
+        }
+    }
     let offset = [model.offset.x, model.offset.y, model.offset.z]
         .map(ecad_model::geometry::to_mm)
         .map(|v| (v * 1e4).round() / 1e4);

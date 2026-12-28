@@ -4,15 +4,15 @@ Main tests: [`tests/supplied.rs`](../crates/footprint-tools/tests/supplied.rs) a
 [`src/parts.rs`](../crates/footprint-tools/src/parts.rs).
 
 A model that a manufacturer supplies can take the place of the generated one. `supplied::fit` works
-on triangles and needs no feature. Reading files needs `models`, and STEP files `step`.
+on triangles and needs no feature. Reading files needs `models`, and STEP and IGES files `step`.
 
 ## 1. Files
 
-- **FP-SUP-1.1** STEP, VRML 2 and STL files are read, by their extension. gzip-compressed files
+- **FP-SUP-1.1** STEP, IGES, VRML 2 and STL files are read, by their extension. gzip-compressed files
   (`.stpz`, `.wrz`) are inflated and renamed `.step` and `.wrl`.
-- **FP-SUP-1.2** A STEP file without the feature `step` is an error that says so.
+- **FP-SUP-1.2** A STEP or IGES file without the feature `step` is an error that says so.
 - **FP-SUP-1.3** The file goes into the board and the libraries with its bytes unchanged, unless it
-  was compressed or the spec colours its parts, gives it finishes or takes marks off it.
+  was compressed, is an IGES file or the spec colours its parts, gives it finishes or takes marks off it.
 - **FP-SUP-1.4** `ModelFile` reads its file once, to place it on several footprints, to colour it and to
   list its parts (`ModelFile::parts`). It keeps the last colouring.
 - **FP-SUP-1.5** `supplied::to_step` makes a STEP file of a placed VRML or STL model, with its place,
@@ -20,6 +20,10 @@ on triangles and needs no feature. Reading files needs `models`, and STEP files 
   solids: such files are seldom closed. A STEP model stays as it is.
 - **FP-SUP-1.6** A STEP file whose names are in another encoding than UTF-8 is read and coloured, and keeps
   the bytes of its names.
+- **FP-SUP-1.8** An IGES file (`.igs`, `.iges`) becomes a STEP file when it is opened, with its exact surfaces, its loose
+  faces joined into solids, its colours and its names. From then on it is that file, with the extension `.step`: in
+  libraries, for colours, finishes and marks, and for the names of parts. `ModelFile::notes` says so, and what could not be
+  read. How it is converted is in the [specification](https://github.com/FlamboyantEngineer/pcb-viewer-rust/blob/dev/specs/IGES.md) of `pcb-scene3d`.
 - **FP-SUP-1.7** A refusal is a `ModelError`: a `ModelReason` for the program and a sentence for the user.
 
 ## 2. Placement
@@ -88,7 +92,7 @@ on triangles and needs no feature. Reading files needs `models`, and STEP files 
 What the finishes and marks are, how they are recommended and what changes in the file is specified in
 [REFINE.md](https://github.com/FlamboyantEngineer/pcb-viewer-rust/blob/main/specs/REFINE.md) of `pcb-viewer-rust`.
 
-- **FP-SUP-4.1** `ModelFile::survey` lists the colours of a STEP or VRML model with the metal or standard plastic
+- **FP-SUP-4.1** `ModelFile::survey` lists the colours of a STEP, IGES or VRML model with the metal or standard plastic
   that each most likely stands for, and the writing and signs on it with whether they should go.
 - **FP-SUP-4.2** `model.finishes` maps colours to finishes, `model.remove_marks` names the marks that go. Without them
   the model stays as it is: nothing is reshaded or removed that the spec does not name.
@@ -109,7 +113,7 @@ What the finishes and marks are, how they are recommended and what changes in th
 
 - Two pins of a wrong part can pass for a forked leg when one hole has room for both and every hole
   has a pin.
-- glTF, OBJ, IGES and native CAD files are not read.
+- glTF, OBJ and native CAD files are not read.
 - A surface part whose body starts at the height of its contacts needs `rotation` and `offset`: the
   two are one piece in every cut.
 - Only quarter turns are searched. Another angle needs `rotation`.

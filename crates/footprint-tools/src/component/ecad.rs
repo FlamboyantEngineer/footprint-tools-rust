@@ -848,19 +848,25 @@ fn file(index: usize, name: &str, entry: &Model3d, bytes: &[u8]) -> Result<Vec<S
     };
     match format {
         #[cfg(feature = "step")]
-        ModelFormat::Step => {
-            let parts = match pcb_scene3d::step::parts(bytes) {
+        ModelFormat::Step | ModelFormat::Iges => {
+            let parts = if format == ModelFormat::Iges {
+                pcb_scene3d::iges::to_step(bytes)
+                    .and_then(|made| pcb_scene3d::step::parts(made.step.as_bytes()))
+            } else {
+                pcb_scene3d::step::parts(bytes)
+            };
+            let parts = match parts {
                 Ok(parts) => parts,
-                Err(why) => return unread(why, "the file does not read as a STEP model"),
+                Err(why) => return unread(why, "the file does not read as a STEP or IGES model"),
             };
             Ok((parts.into_iter())
                 .map(|p| mesh(p.id, p.name, p.color, p.mesh))
                 .collect())
         }
         #[cfg(not(feature = "step"))]
-        ModelFormat::Step => fail(
+        ModelFormat::Step | ModelFormat::Iges => fail(
             Rule::Format,
-            "this build reads no STEP models (feature `step`)",
+            "this build reads no STEP or IGES models (feature `step`)",
         ),
         ModelFormat::Wrl | ModelFormat::Stl => {
             let model = match read_bytes(bytes, format) {
@@ -882,7 +888,10 @@ fn file(index: usize, name: &str, entry: &Model3d, bytes: &[u8]) -> Result<Vec<S
                 })
                 .collect())
         }
-        _ => fail(Rule::Format, "only STEP, VRML and STL models are supported"),
+        _ => fail(
+            Rule::Format,
+            "only STEP, IGES, VRML and STL models are supported",
+        ),
     }
 }
 

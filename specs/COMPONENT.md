@@ -20,7 +20,7 @@ A manufacturer's model for a generated footprint is [another thing](SUPPLIED-MOD
 - **FP-COMP-1.5** An `Error` has the `Rule` that failed, its `Subject`, the other party when the rule is
   between two things, and a sentence. The first problem found is returned.
 - **FP-COMP-1.6** Drawings, geometry and prepared meshes need no feature. Model files need `models`
-  (VRML, STL) or `step`.
+  (VRML, STL) or `step` (STEP, IGES).
 - **FP-COMP-1.7** With the feature `serde` a host stores drawings, pinouts, exact geometry, looks and
   styles, and the types of a [reel](CARRIER.md), and writes reports, diagnostics and errors. Names are in
   snake case, lengths the integer nanometres or the millimetres of the type. A key that is not known is
