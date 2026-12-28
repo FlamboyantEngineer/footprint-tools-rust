@@ -558,6 +558,9 @@ impl ViewerApp {
                 self.placed += "\nCheck pin 1: it also fits turned another way";
             }
         }
+        for note in file.notes() {
+            let _ = write!(self.placed, "\n{}", note.message);
+        }
         Ok(Some(model))
     }
 
@@ -648,7 +651,9 @@ impl ViewerApp {
         let end = std::path::Path::new(name).extension().unwrap_or_default();
         let json = end.eq_ignore_ascii_case("json");
         if !json && !end.eq_ignore_ascii_case("toml") {
-            return Err("not a TOML or JSON spec, a PDF or a STEP, VRML or STL model".to_owned());
+            return Err(
+                "not a TOML or JSON spec, a PDF or a STEP, IGES, VRML or STL model".to_owned(),
+            );
         }
         let text = String::from_utf8(bytes).map_err(|_| "the text is not UTF-8")?;
         // Windows programs put a byte order mark in front.
@@ -804,7 +809,7 @@ impl ViewerApp {
     /// The spec as text.
     fn text(&mut self, ui: &mut egui::Ui) {
         let hint = "Drop a spec (.toml, .json), a datasheet PDF, or a 3D model for this \
-                    footprint (.step, .wrl, .stl) anywhere.";
+                    footprint (.step, .igs, .wrl, .stl) anywhere.";
         ui.add(egui::Label::new(egui::RichText::new(hint).small().weak()).wrap());
         ui.add_space(4.0);
         let area = Textarea::new(&mut self.spec_text)

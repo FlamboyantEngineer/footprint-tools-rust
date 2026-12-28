@@ -165,7 +165,7 @@ pub struct ModelEdit {
     /// other keys for the first.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub index: Option<usize>,
-    /// A STEP, VRML or STL file to use instead.
+    /// A STEP, IGES, VRML or STL file to use instead.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub file: String,
     /// Degrees about X, then Y, then Z. For a new file, found when absent.

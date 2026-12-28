@@ -10,7 +10,7 @@ fptool kinds [--json]
 fptool generate <spec.toml|spec.json>... [--jedec ID]... [options]
 fptool find NAME [--out spec.toml] [--json]
 fptool parts <spec> | --jedec ID [--model FILE] [--json]
-fptool survey <model.step|model.wrl>
+fptool survey <model.step|model.igs|model.wrl>
 fptool extract <datasheet.pdf|table.txt> [--out spec.toml] [--page N] [--dump]
 ```
 
@@ -94,7 +94,7 @@ fptool extract <datasheet.pdf|table.txt> [--out spec.toml] [--page N] [--dump]
   `_max`, whatever `--pick` says.
 - **FP-CLI-3.2** The footprint refers to `${KIPRJMOD}/<lib>.3dshapes/<name>.step`. The library therefore
   works from the project's folder. `--model-dir` names another place, such as
-  `${MY_LIBS}/<lib>.3dshapes` for a library that several projects share; the files stay in `DIR`. A supplied model is copied there under its own file name.
+  `${MY_LIBS}/<lib>.3dshapes` for a library that several projects share; the files stay in `DIR`. A supplied model is copied there under its own file name, an IGES file as `.step`.
   If two supplied models in one run would write different bytes to the same KiCad model file
   (ignoring case), generation fails before writing anything and names both. Identical models can share
   a file.
@@ -141,7 +141,7 @@ fptool extract <datasheet.pdf|table.txt> [--out spec.toml] [--page N] [--dump]
 
 ## 7. `survey`
 
-- **FP-CLI-7.1** `survey FILE` prints the [colours and marks](SUPPLIED-MODELS.md#4-finishes-and-marks) of a STEP or VRML
+- **FP-CLI-7.1** `survey FILE` prints the [colours and marks](SUPPLIED-MODELS.md#4-finishes-and-marks) of a STEP, IGES or VRML
   model: the key of each colour, how much of the surface has it and the recommended finish, and the id of
   each mark with whether it should go, its form and its size, then the
   id of each body and volume with its faces and size. It changes nothing.

@@ -13,8 +13,8 @@ feature `symbols`, and `models` to place a manufacturer's 3D model.
   lists the parts of whichever it is: none for a VRML or STL file, which has no parts, and an error for a
   STEP file that cannot be read.
 - **FP-PART-1.2** `warnings` has everything to check, a sentence and a stable code each: the warnings of the
-  [symbol](SYMBOLS.md), pins without pads, pads without pins and pads of several pins, the notes of the generator, and a model
-  that [fits more than one way around](SUPPLIED-MODELS.md#2-placement).
+  [symbol](SYMBOLS.md), pins without pads, pads without pins and pads of several pins, the notes of the generator, what of an IGES model
+  [could not be read](SUPPLIED-MODELS.md#1-files), and a model that [fits more than one way around](SUPPLIED-MODELS.md#2-placement).
 - **FP-PART-1.3** An invalid value says whether it is in the `symbol`, the `footprint` or the `3D model`.
   The caller reads the model file: one that the footprint names and the caller does not give in `Files` is an
   error, as is every such file without the feature `models`. The same holds for `analysis.file`, whose

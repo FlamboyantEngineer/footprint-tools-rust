@@ -8,7 +8,7 @@
 //!
 //! With the `models` feature, `place` reads VRML and STL files and gives the
 //! [`Model3d`](ecad_model::board::Model3d) to attach to the board; the `step` feature adds STEP
-//! files. `to_step` makes a STEP file of the others, for Altium libraries. A `ModelFile` keeps what it read, to place one file several times.
+//! and IGES files, and makes the latter STEP files. `to_step` makes a STEP file of the others, for Altium libraries. A `ModelFile` keeps what it read, to place one file several times.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -65,7 +65,7 @@ pub struct ModelError {
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum ModelReason {
-    /// The file does not read as a STEP, VRML or STL model.
+    /// The file does not read as a STEP, IGES, VRML or STL model.
     Unreadable,
     /// Reading such a file takes a feature that this build is without.
     FormatNotBuilt,
@@ -1136,13 +1136,14 @@ fn merged(mut pieces: Vec<Piece>, work: &mut Work) -> Result<Vec<Piece>, ModelEr
 #[cfg(feature = "models")]
 pub use crate::faceted::to_step;
 #[cfg(feature = "models")]
-pub use file::{ModelFile, place, place_on_board, triangles};
+pub use file::{CONVERTED, LEFT_OUT, ModelFile, place, place_on_board, triangles};
 
 #[cfg(feature = "models")]
 mod file {
     use std::collections::{BTreeMap, BTreeSet};
     use std::sync::Arc;
 
+    use ecad_model::Diagnostic;
     use ecad_model::board::{Board, Model3d, ModelFormat, ModelSource};
     use ecad_model::geometry::{Point3, mm};
     use pcb_scene3d::gzip::{MAX_INFLATED, gunzip};
@@ -1163,12 +1164,23 @@ mod file {
     /// How many parts an error names.
     const MAX_LISTED: usize = 40;
 
-    /// STEP files take the `step` feature: says so instead of calling the file broken.
+    /// What a STEP file was made from, and what it has.
+    pub const CONVERTED: &str = "footprint.model.converted";
+    /// What a model file shows and the STEP file made from it does not have.
+    pub const LEFT_OUT: &str = "footprint.model.left-out";
+
+    /// Whether only the `step` feature reads a file. An IGES file becomes a STEP file.
+    #[cfg(not(feature = "step"))]
+    fn needs_step(format: ModelFormat) -> bool {
+        matches!(format, ModelFormat::Step | ModelFormat::Iges)
+    }
+
+    /// Such files take the `step` feature: says so instead of calling the file broken.
     #[cfg(not(feature = "step"))]
     fn no_step(name: &str) -> ModelError {
         ModelError::new(
             ModelReason::FormatNotBuilt,
-            format!("{name}: this build reads no STEP models (feature `step`)"),
+            format!("{name}: this build reads no STEP or IGES models (feature `step`)"),
         )
     }
 
@@ -1247,7 +1259,7 @@ mod file {
         parts: Vec<Option<crate::solid::Rgba>>,
     }
 
-    /// Reads the triangles of a VRML or STL file, or with the `step` feature a STEP file, in
+    /// Reads the triangles of a VRML or STL file, or with the `step` feature a STEP or IGES file, in
     /// millimetres.
     ///
     /// # Errors
@@ -1255,7 +1267,7 @@ mod file {
     pub fn triangles(name: &str, bytes: &[u8]) -> Result<Vec<Triangle>, ModelError> {
         let format = model_format(name);
         #[cfg(not(feature = "step"))]
-        if format == ModelFormat::Step {
+        if needs_step(format) {
             return Err(no_step(name));
         }
         let model = read_bytes(bytes, format).map_err(|why| unreadable(name, &why))?;
@@ -1274,7 +1286,7 @@ mod file {
     /// Places a supplied model file on a footprint: as the spec says, and by
     /// [`fit`](super::fit) for what it leaves out. Without lands, missing rotations and offsets
     /// default to zero. The file is embedded as it is, inflated when it was compressed
-    /// (`.stpz`, `.wrz`), with the spec's colours and finishes written into it and without the marks
+    /// (`.stpz`, `.wrz`) and as STEP when it is an IGES file (`.igs`, `.iges`), with the spec's colours and finishes written into it and without the marks
     /// that it removes. [`ModelFile::place`] does the
     /// same several times without reading the file again.
     ///
@@ -1315,6 +1327,7 @@ mod file {
         solids: Option<Vec<pcb_scene3d::step::StepPart>>,
         /// The file with the last colours.
         colored: Option<Colored>,
+        notes: Vec<Diagnostic>,
         /// How often the file was read.
         #[cfg(test)]
         pub(super) reads: usize,
@@ -1323,7 +1336,7 @@ mod file {
     fn unreadable(name: &str, why: &ModelError3d) -> ModelError {
         ModelError::new(
             ModelReason::Unreadable,
-            format!("{name} is not a STEP, VRML or STL model: {why}"),
+            format!("{name} is not a STEP, IGES, VRML or STL model: {why}"),
         )
     }
 
@@ -1371,8 +1384,37 @@ mod file {
         }
     }
 
+    /// The STEP file made of an IGES file, and what to say about it.
+    #[cfg(feature = "step")]
+    fn converted(name: &str, bytes: &[u8]) -> Result<(String, Vec<Diagnostic>), ModelError3d> {
+        let made = pcb_scene3d::iges::to_step(bytes)?;
+        let count = |n: usize, what: &str| match n {
+            0 => None,
+            1 => Some(format!("1 {what}")),
+            _ => Some(format!("{n} {what}s")),
+        };
+        let has = [
+            count(made.solids, "solid"),
+            count(made.sheets, "open surface"),
+        ];
+        let has = has.into_iter().flatten().collect::<Vec<_>>().join(" and ");
+        let message = format!("{name}: converted from IGES to STEP, {has}");
+        let mut notes = vec![Diagnostic::info(CONVERTED, message).in_file(name)];
+        if !made.left_out.is_empty() {
+            let kinds = made
+                .left_out
+                .iter()
+                .map(|l| format!("{} of type {}", l.count, l.kind));
+            let kinds = kinds.collect::<Vec<_>>().join(", ");
+            let message = format!("{name}: IGES entities that could not be read: {kinds}");
+            notes.push(Diagnostic::warning(LEFT_OUT, message).in_file(name));
+        }
+        Ok((made.step, notes))
+    }
+
     impl ModelFile {
-        /// A file by its name or path, whose extension tells the format, and its contents.
+        /// A file by its name or path, whose extension tells the format, and its contents. With the `step`
+        /// feature an IGES file is made a STEP file at once, and has the extension of one from then on.
         pub fn new(name: &str, bytes: &[u8]) -> Self {
             let name = name.rsplit(['/', '\\']).next().unwrap_or(name);
             let name = match name.rsplit_once('.') {
@@ -1380,17 +1422,47 @@ mod file {
                 Some((stem, end)) if end.eq_ignore_ascii_case("wrz") => format!("{stem}.wrl"),
                 _ => name.to_owned(),
             };
+            let bytes = gunzip(bytes, MAX_INFLATED).map_or_else(|_| Arc::from(bytes), Arc::from);
+            let format = model_format(&name);
+            // One that does not read stays as it is, and is refused where it is used.
+            #[cfg(feature = "step")]
+            if format == ModelFormat::Iges
+                && let Ok((step, notes)) = converted(&name, &bytes)
+            {
+                let stem = name
+                    .rsplit_once('.')
+                    .map_or(name.as_str(), |(stem, _)| stem);
+                return Self {
+                    notes,
+                    ..Self::of(
+                        format!("{stem}.step"),
+                        ModelFormat::Step,
+                        step.into_bytes().into(),
+                    )
+                };
+            }
+            Self::of(name, format, bytes)
+        }
+
+        fn of(name: String, format: ModelFormat, bytes: Arc<[u8]>) -> Self {
             Self {
-                format: model_format(&name),
+                format,
                 name,
-                bytes: gunzip(bytes, MAX_INFLATED).map_or_else(|_| Arc::from(bytes), Arc::from),
+                bytes,
                 triangles: None,
                 #[cfg(feature = "step")]
                 solids: None,
                 colored: None,
+                notes: Vec::new(),
                 #[cfg(test)]
                 reads: 0,
             }
+        }
+
+        /// What became of the file when it was opened: that it was converted ([`CONVERTED`]), and what
+        /// got lost in that ([`LEFT_OUT`]). Nothing for a file that is used as it is.
+        pub fn notes(&self) -> &[Diagnostic] {
+            &self.notes
         }
 
         /// Refuses a file that is no model, before it goes into a library. Without a reader of STEP
@@ -1477,7 +1549,7 @@ mod file {
                 return Ok(out);
             }
             #[cfg(not(feature = "step"))]
-            if self.format == ModelFormat::Step {
+            if needs_step(self.format) {
                 return Err(no_step(&self.name));
             }
             let refined = refine::refine(&out.data, self.format, choices);
@@ -1560,7 +1632,7 @@ mod file {
         /// When the file does not read, or lacks the parts the spec colours.
         pub fn survey(&mut self, spec: &SuppliedModel) -> Result<Survey, ModelError> {
             #[cfg(not(feature = "step"))]
-            if self.format == ModelFormat::Step {
+            if needs_step(self.format) {
                 return Err(no_step(&self.name));
             }
             let (data, format) = self.source(spec)?;
@@ -1590,7 +1662,7 @@ mod file {
         /// As [`Self::survey`].
         pub fn pieces(&mut self, spec: &SuppliedModel) -> Result<Pieces, ModelError> {
             #[cfg(not(feature = "step"))]
-            if self.format == ModelFormat::Step {
+            if needs_step(self.format) {
                 return Err(no_step(&self.name));
             }
             let (data, format) = self.source(spec)?;

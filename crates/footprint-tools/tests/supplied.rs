@@ -903,3 +903,171 @@ mod refined {
         Spec::from_json(twice).expect_err("the same colour twice");
     }
 }
+
+#[cfg(feature = "step")]
+mod iges {
+    use ecad_model::board::{Model3d, ModelFormat, ModelSource};
+    use footprint_tools::spec::SuppliedModel;
+    use footprint_tools::supplied::{CONVERTED, LEFT_OUT, ModelFile, to_step, triangles};
+
+    use super::generate;
+
+    type P = [f64; 3];
+
+    /// An IGES file of blocks, each side a bounded plane with four lines of its own, and an entity of the
+    /// type `other` behind them.
+    fn blocks(all: &[[P; 2]], other: Option<u32>) -> String {
+        let mut entities: Vec<(u32, u32, String)> = Vec::new();
+        for [low, high] in all {
+            for side in 0..6 {
+                let (k, up) = (side % 3, side / 3 == 1);
+                let corner = |i: usize, j: usize| {
+                    let mut p = if up { *high } else { *low };
+                    p[(k + 1) % 3] = [low, high][i][(k + 1) % 3];
+                    p[(k + 2) % 3] = [low, high][j][(k + 2) % 3];
+                    p
+                };
+                let points = [corner(0, 0), corner(1, 0), corner(1, 1), corner(0, 1)];
+                let first = 2 * entities.len() + 1;
+                for i in 0..4 {
+                    let ([a, b, c], [x, y, z]) = (points[i], points[(i + 1) % 4]);
+                    entities.push((110, 0, format!("110,{a},{b},{c},{x},{y},{z};")));
+                }
+                let lines = [first, first + 2, first + 4, first + 6];
+                let [a, b, c, d] = lines;
+                entities.push((102, 0, format!("102,4,{a},{b},{c},{d};")));
+                let mut normal = [0; 3];
+                normal[k] = 1;
+                let ([x, y, z], at) = (normal, points[0][k]);
+                entities.push((108, 1, format!("108,{x},{y},{z},{at},{};", first + 8)));
+            }
+        }
+        entities.extend(other.map(|kind| (kind, 0, format!("{kind},1,0,0,0;"))));
+        let card = |body: String, section: char, n: usize| format!("{body:<72}{section}{n:>7}\n");
+        let mut out = card("blocks".into(), 'S', 1);
+        out += &card(
+            ",,1Hx,1Hx,1Hx,1Hx,32,38,6,308,15,,1,2,2HMM,1,0.1,,1E-5,;".into(),
+            'G',
+            1,
+        );
+        for (i, (kind, form, _)) in entities.iter().enumerate() {
+            let first = format!("{kind:>8}{:>8}{}", i + 1, format!("{:>8}", 0).repeat(7));
+            out += &card(first, 'D', 2 * i + 1);
+            let second = format!("{kind:>8}{0:>8}{0:>8}{1:>8}{form:>8}", 0, 1);
+            out += &card(second, 'D', 2 * i + 2);
+        }
+        for (i, (_, _, fields)) in entities.iter().enumerate() {
+            out += &card(format!("{fields:<64}{:>8}", 2 * i + 1), 'P', i + 1);
+        }
+        out + &card(String::new(), 'T', 1)
+    }
+
+    /// A chip resistor 0603, lying on its side, away from the origin.
+    fn chip() -> String {
+        let at = |x0: f64, x1: f64, y: f64, z: f64| {
+            // Z of the part is Y of the file.
+            let (low, high) = ([x0 + 5.0, 1.0 + z, -y], [x1 + 5.0, 1.45 - z, y]);
+            [low, high]
+        };
+        blocks(
+            &[
+                at(-0.8, -0.5, 0.4, 0.0),
+                at(-0.5, 0.5, 0.38, 0.02),
+                at(0.5, 0.8, 0.4, 0.0),
+            ],
+            None,
+        )
+    }
+
+    /// FP-SUP-1.8
+    #[test]
+    fn an_iges_model_goes_in_as_step() {
+        let made = generate("jedec = '0603'");
+        let own = SuppliedModel {
+            file: "maker/R0603.IGS".into(),
+            ..SuppliedModel::default()
+        };
+        let mut file = ModelFile::new(&own.file, chip().as_bytes());
+        let (placed, fit) = file.place(&own, &made.footprint).expect("fits");
+        assert_eq!(fit.expect("searched for").matched, 2);
+        assert_eq!(placed.format, ModelFormat::Step);
+        let ModelSource::Embedded { name, data } = &placed.source else {
+            panic!("not embedded");
+        };
+        assert_eq!(name, "R0603.step");
+        let text = String::from_utf8_lossy(data);
+        assert_eq!(text.matches("MANIFOLD_SOLID_BREP(").count(), 3);
+        let parts = file.parts(&placed, &made.footprint).expect("lists");
+        let pads: Vec<_> = parts.iter().map(|p| p.pads.concat()).collect();
+        assert_eq!(pads.len(), 3);
+        assert!(
+            pads.contains(&"1".to_owned()) && pads.contains(&"2".to_owned()),
+            "{pads:?}"
+        );
+        let [note] = file.notes() else {
+            panic!("one note: {:?}", file.notes());
+        };
+        assert_eq!(note.code, CONVERTED);
+        assert_eq!(
+            note.message,
+            "R0603.IGS: converted from IGES to STEP, 3 solids"
+        );
+        assert_eq!(
+            triangles("a.iges", chip().as_bytes()).expect("reads").len(),
+            36
+        );
+    }
+
+    /// FP-SUP-1.5, FP-SUP-1.8: a model that is on a board already.
+    #[test]
+    fn a_placed_iges_model_becomes_step() {
+        let of = |text: String| Model3d {
+            source: ModelSource::Embedded {
+                name: "R.igs".into(),
+                data: text.into_bytes().into(),
+            },
+            rotation: [90.0, 0.0, 0.0],
+            ..Model3d::from_path("R.igs")
+        };
+        let model = of(chip());
+        assert_eq!(model.format, ModelFormat::Iges);
+        let step = to_step(&model).expect("a STEP file");
+        assert_eq!(
+            (step.format, step.rotation),
+            (ModelFormat::Step, model.rotation)
+        );
+        assert!(matches!(&step.source, ModelSource::Embedded { name, .. } if name == "R.step"));
+        assert!(to_step(&of("nonsense".into())).is_err());
+    }
+
+    /// FP-SUP-1.8, FP-PART-1.2
+    #[test]
+    fn what_an_iges_model_loses_is_said() {
+        let bad = ModelFile::new("a.igs", b"nonsense");
+        assert_eq!(bad.notes(), []);
+        let block = [[[0.0; 3], [1.0; 3]]];
+        let file = ModelFile::new("a.igs", blocks(&block, Some(158)).as_bytes());
+        let codes: Vec<&str> = file.notes().iter().map(|n| n.code.as_str()).collect();
+        assert_eq!(codes, [CONVERTED, LEFT_OUT]);
+        assert!(file.notes()[1].message.contains("1 of type 158"));
+    }
+
+    /// FP-PART-1.2
+    #[cfg(feature = "symbols")]
+    #[test]
+    fn a_part_warns_of_what_its_model_lost() {
+        let block = [[[0.0; 3], [1.0; 3]]];
+        let mut file = ModelFile::new("a.igs", blocks(&block, Some(158)).as_bytes());
+        let text =
+            "jedec = '0603'\n[model]\nfile = 'a.igs'\nrotation = [0, 0, 0]\noffset = [0, 0, 0]";
+        let spec = footprint_tools::Spec::from_toml(text).expect("a spec");
+        let files = footprint_tools::part::Files {
+            model: Some(&mut file),
+            ..Default::default()
+        };
+        let house = footprint_tools::Settings::default();
+        let drawn = footprint_tools::part::draw(None, Some(&spec), files, &house).expect("draws");
+        assert!(drawn.warnings.iter().any(|w| w.code == LEFT_OUT));
+        assert!(drawn.model.is_some());
+    }
+}
