@@ -8,6 +8,10 @@ Errors and notes are data that a host can act on: a wrong field has its path, a 
 part fits its body, or the spec is refused. Folders of KiCad and Altium libraries come from the library, not only
 from `fptool`.
 
+### Files in a PDF
+
+`pdf::Document::files` lists the files attached to a PDF, and `file_bytes` reads one.
+
 ### IGES models
 
 A supplied model can be an `.igs` or `.iges` file, with the feature `step`: it is made a STEP file when it is opened, so

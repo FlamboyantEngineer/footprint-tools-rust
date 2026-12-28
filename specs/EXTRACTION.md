@@ -56,6 +56,11 @@ are read from `table::Page` values. These come from a PDF with the feature `pdf`
 - **FP-PDF-1.10** A file or page that the PDF interpreter panics on is an error, not a panic of the caller:
   `PdfError::NotPdf` on opening and `PdfError::Damaged` with the number of the page. This holds where
   panics unwind, so not on `wasm32` or with `panic = "abort"`.
+- **FP-PDF-1.11** `Document::files` lists the files that a PDF carries: those of the catalog's tree of
+  embedded files, in its order, then those that file attachment annotations pin to pages, with the page's
+  number, a file pinned twice once. A file has its name without folders (`UF`, otherwise `F`), its
+  description and the size that the PDF states. At most 10,000 files, 100,000 entries and 32 levels of the
+  tree are read. `Document::file_bytes` unpacks one file, or gives `PdfError::BadFile` with its name.
 
 ## 2. Tables
 

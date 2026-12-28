@@ -497,3 +497,60 @@ mod pictures {
         assert_eq!(doc.text(1).expect("reads").rows, "words");
     }
 }
+
+/// A PDF whose catalog lists a mesh in a branch of its tree of names, and whose second page pins a
+/// note twice, and a file that is not there.
+fn carrier() -> Vec<u8> {
+    let page = |rest: &str| format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 90 90] {rest} >>");
+    let pin = |spec: &str| {
+        format!("<< /Type /Annot /Subtype /FileAttachment /Rect [0 0 9 9] /FS {spec} >>")
+    };
+    file(&[
+        "<< /Type /Catalog /Pages 2 0 R /Names << /EmbeddedFiles << /Kids [5 0 R 5 0 R] >> >> >>"
+            .to_owned(),
+        "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>".to_owned(),
+        page(""),
+        page("/Annots [9 0 R 9 0 R 10 0 R]"),
+        "<< /Names [(a) 6 0 R] >>".to_owned(),
+        "<< /Type /Filespec /F (old.stl) /UF <FEFF0070006100720074002F00E9002E00730074006C> \
+         /Desc (A mesh) /EF << /F 7 0 R >> >>"
+            .to_owned(),
+        stream("/Type /EmbeddedFile /Params << /Size 5 >>", "solid"),
+        stream("/Type /EmbeddedFile", "a note"),
+        pin("<< /F (C:\\\\notes\\\\read me.txt) /EF << /F 8 0 R >> >>"),
+        pin("<< /F (gone.txt) /EF << /F 99 0 R >> >>"),
+    ])
+}
+
+/// FP-PDF-1.11
+#[test]
+fn the_files_that_a_pdf_carries_are_listed_and_read() {
+    let carrying = Document::open(carrier()).unwrap();
+    let files = carrying.files();
+    let listed: Vec<_> = files
+        .iter()
+        .map(|f| {
+            let bytes = carrying.file_bytes(f).unwrap();
+            let text = String::from_utf8(bytes).unwrap();
+            (
+                f.name.as_str(),
+                f.description.as_str(),
+                f.page,
+                f.stated_size,
+                text,
+            )
+        })
+        .collect();
+    let mesh = ("é.stl", "A mesh", None, Some(5), "solid".to_owned());
+    let note = ("read me.txt", "", Some(2), None, "a note".to_owned());
+    assert_eq!(listed, [mesh.clone(), mesh, note]);
+    let plain = Document::open(document(&[""], "", &[])).unwrap();
+    assert_eq!(plain.files(), []);
+    // A file of another document is not one of this.
+    assert_eq!(
+        plain.file_bytes(&files[2]),
+        Err(PdfError::BadFile {
+            name: "read me.txt".to_owned()
+        })
+    );
+}
