@@ -33,6 +33,7 @@ const PATTERNS: &[(&[&str], Kind, &str)] = &[
         Kind::Dfn(2),
         "{xy}X{A}",
     ),
+    (&["CAPFT"], Kind::Feedthrough, "{L}X{W}X{A}"),
     (&["OSCCC"], Kind::Corner, "{E}X{D}X{A}"),
     (
         &[
@@ -143,6 +144,7 @@ enum Kind {
     /// With this many terminals when the name does not say.
     Dfn(usize),
     Corner,
+    Feedthrough,
     Array,
     Rows,
     Carrier,
@@ -334,6 +336,7 @@ fn family(kind: Kind, prefix: &str, read: &Read) -> Result<Named, Error> {
             Family::Dfn { prefix: own, pins }
         }
         Kind::Corner => Family::CornerConcave { prefix: own },
+        Kind::Feedthrough => Family::ChipFeedthrough { prefix: own },
         Kind::Array => Family::ChipArray {
             prefix: own,
             pins: even(pins)?,

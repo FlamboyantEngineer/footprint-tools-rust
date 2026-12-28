@@ -2,7 +2,7 @@
 
 use crate::package::{BodyKind, Lead, Part, Seat, Section, Shape, Side};
 use crate::plan;
-use crate::solid::{Material, Rgba, Tip};
+use crate::solid::{Material, Rgba, Tip, signed_area};
 
 /// A box as a shape.
 pub(super) fn block(min: [f64; 3], max: [f64; 3]) -> Shape {
@@ -135,6 +135,21 @@ impl Place {
     pub fn at(self, s: f64) -> [f64; 2] {
         let (o, a) = (self.side.out(), self.side.along());
         [o[0] * s + a[0] * self.along, o[1] * s + a[1] * self.along]
+    }
+
+    /// An outline in plan, counter-clockwise, of points that say how far in they are from the side,
+    /// `edge` from the package centre, and how far along it from the place.
+    pub fn ring(self, edge: f64, points: Vec<[f64; 2]>) -> Vec<[f64; 2]> {
+        let (out, along) = (self.side.out(), self.side.along());
+        let at = |[deep, v]: [f64; 2]| {
+            let (s, w) = (edge - deep, self.along + v);
+            [out[0] * s + along[0] * w, out[1] * s + along[1] * w]
+        };
+        let mut ring: Vec<[f64; 2]> = points.into_iter().map(at).collect();
+        if signed_area(&ring) < 0.0 {
+            ring.reverse();
+        }
+        ring
     }
 
     /// A strip as wide as the lead that follows a line of distances from the centre and heights.

@@ -47,6 +47,7 @@ pub(super) fn fill(n: &Named, family: &Family, t: &mut Table) {
         Family::Melf { .. } | Family::Can { .. } => two_pin(&mut f, family),
         Family::Dfn { pins, .. } => dfn(&mut f, *pins),
         Family::ChipArray { .. } | Family::CornerConcave { .. } => ceramic(&mut f, family),
+        Family::ChipFeedthrough { .. } => feedthrough(&mut f),
         Family::SmallOutline { prefix, pins } => small_outline(&mut f, prefix, *pins),
         Family::ChipCarrier { prefix, .. } => carrier(&mut f, prefix),
         Family::Tab { pins, .. } => tab(&mut f, *pins),
@@ -141,6 +142,17 @@ fn ceramic(f: &mut Filler, family: &Family) {
     };
     f.put("L", tol(length, 0.3 * length.min(0.5)));
     f.put("b", tol(width.min(2.5), (0.15 * width).min(0.15)));
+}
+
+/// The shares are those of the built-in outlines, 0402 to 2220.
+fn feedthrough(f: &mut Filler) {
+    let (l, w) = (f.get("L").unwrap_or(2.0), f.get("W").unwrap_or(1.25));
+    let by = if l < 1.2 { 0.05 } else { 0.1 };
+    f.spread("L", by);
+    f.spread("W", by);
+    f.put("t", tol((0.15 * l).min(0.4), by));
+    f.put("b1", tol(0.3 * l, by));
+    f.put("t1", tol((0.2 * w).min(0.3), by));
 }
 
 fn small_outline(f: &mut Filler, prefix: &str, pins: usize) {

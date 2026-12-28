@@ -23,6 +23,7 @@ rows with a label for a form.
 | `can` | `prefix` (`CAPAE`) | `E` `D` `A` `L` `Lp` `b` [`D1` `A1` `c`] |
 | `dfn` | `prefix` (`DIODFN`), `pins` 2 to 4 | `E` `D` `L` `b` `e`, with 3 or 4 terminals `e1`, with 3 `b1` [`L1` `e2` `b3` `T` `A` `A1` `A2`] |
 | `chip_array` | `prefix`, `pins` | `e` `E` `D` `A` `L` `b` [`b1` `R` `E1` `A3` `A1`] |
+| `chip_feedthrough` | `prefix` (`CAPFT`) | `L` `W` `T` `t` `b1` `t1` [`b`] |
 | `corner_concave` | `prefix` (`OSCCC`) | `E` `D` `A` `L` `b` [`A1`] |
 | `small_outline` | `prefix`, `pins` | `e` `b` `E` `E1` `D`, and `L` unless J-leads or butt leads [`E2` `D2` `L1` `A` `A1` `A2` `c`, for J-leads `b2` `A3`, and for `LED…` `L1` `D1` or `D3` `E3`] |
 | `chip_carrier` | `prefix` (`PLCC`), `pins_x`, `pins_y` | J-leads: `e` `b` `E` `E1` `D` `D1` [`E2` `D2` `b1` `A` `A1` `A2` `A3` `c`]; `LCC`: `e` `b` `L` `E` `D` [`L1` `R` `h` `h1` `A` `A1` `A2`]; `CQFP`: as `gull_wing_quad` |
@@ -220,6 +221,14 @@ rows with a label for a form.
   and `chip_array`, by its end, the prefix chooses the leads, and one that is not known is an error. In the
   other families it chooses only the look and the polarity, and one that is not known gets a note. `custom`
   takes any. `footprint.name` gives a footprint any other name.
+- **FP-FAM-7.16** `chip_feedthrough` is a chip with a terminal at each end and one around the middle of each
+  long side: a feedthrough capacitor with three terminals. Pads 1 and 3 are the ends, on the left and the
+  right, 2 and 4 the sides, below and above. The part joins 2 and 4, and for a symbol with three pins
+  `pins.rename = { 4 = "2" }` gives both one number. It is the same from both ends, so it has no pin 1
+  mark. `t` is the length of the end terminals, which are caps over all of the end, or with `b` go around
+  it `b` wide. The terminals on the sides are `b1` wide along X, go up the side and reach `t1` over the top
+  and the underside, with round corners. The metal stands 0.02 mm out from the dark ceramic. Terminals
+  that meet, or a `b` over `W`, are an error.
 
 ## 8. Through-hole forms
 

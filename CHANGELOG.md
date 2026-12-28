@@ -20,6 +20,12 @@ built-in outlines `FCBGA-…` are such packages. `Form::rows` lists the rows of 
 besides those of its family, and `Spec::form` gives the form with that of the built-in outline. `spec::Form` and
 `package::BodyKind` have new variants: a `match` over them needs these too.
 
+### Feedthrough capacitors
+
+`Family::ChipFeedthrough` (`chip_feedthrough`) is a chip capacitor with a terminal at each end and one on each long
+side, with the built-in outlines `FEEDTHROUGH-…`. Its pads are 1 to 4; `pins.rename` gives both sides one number for a
+symbol with three pins. A `match` over the families needs the new variant.
+
 ### Balls
 
 Balls have half as many sides: 8 on a generated package and 16 on a component of a ball grid drawing. Volumes and

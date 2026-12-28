@@ -95,6 +95,7 @@ impl Family {
             Family::Can { .. } => "Can on a base, two leads",
             Family::Dfn { .. } => "Pads under the body",
             Family::ChipArray { .. } => "Chip array",
+            Family::ChipFeedthrough { .. } => "Chip, two ends and two sides",
             Family::CornerConcave { .. } => "Four metal corners",
             Family::SmallOutline { prefix, .. } if prefix.ends_with('J') => "J-leads, two sides",
             Family::SmallOutline { .. } => "Formed leads, two sides",
@@ -187,6 +188,14 @@ const KINDS: &[Kind] = &[
         "chip_capacitor",
         "Chip capacitor with two end terminals",
         |_| chip("CAPC"),
+    ),
+    kind(
+        "Capacitors",
+        "feedthrough_capacitor",
+        "Feedthrough chip capacitor with three terminals: two ends, and one around both long sides",
+        |_| Family::ChipFeedthrough {
+            prefix: "CAPFT".into(),
+        },
     ),
     kind(
         "Capacitors",

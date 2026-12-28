@@ -423,6 +423,18 @@ pub enum Family {
         /// Terminals in total.
         pins: usize,
     },
+    /// A chip with a terminal at each end and one around the middle of each long side: feedthrough
+    /// capacitors with three terminals. Pads 1 and 3 are the ends, 2 and 4 the
+    /// sides, which the part joins: rename 4 to 2 for a symbol with three pins.
+    ///
+    /// Symbols: `L` length, `W` width, `T` height, `t` length of the end terminals, `b` their width
+    /// where they are narrower than the chip, `b1` width of the terminals on the sides along X, `t1`
+    /// how far those reach over the top and the underside.
+    ChipFeedthrough {
+        /// IPC name prefix.
+        #[serde(default = "default_feedthrough_prefix")]
+        prefix: String,
+    },
     /// Four concave corners (crystal oscillators, `OSCCC`).
     ///
     /// Symbols: `E` body (X), `D` body (Y), `A` height, `L` terminal along X, `b` along Y.
@@ -652,7 +664,7 @@ impl Family {
             | Family::Melf { .. }
             | Family::Can { .. }
             | Family::Axial { .. } => 2,
-            Family::CornerConcave { .. } => 4,
+            Family::ChipFeedthrough { .. } | Family::CornerConcave { .. } => 4,
             Family::TestPoint { .. } => 1,
             Family::Tab { pins, .. } => pins.saturating_add(1),
             Family::Header { rows, pins, .. } => rows.saturating_mul(*pins),
@@ -735,6 +747,7 @@ impl Family {
             | Family::Can { prefix }
             | Family::Dfn { prefix, .. }
             | Family::ChipArray { prefix, .. }
+            | Family::ChipFeedthrough { prefix }
             | Family::CornerConcave { prefix }
             | Family::SmallOutline { prefix, .. }
             | Family::ChipCarrier { prefix, .. }
@@ -755,10 +768,14 @@ impl Family {
     /// Whether the part has a polarity or a pin 1. Only two-terminal resistors, ferrite beads,
     /// thermistors, varistors, inductors, fuses, crystals, capacitors and non-polarized diodes
     /// have none, by their IPC prefix (`RES…`, `BEAD…`, `THRM…`, `VAR…`, `IND…`, `FUS…`, `XTAL…`,
-    /// `CAP…`, `DION…`), and wire jumpers and test points. A polarized capacitor has a second `P`,
+    /// `CAP…`, `DION…`), and wire jumpers, feedthrough chips and test points. A polarized capacitor has a second `P`,
     /// `CAPPC`, `CAPPM` or `CAPMP`, or is an electrolytic one, `CAPAE`.
     pub fn polarized(&self) -> bool {
-        if matches!(self, Family::TestPoint { .. }) {
+        // A feedthrough chip is the same from both ends.
+        if matches!(
+            self,
+            Family::TestPoint { .. } | Family::ChipFeedthrough { .. }
+        ) {
             return false;
         }
         // A film capacitor can have two leads on either side.
@@ -797,6 +814,9 @@ fn default_dfn_prefix() -> String {
     "DIODFN".into()
 }
 
+fn default_feedthrough_prefix() -> String {
+    "CAPFT".into()
+}
 fn default_corner_prefix() -> String {
     "OSCCC".into()
 }

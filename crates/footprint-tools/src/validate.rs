@@ -412,6 +412,7 @@ pub(crate) fn contacts_on_body<'a>(
         | Family::Melf { .. }
         | Family::Can { .. }
         | Family::Dfn { .. }
+        | Family::ChipFeedthrough { .. }
         | Family::CornerConcave { .. }
         | Family::Axial { .. }
         | Family::Radial { .. }

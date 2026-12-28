@@ -86,7 +86,7 @@ fn land_shape() -> Value {
 }
 
 /// The types of a family with the counts each needs and may have.
-const FAMILIES: [(&str, &[&str], &[&str]); 25] = [
+const FAMILIES: [(&str, &[&str], &[&str]); 26] = [
     ("chip", &[], &["prefix"]),
     ("molded_flat", &[], &["prefix"]),
     ("gull_wing_dual", &["pins"], &[]),
@@ -98,6 +98,7 @@ const FAMILIES: [(&str, &[&str], &[&str]); 25] = [
     ("can", &[], &["prefix"]),
     ("dfn", &["pins"], &["prefix"]),
     ("chip_array", &["prefix", "pins"], &[]),
+    ("chip_feedthrough", &[], &["prefix"]),
     ("corner_concave", &[], &["prefix"]),
     ("small_outline", &["prefix", "pins"], &[]),
     ("chip_carrier", &["pins_x", "pins_y"], &["prefix"]),
