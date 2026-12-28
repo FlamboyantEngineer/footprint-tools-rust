@@ -401,7 +401,7 @@ coordIndex [ 0,1,5,-1, 0,5,4,-1, 1,2,6,-1, 1,6,5,-1, 2,3,7,-1, 2,7,6,-1, 3,0,4,-
         rotation: [0.0, 0.0, 90.0],
         ..Model3d::from_path("plate.wrl")
     };
-    let step = supplied::to_step(&model).expect("a STEP file");
+    let (step, _) = supplied::to_step(&model).expect("a STEP file");
     assert_eq!(
         (step.format, step.rotation),
         (ModelFormat::Step, model.rotation)
@@ -431,7 +431,7 @@ coordIndex [ 0,1,5,-1, 0,5,4,-1, 1,2,6,-1, 1,6,5,-1, 2,3,7,-1, 2,7,6,-1, 3,0,4,-
         // One unit of VRML is 2.54 mm.
         assert!((total - (12.0 + 8.0) * 2.54 * 2.54).abs() < 1e-3, "{total}");
     }
-    assert_eq!(supplied::to_step(&step).expect("as it is"), step);
+    assert_eq!(supplied::to_step(&step).expect("as it is"), (step, vec![]));
     let broken = Model3d {
         source: ModelSource::Embedded {
             name: "x.wrl".into(),
@@ -762,7 +762,7 @@ mod refined {
                     .all(|(name, _)| name == "metal" || name.starts_with("plastic-"))
             );
             // A file for a program that takes STEP only keeps them.
-            assert_eq!(materials(&to_step(&model).expect("a STEP file")), found);
+            assert_eq!(materials(&to_step(&model).expect("a STEP file").0), found);
             // Neither is a decision too.
             let mut own = SuppliedModel {
                 finishes: Some(BTreeMap::new()),
@@ -1031,12 +1031,20 @@ mod iges {
         };
         let model = of(chip());
         assert_eq!(model.format, ModelFormat::Iges);
-        let step = to_step(&model).expect("a STEP file");
+        let (step, notes) = to_step(&model).expect("a STEP file");
         assert_eq!(
             (step.format, step.rotation),
             (ModelFormat::Step, model.rotation)
         );
         assert!(matches!(&step.source, ModelSource::Embedded { name, .. } if name == "R.step"));
+        let codes = |notes: &[ecad_model::Diagnostic]| -> Vec<String> {
+            notes.iter().map(|n| n.code.clone()).collect()
+        };
+        assert_eq!(codes(&notes), [CONVERTED]);
+        // What was left out is told.
+        let (_, notes) =
+            to_step(&of(blocks(&[[[0.0; 3], [1.0; 3]]], Some(158)))).expect("a STEP file");
+        assert_eq!(codes(&notes), [CONVERTED, LEFT_OUT]);
         assert!(to_step(&of("nonsense".into())).is_err());
     }
 
@@ -1069,5 +1077,25 @@ mod iges {
         let drawn = footprint_tools::part::draw(None, Some(&spec), files, &house).expect("draws");
         assert!(drawn.warnings.iter().any(|w| w.code == LEFT_OUT));
         assert!(drawn.model.is_some());
+    }
+
+    /// FP-SUP-1.8, FP-EDIT-3.4: a footprint of a library that gets an IGES file.
+    #[test]
+    fn an_edit_warns_of_what_its_model_lost() {
+        let made = footprint_tools::generate(
+            &footprint_tools::Spec::from_toml("jedec = '0603'").expect("a spec"),
+            footprint_tools::Pick::Nom,
+            &std::collections::BTreeMap::new(),
+        )
+        .expect("a chip");
+        let board = footprint_tools::ecad::to_board(&made.footprint, Vec::new());
+        let edit = r#"{"model":{"file":"a.igs","rotation":[0,0,0],"offset":[0,0,0]}}"#;
+        let edit = serde_json::from_str(edit).expect("an edit");
+        let file = blocks(&[[[0.0; 3], [1.0; 3]]], Some(158));
+        let (_, warnings) =
+            footprint_tools::edit::apply_with_warnings(&board, &edit, Some(file.as_bytes()))
+                .expect("applies");
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].to_string().contains("1 of type 158"));
     }
 }

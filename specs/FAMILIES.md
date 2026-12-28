@@ -99,10 +99,12 @@ rows with a label for a form.
   chip under a metal cover: a laminate `c` thick, green with a tan edge, and a cover of `E4` by `D4` with round
   corners on it, up to `A`. A flat cover is level on top. A raised one is `c2` thick at its brim and goes up over
   the slope `S`, a width in plan that is the same on every side, to the flat of `E3` by `D3`. Text is on that flat
-  and the mark of ball A1 in the corner of the brim, or of the flat where the brim is too narrow.
+  and the mark of ball A1 in the corner of the brim, or of the flat where the brim is too narrow:
+  it never hangs over the slope.
   Rows that are not given are typical of the drawings of such parts: `c` 0.33 and `c2` 0.25 of the height of the
   body, a cover 0.2 mm smaller than the body on every side, a flat of 0.75 of the cover, and a slope 1.2 times as
   wide as it is high, or what there is room for. Pieces that do not fit on each other are an error that names the row.
+  A cover whose nominal size is not over that of the body is at no pick larger than the body: a drawing gives the tolerance of one of the two.
   Without such a form these rows are not read, and a note says so.
 
 ## 3. Lead types

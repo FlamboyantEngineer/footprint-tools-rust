@@ -167,3 +167,12 @@ fn terminals_that_meet_are_refused() {
         assert!(error.contains(words), "{rows}: {error}");
     }
 }
+
+/// FP-VAL-2.2: `t1` can be nothing, but not less.
+#[test]
+fn terminals_do_not_reach_over_by_less_than_nothing() {
+    let rows = "[family]\ntype = 'chip_feedthrough'\n[dims]\nL = 2\nW = 1.25\nT = 0.85\nt = 0.3\nb1 = 0.5\nt1 =";
+    let error = made(&format!("{rows} -0.05"), Pick::Nom).unwrap_err();
+    assert_eq!(error.at().as_deref(), Some("dims.t1"));
+    made(&format!("{rows} 0.2"), Pick::Nom).expect("a part");
+}
