@@ -2,8 +2,9 @@
 
 Main tests: the tests of [`src/model.rs`](../crates/footprint-tools/src/model.rs),
 [`src/solid.rs`](../crates/footprint-tools/src/solid.rs) and
-[`src/resistance.rs`](../crates/footprint-tools/src/resistance.rs), and
-[`tests/settings.rs`](../crates/footprint-tools/tests/settings.rs).
+[`src/resistance.rs`](../crates/footprint-tools/src/resistance.rs),
+[`tests/settings.rs`](../crates/footprint-tools/tests/settings.rs) and
+[`tests/coincident.rs`](../crates/footprint-tools/tests/coincident.rs).
 
 ## 1. Solids
 
@@ -27,6 +28,10 @@ Main tests: the tests of [`src/model.rs`](../crates/footprint-tools/src/model.rs
   moves with it; one on another side counts from the middle of that side and stays.
 - **FP-BODY-1.9** `Solid::joined` makes one closed solid of several that overlap or touch with their faces. Sides that go on
   in each other become one, and curved surfaces stay exact. It has the name and the look of the first.
+- **FP-BODY-1.10** Two solids of another colour never show a face in the same place, where a viewer cannot tell which
+  is in front and they flicker. Metal at a side of a body stands out of it by 0.005 mm, as in 2.3, and a body with metal
+  under it is as much above the board, also when `A1` is 0. Every built-in outline is checked at its three picks, and
+  with its inside.
 
 ## 2. Leads
 
@@ -164,7 +169,7 @@ files have the true surfaces: cylinders, balls and tori.
   | `dome`, `flat_top` | round lamps: `dome` | The top of the lens |
   | `side_view` | none | A rectangular lamp with a lens on its front |
   | `open_tab` | flange-mounted, such as a TO-220 | A metal flange that sticks out of the plastic |
-  | `metal_back` | TO-247 and others with plastic around the screw hole | Metal in the back of a plastic body |
+  | `metal_back` | TO-247 and others with plastic around the screw hole | Metal in the back of a plastic body, which lines the screw hole 0.2 mm thick |
   | `full_pack` | TO-220F | Plastic all over, thinner around the screw hole |
   | `metal_case` | TO-254 to TO-267 | A gold case on a gold flange as wide, with four round edges and round leads |
   | `window`, `lens` | none | Glass flush in the top of a round can, or a dome of it |

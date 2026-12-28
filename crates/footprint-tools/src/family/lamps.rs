@@ -3,7 +3,7 @@
 
 use super::castellated::{self, Bite};
 use super::forms::{PARTS, bar, block, part};
-use super::{Dims, Options, rounds};
+use super::{Dims, Options, SHOWN, rounds};
 use crate::dim::Pick;
 use crate::model::colors;
 use crate::package::{Body, Part, PlateAxis, Shape};
@@ -243,14 +243,15 @@ fn on_board(board: Shape, [l, w, high]: [f64; 3], band: f64, pins: usize, o: &Op
         part("base", Some(colors::LED_HOUSING), Material::Body, board),
         part("body", Some(glass), Material::Body, lens),
     ];
+    // It stands out of the board at its sides too, and goes on under the resin.
     let mark = |to: f64| {
         block(
             [(band - x).min(-inner - 0.02), to, base - 0.02],
-            [-inner, y - EDGE, base + 0.01],
+            [SHOWN - inner, y - EDGE / 2.0, base + 0.01],
         )
     };
     // All along the cathode, or at the first of several terminals.
-    let stripe = mark(if pins == 2 { EDGE - y } else { 0.5 * y });
+    let stripe = mark(if pins == 2 { EDGE / 2.0 - y } else { 0.5 * y });
     parts.push(part(
         "cathode_mark",
         Some(colors::CATHODE),
