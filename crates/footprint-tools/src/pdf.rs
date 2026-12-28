@@ -3,7 +3,8 @@
 //!
 //! A [`Document`] reads only the pages it is asked for. [`Document::words`] gives the input of
 //! [`crate::table::extract`] and [`crate::drawing::read`], [`Document::text`] what a person or a
-//! model reads and quotes, and `Document::render` a picture.
+//! model reads and quotes, `Document::render` a picture, and [`Document::files`] the files that the
+//! PDF carries.
 //!
 //! Pages are interpreted with `hayro-interpret`. Every glyph with a Unicode value becomes a
 //! character from its origin to its advance, and characters on one baseline are joined into words
@@ -22,6 +23,7 @@
     allow(dead_code, reason = "tiles, masks and images cost only pictures")
 )]
 mod budget;
+mod files;
 mod read;
 #[cfg(feature = "pdf-render")]
 mod render;
@@ -40,6 +42,7 @@ use budget::Budget;
 use read::Collector;
 
 pub use budget::Limits;
+pub use files::EmbeddedFile;
 pub use hayro_interpret::hayro_syntax::PdfData;
 #[cfg(feature = "pdf-render")]
 pub use render::{MAX_PAGE_SIDE, MAX_SIDE, Picture};
@@ -79,6 +82,11 @@ pub enum PdfError {
         /// Its number.
         page: usize,
     },
+    /// The contents of a file that the PDF carries cannot be read.
+    BadFile {
+        /// The name of the file.
+        name: String,
+    },
     /// The view that was asked for cannot be drawn, and why.
     View(String),
 }
@@ -97,6 +105,7 @@ impl fmt::Display for PdfError {
             }
             Self::TooMuch { page } => write!(f, "page {page} draws too much to be read"),
             Self::Damaged { page } => write!(f, "page {page} is damaged and cannot be read"),
+            Self::BadFile { name } => write!(f, "the attached file {name} cannot be read"),
             Self::View(why) => f.write_str(why),
         }
     }
