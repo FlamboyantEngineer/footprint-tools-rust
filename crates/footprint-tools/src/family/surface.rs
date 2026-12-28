@@ -441,51 +441,101 @@ pub(crate) fn has_lid(prefix: &str) -> bool {
     ["XTAL", "OSC", "LCC"].iter().any(|p| prefix.starts_with(p))
 }
 
-/// Makes a plain body the ceramic one of a crystal, with a rounded metal lid on it. With `notched`
-/// the ceramic has a round notch in every corner, lined with metal up from the board.
-fn lidded(body: &mut Body, o: &Options, notched: bool) {
+/// How the ceramic of a crystal is cut: on its edges, and how far up from the board metal lines its corners.
+#[derive(Default)]
+struct Cut {
+    /// Round notches in the corners that are lined with metal.
+    lined: bool,
+    /// The recesses of terminals in its sides.
+    recesses: Vec<Bite>,
+}
+
+/// Shares of the smaller side of a body under a ceramic lid: how far in from the edge the lid is, the
+/// radius of its corners, that of the bare notches in the corners of the base, and the depth of the
+/// recesses in its ends.
+const LID_INSET: f64 = 0.06;
+const LID_CORNER: f64 = 0.1;
+const BARE_NOTCH: f64 = 0.06;
+const RECESS: f64 = 0.035;
+/// Shares of the height of that body where its base and the glass on it end.
+const GLASS: [f64; 2] = [0.54, 0.63];
+
+/// Makes a plain body the ceramic one of a crystal, with a lid on it: a rounded one of metal, or with
+/// [`Form::CeramicLid`] one of the same ceramic on a line of glass.
+fn lidded(body: &mut Body, o: &Options, cut: &Cut) {
     let (hx, hy) = (body.x / 2.0, body.y / 2.0);
     let small = body.x.min(body.y);
-    let (rim, notch) = (0.06 * small, 0.09 * small);
     let high = body.z1 - body.z0;
-    let (edge, seam) = (body.z1 - 0.3 * high, body.z1 - 0.18 * high);
-    let ceramic = o.body.color.is_none().then_some(colors::DARK_CERAMIC);
-    let ring = if notched {
-        castellated::notched([hx, hy], notch)
+    let at = |share: f64| body.z0 + share * high;
+    let glass = o.form == Some(Form::CeramicLid);
+    let own = |color| o.body.color.is_none().then_some(color);
+    let notch = if glass && !cut.lined {
+        BARE_NOTCH * small
     } else {
-        plan::rect([-hx, -hy, hx, hy])
+        0.09 * small
     };
-    let (z0, z1) = (body.z0, edge);
-    let base = Shape::Prism { ring, z0, z1 };
     let round = |inset: f64, radius: f64| {
         let ring = plan::rect([inset - hx, inset - hy, hx - inset, hy - inset]);
         plan::round_in(&ring, &[radius; 4], 3)
     };
-    let top = body.z1 - seam;
-    body.parts = vec![
-        part("body", ceramic, Material::Body, base),
-        part(
-            "seam",
-            Some(colors::GOLD),
-            Material::Metal,
-            Shape::Can {
-                ring: round(0.8 * rim, 1.6 * rim),
-                z: [edge, seam],
-                radius: 0.6 * (seam - edge),
-            },
-        ),
-        part(
-            "lid",
-            Some(colors::CAN),
-            Material::Metal,
-            Shape::Can {
-                ring: round(2.2 * rim, 1.2 * rim),
-                z: [seam, body.z1],
-                radius: (0.7 * top).min(rim),
-            },
-        ),
-    ];
-    if notched {
+    let inset = LID_INSET * small;
+    // The top of the ceramic, the closure on it, and how far in the flat of the lid is.
+    let (edge, ceramic, closure, flat) = if glass {
+        let (edge, top) = (at(GLASS[0]), body.z1);
+        let seam = at(GLASS[1]);
+        let radius = 0.2 * (top - seam);
+        let color = own(colors::BLACK_CERAMIC);
+        let corner = LID_CORNER * small;
+        // The glass is pressed out a little under the lid.
+        let line = Shape::Prism {
+            ring: round(0.85 * inset, corner),
+            z0: edge,
+            z1: seam,
+        };
+        let lid = Shape::Can {
+            ring: round(inset, corner),
+            z: [seam, top],
+            radius,
+        };
+        let closure = [
+            part("seam", Some(colors::SEAL_GLASS), Material::Body, line),
+            part("lid", color, Material::Body, lid),
+        ];
+        (edge, color, closure, inset + radius)
+    } else {
+        let (edge, seam) = (at(0.7), at(0.82));
+        let top = body.z1 - seam;
+        let radius = (0.7 * top).min(inset);
+        let line = Shape::Can {
+            ring: round(0.8 * inset, 1.6 * inset),
+            z: [edge, seam],
+            radius: 0.6 * (seam - edge),
+        };
+        let lid = Shape::Can {
+            ring: round(2.2 * inset, 1.2 * inset),
+            z: [seam, body.z1],
+            radius,
+        };
+        let closure = [
+            part("seam", Some(colors::GOLD), Material::Metal, line),
+            part("lid", Some(colors::CAN), Material::Metal, lid),
+        ];
+        (
+            edge,
+            own(colors::DARK_CERAMIC),
+            closure,
+            2.2 * inset + radius,
+        )
+    };
+    let corner = if cut.lined || glass { notch } else { 0.0 };
+    let base = Shape::Prism {
+        ring: castellated::notched([hx, hy], corner, &cut.recesses),
+        z0: body.z0,
+        z1: edge,
+    };
+    body.parts = vec![part("body", ceramic, Material::Body, base)];
+    body.parts.extend(closure);
+    if cut.lined {
         let up = body.z0 + 0.6 * (edge - body.z0);
         let names = ["corner_1", "corner_2", "corner_3", "corner_4"];
         let linings = castellated::corners([hx, hy], notch);
@@ -501,12 +551,47 @@ fn lidded(body: &mut Body, o: &Options, notched: bool) {
     }
     body.kind = PARTS;
     // The dot is on the flat of the lid.
-    let inset = 2.2 * rim + (0.7 * top).min(rim) + 0.6 * (0.12 * small).clamp(0.25, 1.0);
-    body.mark = Some([inset - hx, hy - inset]);
-    // The flat of the lid.
-    let flat = [body.x, body.y].map(|v| v - 2.0 * (2.2 * rim + (0.7 * top).min(rim)));
+    let dot = flat + 0.6 * (0.12 * small).clamp(0.25, 1.0);
+    body.mark = Some([dot - hx, hy - dot]);
+    let size = [body.x, body.y].map(|v| v - 2.0 * flat);
     let middle = [0.0, 0.0, body.z1];
-    body.panels = Some(vec![Panel::flat(Face::Top, middle, flat)]);
+    body.panels = Some(vec![Panel::flat(Face::Top, middle, size)]);
+}
+
+/// The terminals at the ends of a ceramic body under a ceramic lid: the recess in each end, and how
+/// high its metal goes.
+fn end_recesses(
+    d: &Dims,
+    pick: Pick,
+    body: &Body,
+    [long, wide]: [f64; 2],
+    places: &[Place],
+) -> Result<(Vec<Bite>, f64), Error> {
+    let across = d.get("b3").map_or(0.5 * wide, |v| v.pick(pick));
+    let base = body.z0 + GLASS[0] * (body.z1 - body.z0);
+    let high = d.get("T").map_or(0.75 * base, |v| v.pick(pick));
+    if across > wide + 1e-9 {
+        return Err(Error::Invalid(format!(
+            "the metal on the ends (b3 {across:.2} mm) is wider than the terminals (b {wide:.2} mm)"
+        )));
+    }
+    if high > base {
+        return Err(Error::Invalid(format!(
+            "the metal on the ends (T {high:.2} mm) is higher than the ceramic under the lid, \
+             {base:.2} mm"
+        )));
+    }
+    let deep = (RECESS * body.x.min(body.y))
+        .min(0.5 * long)
+        .min(across / 2.0)
+        .max(2.0 * castellated::METAL);
+    let bites = places.iter().map(|p| Bite {
+        side: p.side,
+        along: p.along,
+        half: across / 2.0,
+        deep,
+    });
+    Ok((bites.collect(), high))
 }
 
 /// How far the metal up the ends of a small no-lead package goes into them and stands out, mm.
@@ -638,7 +723,14 @@ pub(super) fn dfn(
         draft: 0.0,
     };
     if has_lid(prefix) {
-        lidded(&mut body, o, true);
+        lidded(
+            &mut body,
+            o,
+            &Cut {
+                lined: true,
+                ..Cut::default()
+            },
+        );
     }
     let height = d.get("A").map_or(body.z1, |a| a.maximum());
     let (x, y) = (hundredths(bx.nominal()), hundredths(by.nominal()));
@@ -806,8 +898,23 @@ pub(super) fn chip_array(
     let raised = raised(d, [&bx, &l, &a])?;
     // The top of the terminals, lower than that of a raised middle.
     let mut ends = body.z1;
+    // The recesses under a ceramic lid, and how high their metal goes.
+    let mut end_metal = None;
     if lid {
-        lidded(&mut body, o, false);
+        let mut cut = Cut::default();
+        if o.form == Some(Form::CeramicLid) {
+            let places: Vec<Place> = (dual(pins, pitch).into_iter())
+                .map(|(side, along)| Place {
+                    side,
+                    along,
+                    width: wide,
+                })
+                .collect();
+            let (bites, high) = end_recesses(d, pick, &body, [long, wide], &places)?;
+            cut.recesses.clone_from(&bites);
+            end_metal = Some((bites, high));
+        }
+        lidded(&mut body, o, &cut);
     } else if lamp {
         let high = body.z1;
         body = lamps::array(size, high, long, pins, &recesses, o);
@@ -907,11 +1014,14 @@ pub(super) fn chip_array(
         } else {
             ends
         };
-        let lead = if lid {
+        let lead = if let Some((bites, high)) = &end_metal {
+            let bite = bites.get(i).copied().unwrap_or(Bite::hole(place, hole));
+            castellated::terminal(place, [edge, long], bite, *high, false)
+        } else if lid {
             place.castellation(edge, long, 0.6 * body.z1)
         } else if through {
             let high = base + if lamp { 0.0 } else { castellated::METAL };
-            castellated::terminal(place, [edge, long], hole, high, true)
+            castellated::terminal(place, [edge, long], Bite::hole(place, hole), high, true)
         } else {
             // The metal at an end of the body stands out of it there too.
             let width = w.pick(pick);
@@ -987,7 +1097,7 @@ pub(super) fn corner_concave(
     let mut body = ceramic_body(d, pick, o, bx.pick(pick), by.pick(pick));
     let lid = has_lid(prefix);
     if lid {
-        lidded(&mut body, o, false);
+        lidded(&mut body, o, &Cut::default());
     }
     let (lp, bp) = (l.pick(pick), b.pick(pick));
     let size = [across.length(), down.length()];
@@ -1442,7 +1552,13 @@ pub(super) fn chip_carrier(
         let edge = [body.x, body.y][k] / 2.0;
         let lead = if let Some(l) = own {
             holes.push(Bite::hole(place, hole));
-            castellated::terminal(place, [edge, l.pick(pick)], hole, 0.6 * body.z1, false)
+            castellated::terminal(
+                place,
+                [edge, l.pick(pick)],
+                Bite::hole(place, hole),
+                0.6 * body.z1,
+                false,
+            )
         } else {
             let [outer, contact] = [[ex, ey][k], spans[k]].map(|v| v.pick(pick) / 2.0);
             // The curl ends before the last lead of the side around the corner.
@@ -1458,7 +1574,7 @@ pub(super) fn chip_carrier(
         });
     }
     if leadless {
-        lidded(&mut body, o, false);
+        lidded(&mut body, o, &Cut::default());
         let size = [body.x, body.y];
         let room = [(pins_y, size[0]), (pins_x, size[1])].map(|(n, side)| {
             let last = (n as f64 - 1.0) / 2.0 * pitch + hole;

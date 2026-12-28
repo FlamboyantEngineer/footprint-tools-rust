@@ -2,7 +2,7 @@
 
 use super::{DFN, Outline, QFN, bsc, max, n, outline, r, tol};
 use crate::dim::Dim;
-use crate::spec::Family;
+use crate::spec::{Family, Form};
 
 pub(super) fn all() -> Vec<Outline> {
     let mut out = qfn();
@@ -427,5 +427,56 @@ fn small() -> Vec<Outline> {
             .typical(&["*"]),
         );
     }
+    out.extend(ceramic_lids());
     out
+}
+
+/// Crystals in black ceramic, its lid sealed with glass, with a terminal at each end: the size, the
+/// height, how far apart the terminals are and how wide.
+fn ceramic_lids() -> impl Iterator<Item = Outline> {
+    type Size = (&'static str, [Dim; 3], [f64; 2], &'static [&'static str]);
+    let sizes: [Size; 3] = [
+        (
+            "XTAL-5032-2",
+            [tol(5.00, 0.15), tol(3.20, 0.15), tol(1.20, 0.15)],
+            [2.40, 2.00],
+            &["CRYSTAL-5032-2PIN", "CRYSTAL_SMD_5032-2PIN"],
+        ),
+        (
+            "XTAL-6035-2",
+            [tol(6.00, 0.20), tol(3.50, 0.20), max(1.40)],
+            [3.00, 2.00],
+            &["CRYSTAL-6035-2PIN", "CRYSTAL_SMD_6035-2PIN"],
+        ),
+        (
+            "XTAL-8045-2",
+            [tol(8.00, 0.15), tol(4.50, 0.15), tol(1.60, 0.20)],
+            [5.00, 2.00],
+            &["CRYSTAL-8045-2PIN", "CRYSTAL_SMD_8045-2PIN"],
+        ),
+    ];
+    sizes.into_iter().map(|(id, [x, y, a], [gap, b], names)| {
+        let (long, wide) = (x.nominal(), y.nominal());
+        outline(
+            id,
+            "Common use (typical)",
+            format!("Crystal, {long} x {wide} mm, two terminals, ceramic lid"),
+            Family::ChipArray {
+                prefix: "XTALSC".into(),
+                pins: 2,
+            },
+            vec![
+                ("A", a),
+                ("D", y),
+                ("E", x),
+                ("L", tol((long - gap) / 2.0, 0.10)),
+                ("T", bsc(0.50)),
+                ("b", tol(b, 0.10)),
+                ("b3", bsc(1.00)),
+            ],
+        )
+        .form(Form::CeramicLid)
+        .names(names)
+        .typical(&["L", "T", "b", "b3"])
+    })
 }

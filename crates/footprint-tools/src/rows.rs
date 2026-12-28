@@ -767,12 +767,14 @@ const RAISED_COVER: &[Row] = &[
     may("D3", "Raised flat of the cover along Y"),
     may("S", "Width of the slope around the raised flat, from above"),
 ];
+const CERAMIC_LID: &[Row] = &[FLANK_WIDTH, FLANK_HEIGHT];
 const FLAT_COVER: &[Row] = &[SUBSTRATE, COVER_X, COVER_Y];
 
 pub(crate) fn of_form(form: Form) -> &'static [Row] {
     match form {
         Form::RaisedCover => RAISED_COVER,
         Form::FlatCover => FLAT_COVER,
+        Form::CeramicLid => CERAMIC_LID,
         _ => &[],
     }
 }

@@ -29,7 +29,7 @@ every outline at every pick, and [`tests/density.rs`](../crates/footprint-tools/
 
 ## 2. The outlines
 
-There are 2,110. `fptool list` prints them all with their sizes. An id is the standard's variation where
+There are 2,113. `fptool list` prints them all with their sizes. An id is the standard's variation where
 that is how the package is known, and otherwise its common name.
 
 | Ids | Family | Standard |
@@ -63,6 +63,7 @@ that is how the package is known, and otherwise its common name.
 | `MO-340-…` (`DFN1010-3`, `DFN1110-3`, `DFN1412-3`), `MO-343-…` (`SOD-882D`, `DFN1608-2`), `MO-236-AA` to `-AD`, `-EA` | `dfn` | JEDEC MO-340, MO-343, MO-236 |
 | `SC-102`, `SC-103` | `dfn` | JEITA |
 | `DFN1006-2`, `-3`, `DFN0603-2`, `XTAL-2016-4` to `-5032-4`, `OSC-3225-4` to `-7050-4` | `dfn` | typical |
+| `XTAL-5032-2`, `XTAL-6035-2`, `XTAL-8045-2` (ceramic lid) | `chip_array` | datasheets |
 | `MS-023-…`, `MS-027-…`, `MO-077-AF`, `MO-088-…`, `MO-091-…`, `MO-105-AA`, `MO-121-…`, `MO-123-AA`, `MO-124-…`, `MO-165-…`, `MO-181-AA`, `MO-199-…` (SOJ) | `small_outline` | the JEDEC registration of the id |
 | `MS-018-AA` to `-AG`, `MS-016-AA` to `-AE`, `MO-047-AH`, `MO-087-…` (PLCC); `LCC-16` to `-84`, `MO-041-…`, `MS-014-…` (LCC) | `chip_carrier` | JEDEC MS-018, MS-016, MO-047, MO-087; MS-004, MO-041, MS-014 |
 | `MO-082-…`, `MO-084-…`, `MO-114-…` (CQFP) | `chip_carrier` | JEDEC MO-082, MO-084, MO-114 |

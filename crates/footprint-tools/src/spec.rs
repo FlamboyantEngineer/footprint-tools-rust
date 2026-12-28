@@ -1162,6 +1162,9 @@ pub enum Form {
     RaisedCover,
     /// Contacts on a grid: a laminate under a metal cover that is flat on top.
     FlatCover,
+    /// Crystal or oscillator on a ceramic base: a lid of ceramic too, sealed with glass, not one of
+    /// metal.
+    CeramicLid,
 }
 
 impl Form {
@@ -1192,6 +1195,11 @@ impl Form {
             }
             Family::Bga { .. } | Family::GridArray { .. } => {
                 &[Form::Ceramic, Form::RaisedCover, Form::FlatCover]
+            }
+            Family::ChipArray { prefix, .. } | Family::Dfn { prefix, .. }
+                if ["XTAL", "OSC"].iter().any(|p| prefix.starts_with(p)) =>
+            {
+                &[Form::CeramicLid]
             }
             Family::Flange { .. } => &[
                 Form::OpenTab,
