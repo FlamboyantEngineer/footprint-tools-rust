@@ -420,7 +420,8 @@ fn polarity_band(x: f64, draft: f64, from_edge: bool) -> [f64; 2] {
     ]
 }
 
-/// How far metal in the top of a body stands out of it, so that it is seen.
+/// How far metal in a face of a body, or something else of another colour, stands out of it: in one
+/// plane a viewer could not tell which of the two is in front, and they would flicker.
 const SHOWN: f64 = 0.005;
 /// The least gap between the terminals of a no-lead package, and to its exposed pad, in the model.
 const LEAST_METAL_GAP: f64 = 0.1;
@@ -569,7 +570,11 @@ fn gull_wing(d: &Dims, pick: Pick, o: &Options, sides: &[(Side, usize)]) -> Resu
         o,
         body_x.pick(pick),
         body_y.pick(pick),
-        a1.pick(pick),
+        if exposed_size(d, o)?.is_some() {
+            a1.pick(pick).max(SHOWN)
+        } else {
+            a1.pick(pick)
+        },
     );
     if quad {
         quad_sides(&mut body, o);
@@ -755,7 +760,8 @@ fn no_lead(d: &Dims, pick: Pick, o: &Options, sides: &[(Side, usize)]) -> Result
     };
     let thickness = a3.pick(pick).min(body.z1 * 0.9);
     if let Some(cap) = d.get("E1").zip(d.get("D1")) {
-        body.kind = mold_cap(&body, [cap.0.pick(pick), cap.1.pick(pick)], thickness, o)?;
+        let size = [cap.0.pick(pick), cap.1.pick(pick)];
+        body.kind = mold_cap(&body, size, thickness - SHOWN, o)?;
         let ([x, y], inset) = ([body.x, body.y], 2.0 * body.inset());
         let flat = [x - inset, y - inset];
         body.panels = Some(vec![Panel::flat(Face::Top, [0.0, 0.0, body.z1], flat)]);
@@ -1388,14 +1394,18 @@ fn molded_flat(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Raw, E
     let thick = c.pick(pick);
     let folded = fam != LeadFamily::Flat;
     // Leads folded under the body lie in recesses of it.
-    let z0 = if folded { low.max(thick + 0.02) } else { low };
+    let z0 = if folded {
+        low.max(thick + 0.02)
+    } else {
+        low.max(SHOWN)
+    };
     let mut body = molded_body(d, pick, o, bx.pick(pick), by.pick(pick), z0);
     let tip = span.pick(pick) / 2.0;
     // They leave it at its middle, where it is widest.
     let middle = f64::midpoint(low, body.z1);
     let lamp = prefix.starts_with("LED");
     if lamp {
-        body = lamps::housing(d, pick, o, [body.x, body.y], [low, body.z1], 2);
+        body = lamps::housing(d, pick, o, [body.x, body.y], [low.max(SHOWN), body.z1], 2);
     }
     let powder = prefix.starts_with("IND");
     if powder {
@@ -1523,7 +1533,7 @@ const NO_LEADS: [&str; 4] = ["QFN", "SON", "DFN", "LGA"];
 fn custom(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Raw, Error> {
     let bx = d.need("E")?;
     let by = d.need("D")?;
-    let z0 = d.or("A1", Dim::basic(0.0)).pick(pick);
+    let z0 = d.or("A1", Dim::basic(0.0)).pick(pick).max(SHOWN);
     let mut body = molded_body(d, pick, o, bx.pick(pick), by.pick(pick), z0);
     if let Some(at) = o.body.at {
         body.at = at;

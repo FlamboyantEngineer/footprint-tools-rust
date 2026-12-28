@@ -619,7 +619,7 @@ pub(super) fn radial(
                 size = [wide.max(lp); 2];
                 if wide > lp + 0.05 {
                     // The bounds end at the flat, so their middle is beside that of the lens.
-                    let flat = lp / 2.0 + 0.02;
+                    let flat = lp / 2.0 + rounds::BESIDE;
                     let mut ring = rounds::flange(wide, flat);
                     let cut = (wide / 2.0 - flat).max(0.0);
                     middle = cut / 2.0;
