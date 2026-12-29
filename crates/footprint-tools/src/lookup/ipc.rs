@@ -1,10 +1,13 @@
 //! Names by the convention of IPC-7351 and IPC-7352: a prefix, then dimensions in hundredths of a
 //! millimetre, the pin count and the density level.
 
-use super::{Candidate, Named, Note, complete, unknown};
+use std::sync::OnceLock;
+
+use super::{Candidate, Named, Note, complete, generated, unknown};
 use crate::Error;
 use crate::ipc::Density;
-use crate::spec::Family;
+use crate::jedec::{self, Outline};
+use crate::spec::{Family, Naming};
 
 /// How the fields after a prefix are laid out.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -159,11 +162,14 @@ pub(super) fn read(text: &str) -> Option<Result<Vec<Candidate>, Error>> {
 /// The built-in transistor and bridge packages that have this name. The sizes in it are those of the whole
 /// part with its leads as they are mounted, so that they do not lead back to the rows.
 fn transistors(text: &str) -> Option<Vec<Candidate>> {
+    const PREFIXES: [&str; 2] = ["TO", "BR"];
+    /// Their names without the level.
+    static NAMES: OnceLock<Vec<(String, &'static Outline)>> = OnceLock::new();
     let level = |t: &str| {
         t.trim_end_matches(|c: char| c.is_ascii_alphabetic())
             .to_owned()
     };
-    let prefix = ["TO", "BR"].into_iter().find(|p| text.starts_with(p))?;
+    let prefix = PREFIXES.into_iter().find(|p| text.starts_with(p))?;
     let digits = &text[prefix.len()..];
     if !digits.starts_with(|c: char| c.is_ascii_digit()) {
         return None;
@@ -171,18 +177,19 @@ fn transistors(text: &str) -> Option<Vec<Candidate>> {
     let density = Density::ALL
         .into_iter()
         .find(|d| text.ends_with([d.suffix(), d.letter()]));
-    let found: Vec<Candidate> = crate::jedec::outlines()
-        .iter()
-        .filter(|o| o.family().prefix() == Some(prefix))
-        .filter(|o| {
-            let spec = crate::spec::Spec {
-                jedec: Some(o.id.clone()),
-                ..crate::spec::Spec::default()
-            };
-            crate::generate(&spec, crate::Pick::Nom, &std::collections::BTreeMap::new())
-                .is_ok_and(|g| level(&g.package.ipc_name) == level(text))
-        })
-        .map(|o| {
+    let names = NAMES.get_or_init(|| {
+        (jedec::outlines().iter())
+            .filter(|o| o.family.prefix().is_some_and(|p| PREFIXES.contains(&p)))
+            .filter_map(|o| {
+                let made = generated(o, Naming::Ipc)?;
+                Some((level(&made.package.ipc_name), o))
+            })
+            .collect()
+    });
+    let stem = level(text);
+    let found: Vec<Candidate> = (names.iter())
+        .filter(|(name, o)| *name == stem && o.family.prefix() == Some(prefix))
+        .map(|(_, o)| {
             let mut c = super::common::plain(o);
             c.spec.footprint.ipc.density = density;
             c

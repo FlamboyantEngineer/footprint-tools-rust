@@ -26,7 +26,7 @@ use serde::{Deserialize, Serialize};
 use crate::dim::{Dim, Table};
 use crate::jedec::{self, Outline};
 use crate::spec::{Family, Form, Naming, PinMap, Settings, Spec};
-use crate::{Error, Pick, generate_with, ipc::Density};
+use crate::{Error, Generated, Pick, generate_with, ipc::Density};
 
 pub use note::Note;
 
@@ -124,19 +124,8 @@ fn by_own_pads(text: &str) -> Option<Vec<Candidate>> {
         (jedec::outlines().iter())
             .filter(|o| o.has_own_pads())
             .filter_map(|o| {
-                let spec = Spec {
-                    jedec: Some(o.id.clone()),
-                    ..Spec::default()
-                };
-                let named = |naming| {
-                    let settings = Settings {
-                        naming,
-                        ..Settings::default()
-                    };
-                    generate_with(&spec, Pick::Nom, &BTreeMap::new(), &settings)
-                        .map(|g| g.footprint.name.to_uppercase())
-                };
-                Some(([named(Naming::Ipc).ok()?, named(Naming::Kicad).ok()?], o))
+                let named = |naming| Some(generated(o, naming)?.footprint.name.to_uppercase());
+                Some(([named(Naming::Ipc)?, named(Naming::Kicad)?], o))
             })
             .collect()
     });
@@ -157,6 +146,20 @@ fn by_own_pads(text: &str) -> Option<Vec<Candidate>> {
         })
         .collect();
     (!found.is_empty()).then_some(found)
+}
+
+/// What an outline makes as it is, for the names that follow from its dimensions. It takes the whole
+/// package, so keep what is read from it.
+fn generated(o: &Outline, naming: Naming) -> Option<Generated> {
+    let spec = Spec {
+        jedec: Some(o.id.clone()),
+        ..Spec::default()
+    };
+    let settings = Settings {
+        naming,
+        ..Settings::default()
+    };
+    generate_with(&spec, Pick::Nom, &BTreeMap::new(), &settings).ok()
 }
 
 /// The prefixes of the IPC names that [`find`] reads, those with the same fields behind them
