@@ -134,6 +134,7 @@ pub mod plan;
 mod plane;
 mod resistance;
 mod rows;
+mod schema;
 mod seat;
 pub mod shape;
 pub mod solid;
