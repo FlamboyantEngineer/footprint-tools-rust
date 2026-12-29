@@ -5,7 +5,9 @@ use ecad_model::Diagnostic;
 use super::forms::{PARTS, bar, bent, block, body, part, rod, tipped};
 use super::lamps;
 use super::rounds::{self, Axis, Foot};
-use super::{Dims, Options, Raw, Slot, along_positions, corners, hundredths, land_shape};
+use super::{
+    Dims, Options, Raw, Slot, along_positions, corners, even_pins, hundredths, land_shape,
+};
 use crate::Error;
 use crate::codes;
 use crate::dim::{Dim, Pick};
@@ -965,11 +967,7 @@ pub(super) fn dual_in_line(
     prefix: &str,
     pins: usize,
 ) -> Result<Raw, Error> {
-    if pins == 0 || !pins.is_multiple_of(2) {
-        return invalid(format!(
-            "a two-row package needs an even number of positions, not {pins}"
-        ));
-    }
+    even_pins(pins)?;
     let (e, row, b) = (
         d.need("e")?.nominal(),
         d.need("eA")?.nominal(),

@@ -1,10 +1,10 @@
 //! The forms of leads and bodies that are neither gull wings, flat terminals nor balls.
 
-use super::{Options, free_land, land_shape};
+use super::{Options, Slot, free_land, land_shape};
 use crate::ipc::LandPair;
 use crate::package::{BodyKind, Land, Lead, Part, Seat, Section, Shape, Side};
 use crate::plan;
-use crate::solid::{Material, Rgba, Tip, signed_area};
+use crate::solid::{Material, Rgba, Tip};
 
 /// A box as a shape.
 pub(super) fn block(min: [f64; 3], max: [f64; 3]) -> Shape {
@@ -20,7 +20,6 @@ pub(super) fn block(min: [f64; 3], max: [f64; 3]) -> Shape {
 pub(super) fn stepped(place: Place, ends: [f64; 3], halves: [f64; 2], thickness: f64) -> Shape {
     let [inner, shoulder, outer] = ends;
     let [near, far] = halves;
-    let (o, a) = (place.side.out(), place.side.along());
     let line = [
         (inner, -near),
         (shoulder, -near),
@@ -31,14 +30,8 @@ pub(super) fn stepped(place: Place, ends: [f64; 3], halves: [f64; 2], thickness:
         (shoulder, near),
         (inner, near),
     ];
-    let at = |(s, w): (f64, f64)| {
-        let w = w + place.along;
-        [o[0] * s + a[0] * w, o[1] * s + a[1] * w]
-    };
+    let at = |(s, w)| place.side.at(s, w + place.along);
     let mut ring: Vec<[f64; 2]> = line.into_iter().map(at).collect();
-    if o[0] * a[1] - o[1] * a[0] < 0.0 {
-        ring.reverse();
-    }
     ring.dedup();
     Shape::Prism {
         ring,
@@ -123,6 +116,23 @@ pub(super) fn tipped(mut shape: Shape, at: [Tip; 2]) -> Shape {
 /// Least height of the narrow part of a J-lead above the board, mm.
 const NARROW: f64 = 1.0;
 
+/// A terminal at the left end of a part and one at the right, `width` wide, on their lands.
+pub(super) fn two_ends(
+    width: f64,
+    pair: LandPair,
+    o: &Options,
+    lead: impl Fn(Place) -> Lead,
+) -> Vec<Slot> {
+    let places = [Side::Left, Side::Right].map(|side| Place {
+        side,
+        along: 0.0,
+        width,
+    });
+    (places.into_iter().zip(["1", "2"]))
+        .map(|(place, id)| Slot::new(place.land(id, pair, o), lead(place)))
+        .collect()
+}
+
 /// A place in a row of leads.
 #[derive(Clone, Copy)]
 pub(super) struct Place {
@@ -135,17 +145,12 @@ pub(super) struct Place {
 impl Place {
     /// The point `s` out from the package centre.
     pub fn at(self, s: f64) -> [f64; 2] {
-        let (o, a) = (self.side.out(), self.side.along());
-        [o[0] * s + a[0] * self.along, o[1] * s + a[1] * self.along]
+        self.side.at(s, self.along)
     }
 
     /// Its land, one of a pair at the ends of a lead.
     pub fn land(self, id: impl Into<String>, pair: LandPair, o: &Options) -> Land {
-        let size = if self.side.out()[0] == 0.0 {
-            [pair.x, pair.length()]
-        } else {
-            [pair.length(), pair.x]
-        };
+        let size = self.side.size(pair.length(), pair.x);
         Land {
             side: Some(self.side),
             ..free_land(id, self.at(pair.pitch() / 2.0), size, land_shape(o), o)
@@ -155,16 +160,8 @@ impl Place {
     /// An outline in plan, counter-clockwise, of points that say how far in they are from the side,
     /// `edge` from the package centre, and how far along it from the place.
     pub fn ring(self, edge: f64, points: Vec<[f64; 2]>) -> Vec<[f64; 2]> {
-        let (out, along) = (self.side.out(), self.side.along());
-        let at = |[deep, v]: [f64; 2]| {
-            let (s, w) = (edge - deep, self.along + v);
-            [out[0] * s + along[0] * w, out[1] * s + along[1] * w]
-        };
-        let mut ring: Vec<[f64; 2]> = points.into_iter().map(at).collect();
-        if signed_area(&ring) < 0.0 {
-            ring.reverse();
-        }
-        ring
+        let points = points.into_iter();
+        (self.side).ring(points.map(|[deep, v]| [edge - deep, self.along + v]))
     }
 
     /// A strip as wide as the lead that follows a line of distances from the centre and heights.
@@ -178,17 +175,11 @@ impl Place {
 
     /// The lead that stands on the board from `inner` to `outer`.
     pub fn lead(self, inner: f64, outer: f64, shapes: Vec<Shape>) -> Lead {
-        let deep = outer - inner;
-        let size = if self.side.out()[0] == 0.0 {
-            [self.width, deep]
-        } else {
-            [deep, self.width]
-        };
         Lead::Formed {
             side: Some(self.side),
             seat: Seat {
                 center: self.at(f64::midpoint(inner, outer)),
-                size,
+                size: self.side.size(outer - inner, self.width),
                 round: false,
             },
             shapes,
