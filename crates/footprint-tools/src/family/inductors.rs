@@ -10,7 +10,7 @@ use crate::model::{self, colors};
 use crate::package::{Body, BodyKind, Lead, Outline, Part, Section, Shape};
 use crate::panel::Panel;
 use crate::plan;
-use crate::solid::{Material, signed_area};
+use crate::solid::{Material, counter_clockwise, signed_area};
 use crate::spec::{Face, Form};
 
 /// How far the ends of a tower's flanges reach across, as a part of its width.
@@ -329,10 +329,8 @@ fn recess(s: &Sizes) -> f64 {
 }
 
 /// The upper part of a shield, with the hole for the core.
-fn shield(ring: Vec<[f64; 2]>, mut hole: Vec<[f64; 2]>, z: [f64; 2]) -> Part {
-    if signed_area(&hole) < 0.0 {
-        hole.reverse();
-    }
+fn shield(ring: Vec<[f64; 2]>, hole: Vec<[f64; 2]>, z: [f64; 2]) -> Part {
+    let hole = counter_clockwise(hole);
     ferrite("shield", Shape::Frame { ring, hole, z })
 }
 
