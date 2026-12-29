@@ -1582,10 +1582,12 @@ mod tests {
     #[cfg(feature = "step")]
     #[test]
     fn the_model_changes_color_and_place() {
-        let before = soic();
+        // Pin 1 has its own finish. The seven other leads share a solid id.
+        let before = board("jedec = 'MS-012-AA'\nmodel.colors = { pin_1 = '#00ff00' }");
         let model = &before.components[0].models[0];
         let parts = crate::parts::of_supplied(model, &outline(&before)).unwrap();
         let lead = parts.iter().find(|p| p.pads == ["1"]).unwrap();
+        assert!(parts.iter().any(|p| p.pads.len() == 7));
         let json = format!(
             r##"{{"model":{{"colors":{{"{}":"#ff0000"}},"offset":[0,0,1]}}}}"##,
             lead.id

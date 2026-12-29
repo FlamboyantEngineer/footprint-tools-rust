@@ -11,10 +11,10 @@ use serde_json::Value;
 use super::fixture::{all, bga, made, qfn};
 
 /// The entities of a STEP file by number: keyword and arguments.
-struct Step(HashMap<usize, (String, String)>);
+pub struct Step(pub HashMap<usize, (String, String)>);
 
 impl Step {
-    fn read(text: &str) -> Self {
+    pub fn read(text: &str) -> Self {
         let entity = |line: &str| {
             let (id, rest) = line.strip_prefix('#')?.split_once('=')?;
             let (kind, args) = rest.strip_suffix(");")?.split_once('(')?;
@@ -30,7 +30,7 @@ impl Step {
     }
 
     /// The entities that one refers to, in order.
-    fn refs(&self, id: usize, kind: &str) -> Vec<usize> {
+    pub fn refs(&self, id: usize, kind: &str) -> Vec<usize> {
         let args = self.get(id, kind).split('#').skip(1);
         args.map(|s| {
             let end = s.find(|c: char| !c.is_ascii_digit()).unwrap_or(s.len());
@@ -47,7 +47,7 @@ impl Step {
     }
 
     /// Origin, axis and reference direction.
-    fn placement(&self, id: usize) -> [[f64; 3]; 3] {
+    pub fn placement(&self, id: usize) -> [[f64; 3]; 3] {
         let r = self.refs(id, "AXIS2_PLACEMENT_3D");
         [
             self.numbers(r[0], "CARTESIAN_POINT"),
@@ -56,7 +56,7 @@ impl Step {
         ]
     }
 
-    fn vertex(&self, id: usize) -> [f64; 3] {
+    pub fn vertex(&self, id: usize) -> [f64; 3] {
         self.numbers(self.refs(id, "VERTEX_POINT")[0], "CARTESIAN_POINT")
     }
 

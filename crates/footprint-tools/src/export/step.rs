@@ -3,7 +3,7 @@
 //!
 //! Each connected shell of a [`Solid`] becomes a `MANIFOLD_SOLID_BREP`, or a `BREP_WITH_VOIDS` where
 //! there are hollows in it, named after the solid
-//! (`body`, `pin_1`, `marking_date_code`), so CAD tools list the parts and markings by name.
+//! (`body`, `pin_1`, `marking_date_code`). Copies of a pin carry their names on assembly occurrences.
 //! Colours are `STYLED_ITEM`s on the solids, which KiCad, `FreeCAD` and the MCAD tools read.
 
 use std::collections::{HashMap, HashSet};
@@ -16,6 +16,8 @@ use crate::model::Model;
 use crate::solid::{
     Curve, CurveShape, Exact, P3, Rgba, Solid, add, cross, dot, normalize, scale, sub,
 };
+
+mod pins;
 
 /// Header information.
 #[derive(Debug, Clone, Default)]
@@ -134,15 +136,30 @@ fn hollows(s: &Solid, shells: Vec<Vec<usize>>) -> Vec<(Vec<usize>, Vec<Vec<usize
     all.into_iter().map(|(_, f, voids)| (f, voids)).collect()
 }
 
-/// Writes the model as a STEP file. The colour of a [`Plating`](crate::solid::Plating) has its id as
-/// its name, by which `pcb-scene3d` knows it.
+/// Writes the model as a STEP file. Repeated pins share a solid, with a named placement for
+/// each copy. The colour of a [`Plating`](crate::solid::Plating) carries its id as its name.
 pub fn write(model: &Model, info: &StepInfo) -> String {
+    let (body, pins) = pins::group(&model.solids);
+    file(body, pins, info, |_| "")
+}
+
+/// Writes separate solids in model order, for readers that edit each pin by its solid id.
+pub fn write_flat(model: &Model, info: &StepInfo) -> String {
     write_named(model, info, |_| "")
 }
 
-/// Like [`write()`], with a name for each colour, by which `pcb-scene3d` knows its finish.
+/// Like [`write_flat`], with a name for each colour, by which `pcb-scene3d` knows its finish.
 pub(crate) fn write_named(
     model: &Model,
+    info: &StepInfo,
+    name_of: impl Fn(Rgba) -> &'static str,
+) -> String {
+    file(model.solids.iter().collect(), Vec::new(), info, name_of)
+}
+
+fn file(
+    body: Vec<&Solid>,
+    pins: Vec<pins::Pin<'_>>,
     info: &StepInfo,
     name_of: impl Fn(Rgba) -> &'static str,
 ) -> String {
@@ -187,20 +204,7 @@ pub(crate) fn write_named(
         "APPLICATION_PROTOCOL_DEFINITION('international standard','automotive_design',2000,#{app})"
     ));
     let pctx = w.add(format_args!("PRODUCT_CONTEXT('',#{app},'mechanical')"));
-    let product = w.add(format_args!("PRODUCT({0},{0},'',(#{pctx}))", text(name)));
-    w.add(format_args!(
-        "PRODUCT_RELATED_PRODUCT_CATEGORY('part',$,(#{product}))"
-    ));
-    let pdf = w.add(format_args!(
-        "PRODUCT_DEFINITION_FORMATION('','',#{product})"
-    ));
-    let pdctx = w.add(format_args!(
-        "PRODUCT_DEFINITION_CONTEXT('part definition',#{app},'design')"
-    ));
-    let pd = w.add(format_args!(
-        "PRODUCT_DEFINITION('design','',#{pdf},#{pdctx})"
-    ));
-    let pds = w.add(format_args!("PRODUCT_DEFINITION_SHAPE('','',#{pd})"));
+    let root = product(&mut w, name, app, pctx);
     let len = w.add(format_args!(
         "(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT(.MILLI.,.METRE.))"
     ));
@@ -221,15 +225,117 @@ pub(crate) fn write_named(
     let x = w.add(format_args!("DIRECTION('',(1.,0.,0.))"));
     let origin = w.add(format_args!("AXIS2_PLACEMENT_3D('',#{o},#{z},#{x})"));
 
+    let mut styled = Vec::new();
+    if pins.is_empty() {
+        representation(&mut w, name, root, body, ctx, origin, &mut styled);
+    } else {
+        let mut children = Vec::new();
+        if !body.is_empty() {
+            let base = product(&mut w, "body", app, pctx);
+            let shape = representation(&mut w, "body", base, body, ctx, origin, &mut styled);
+            let place = placement(&mut w, [0.0; 3], [0.0, 0.0, 1.0]);
+            children.push(("body", base, shape, place));
+        }
+        let mut axes = [Some(x), None, None, None];
+        for pin in pins {
+            let name = &pin.solid.name;
+            let part = product(&mut w, name, app, pctx);
+            let shape = representation(&mut w, name, part, [pin.solid], ctx, origin, &mut styled);
+            for p in pin.places {
+                let across = axes[p.quarters].get_or_insert_with(|| {
+                    direction(&mut w, pins::turn([1.0, 0.0, 0.0], p.quarters))
+                });
+                let at = point(&mut w, p.at);
+                let place = w.add(format_args!("AXIS2_PLACEMENT_3D('',#{at},#{z},#{across})"));
+                children.push((p.name, part, shape, place));
+            }
+        }
+        let mut places = vec![origin];
+        places.extend(children.iter().map(|c| c.3));
+        let rep = w.add(format_args!(
+            "SHAPE_REPRESENTATION({},({}),#{ctx})",
+            text(name),
+            list(&places)
+        ));
+        root.link(&mut w, rep);
+        for (i, (name, child, shape, place)) in children.into_iter().enumerate() {
+            let usage = w.add(format_args!(
+                "NEXT_ASSEMBLY_USAGE_OCCURRENCE('{}',{},'',#{},#{},$)",
+                i + 1,
+                text(name),
+                root.definition,
+                child.definition
+            ));
+            let of = w.add(format_args!("PRODUCT_DEFINITION_SHAPE('','',#{usage})"));
+            let from = w.add(format_args!(
+                "ITEM_DEFINED_TRANSFORMATION('','',#{origin},#{place})"
+            ));
+            let relation = w.add(format_args!(
+                "(REPRESENTATION_RELATIONSHIP('','',#{shape},#{rep})\
+                 REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(#{from})\
+                 SHAPE_REPRESENTATION_RELATIONSHIP())"
+            ));
+            w.add(format_args!(
+                "CONTEXT_DEPENDENT_SHAPE_REPRESENTATION(#{relation},#{of})"
+            ));
+        }
+    }
+    colors(&mut w, ctx, styled, name_of);
+    format!("{head}{}ENDSEC;\nEND-ISO-10303-21;\n", w.out)
+}
+
+#[derive(Clone, Copy)]
+struct Product {
+    definition: usize,
+    shape: usize,
+}
+
+impl Product {
+    fn link(self, w: &mut Writer, rep: usize) {
+        w.add(format_args!(
+            "SHAPE_DEFINITION_REPRESENTATION(#{},#{rep})",
+            self.shape
+        ));
+    }
+}
+
+fn product(w: &mut Writer, name: &str, app: usize, pctx: usize) -> Product {
+    let product = w.add(format_args!("PRODUCT({0},{0},'',(#{pctx}))", text(name)));
+    w.add(format_args!(
+        "PRODUCT_RELATED_PRODUCT_CATEGORY('part',$,(#{product}))"
+    ));
+    let pdf = w.add(format_args!(
+        "PRODUCT_DEFINITION_FORMATION('','',#{product})"
+    ));
+    let pdctx = w.add(format_args!(
+        "PRODUCT_DEFINITION_CONTEXT('part definition',#{app},'design')"
+    ));
+    let definition = w.add(format_args!(
+        "PRODUCT_DEFINITION('design','',#{pdf},#{pdctx})"
+    ));
+    let shape = w.add(format_args!(
+        "PRODUCT_DEFINITION_SHAPE('','',#{definition})"
+    ));
+    Product { definition, shape }
+}
+
+fn representation<'a>(
+    w: &mut Writer,
+    name: &str,
+    product: Product,
+    solids: impl IntoIterator<Item = &'a Solid>,
+    ctx: usize,
+    origin: usize,
+    styled: &mut Vec<(usize, &'a Solid)>,
+) -> usize {
     let mut items = vec![origin];
-    let mut styled: Vec<(usize, &Solid)> = Vec::new();
     // Flat marking ink: surface models, in a surface representation tied to the solids'.
     let mut surfaces = Vec::new();
-    for s in &model.solids {
+    for s in solids {
         if s.sheet {
             let shells: Vec<String> = shells(s)
                 .iter()
-                .map(|f| format!("#{}", write_shell(&mut w, s, f)))
+                .map(|f| format!("#{}", write_shell(w, s, f)))
                 .collect();
             if !shells.is_empty() {
                 let model = w.add(format_args!(
@@ -243,20 +349,20 @@ pub(crate) fn write_named(
             continue;
         }
         if let Some(exact) = s.exact {
-            let brep = write_exact(&mut w, &s.name, exact);
+            let brep = write_exact(w, &s.name, exact);
             items.push(brep);
             styled.push((brep, s));
             continue;
         }
         for (outer, voids) in hollows(s, shells(s)) {
-            let shell = write_shell(&mut w, s, &outer);
+            let shell = write_shell(w, s, &outer);
             let name = text(&s.name);
             let brep = if voids.is_empty() {
                 w.add(format_args!("MANIFOLD_SOLID_BREP({name},#{shell})"))
             } else {
                 let mut within = Vec::with_capacity(voids.len());
                 for faces in voids {
-                    let shell = write_shell(&mut w, s, &faces);
+                    let shell = write_shell(w, s, &faces);
                     within.push(w.add(format_args!("ORIENTED_CLOSED_SHELL('',*,#{shell},.T.)")));
                 }
                 let within = list(&within);
@@ -271,9 +377,7 @@ pub(crate) fn write_named(
         text(name),
         list(&items)
     ));
-    w.add(format_args!(
-        "SHAPE_DEFINITION_REPRESENTATION(#{pds},#{rep})"
-    ));
+    product.link(w, rep);
     if !surfaces.is_empty() {
         surfaces.insert(0, origin);
         let msr = w.add(format_args!(
@@ -286,6 +390,15 @@ pub(crate) fn write_named(
         ));
     }
 
+    rep
+}
+
+fn colors(
+    w: &mut Writer,
+    ctx: usize,
+    styled: Vec<(usize, &Solid)>,
+    name_of: impl Fn(Rgba) -> &'static str,
+) {
     // Colours, one style per distinct colour and plating.
     let mut styles: HashMap<([u32; 4], Option<&str>), usize> = HashMap::new();
     let mut styled_items = Vec::new();
@@ -330,7 +443,6 @@ pub(crate) fn write_named(
             list(&styled_items)
         ));
     }
-    format!("{head}{}ENDSEC;\nEND-ISO-10303-21;\n", w.out)
 }
 
 fn point(w: &mut Writer, p: [f64; 3]) -> usize {

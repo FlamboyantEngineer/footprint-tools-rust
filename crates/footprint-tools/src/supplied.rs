@@ -1191,6 +1191,7 @@ pub use file::{CONVERTED, LEFT_OUT, ModelFile, place, place_on_board, triangles}
 
 #[cfg(feature = "models")]
 mod file {
+    use std::borrow::Cow;
     use std::collections::{BTreeMap, BTreeSet};
     use std::sync::Arc;
 
@@ -1388,10 +1389,55 @@ mod file {
         )
     }
 
+    /// The STEP reader gathers all uses of one solid into one mesh. For picking a generated
+    /// pin, separate those uses again. Faces have their own vertices even on a common edge.
+    #[cfg(feature = "step")]
+    fn separate_pins(mesh: &Mesh) -> Vec<Mesh> {
+        use std::collections::HashMap;
+
+        use ecad_model::sets::Sets;
+
+        let triangles = mesh.indices.as_chunks::<3>().0;
+        let mut count = triangles.len();
+        let mut joined = Sets::new(count);
+        let mut at = HashMap::new();
+        for (i, t) in triangles.iter().enumerate() {
+            for &v in t {
+                let point = mesh.positions[v as usize].map(|x| mm(f64::from(x)));
+                if let Some(other) = at.insert(point, i)
+                    && joined.join(other, i)
+                {
+                    count -= 1;
+                }
+            }
+        }
+        drop(at);
+        // A repeated mesh has the same triangles at every placement. Keep it together
+        // if the triangles do not tell the placements apart.
+        let most = crate::validate::MAX_PINS.max(crate::validate::MAX_ROWS.pow(2));
+        if !(2..=most).contains(&count) || !triangles.len().is_multiple_of(count) {
+            return Vec::new();
+        }
+        let mut pins = BTreeMap::<_, Mesh>::new();
+        for (i, t) in triangles.iter().enumerate() {
+            let pin = pins.entry(joined.find(i)).or_default();
+            for &v in t {
+                pin.indices.push(pin.positions.len() as u32);
+                pin.positions.push(mesh.positions[v as usize]);
+                pin.normals.push(mesh.normals[v as usize]);
+            }
+        }
+        let size = triangles.len() / count;
+        if pins.values().any(|p| p.triangle_count() != size) {
+            return Vec::new();
+        }
+        pins.into_values().collect()
+    }
+
     /// The meshes of a file, each with whether the file says that it is metal, as the parts that they
     /// are on the footprint.
     fn drawn<'a>(
-        meshes: impl Iterator<Item = (&'a Mesh, bool)>,
+        meshes: impl Iterator<Item = (Cow<'a, Mesh>, bool)>,
         parts: &[crate::parts::Part],
     ) -> View {
         let mut out = Vec::with_capacity(parts.len());
@@ -1403,6 +1449,7 @@ mod file {
             let Some((lo, hi)) = mesh.bounds() else {
                 continue;
             };
+            let mesh = mesh.into_owned();
             out.push(NamedMesh {
                 name: part.id.clone(),
                 role: None,
@@ -1414,9 +1461,9 @@ mod file {
                 plating: None,
                 contact,
                 mesh: crate::solid::Mesh {
-                    positions: mesh.positions.clone(),
-                    normals: mesh.normals.clone(),
-                    indices: mesh.indices.clone(),
+                    positions: mesh.positions,
+                    normals: mesh.normals,
+                    indices: mesh.indices,
                 },
                 bounds: [lo, hi].map(|p| p.map(f64::from)),
             });
@@ -1789,18 +1836,41 @@ mod file {
             };
             #[cfg(feature = "step")]
             if placed.format == ModelFormat::Step {
-                use crate::parts::{placed as described, read_step};
                 let colored = (self.colored.as_ref())
                     .filter(|c| c.choices.is_empty() && Arc::ptr_eq(&c.data, data));
                 let colors = colored.map(|c| c.parts.clone());
-                if colors.is_some() || Arc::ptr_eq(&self.bytes, data) {
-                    let found = self.solids()?;
-                    let parts = described(found, &colors.unwrap_or_default(), placed, site);
-                    return Ok(drawn(found.iter().map(|p| (&p.mesh, false)), &parts));
+                let fresh;
+                let found = if colors.is_some() || Arc::ptr_eq(&self.bytes, data) {
+                    self.solids()?
+                } else {
+                    fresh = crate::parts::read_step(name, placed.format, data)?;
+                    &fresh
+                };
+                let colors = colors.unwrap_or_default();
+                let assembly = found.iter().any(|p| p.name.starts_with("pin_"))
+                    && std::str::from_utf8(data).is_ok_and(|text| {
+                        text.contains("'footprint-tools','footprint-tools'")
+                            && text.contains("=NEXT_ASSEMBLY_USAGE_OCCURRENCE(")
+                    });
+                let mut meshes = Vec::with_capacity(found.len());
+                for (i, p) in found.iter().enumerate() {
+                    if assembly && p.name.starts_with("pin_") {
+                        let pins = separate_pins(&p.mesh);
+                        if !pins.is_empty() {
+                            meshes.extend(pins.into_iter().map(|m| (i, Cow::Owned(m))));
+                            continue;
+                        }
+                    }
+                    meshes.push((i, Cow::Borrowed(&p.mesh)));
                 }
-                let found = read_step(name, placed.format, data)?;
-                let parts = described(&found, &[], placed, site);
-                return Ok(drawn(found.iter().map(|p| (&p.mesh, false)), &parts));
+                let shapes = meshes.iter().map(|(i, mesh)| {
+                    let p = &found[*i];
+                    let color = colors.get(*i).copied().flatten().or(p.color);
+                    let triangles = crate::parts::where_put(placed, mesh);
+                    (p.id.clone(), String::new(), color, triangles)
+                });
+                let parts = crate::parts::describe_at(shapes.collect(), site);
+                return Ok(drawn(meshes.into_iter().map(|(_, m)| (m, false)), &parts));
             }
             #[cfg(not(feature = "step"))]
             if placed.format == ModelFormat::Step {
@@ -1818,7 +1888,8 @@ mod file {
             });
             let parts = crate::parts::describe_at(shapes.collect(), site);
             let metal = |m: &&Mesh| material(m).is_some_and(|m| m.metallic > 0.5);
-            Ok(drawn(meshes.iter().map(|m| (*m, metal(m))), &parts))
+            let meshes = meshes.iter().map(|m| (Cow::Borrowed(*m), metal(m)));
+            Ok(drawn(meshes, &parts))
         }
 
         /// Like [`place`], for this file whatever `spec.file` says. With the same colours and
@@ -1918,7 +1989,7 @@ mod tests {
 
         let spec = Spec::from_toml("jedec = 'SOT-23'").expect("a spec");
         let made = generate(&spec, Pick::Nom, &BTreeMap::new()).expect("generates");
-        let step = export::step::write(&made.model, &export::step::StepInfo::default());
+        let step = export::step::write_flat(&made.model, &export::step::StepInfo::default());
         let mut file = ModelFile::new("a.step", step.as_bytes());
         let mut own = SuppliedModel {
             file: "a.step".into(),

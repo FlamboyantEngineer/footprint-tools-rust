@@ -1,7 +1,8 @@
 //! Generated packages as explicit recommendations and as components.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
+use crate::component::Step;
 use crate::outlines;
 use footprint_tools::component::{self, Appearance, Component, Visibility};
 use footprint_tools::explicit::{self, Mounting, Population};
@@ -165,17 +166,40 @@ fn a_result_is_data() {
     assert!(whole.get("model").is_none());
 }
 
-/// The least and the greatest coordinates of the points of a STEP file.
+/// Bounds of the STEP vertices after placing every copy of each part.
 fn step_bounds(text: &str) -> [[f64; 3]; 2] {
+    let file = Step::read(text);
+    let assembly = text.contains("ITEM_DEFINED_TRANSFORMATION(");
     let mut bounds = [[f64::INFINITY; 3], [f64::NEG_INFINITY; 3]];
-    for vertex in text.split("VERTEX_POINT('',#").skip(1) {
-        let id = vertex.split(')').next().unwrap();
-        let point = text.split(&format!("\n#{id}=CARTESIAN_POINT('',(")).nth(1);
-        let point = point.unwrap().split(')').next().unwrap();
-        for (k, v) in point.split(',').enumerate() {
-            let v: f64 = v.parse().unwrap();
-            bounds[0][k] = bounds[0][k].min(v);
-            bounds[1][k] = bounds[1][k].max(v);
+    for (&id, (kind, args)) in &file.0 {
+        let (part, at, u, v) = if args.starts_with("REPRESENTATION_RELATIONSHIP(") {
+            // The child starts at the origin. Its X axis turns about Z.
+            let relation = file.refs(id, kind);
+            let transform = file.refs(relation[2], "ITEM_DEFINED_TRANSFORMATION");
+            let [at, _, [u, v, _]] = file.placement(transform[1]);
+            (relation[0], at, u, v)
+        } else if !assembly && kind == "ADVANCED_BREP_SHAPE_REPRESENTATION" {
+            (id, [0.0; 3], 1.0, 0.0)
+        } else {
+            continue;
+        };
+        let mut pending = vec![part];
+        let mut seen = HashSet::new();
+        while let Some(item) = pending.pop() {
+            if !seen.insert(item) {
+                continue;
+            }
+            let kind = &file.0[&item].0;
+            if kind == "VERTEX_POINT" {
+                let [x, y, z] = file.vertex(item);
+                let placed = [u * x - v * y + at[0], v * x + u * y + at[1], z + at[2]];
+                for (k, p) in placed.into_iter().enumerate() {
+                    bounds[0][k] = bounds[0][k].min(p);
+                    bounds[1][k] = bounds[1][k].max(p);
+                }
+            } else {
+                pending.extend(file.refs(item, kind));
+            }
         }
     }
     bounds
@@ -199,6 +223,9 @@ fn a_component_its_step_file_and_its_lands_have_one_origin() {
         let own = step::write(&made.model, &info);
         let model = made.model_about_body();
         let text = step::write(&model, &info);
+        if id == "MS-012-AA" {
+            assert!(text.contains("ITEM_DEFINED_TRANSFORMATION("));
+        }
         for kind in ["ADVANCED_FACE(", "CYLINDRICAL_SURFACE(", "PLANE("] {
             assert_eq!(
                 text.matches(kind).count(),
