@@ -48,8 +48,7 @@ pub(super) fn over_die(
     let far = reach - 0.75 * (long[0] + long[1]);
     let area = |s: [f64; 2]| {
         let corner = |s: f64, t: f64| [0, 1].map(|k| out[k] * s + along[k] * t);
-        let (p, q) = (corner(s[0], at - half), corner(s[1], at + half));
-        Area { lo: p, hi: p }.with(Area { lo: q, hi: q })
+        Area::between(corner(s[0], at - half), corner(s[1], at + half))
     };
     let name = format!("pin_{}", lead.number);
     vec![
@@ -110,10 +109,7 @@ pub(super) fn pellet(
         if tab > near {
             let half = (0.12 * wide).min(anode.width / 2.0);
             let x = [-toward * near, -toward * (tab + 0.02)];
-            let wire = Area {
-                lo: [x[0].min(x[1]), b.at[1] - half],
-                hi: [x[0].max(x[1]), b.at[1] + half],
-            };
+            let wire = Area::between([x[0], b.at[1] - half], [x[1], b.at[1] + half]);
             let name = format!("pin_{}", anode.number);
             solids.push(metal(&name, wire, anode.z));
         }
@@ -124,10 +120,7 @@ pub(super) fn pellet(
         let half = (0.35 * wide).min(cathode.width / 2.0);
         let strip = |from: f64| {
             let x = [toward * from, toward * end];
-            Area {
-                lo: [x[0].min(x[1]), b.at[1] - half],
-                hi: [x[0].max(x[1]), b.at[1] + half],
-            }
+            Area::between([x[0], b.at[1] - half], [x[1], b.at[1] + half])
         };
         if end - post > 0.01 {
             let name = format!("pin_{}", cathode.number);

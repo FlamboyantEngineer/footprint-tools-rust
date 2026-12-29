@@ -1,6 +1,8 @@
 //! The forms of leads and bodies that are neither gull wings, flat terminals nor balls.
 
-use crate::package::{BodyKind, Lead, Part, Seat, Section, Shape, Side};
+use super::{Options, free_land, land_shape};
+use crate::ipc::LandPair;
+use crate::package::{BodyKind, Land, Lead, Part, Seat, Section, Shape, Side};
 use crate::plan;
 use crate::solid::{Material, Rgba, Tip, signed_area};
 
@@ -135,6 +137,19 @@ impl Place {
     pub fn at(self, s: f64) -> [f64; 2] {
         let (o, a) = (self.side.out(), self.side.along());
         [o[0] * s + a[0] * self.along, o[1] * s + a[1] * self.along]
+    }
+
+    /// Its land, one of a pair at the ends of a lead.
+    pub fn land(self, id: impl Into<String>, pair: LandPair, o: &Options) -> Land {
+        let size = if self.side.out()[0] == 0.0 {
+            [pair.x, pair.length()]
+        } else {
+            [pair.length(), pair.x]
+        };
+        Land {
+            side: Some(self.side),
+            ..free_land(id, self.at(pair.pitch() / 2.0), size, land_shape(o), o)
+        }
     }
 
     /// An outline in plan, counter-clockwise, of points that say how far in they are from the side,

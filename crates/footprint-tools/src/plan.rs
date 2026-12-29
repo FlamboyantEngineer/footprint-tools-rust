@@ -4,6 +4,8 @@
 use i_overlay::core::fill_rule::FillRule;
 use i_overlay::float::simplify::SimplifyShape;
 
+use crate::area::Area;
+
 /// A closed ring of points.
 pub type Ring = Vec<[f64; 2]>;
 
@@ -12,9 +14,19 @@ const QUARTER: usize = 4;
 
 /// The box between two corners given in any order, counter-clockwise.
 pub fn rect(b: [f64; 4]) -> Ring {
-    let (x0, x1) = (b[0].min(b[2]), b[0].max(b[2]));
-    let (y0, y1) = (b[1].min(b[3]), b[1].max(b[3]));
-    vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1]]
+    Area::between([b[0], b[1]], [b[2], b[3]]).ring()
+}
+
+/// A ring with its coordinates multiplied by `signs`, 1 or -1 each, that runs the way it did.
+pub(crate) fn mirrored(mut ring: Ring, signs: [f64; 2]) -> Ring {
+    for p in &mut ring {
+        *p = [p[0] * signs[0], p[1] * signs[1]];
+    }
+    // One reflection turns the ring around.
+    if signs[0] * signs[1] < 0.0 {
+        ring.reverse();
+    }
+    ring
 }
 
 /// The union of counter-clockwise rings: outlines counter-clockwise, holes clockwise.
@@ -211,6 +223,16 @@ pub(crate) fn contains(ring: &[[f64; 2]], p: [f64; 2]) -> bool {
 mod tests {
     use super::*;
     use crate::solid::signed_area;
+
+    #[test]
+    fn a_mirrored_ring_runs_the_same_way() {
+        let ring = vec![[1.0, 0.0], [3.0, 0.0], [3.0, 2.0]];
+        for signs in [[1.0, 1.0], [-1.0, 1.0], [1.0, -1.0], [-1.0, -1.0]] {
+            let turned = mirrored(ring.clone(), signs);
+            assert_eq!(signed_area(&turned), signed_area(&ring), "{signs:?}");
+            assert!(turned.contains(&[3.0 * signs[0], 2.0 * signs[1]]));
+        }
+    }
 
     #[test]
     fn comb_union_grows_and_rounds() {

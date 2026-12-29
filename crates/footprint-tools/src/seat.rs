@@ -4,8 +4,10 @@
 use ecad_model::geometry::{Coord, Point, Size};
 
 use crate::Generated;
+use crate::area::{Area, bounds};
 use crate::explicit::{Contact, Envelope, Mounting};
 use crate::package::{Land, LandShape, Lead};
+use crate::plan::contains;
 
 /// Millimetres to nanometres, even, so that the centre of the length lies on the grid.
 pub(crate) fn even(v: f64) -> Coord {
@@ -17,55 +19,42 @@ pub(crate) fn nm(v: f64) -> Coord {
     ecad_model::geometry::mm(v)
 }
 
-/// A box in plan, millimetres, and whether the contact is round.
+/// Where a contact stands in plan, and whether it is round.
 #[derive(Clone, Copy)]
-struct Area {
-    lo: [f64; 2],
-    hi: [f64; 2],
+struct Foot {
+    area: Area,
     round: bool,
 }
 
-impl Area {
+impl Foot {
     fn about(center: [f64; 2], size: [f64; 2], round: bool) -> Self {
-        Area {
-            lo: [center[0] - size[0] / 2.0, center[1] - size[1] / 2.0],
-            hi: [center[0] + size[0] / 2.0, center[1] + size[1] / 2.0],
-            round,
-        }
+        let area = Area::about(center, size);
+        Foot { area, round }
     }
 
-    fn center(self) -> [f64; 2] {
-        [0, 1].map(|k| f64::midpoint(self.lo[k], self.hi[k]))
+    fn square(area: Area) -> Self {
+        Foot { area, round: false }
     }
 
-    fn size(self) -> [f64; 2] {
-        [0, 1].map(|k| self.hi[k] - self.lo[k])
+    fn with(self, o: Foot) -> Foot {
+        Foot::square(self.area.with(o.area))
     }
 
-    fn with(self, o: Area) -> Area {
-        Area {
-            lo: [0, 1].map(|k| self.lo[k].min(o.lo[k])),
-            hi: [0, 1].map(|k| self.hi[k].max(o.hi[k])),
-            round: false,
-        }
-    }
-
-    fn within(self, o: Area) -> Area {
-        Area {
-            lo: [0, 1].map(|k| self.lo[k].max(o.lo[k])),
-            hi: [0, 1].map(|k| self.hi[k].min(o.hi[k])),
+    fn within(self, o: Area) -> Foot {
+        Foot {
+            area: self.area.within(o),
             round: self.round,
         }
     }
 
     fn is_empty(self) -> bool {
-        (0..2).any(|k| self.hi[k] - self.lo[k] < 0.001)
+        self.area.size().iter().any(|v| *v < 0.001)
     }
 }
 
 impl Lead {
     /// Where the lead stands on the board, or goes through it.
-    fn seat(&self) -> Area {
+    fn seat(&self) -> Foot {
         let row = |side: crate::package::Side, along: f64, width: f64, from: f64, to: f64| {
             let (o, a) = (side.out(), side.along());
             let mid = f64::midpoint(from, to);
@@ -75,7 +64,7 @@ impl Lead {
                 [to - from, width]
             };
             let center = [o[0] * mid + a[0] * along, o[1] * mid + a[1] * along];
-            Area::about(center, size, false)
+            Foot::about(center, size, false)
         };
         match self {
             Lead::GullWing {
@@ -102,27 +91,14 @@ impl Lead {
                 edge,
                 ..
             } => row(*side, *along, *width, edge - length, *edge),
-            Lead::Ball { at, diameter, .. } => Area::about(*at, [*diameter; 2], true),
-            Lead::Box { min, max } | Lead::EndCap { min, max, .. } => Area {
-                lo: [min[0], min[1]],
-                hi: [max[0], max[1]],
-                round: false,
-            },
-            Lead::Formed { seat, .. } => Area::about(seat.center, seat.size, seat.round),
+            Lead::Ball { at, diameter, .. } => Foot::about(*at, [*diameter; 2], true),
+            Lead::Box { min, max } | Lead::EndCap { min, max, .. } => {
+                Foot::square(Area::under(*min, *max))
+            }
+            Lead::Formed { seat, .. } => Foot::about(seat.center, seat.size, seat.round),
             Lead::Prism { ring, .. } => {
-                let mut area = Area {
-                    lo: [f64::INFINITY; 2],
-                    hi: [f64::NEG_INFINITY; 2],
-                    round: false,
-                };
-                for p in ring {
-                    area = area.with(Area {
-                        lo: *p,
-                        hi: *p,
-                        round: false,
-                    });
-                }
-                area
+                let [lo, hi] = bounds(ring);
+                Foot::square(Area { lo, hi })
             }
         }
     }
@@ -130,67 +106,36 @@ impl Lead {
 
 /// The part of `seat` that the land covers. A round contact keeps its centre and shrinks. A
 /// corner of a contact that a rounded corner of the land leaves out draws the contact in.
-fn covered(seat: Area, l: &Land) -> Area {
+fn covered(seat: Foot, l: &Land) -> Foot {
     let [lo, hi] = l.bounds();
+    let whole = Area { lo, hi };
     let quarter = (l.rotation / 90.0 - (l.rotation / 90.0).round()).abs() < 1e-9;
     let short = l.size[0].min(l.size[1]);
     let (area, radius) = match &l.shape {
-        LandShape::Polygon(ring) => (Area::about(l.center, copper_box(ring, l.size), false), 0.0),
-        LandShape::Rect => (
-            Area {
-                lo,
-                hi,
-                round: false,
-            },
-            0.0,
-        ),
-        LandShape::RoundRect(k) => (
-            Area {
-                lo,
-                hi,
-                round: false,
-            },
-            k * short,
-        ),
-        LandShape::Oval | LandShape::Circle => (
-            Area {
-                lo,
-                hi,
-                round: false,
-            },
-            short / 2.0,
-        ),
+        LandShape::Polygon(ring) => (Area::about(l.center, copper_box(ring, l.size)), 0.0),
+        LandShape::Rect => (whole, 0.0),
+        LandShape::RoundRect(k) => (whole, k * short),
+        LandShape::Oval | LandShape::Circle => (whole, short / 2.0),
         LandShape::Chamfered {
             chamfer, radius, ..
-        } => (
-            Area {
-                lo,
-                hi,
-                round: false,
-            },
-            radius.max(*chamfer * 2.0),
-        ),
+        } => (whole, radius.max(*chamfer * 2.0)),
     };
     if !quarter {
         // A box about the centre that every turn of the land covers.
         let side = short / std::f64::consts::SQRT_2 * 0.99;
-        return seat.within(Area::about(l.center, [side; 2], false));
+        return seat.within(Area::about(l.center, [side; 2]));
     }
     // Curves are flattened when the fit is checked: stay clear of the edges of a land with any.
     let edge = if radius > 0.0 { 0.002 } else { 0.0 };
     // So does what solder mask covers.
     let edge = edge + l.mask_margin.map_or(0.0, |m| (-m).max(0.0));
-    let area = Area {
-        lo: area.lo.map(|v| v + edge),
-        hi: area.hi.map(|v| v - edge),
-        round: false,
-    };
+    let area = area.grown(-edge);
     if seat.round {
-        let c = seat.center();
+        let c = seat.area.center();
         let room = (0..2)
             .map(|k| (c[k] - area.lo[k]).min(area.hi[k] - c[k]))
-            .fold(seat.size()[0] / 2.0, f64::min);
-        return Area::about(c, [2.0 * room; 2], true);
+            .fold(seat.area.size()[0] / 2.0, f64::min);
+        return Foot::about(c, [2.0 * room; 2], true);
     }
     let seat = seat.within(area);
     // How far the corner of the contact is from the centre of the land's corner.
@@ -200,9 +145,9 @@ fn covered(seat: Area, l: &Land) -> Area {
             .any(|(right, top)| {
                 let past = |k: usize, high: bool| {
                     if high {
-                        seat.hi[k] - (area.hi[k] - radius)
+                        seat.area.hi[k] - (area.hi[k] - radius)
                     } else {
-                        area.lo[k] + radius - seat.lo[k]
+                        area.lo[k] + radius - seat.area.lo[k]
                     }
                 };
                 let (x, y) = (past(0, right), past(1, top));
@@ -213,27 +158,12 @@ fn covered(seat: Area, l: &Land) -> Area {
     }
     // Inside this much, no corner reaches past a rounded one; the rest is for flattened arcs.
     let inset = radius * (1.0 - std::f64::consts::FRAC_1_SQRT_2) + 0.002;
-    seat.within(Area {
-        lo: area.lo.map(|v| v + inset),
-        hi: area.hi.map(|v| v - inset),
-        round: false,
-    })
+    seat.within(area.grown(-inset))
 }
 
 /// The box about the centre of a free-form land that is all copper: the land's `size`, drawn in
 /// from rounded corners.
 fn copper_box(ring: &[[f64; 2]], size: [f64; 2]) -> [f64; 2] {
-    let inside = |p: [f64; 2]| {
-        let mut odd = false;
-        for (i, a) in ring.iter().enumerate() {
-            let b = ring[(i + 1) % ring.len()];
-            let crosses = (a[1] > p[1]) != (b[1] > p[1]);
-            if crosses && p[0] < (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0] {
-                odd = !odd;
-            }
-        }
-        odd
-    };
     // Steps of 2 %, each a little further in than what is tested.
     (0..45)
         .map(|k| 1.0 - 0.02 * f64::from(k))
@@ -241,7 +171,7 @@ fn copper_box(ring: &[[f64; 2]], size: [f64; 2]) -> [f64; 2] {
         .find(|s| {
             [(-0.5, -0.5), (-0.5, 0.5), (0.5, -0.5), (0.5, 0.5)]
                 .into_iter()
-                .all(|(x, y)| inside([s[0] * x, s[1] * y]))
+                .all(|(x, y)| contains(ring, [s[0] * x, s[1] * y]))
         })
         .map_or([0.0; 2], |s| s.map(|v| v - 0.004))
 }
@@ -277,36 +207,35 @@ pub(crate) fn contacts(made: &Generated) -> Vec<Seated<'_>> {
                 continue;
             }
             let [lo, hi] = land.bounds();
-            let own = Area {
-                lo,
-                hi,
+            let own = Foot {
+                area: Area { lo, hi },
                 round: land.shape == LandShape::Circle,
             };
             // Lands that stay apart have a lead each, in the same order.
             let seat = if pin.lands.len() > 1 && pin.leads.len() == pin.lands.len() {
                 pin.leads.get(i).map(Lead::seat)
             } else {
-                pin.leads.iter().map(Lead::seat).reduce(Area::with)
+                pin.leads.iter().map(Lead::seat).reduce(Foot::with)
             };
-            let mut area = seat.unwrap_or(own);
+            let mut foot = seat.unwrap_or(own);
             if land.drill.is_none() {
-                area = covered(area, land);
-                if area.is_empty() {
-                    area = covered(own, land);
+                foot = covered(foot, land);
+                if foot.is_empty() {
+                    foot = covered(own, land);
                 }
             }
-            let (c, s) = (area.center(), area.size());
+            let (c, s) = (foot.area.center(), foot.area.size());
             let size = Size::new(even(s[0]), even(s[1]));
             out.push(Seated {
                 contact: Contact {
                     id: land.number.clone(),
                     center: Point::new(nm(c[0] - origin[0]), nm(c[1] - origin[1])),
-                    size: if area.round {
+                    size: if foot.round {
                         Size::new(size.width, size.width)
                     } else {
                         size
                     },
-                    envelope: if area.round {
+                    envelope: if foot.round {
                         Envelope::Circle
                     } else {
                         Envelope::Rect

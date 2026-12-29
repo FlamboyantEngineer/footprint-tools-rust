@@ -7,6 +7,7 @@ use super::{Dims, Options, SHOWN, rounds};
 use crate::dim::Pick;
 use crate::model::colors;
 use crate::package::{Body, Part, PlateAxis, Shape};
+use crate::plan;
 use crate::solid::{Material, Rgba};
 use crate::spec::Finish;
 
@@ -48,21 +49,14 @@ fn marked(x: f64, y: f64, cut: f64) -> Vec<[f64; 2]> {
 
 /// An outline whose cut corner is at the first pin, turned so that it is at `corner`: 1 to 4,
 /// counterclockwise from the first pin.
-fn cut_at(corner: u8, mut ring: Vec<[f64; 2]>) -> Vec<[f64; 2]> {
-    let [sx, sy] = match corner {
+fn cut_at(corner: u8, ring: Vec<[f64; 2]>) -> Vec<[f64; 2]> {
+    let signs = match corner {
         2 => [1.0, -1.0],
         3 => [-1.0, -1.0],
         4 => [-1.0, 1.0],
         _ => return ring,
     };
-    for p in &mut ring {
-        *p = [p[0] * sx, p[1] * sy];
-    }
-    // A mirrored outline runs the other way round.
-    if sx * sy < 0.0 {
-        ring.reverse();
-    }
-    ring
+    plan::mirrored(ring, signs)
 }
 
 /// The light in a housing: one chip, or one for each colour when there are leads for that.

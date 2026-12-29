@@ -8,6 +8,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use ecad_model::geometry::Color;
 #[cfg(feature = "serde")]
 use serde::Serialize;
 
@@ -16,6 +17,16 @@ pub type P3 = [f64; 3];
 
 /// sRGB colour with alpha, components in `[0, 1]`.
 pub type Rgba = [f32; 4];
+
+/// The colour as `#rrggbb`, without its alpha.
+///
+/// ```
+/// assert_eq!(footprint_tools::solid::hex([1.0, 0.5, 0.0, 1.0]), "#ff8000");
+/// ```
+pub fn hex([r, g, b, _]: Rgba) -> String {
+    let [r, g, b] = [r, g, b].map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8);
+    Color::rgb(r, g, b).hex()
+}
 
 /// A closed polyhedral solid.
 #[derive(Debug, Clone, PartialEq)]
@@ -1763,15 +1774,7 @@ impl Solid {
 
     /// Bounding box.
     pub fn bounds(&self) -> (P3, P3) {
-        let mut lo = [f64::INFINITY; 3];
-        let mut hi = [f64::NEG_INFINITY; 3];
-        for v in &self.vertices {
-            for k in 0..3 {
-                lo[k] = lo[k].min(v[k]);
-                hi[k] = hi[k].max(v[k]);
-            }
-        }
-        (lo, hi)
+        crate::area::bounds(&self.vertices).into()
     }
 
     /// Enclosed volume (divergence theorem), positive for an outward-oriented shell.

@@ -458,8 +458,7 @@ impl ViewerApp {
         }
         let color = |name: &str| {
             let mut all = g.model.solids.iter();
-            all.find(|s| s.name == name)
-                .map_or([128; 3], |s| params::bytes(s.color))
+            all.find(|s| s.name == name).map_or([0.5; 4], |s| s.color)
         };
         self.params.made = [color("body"), color(&first_lead(&g))];
         let b = &g.package.body;
@@ -468,7 +467,7 @@ impl ViewerApp {
             .solids
             .iter()
             .find(|s| s.name.starts_with("marking_"));
-        self.params.ink = printed.map_or([0xD1; 3], |s| params::bytes(s.color));
+        self.params.ink = printed.map_or([0.82; 4], |s| s.color);
         self.params.automatic = if spec.markings.is_empty() {
             let printed = g.model.markings.iter().map(|m| Marking {
                 name: m.name.clone(),

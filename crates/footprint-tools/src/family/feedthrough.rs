@@ -3,7 +3,7 @@
 
 use super::castellated::{Bite, METAL};
 use super::forms::{PARTS, Place, block, body};
-use super::surface::{keep_apart, land_of, part_terminals};
+use super::surface::{keep_apart, part_terminals};
 use super::{Dims, Options, Raw, Slot, hundredths, shorter};
 use crate::Error;
 use crate::dim::{Dim, Pick};
@@ -76,11 +76,7 @@ pub(super) fn chip(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Ra
                 (true, Some(_)) => around(place, [lp / 2.0, long], tp),
                 (false, _) => around(place, [wp / 2.0, deep], tp),
             };
-            Slot {
-                id: id.to_owned(),
-                land: land_of(id, place, pair, o),
-                lead: Some(lead),
-            }
+            Slot::new(place.land(id, pair, o), lead)
         })
         .collect();
     let (least, between) = (o.settings.least_gap(), o.settings.wide_gap());

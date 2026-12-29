@@ -10,6 +10,7 @@ use i_overlay::core::fill_rule::FillRule;
 use i_overlay::core::overlay_rule::OverlayRule;
 use i_overlay::float::single::SingleFloatOverlay;
 
+use crate::area::bounds;
 use crate::solid::{Curve, P3, Solid, add, cross, dot, plane_axes, scale, signed_area, sub};
 
 type P2 = [f64; 2];
@@ -227,20 +228,13 @@ impl Face {
             points.map(|p| [dot(p, u), dot(p, v)]).collect()
         };
         let holes = s.face_holes(i).iter().map(|h| flat(h));
-        let bounds = outline.iter().map(point).fold(
-            ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]),
-            |(lo, hi), p| {
-                let k = [0, 1, 2];
-                (k.map(|k| lo[k].min(p[k])), k.map(|k| hi[k].max(p[k])))
-            },
-        );
         Self {
             u,
             v,
             normal,
             at: sum / outline.len().max(1) as f64,
             rings: std::iter::once(flat(outline)).chain(holes).collect(),
-            bounds,
+            bounds: bounds(outline.iter().map(point)).into(),
             curved: s.face_curve(i).is_some() || s.is_blended(i),
         }
     }

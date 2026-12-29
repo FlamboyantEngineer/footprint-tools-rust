@@ -2,6 +2,7 @@
 
 use super::{Dims, SHOWN};
 use crate::Error;
+use crate::area::bounds;
 use crate::dim::Pick;
 use crate::package::{Body, Lead, PlateAxis, Shape};
 
@@ -23,15 +24,7 @@ pub(super) fn reach(metal: &Lead, body: &Body) -> Option<[[f64; 2]; 2]> {
     };
     let half = [body.x / 2.0, body.y / 2.0];
     let out = |p: &[f64; 2]| (0..2).any(|k| (p[k] - body.at[k]).abs() > half[k] + 1e-6);
-    corners.iter().any(out).then(|| {
-        let edge = |k: usize, pick: fn(f64, f64) -> f64, from: f64| {
-            corners.iter().map(|p| p[k]).fold(from, pick)
-        };
-        [
-            [0, 1].map(|k| edge(k, f64::min, f64::INFINITY)),
-            [0, 1].map(|k| edge(k, f64::max, f64::NEG_INFINITY)),
-        ]
-    })
+    corners.iter().any(out).then(|| bounds(&corners))
 }
 
 /// How high a slug under the body goes that stands out of its ends.

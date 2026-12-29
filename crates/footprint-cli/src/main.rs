@@ -41,6 +41,7 @@ use footprint_tools::kinds::{self, Positions};
 use footprint_tools::library::{self, Files, KicadOptions, Part};
 use footprint_tools::lookup::{self, Candidate, Origin};
 use footprint_tools::pdf::Document;
+use footprint_tools::solid::hex;
 use footprint_tools::spec::{
     Corners, MarkingDirection, Naming, Row, SilkPolarity, Silkscreen, SuppliedModel, Vias,
 };
@@ -305,10 +306,7 @@ fn run_parts(args: &[String]) -> Result<(), String> {
         "id", "color", "pads", "from (mm)", "to (mm)"
     ))?;
     for p in parts {
-        let color = p.color.map_or("none".to_owned(), |c| {
-            let [r, g, b] = [c[0], c[1], c[2]].map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8);
-            format!("#{r:02x}{g:02x}{b:02x}")
-        });
+        let color = p.color.map_or("none".to_owned(), hex);
         let point = |v: [f64; 3]| format!("{:.2}, {:.2}, {:.2}", v[0], v[1], v[2]);
         say(&format!(
             "{:<20} {color:<8} {:<10} {:<28} {:<28} {}",

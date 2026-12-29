@@ -1,7 +1,7 @@
 //! Outlines of no-lead packages with two or four rows of terminals, by their registrations.
 
-use super::{DFN, Names, Outline, bsc, max, n, outline, r, tol};
-use crate::dim::{Dim, Qualifier};
+use super::{DFN, Names, Outline, bsc, max, n, outline, r, reference, tol};
+use crate::dim::Dim;
 use crate::spec::Family;
 
 pub(super) fn all() -> Vec<Outline> {
@@ -16,19 +16,6 @@ pub(super) fn all() -> Vec<Outline> {
             _ => o,
         })
         .collect()
-}
-
-/// A row that the standards give for reference.
-fn about(v: f64) -> Dim {
-    Dim {
-        qualifier: Qualifier::Reference,
-        ..bsc(v)
-    }
-}
-
-/// Whole numbers without decimals.
-fn mm(v: f64) -> String {
-    format!("{v}")
 }
 
 /// Height of the body and of its terminals.
@@ -46,8 +33,8 @@ impl High {
     fn rows(self) -> [(&'static str, Dim); 3] {
         let a1 = ("A1", n(0.00, 0.02, 0.05));
         match self {
-            High::V => [("A", n(0.80, 0.90, 1.00)), a1, ("A3", about(0.20))],
-            High::W => [("A", n(0.70, 0.75, 0.80)), a1, ("A3", about(0.20))],
+            High::V => [("A", n(0.80, 0.90, 1.00)), a1, ("A3", reference(0.20))],
+            High::W => [("A", n(0.70, 0.75, 0.80)), a1, ("A3", reference(0.20))],
             High::U => [("A", n(0.50, 0.60, 0.65)), a1, ("A3", max(0.22))],
         }
     }
@@ -241,13 +228,9 @@ fn quad() -> Vec<Outline> {
                 ("L", dim(l)),
             ]);
             outline(
-                format!("{kind}-{pins}-{}x{}-{e}", mm(bx), mm(by)),
+                format!("{kind}-{pins}-{bx}x{by}-{e}"),
                 standard,
-                format!(
-                    "{kind}-{pins}, {} x {} mm body, {e} mm pitch",
-                    mm(bx),
-                    mm(by)
-                ),
+                format!("{kind}-{pins}, {bx} x {by} mm body, {e} mm pitch"),
                 Family::NoLeadQuad {
                     pins_x: x,
                     pins_y: y,
@@ -290,7 +273,7 @@ fn quad_punched() -> Vec<Outline> {
                 vec![
                     ("A", a),
                     ("A1", n(0.00, 0.01, 0.05)),
-                    ("A3", about(0.20)),
+                    ("A3", reference(0.20)),
                     ("b", width(e)),
                     ("D", bsc(body)),
                     ("D1", bsc(body - 0.25)),
@@ -322,9 +305,9 @@ fn quad_small() -> Vec<Outline> {
         let pins = 2 * (x + y);
         out.push(
             outline(
-                format!("UQFN-{pins}-{}x{}-0.4", mm(bx), mm(by)),
+                format!("UQFN-{pins}-{bx}x{by}-0.4"),
                 "JEDEC MO-288",
-                format!("UQFN-{pins}, {} x {} mm body, 0.4 mm pitch", mm(bx), mm(by)),
+                format!("UQFN-{pins}, {bx} x {by} mm body, 0.4 mm pitch"),
                 Family::NoLeadQuad {
                     pins_x: x,
                     pins_y: y,
@@ -332,7 +315,7 @@ fn quad_small() -> Vec<Outline> {
                 vec![
                     ("A", r(0.50, 0.65)),
                     ("A1", r(0.00, 0.05)),
-                    ("A3", about(0.15)),
+                    ("A3", reference(0.15)),
                     ("b", width(0.4)),
                     ("D", bsc(by)),
                     ("E", bsc(bx)),
@@ -367,7 +350,7 @@ fn quad_small() -> Vec<Outline> {
                 vec![
                     ("A", a),
                     ("A1", r(0.00, 0.05)),
-                    ("A3", about(0.15)),
+                    ("A3", reference(0.15)),
                     ("b", n(0.15, 0.20, 0.25)),
                     ("D", bsc(by)),
                     ("E", bsc(1.6)),
@@ -407,7 +390,7 @@ fn quad_thick() -> Vec<Outline> {
             vec![
                 ("A", n(2.00, 2.10, 2.20)),
                 ("A1", n(0.00, 0.02, 0.05)),
-                ("A3", about(0.50)),
+                ("A3", reference(0.50)),
                 ("b", n(0.40, 0.50, 0.60)),
                 ("D", bsc(body)),
                 ("E", bsc(body)),
@@ -440,7 +423,7 @@ fn quad_thick() -> Vec<Outline> {
                 vec![
                     ("A", a),
                     ("A1", r(0.00, 0.05)),
-                    ("A3", about(0.20)),
+                    ("A3", reference(0.20)),
                     ("b", width(0.65)),
                     ("D", bsc(body)),
                     ("E", bsc(body)),
@@ -512,7 +495,7 @@ fn dual() -> Vec<Outline> {
     for (pins, [bx, by], e, [px, py], l) in rows {
         let loose = px.maximum() - px.minimum() < 0.11;
         let made = outline(
-            format!("DFN-{pins}-{}x{}-{e}", mm(bx), mm(by)),
+            format!("DFN-{pins}-{bx}x{by}-{e}"),
             if loose {
                 "JEDEC MO-229 (exposed pad typical)"
             } else {
@@ -550,7 +533,7 @@ fn dual() -> Vec<Outline> {
             vec![
                 ("A", n(0.50, 0.55, 0.65)),
                 ("A1", n(0.00, 0.02, 0.05)),
-                ("A3", about(0.15)),
+                ("A3", reference(0.15)),
                 ("b", width(0.5)),
                 ("D", bsc(2.0)),
                 ("E", bsc(3.0)),
@@ -580,7 +563,7 @@ fn dual_small() -> Vec<Outline> {
         let mut table = vec![
             ("A", a),
             ("A1", r(0.00, 0.05)),
-            ("A3", about(0.12)),
+            ("A3", reference(0.12)),
             ("b", b),
             ("D", bsc(by)),
             ("E", bsc(bx)),
@@ -593,11 +576,7 @@ fn dual_small() -> Vec<Outline> {
             outline(
                 id,
                 standard,
-                format!(
-                    "SON-{pins}, {} x {} mm body, {high} mm high, {e} mm pitch",
-                    mm(bx),
-                    mm(by)
-                ),
+                format!("SON-{pins}, {bx} x {by} mm body, {high} mm high, {e} mm pitch"),
                 Family::NoLeadDual { pins },
                 table,
             )
@@ -769,16 +748,14 @@ fn dual_thick() -> Vec<Outline> {
                 format!("MO-245-{high}{v}"),
                 "JEDEC MO-245",
                 format!(
-                    "DFN-{pins}, {} x {} mm body, {} mm high, {e} mm pitch",
-                    mm(bx),
-                    mm(by),
+                    "DFN-{pins}, {bx} x {by} mm body, {} mm high, {e} mm pitch",
                     a.maximum()
                 ),
                 Family::NoLeadDual { pins },
                 vec![
                     ("A", a),
                     ("A1", n(0.00, 0.02, 0.05)),
-                    ("A3", about(a3)),
+                    ("A3", reference(a3)),
                     ("b", b),
                     ("D", bsc(by)),
                     ("E", bsc(bx)),
@@ -951,12 +928,12 @@ fn dual_wide() -> Vec<Outline> {
             outline(
                 id,
                 standard,
-                format!("SON-{pins}, {} x {} mm body, {e} mm pitch", mm(bx), mm(by)),
+                format!("SON-{pins}, {bx} x {by} mm body, {e} mm pitch"),
                 Family::NoLeadDual { pins },
                 vec![
                     ("A", a),
                     ("A1", r(0.00, 0.05)),
-                    ("A3", about(0.15)),
+                    ("A3", reference(0.15)),
                     ("b", b),
                     ("D", bsc(by)),
                     ("E", bsc(bx)),

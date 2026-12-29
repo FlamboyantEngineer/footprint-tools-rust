@@ -93,8 +93,7 @@ pub(super) fn case(asked: &Inside, pkg: &Package, all: &mut [Solid]) -> Result<V
         }
     };
     let high = to - from;
-    let corners = ring.iter().map(|p| Area { lo: *p, hi: *p });
-    let Some(outline) = corners.reduce(Area::with) else {
+    let Some(outline) = Area::around(ring) else {
         return Ok(Vec::new());
     };
     let side = SIDE * outline.size()[0];

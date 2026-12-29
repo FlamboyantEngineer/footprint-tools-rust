@@ -11,6 +11,7 @@ use super::{
     Placement, Role, SourceMesh, View, from_ecad,
 };
 use crate::Generated;
+use crate::area::joined;
 use crate::cover::COVER;
 use crate::inside;
 use crate::seat;
@@ -152,7 +153,6 @@ pub enum Faces {
 pub fn drawn(made: &Generated, faces: Faces) -> View {
     let ep = exposed(made);
     let numbers: BTreeSet<&str> = made.package.lands().map(|l| l.number.as_str()).collect();
-    let mut bounds = [[f64::INFINITY; 3], [f64::NEG_INFINITY; 3]];
     let mut meshes = Vec::with_capacity(made.model.solids.len());
     let solids = match faces {
         Faces::All => without_walls(&made.model),
@@ -171,11 +171,6 @@ pub fn drawn(made: &Generated, faces: Faces) -> View {
             && !["body", "lid", COVER].contains(&s.name.as_str());
         let known = !metal && !inside::NAMES.contains(&s.name.as_str());
         let role = known.then(|| role(made, s, contact, ep));
-        let (lo, hi) = s.bounds();
-        for k in 0..3 {
-            bounds[0][k] = bounds[0][k].min(lo[k]);
-            bounds[1][k] = bounds[1][k].max(hi[k]);
-        }
         let slot = match s.material {
             Material::Body => 0,
             Material::Metal => 1,
@@ -192,8 +187,11 @@ pub fn drawn(made: &Generated, faces: Faces) -> View {
             },
             material: Some(s.material),
             mesh,
-            bounds: [lo, hi],
+            bounds: s.bounds().into(),
         });
     }
-    View { meshes, bounds }
+    View {
+        bounds: joined(meshes.iter().map(|m| m.bounds)),
+        meshes,
+    }
 }

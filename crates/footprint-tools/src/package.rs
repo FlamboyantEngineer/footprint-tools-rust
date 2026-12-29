@@ -3,6 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::area::bounds;
 use crate::boolean::common_area;
 use crate::panel::Panel;
 use crate::plan;
@@ -225,6 +226,30 @@ fn polygon_slot_ring(copper: &[[f64; 2]], slot: HoleSlot, width: f64) -> f64 {
 }
 
 impl Land {
+    /// A land for a surface contact with paste on all of it, by the board's own mask rule, that is
+    /// not turned and belongs to no row.
+    pub fn new(
+        number: impl Into<String>,
+        center: [f64; 2],
+        size: [f64; 2],
+        shape: LandShape,
+    ) -> Self {
+        Land {
+            number: number.into(),
+            center,
+            size,
+            rotation: 0.0,
+            shape,
+            drill: None,
+            slot: None,
+            paste: None,
+            paste_margin: 0.0,
+            mask: None,
+            mask_margin: None,
+            side: None,
+        }
+    }
+
     /// A free-form land grown under the mask keeps the first opening box as its anchor.
     pub(crate) fn ring_size(&self) -> [f64; 2] {
         match (&self.shape, self.mask_margin) {
@@ -281,22 +306,13 @@ impl Land {
     #[must_use]
     pub fn opening(&self, a: &Aperture) -> Land {
         let (s, c) = self.rotation.to_radians().sin_cos();
+        let center = [
+            self.center[0] + a.center[0] * c - a.center[1] * s,
+            self.center[1] + a.center[0] * s + a.center[1] * c,
+        ];
         Land {
-            number: String::new(),
-            center: [
-                self.center[0] + a.center[0] * c - a.center[1] * s,
-                self.center[1] + a.center[0] * s + a.center[1] * c,
-            ],
-            size: a.size,
             rotation: self.rotation,
-            shape: a.shape.clone(),
-            drill: None,
-            slot: None,
-            paste: None,
-            paste_margin: 0.0,
-            mask: None,
-            mask_margin: None,
-            side: None,
+            ..Land::new("", center, a.size, a.shape.clone())
         }
     }
 
@@ -304,16 +320,10 @@ impl Land {
     pub fn bounds(&self) -> [[f64; 2]; 2] {
         let (s, c) = self.rotation.to_radians().sin_cos();
         if let LandShape::Polygon(p) = &self.shape {
-            let mut lo = [f64::INFINITY; 2];
-            let mut hi = [f64::NEG_INFINITY; 2];
-            for q in p {
+            return bounds(p.iter().map(|q| {
                 let turned = [q[0] * c - q[1] * s, q[0] * s + q[1] * c];
-                for k in 0..2 {
-                    lo[k] = lo[k].min(self.center[k] + turned[k]);
-                    hi[k] = hi[k].max(self.center[k] + turned[k]);
-                }
-            }
-            return [lo, hi];
+                [0, 1].map(|k| self.center[k] + turned[k])
+            }));
         }
         let (hx, hy) = (self.size[0] / 2.0, self.size[1] / 2.0);
         let ex = (hx * c).abs() + (hy * s).abs();
@@ -1143,18 +1153,13 @@ mod tests {
     #[test]
     fn a_turned_polygon_has_turned_bounds() {
         let land = Land {
-            number: "1".into(),
-            center: [10.0, -5.0],
-            size: [1.0, 1.0],
             rotation: 90.0,
-            shape: LandShape::Polygon(vec![[-1.0, -0.5], [4.0, -0.5], [-1.0, 2.0]]),
-            drill: None,
-            slot: None,
-            paste: None,
-            paste_margin: 0.0,
-            mask: None,
-            mask_margin: None,
-            side: None,
+            ..Land::new(
+                "1",
+                [10.0, -5.0],
+                [1.0, 1.0],
+                LandShape::Polygon(vec![[-1.0, -0.5], [4.0, -0.5], [-1.0, 2.0]]),
+            )
         };
         let [lo, hi] = land.bounds();
         for (found, expected) in [(lo, [8.0, -6.0]), (hi, [10.5, -1.0])] {

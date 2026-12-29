@@ -2,15 +2,16 @@
 
 mod known;
 
-use super::leaded::{TSSOP, inch};
-use super::{Outline, Rows, THIN_EXIT, bsc, max, n, outline, r, tol};
+use super::leaded::TSSOP;
+use super::{
+    Outline, Rows, THIN_EXIT, bsc, inch, inches, inches_tol, inches3, max, n, numbers_without,
+    outline, r, tol,
+};
 use crate::dim::Dim;
 use crate::spec::Family;
 
 /// One registration: what its variations share.
 struct Group {
-    /// `MO-223`, for the ids.
-    id: &'static str,
     standard: &'static str,
     /// What packages of its kind are called, the usual name first.
     kinds: &'static [&'static str],
@@ -26,6 +27,11 @@ struct Group {
 struct Size<'a>(&'a str, usize, f64, Dim, Dim, Rows);
 
 impl Group {
+    /// `MO-223`, for the ids.
+    fn id(&self) -> &'static str {
+        self.standard.trim_start_matches("JEDEC ")
+    }
+
     fn outline(&self, Size(v, pins, e, b, d, own): Size<'_>) -> Outline {
         let mut rows = own;
         rows.extend([("e", bsc(e)), ("b", b), ("D", d)]);
@@ -43,7 +49,7 @@ impl Group {
         };
         let kind = self.kinds.first().copied().unwrap_or("SOP");
         let mut made = outline(
-            format!("{}-{v}", self.id),
+            format!("{}-{v}", self.id()),
             self.standard,
             format!("{kind}-{pins}, {width} mm body, {e} mm pitch{metal}"),
             Family::GullWingDual { pins },
@@ -62,16 +68,8 @@ impl Group {
 
 /// Takes away the leads at some positions, which keep their numbers.
 fn without(mut o: Outline, gone: &[usize]) -> Outline {
-    const NUMBERS: [&str; 54] = [
-        "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16",
-        "17", "18", "19", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "30", "31",
-        "32", "33", "34", "35", "36", "37", "38", "39", "40", "41", "42", "43", "44", "45", "46",
-        "47", "48", "49", "50", "51", "52", "53", "54",
-    ];
     let positions = o.family.positions();
-    o.numbers = (NUMBERS.iter().take(positions).enumerate())
-        .map(|(i, n)| if gone.contains(&(i + 1)) { "" } else { *n })
-        .collect();
+    o.numbers = numbers_without(positions, |i| gone.contains(&i));
     let (from, to) = (format!("-{positions}, "), positions - gone.len());
     o.description = (o.description).replacen(&from, &format!("-{to}, {positions} positions, "), 1);
     o
@@ -93,7 +91,6 @@ pub(super) fn all() -> Vec<Outline> {
 fn small() -> Vec<Outline> {
     let mut out = Vec::new();
     let g = Group {
-        id: "MO-223",
         standard: "JEDEC MO-223",
         kinds: &["SOT", "TSSOP"],
         rows: vec![
@@ -118,7 +115,6 @@ fn small() -> Vec<Outline> {
     five.numbers = vec!["1", "2", "3", "4", "", "5"];
     out.push(five);
     let g = Group {
-        id: "MO-345",
         standard: "JEDEC MO-345",
         kinds: &["VSSOP", "SOP", "TSSOP"],
         rows: vec![
@@ -140,21 +136,10 @@ fn small() -> Vec<Outline> {
     out
 }
 
-/// The limits of a row in inches.
-fn inches(low: f64, high: f64) -> Dim {
-    r(inch(low), inch(high))
-}
-
-/// The three values of a row in inches.
-fn inches3(low: f64, nom: f64, high: f64) -> Dim {
-    n(inch(low), inch(nom), inch(high))
-}
-
 /// Bodies with a pitch of 1.27 mm.
 fn soic() -> Vec<Outline> {
     let mut out = Vec::new();
     let g = Group {
-        id: "MO-046",
         standard: "JEDEC MO-046",
         kinds: &["SOP", "SO", "SOIC"],
         rows: vec![
@@ -175,7 +160,6 @@ fn soic() -> Vec<Outline> {
         Size("AC", 20, 1.27, b, r(12.60, 13.00), vec![]),
     ]));
     let g = Group {
-        id: "MO-059",
         standard: "JEDEC MO-059",
         rows: vec![
             ("A1", r(0.05, 0.35)),
@@ -195,7 +179,6 @@ fn soic() -> Vec<Outline> {
         Size("AD", 28, 1.27, b, long, vec![("A", high)]),
     ]));
     let g = Group {
-        id: "MO-099",
         standard: "JEDEC MO-099",
         rows: vec![
             ("A", inches(0.100, 0.120)),
@@ -213,16 +196,14 @@ fn soic() -> Vec<Outline> {
         Size("AB", 32, 1.27, b, inches(0.799, 0.815), vec![]),
     ]));
     // The same leads on two widths of the body.
-    for (id, standard, span, width, own) in [
+    for (standard, span, width, own) in [
         (
-            "MO-119",
             "JEDEC MO-119",
             inches3(0.405, 0.412, 0.419),
             inches3(0.292, 0.296, 0.299),
             false,
         ),
         (
-            "MO-120",
             "JEDEC MO-120",
             inches3(0.465, 0.472, 0.479),
             inches3(0.345, 0.350, 0.355),
@@ -230,7 +211,6 @@ fn soic() -> Vec<Outline> {
         ),
     ] {
         let g = Group {
-            id,
             standard,
             kinds: if own {
                 &["SOP", "SO", "SOIC"]
@@ -257,7 +237,7 @@ fn soic() -> Vec<Outline> {
         ] {
             // MO-119-AC is with the common outlines.
             if own || v != "AC" {
-                let d = inches3(long - 0.006, long, long + 0.006);
+                let d = inches_tol(long, 0.006);
                 let b = inches3(0.014, 0.016, 0.020);
                 out.push(g.outline(Size(v, pins, 1.27, b, d, vec![])));
             }
@@ -286,7 +266,6 @@ fn tsop() -> Vec<Outline> {
         ]
     };
     let g = Group {
-        id: "MO-249",
         standard: "JEDEC MO-249",
         kinds: &["TSOP-II", "TSOP"],
         rows: thin(r(0.105, 0.20), 10.49, 8.89),
@@ -307,7 +286,6 @@ fn tsop() -> Vec<Outline> {
         Size("EA", 68, 0.4, r(0.13, 0.23), bsc(13.97), vec![]),
     ]));
     let g = Group {
-        id: "MS-025",
         standard: "JEDEC MS-025",
         rows: thin(r(0.12, 0.21), 9.22, 7.62),
         ..g
@@ -326,7 +304,6 @@ fn tsop() -> Vec<Outline> {
         }
     }
     let g = Group {
-        id: "MO-135",
         standard: "JEDEC MO-135",
         rows: {
             let mut rows = thin(r(0.12, 0.21), 14.30, 12.70);
@@ -348,7 +325,6 @@ fn tsop() -> Vec<Outline> {
         Size("CA", 62, 0.65, r(0.22, 0.38), tol(21.00, 0.13), vec![]),
     ]));
     let g = Group {
-        id: "MO-182",
         standard: "JEDEC MO-182",
         rows: vec![
             ("A", max(1.20)),
@@ -368,7 +344,6 @@ fn tsop() -> Vec<Outline> {
         Size("BA", 88, 0.65, r(0.25, 0.40), bsc(29.50), vec![]),
     ]));
     let g = Group {
-        id: "MO-183",
         standard: "JEDEC MO-183",
         kinds: &["TSOP-I", "TSOP"],
         rows: vec![
@@ -384,7 +359,6 @@ fn tsop() -> Vec<Outline> {
     };
     out.push(g.outline(Size("AA", 28, 0.55, n(0.17, 0.22, 0.27), bsc(8.00), vec![])));
     let g = Group {
-        id: "MO-259",
         standard: "JEDEC MO-259",
         kinds: &["WSOP-I", "WSOP"],
         rows: vec![
@@ -406,7 +380,6 @@ fn tsop() -> Vec<Outline> {
 fn shrink() -> Vec<Outline> {
     let mut out = Vec::new();
     let g = Group {
-        id: "MO-117",
         standard: "JEDEC MO-117",
         kinds: &["SSOP", "SOP"],
         rows: vec![
@@ -423,7 +396,6 @@ fn shrink() -> Vec<Outline> {
     };
     out.push(g.outline(Size("AA", 64, 0.8, r(0.30, 0.45), tol(26.30, 0.13), vec![])));
     let g = Group {
-        id: "MO-286",
         standard: "JEDEC MO-286",
         kinds: &["SSOP", "SOIC-W", "HSSOP"],
         rows: vec![
@@ -456,7 +428,6 @@ fn shrink() -> Vec<Outline> {
         Size("CB", 54, 0.65, b, long, pad("D3", "E3")),
     ]));
     let g = Group {
-        id: "MO-271",
         standard: "JEDEC MO-271",
         kinds: &["HSSOP", "SSOP", "PowerSSO"],
         rows: vec![
@@ -485,7 +456,6 @@ fn shrink() -> Vec<Outline> {
         }
     }
     let g = Group {
-        id: "MO-272",
         standard: "JEDEC MO-272",
         rows: vec![
             ("A", max(1.70)),
@@ -507,7 +477,6 @@ fn shrink() -> Vec<Outline> {
         Size("DA", 16, 0.5, r(0.20, 0.30), bsc(4.90), vec![]),
     ]));
     let g = Group {
-        id: "MO-194",
         standard: "JEDEC MO-194",
         kinds: &["HTSSOP", "TSSOP", "TVSOP"],
         rows: vec![
@@ -541,7 +510,6 @@ fn shrink() -> Vec<Outline> {
 fn large() -> Vec<Outline> {
     let mut out = Vec::new();
     let g = Group {
-        id: "MO-154",
         standard: "JEDEC MO-154",
         kinds: &["SSOP", "QSOP"],
         rows: vec![
@@ -567,7 +535,6 @@ fn large() -> Vec<Outline> {
         Size("BC", 80, 0.5, half, long(20.50), vec![]),
     ]));
     let g = Group {
-        id: "MO-164",
         standard: "JEDEC MO-164",
         kinds: &["SSOP", "SOP"],
         rows: vec![
@@ -587,7 +554,6 @@ fn large() -> Vec<Outline> {
         Size("AB", 70, 0.5, b, long(18.50), vec![]),
     ]));
     let g = Group {
-        id: "MO-175",
         standard: "JEDEC MO-175",
         kinds: &["SOP", "SO", "SOIC", "SSOP"],
         rows: vec![
@@ -607,7 +573,6 @@ fn large() -> Vec<Outline> {
         Size("AB", 48, 1.27, b, tol(30.50, 0.20), vec![]),
     ]));
     let g = Group {
-        id: "MO-174",
         standard: "JEDEC MO-174",
         rows: vec![
             ("A", max(3.15)),
@@ -623,10 +588,9 @@ fn large() -> Vec<Outline> {
     let d = tol(28.60, 0.15);
     let mut one = g.outline(Size("", 70, 0.8, r(0.24, 0.45), d, vec![]));
     // This registration has one size, without letters.
-    g.id.clone_into(&mut one.id);
+    g.id().clone_into(&mut one.id);
     out.push(one);
     let g = Group {
-        id: "MO-180",
         standard: "JEDEC MO-180",
         kinds: &["SOP", "SSOP", "SOIC"],
         rows: vec![
@@ -660,7 +624,6 @@ fn thick() -> Vec<Outline> {
     let mut out = Vec::new();
     for (width, e, sizes) in TSSOP {
         let g = Group {
-            id: "MO-152",
             standard: "JEDEC MO-152",
             kinds: &["SSOP"],
             rows: vec![
@@ -692,7 +655,6 @@ fn slugs() -> Vec<Outline> {
     let mut out = Vec::new();
     // Ends of the slug stand out of the body.
     let g = Group {
-        id: "MO-226",
         standard: "JEDEC MO-226",
         kinds: &["HSOP", "PSOP"],
         rows: vec![
@@ -715,7 +677,6 @@ fn slugs() -> Vec<Outline> {
     out.push(g.outline(Size("AA", 12, 1.0, r(0.37, 0.50), tol(6.40, 0.10), vec![])));
     // Slugs as wide all along that stand out at both ends.
     let g = Group {
-        id: "MO-184",
         standard: "JEDEC MO-184",
         rows: vec![
             ("A", max(3.70)),
@@ -749,7 +710,6 @@ fn slugs() -> Vec<Outline> {
         }
     }
     let g = Group {
-        id: "MO-230",
         standard: "JEDEC MO-230",
         rows: vec![
             ("A", max(3.60)),
@@ -772,7 +732,6 @@ fn slugs() -> Vec<Outline> {
     ]));
     // Square bodies with leads on two sides.
     let g = Group {
-        id: "MO-189",
         standard: "JEDEC MO-189",
         rows: vec![
             ("A", max(2.35)),
@@ -805,7 +764,6 @@ fn slugs() -> Vec<Outline> {
     ]));
     // MO-166-AA is HSOP-20: this one has thicker leads.
     let g = Group {
-        id: "MO-166",
         standard: "JEDEC MO-166",
         kinds: &["HSOP", "PSOP", "POWERSO"],
         rows: vec![
@@ -835,7 +793,6 @@ fn slugs() -> Vec<Outline> {
     thick.chamfer = Some(1.0);
     out.push(thick);
     let g = Group {
-        id: "MO-359",
         standard: "JEDEC MO-359",
         kinds: &["HDSOP", "HSOP"],
         rows: vec![

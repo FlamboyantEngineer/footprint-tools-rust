@@ -5,6 +5,7 @@ use ecad_model::geometry::to_mm as mm;
 use serde::{Deserialize, Serialize};
 
 use super::{Component, Error, Marking, Primitive, Role, Rule, Shape, Subject, to_mm};
+use crate::area::joined;
 use crate::model::colors;
 use crate::solid::{Material, Mesh, P3, Rgba, Solid};
 
@@ -142,11 +143,7 @@ impl View {
     pub fn with(mut self, marking: &Marking) -> Self {
         let host = |m: &NamedMesh| m.role == Some(Role::Body) && m.name == marking.surface;
         if self.meshes.iter().any(host) {
-            let [lo, hi] = &mut self.bounds;
-            for k in 0..3 {
-                lo[k] = lo[k].min(marking.mesh.bounds[0][k]);
-                hi[k] = hi[k].max(marking.mesh.bounds[1][k]);
-            }
+            self.bounds = joined([self.bounds, marking.mesh.bounds]);
             self.meshes.push(marking.mesh.clone());
         }
         self
@@ -158,8 +155,8 @@ impl View {
     pub fn by_finish(&self) -> View {
         let mut meshes: Vec<NamedMesh> = Vec::new();
         for m in &self.meshes {
-            let same = |o: &&mut NamedMesh| o.finish == m.finish && o.material == m.material;
-            let Some(joined) = meshes.iter_mut().find(same) else {
+            let alike = |o: &&mut NamedMesh| o.finish == m.finish && o.material == m.material;
+            let Some(same) = meshes.iter_mut().find(alike) else {
                 meshes.push(NamedMesh {
                     name: format!("slot_{}", m.finish.slot),
                     contact: None,
@@ -167,15 +164,12 @@ impl View {
                 });
                 continue;
             };
-            let first = joined.mesh.positions.len() as u32;
-            joined.mesh.positions.extend(&m.mesh.positions);
-            joined.mesh.normals.extend(&m.mesh.normals);
-            (joined.mesh.indices).extend(m.mesh.indices.iter().map(|i| first + i));
-            joined.role = joined.role.filter(|role| Some(*role) == m.role);
-            joined.bounds = [
-                std::array::from_fn(|k| joined.bounds[0][k].min(m.bounds[0][k])),
-                std::array::from_fn(|k| joined.bounds[1][k].max(m.bounds[1][k])),
-            ];
+            let first = same.mesh.positions.len() as u32;
+            same.mesh.positions.extend(&m.mesh.positions);
+            same.mesh.normals.extend(&m.mesh.normals);
+            (same.mesh.indices).extend(m.mesh.indices.iter().map(|i| first + i));
+            same.role = same.role.filter(|role| Some(*role) == m.role);
+            same.bounds = joined([same.bounds, m.bounds]);
         }
         View {
             meshes,
@@ -245,21 +239,17 @@ pub fn meshes(
             })
             .collect(),
     };
-    let mut boxes = meshes.iter().map(|m| m.bounds);
-    let Some(first) = boxes.next() else {
+    if meshes.is_empty() {
         return Err(Error::new(
             Rule::Empty,
             Subject::View,
             "nothing of the component is visible",
         ));
-    };
-    let bounds = boxes.fold(first, |[lo, hi], [a, b]| {
-        [
-            std::array::from_fn(|k| lo[k].min(a[k])),
-            std::array::from_fn(|k| hi[k].max(b[k])),
-        ]
-    });
-    Ok(View { meshes, bounds })
+    }
+    Ok(View {
+        bounds: joined(meshes.iter().map(|m| m.bounds)),
+        meshes,
+    })
 }
 
 fn made_of(role: Role) -> Material {

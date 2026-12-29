@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, HashSet};
 
 use ecad_model::Diagnostic;
 
+use crate::area;
 use crate::dim::Pick;
 use crate::family::{Raw, Slot, bga_row_index, corners, shape_of};
 use crate::package::{APART, Aperture, Body, HoleSlot, Land, LandShape, Lead, Package, Pin, Side};
@@ -71,19 +72,6 @@ fn grid(id: &str) -> Option<(usize, usize)> {
 /// A pad number that a spec gives: a blank one is none.
 pub(crate) fn given(number: Option<&str>) -> Option<&str> {
     number.map(str::trim).filter(|n| !n.is_empty())
-}
-
-fn bbox(lands: &[Land]) -> [[f64; 2]; 2] {
-    let mut lo = [f64::INFINITY; 2];
-    let mut hi = [f64::NEG_INFINITY; 2];
-    for l in lands {
-        let b = l.bounds();
-        for k in 0..2 {
-            lo[k] = lo[k].min(b[0][k]);
-            hi[k] = hi[k].max(b[1][k]);
-        }
-    }
-    [lo, hi]
 }
 
 /// The family's positions that the pin map keeps, with their places in the default order.
@@ -178,7 +166,7 @@ pub fn apply(
             pins.push(Pin {
                 id: s.id.clone(),
                 lands: vec![s.land.clone()],
-                leads: s.lead.iter().cloned().collect(),
+                leads: vec![s.lead.clone()],
             });
             continue;
         };
@@ -202,8 +190,7 @@ pub fn apply(
         }
         let lands: Vec<Land> = match m.pad {
             PadJoin::Bbox if !through => {
-                let all: Vec<Land> = members.iter().map(|x| x.land.clone()).collect();
-                let [lo, hi] = bbox(&all);
+                let [lo, hi] = area::joined(members.iter().map(|x| x.land.bounds()));
                 let size = [hi[0] - lo[0], hi[1] - lo[1]];
                 vec![Land {
                     number,
@@ -223,7 +210,7 @@ pub fn apply(
                 .collect(),
         };
         let leads: Vec<Lead> = match m.leads {
-            LeadJoin::Separate => members.iter().filter_map(|x| x.lead.clone()).collect(),
+            LeadJoin::Separate => members.iter().map(|x| x.lead.clone()).collect(),
             LeadJoin::Fused => fuse(&members),
         };
         pins.push(Pin {
@@ -423,18 +410,14 @@ fn vias(own: Option<&ViaGrid>, settings: &Settings) -> Result<Option<ViaGrid>, E
 /// Plated holes inside the exposed pad, at the given positions or on a grid, sharing its number, without paste.
 fn thermal_vias(ep: &Land, v: &ViaGrid) -> Result<Vec<Land>, Error> {
     let via = |x: f64, y: f64| Land {
-        number: ep.number.clone(),
-        center: [ep.center[0] + x, ep.center[1] + y],
-        size: [v.diameter, v.diameter],
-        rotation: 0.0,
-        shape: LandShape::Circle,
         drill: Some(v.drill),
-        slot: None,
         paste: Some(Vec::new()),
-        paste_margin: 0.0,
-        mask: None,
-        mask_margin: None,
-        side: None,
+        ..Land::new(
+            &ep.number,
+            [ep.center[0] + x, ep.center[1] + y],
+            [v.diameter; 2],
+            LandShape::Circle,
+        )
     };
     if !v.positions.is_empty() {
         return Ok(v.positions.iter().map(|p| via(p[0], p[1])).collect());
@@ -472,7 +455,7 @@ pub(crate) fn grid_in(area: [f64; 2], size: [f64; 2], pitch: [f64; 2]) -> Option
 
 /// One wide lead spanning the group of row leads on the same side.
 fn fuse(members: &[&Slot]) -> Vec<Lead> {
-    let leads: Vec<&Lead> = members.iter().filter_map(|m| m.lead.as_ref()).collect();
+    let leads: Vec<&Lead> = members.iter().map(|m| &m.lead).collect();
     let Some(first) = leads.first() else {
         return Vec::new();
     };
@@ -498,26 +481,21 @@ fn custom_pin(
     settings: &Settings,
 ) -> Result<Pin, Error> {
     let side = c.terminals.first().map(|t| t.edge);
+    let shape = match (c.shape, c.drill) {
+        (Some(s), _) => shape_of(s),
+        (None, Some(_)) => LandShape::Circle,
+        (None, None) => corners(settings.pads),
+    };
     let mut land = Land {
-        number: c.number.clone(),
-        center: c.at,
-        size: c.size,
         rotation: c.rotation,
-        shape: match (c.shape, c.drill) {
-            (Some(s), _) => shape_of(s),
-            (None, Some(_)) => LandShape::Circle,
-            (None, None) => corners(settings.pads),
-        },
         drill: c.drill,
         slot: c.slot_length.map(|length| HoleSlot {
             length,
             rotation: c.slot_rotation,
         }),
         paste: (c.no_paste || c.drill.is_some()).then(Vec::new),
-        paste_margin: 0.0,
-        mask: None,
-        mask_margin: None,
         side,
+        ..Land::new(&c.number, c.at, c.size, shape)
     };
     if !c.metal.is_empty() && c.boxes.is_empty() {
         return Err(Error::Invalid(format!(

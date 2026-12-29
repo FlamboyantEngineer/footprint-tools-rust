@@ -15,6 +15,7 @@ use i_overlay::core::overlay_rule::OverlayRule;
 use i_overlay::float::single::SingleFloatOverlay;
 use i_overlay::float::slice::FloatSlice;
 
+use crate::area::bounds;
 use crate::codes;
 use crate::dim::{Dim, Qualifier, Table};
 use crate::package::Side;
@@ -517,18 +518,6 @@ fn faces(lines: &[Ring]) -> Vec<Ring> {
         .filter_map(|shape| shape.into_iter().next())
         .filter(|ring| signed_area(ring) > 0.01 && bounds(ring)[0][0] > b[0][0] - 0.5)
         .collect()
-}
-
-fn bounds(points: &[P2]) -> [P2; 2] {
-    points.iter().fold(
-        [[f64::INFINITY; 2], [f64::NEG_INFINITY; 2]],
-        |[lo, hi], p| {
-            [
-                [lo[0].min(p[0]), lo[1].min(p[1])],
-                [hi[0].max(p[0]), hi[1].max(p[1])],
-            ]
-        },
-    )
 }
 
 fn middle(b: &[P2; 2]) -> P2 {
@@ -1270,7 +1259,7 @@ fn windows(page: &Page, lands: &Lands, exposed: &Ring) -> Option<([usize; 2], P2
         .filter(|s| ink(s) == Some(Ink::Paste) && s.points.iter().all(|p| p[1] < floor))
         .map(|s| to_mm(s, scale))
         .collect();
-    let found: Vec<[P2; 2]> = faces(&lines).iter().map(|f| bounds(f)).collect();
+    let found: Vec<[P2; 2]> = faces(&lines).iter().map(bounds).collect();
     if found.is_empty() {
         return None;
     }

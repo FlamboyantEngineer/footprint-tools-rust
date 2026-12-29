@@ -105,7 +105,7 @@ pub struct FootprintDrawing {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub width: Option<f64>,
     /// Fill the inside of a polygon, rectangle or circle.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "crate::spec::is_default")]
     pub filled: bool,
 }
 
