@@ -29,11 +29,11 @@ fn symbol(pins: usize) -> SymbolSpec {
     serde_json::from_str(&json).expect("a symbol")
 }
 
-/// The generated model of a package as a manufacturer's file.
+/// A manufacturer's file with a distinct solid id for each lead.
 fn step(spec: &str) -> Vec<u8> {
     let spec = Spec::from_toml(spec).expect("a spec");
     let made = generate(&spec, Pick::Nom, &BTreeMap::new()).expect("generates");
-    export::step::write(&made.model, &export::step::StepInfo::default()).into_bytes()
+    export::step::write_flat(&made.model, &export::step::StepInfo::default()).into_bytes()
 }
 
 /// The manufacturer's file of a part.

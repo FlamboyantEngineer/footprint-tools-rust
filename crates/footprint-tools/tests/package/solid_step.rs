@@ -8,6 +8,46 @@ use footprint_tools::export::step;
 use footprint_tools::solid::{Material, Solid};
 use footprint_tools::{Model, Pick, Spec, generate, supplied};
 
+/// FP-FILE-1.9. Follow the assembly links as a CAD reader does, including every rotation.
+#[test]
+fn each_occurrence_puts_its_lead_on_the_right_pad() {
+    use pcb_scene3d::math::apply;
+    use pcb_scene3d::step::source::Source;
+
+    for (id, count) in [("LQFP-48-7x7-0.5", 48), ("BGA-64-5x5-0.5", 64)] {
+        let made = crate::common::outline(id);
+        let text = step::write(&made.model, &step::StepInfo::default());
+        let file = Source::read(&text).expect("a STEP assembly");
+        let products = file.products();
+        let root = products
+            .values()
+            .find(|p| p.name == "package")
+            .expect("package");
+        let pin = file
+            .bodies()
+            .values()
+            .find(|b| b.name.starts_with("pin_"))
+            .expect("pin");
+        let first = crate::common::solid(&made, &pin.name);
+        assert_eq!(pin.placements.len(), count);
+        assert_eq!(pin.color, Some(first.color));
+        let mut names = std::collections::BTreeSet::new();
+        for usage in root.children.iter().filter(|c| c.name.starts_with("pin_")) {
+            assert_eq!(Some(usage.product), pin.product);
+            assert!(names.insert(&usage.name));
+            let original = crate::common::solid(&made, &usage.name);
+            let transform = usage.placement.expect("placed");
+            assert!(pin.placements.contains(&transform));
+            for &v in &first.vertices {
+                let p = apply(&transform, v);
+                let near = |q: &[f64; 3]| (0..3).all(|k| (p[k] - q[k]).abs() < 1e-6);
+                assert!(original.vertices.iter().any(near), "{} {p:?}", usage.name);
+            }
+        }
+        assert_eq!(names.len(), count);
+    }
+}
+
 /// Reads the STEP file of one solid and compares it with the solid's facets, and with its volume: the
 /// file is at most that part off.
 fn reads_back(what: &str, s: &Solid, full: f64, most: f64) {

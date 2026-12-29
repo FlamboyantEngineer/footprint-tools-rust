@@ -10,7 +10,7 @@ use super::{
     mesh,
 };
 use crate::export::glb::{Part, encode};
-use crate::export::step::{StepInfo, write};
+use crate::export::step::{StepInfo, write_flat};
 use crate::model::Model;
 use crate::solid::Material;
 
@@ -97,5 +97,5 @@ pub fn step(geometry: &Geometry) -> Result<String, Error> {
         description: format!("{} {}", geometry.name, geometry.revision),
         timestamp: String::new(),
     };
-    Ok(write(&model, &info))
+    Ok(write_flat(&model, &info))
 }

@@ -105,7 +105,9 @@ A manufacturer's model for a generated footprint is [another thing](SUPPLIED-MOD
   else the first pad.
 - **FP-COMP-4.11** `of_model` gives the embedded model of a library footprint as a view: a mesh for each part
   of a STEP file, or for each look of a VRML file, in the frame of the file, with the number of the one pad that it
-  belongs to. `ModelFile::view` and `ModelFile::view_on_board` give the same for a file that is placed.
+  belongs to. Separate copies of a shared pin in a generated STEP assembly can be picked individually
+  when their meshes are disjoint. `ModelFile::view` and `ModelFile::view_on_board` give the same
+  for a file that is placed.
 
 ## 5. Drawing them
 
