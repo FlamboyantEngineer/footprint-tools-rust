@@ -2,6 +2,7 @@
 
 use ecad_model::board::Graphic;
 use ecad_model::geometry::{BBox, to_mm};
+use ecad_model::plane2d::distance;
 #[cfg(feature = "serde")]
 use serde::Serialize;
 
@@ -249,6 +250,9 @@ impl Default for DrawOptions<'_> {
     }
 }
 
+/// Lowest and highest corner of a rectangle in plan.
+type Bounds = [[f64; 2]; 2];
+
 fn round_out(v: f64, grid: f64) -> f64 {
     (v.abs() / grid - 1e-9).ceil() * grid * v.signum()
 }
@@ -263,11 +267,11 @@ pub(crate) fn build(
     body_max: &Body,
     opt: DrawOptions<'_>,
 ) -> Footprint {
-    let pads: Vec<Land> = pkg.lands().cloned().collect();
     // The drawing keeps clear of holes as it does of lands.
-    let lands: Vec<Land> = (pads.iter().cloned())
-        .chain(holes.iter().map(hole_area))
+    let boxes: Vec<Bounds> = (pkg.lands().map(Land::bounds))
+        .chain(holes.iter().map(|h| hole_area(h).bounds()))
         .collect();
+    let copper = (!boxes.is_empty()).then(|| joined(boxes.iter().copied()));
     let (bx, by) = (body_max.x / 2.0, body_max.y / 2.0);
     let mid = body_max.at;
     let mut draws = Vec::new();
@@ -314,16 +318,16 @@ pub(crate) fn build(
 
     // What the courtyard goes around. Marks of pin 1 can be outside of it.
     let ex = pkg.courtyard_excess;
-    let copper = lands.iter().map(Land::bounds);
-    let [mut lo, mut hi] = joined(std::iter::once(body_max.envelope()).chain(copper));
+    let all = std::iter::once(body_max.envelope()).chain(boxes.iter().copied());
+    let [mut lo, mut hi] = joined(all);
 
     // Silkscreen: the outline of a body or a box around everything, cut where it would come within
     // the clearance of a land.
     let w = opt.silk_width;
     let keep = opt.silk_clearance + w / 2.0;
-    let mut drawn = silk_outline(body_max, &lands, [lo, hi], ex, &opt);
+    let mut drawn = silk_outline(body_max, copper, [lo, hi], ex, &opt);
     if let Some(key) = &body_max.key {
-        drawn.shape = Some(keyed(key, &drawn, &lands, &opt));
+        drawn.shape = Some(keyed(key, &drawn, &boxes, &opt));
     }
     let (mid, [sx, sy]) = (drawn.middle, drawn.half);
     let place = |p: [f64; 2]| [mid[0] + p[0] * mirror[0], mid[1] + p[1] * mirror[1]];
@@ -349,7 +353,7 @@ pub(crate) fn build(
     // Lines around the land are its corner already, unless a box goes around everything.
     let cornered = opt.polarized && opt.mark == Pin1Silk::Corner && !boxed;
     let leg = if opt.pin1_corner && opt.polarized && square && !cornered {
-        pin1_leg(place([-sx, sy]), ch, &lands, keep)
+        pin1_leg(place([-sx, sy]), ch, &boxes, keep)
     } else {
         0.0
     };
@@ -364,31 +368,30 @@ pub(crate) fn build(
         ([-sx, -sy], left),
     ];
     // The box is clear of them already.
-    let mut around = if boxed { Vec::new() } else { lands.clone() };
+    let mut around = if boxed { Vec::new() } else { boxes.clone() };
     if let (true, Some(land)) = (cornered, first) {
         // The outline keeps clear of the lines around that land, too.
         let mut wide = land.clone();
         wide.size = wide.size.map(|s| s + 2.0 * keep);
-        around.push(wide);
+        around.push(wide.bounds());
     }
-    let cutting = around.as_slice();
     for (a, b) in sides.into_iter().filter(|_| square) {
-        for (p, q) in clip_segment(place(a), place(b), cutting, keep) {
+        for (p, q) in clip_segment(place(a), place(b), &around, keep) {
             // A stub that joins the angled corner is part of it, however short.
             let joined =
-                leg > 0.0 && (same(p, place(top)) || same(q, place(left))) && dist(p, q) > 0.02;
-            if joined || dist(p, q) > 0.4f64.max(2.0 * w) {
+                leg > 0.0 && (same(p, place(top)) || same(q, place(left))) && distance(p, q) > 0.02;
+            if joined || distance(p, q) > 0.4f64.max(2.0 * w) {
                 line(p, q);
             }
         }
     }
     if let Some(ring) = drawn.shape {
-        draws.extend(curved_silk(&ring, mid, w, &lands, keep));
+        draws.extend(curved_silk(&ring, mid, w, &boxes, keep));
     }
     if let Some(band) = body_max.cathode {
         let half = if boxed { body_max.y / 2.0 } else { sy };
         let ends = band.map(|x| body_max.at[0] + x);
-        draws.extend(filled(ends, w, |_| half, body_max.at[1], &lands, keep));
+        draws.extend(filled(ends, w, |_| half, body_max.at[1], &boxes, keep));
     }
     match opt.mark {
         _ if !opt.polarized => {}
@@ -400,13 +403,13 @@ pub(crate) fn build(
             let pen = w.max(r / 25.0);
             let half = |to: f64| (r * r - (to - x).powi(2)).max(0.0).sqrt();
             let keep = opt.silk_clearance + pen / 2.0;
-            draws.extend(filled([x, x + r], pen, half, y, &lands, keep));
+            draws.extend(filled([x, x + r], pen, half, y, &boxes, keep));
         }
         Pin1Silk::Bare | Pin1Silk::Dot | Pin1Silk::Corner => {}
     }
-    if cornered {
-        for (a, b) in land_corner(first, &lands, mirror, keep) {
-            for (p, q) in clip_segment(a, b, &lands, keep) {
+    if let (true, Some(corner)) = (cornered, first.map(Land::bounds).or(copper)) {
+        for (a, b) in land_corner(corner, mirror, keep) {
+            for (p, q) in clip_segment(a, b, &boxes, keep) {
                 draws.push(Draw::Line {
                     layer: Layer::Silk,
                     a: p,
@@ -457,13 +460,13 @@ pub(crate) fn build(
         })
         .filter(|at| {
             let clear = opt.silk_clearance + dot_r - 1e-9;
-            lands.iter().all(|l| distance(*at, l.bounds()) >= clear)
+            boxes.iter().all(|b| to_box(*at, *b) >= clear)
         });
     let dot = toe.unwrap_or_else(|| {
         if boxed {
             return place([-sx - 1.5 * w - dot_r, sy - dot_r]);
         }
-        let lb = bbox(&lands).unwrap_or([[mid[0] - bx, mid[1] - by], [mid[0] + bx, mid[1] + by]]);
+        let lb = copper.unwrap_or([[mid[0] - bx, mid[1] - by], [mid[0] + bx, mid[1] + by]]);
         let s = opt.silk_clearance + dot_r;
         let x = if mirror[0] > 0.0 {
             lb[0][0].min(mid[0] - sx) - s
@@ -544,7 +547,7 @@ pub(crate) fn build(
         name: name.into(),
         description: description.into(),
         tags: tags.to_vec(),
-        lands: pads,
+        lands: pkg.lands().cloned().collect(),
         holes: holes.to_vec(),
         draws,
         artwork: Vec::new(),
@@ -563,12 +566,12 @@ struct Outlined {
     shape: Option<Vec<[f64; 2]>>,
 }
 
-/// Where the silkscreen outline goes, before the lands cut it. The lands and the body are within
-/// `lo` and `hi`, and the courtyard is `excess` around those.
+/// Where the silkscreen outline goes, before the lands cut it. `copper` is the box around the lands. They
+/// and the body are within `lo` and `hi`, and the courtyard is `excess` around those.
 fn silk_outline(
     largest: &Body,
-    lands: &[Land],
-    [lo, hi]: [[f64; 2]; 2],
+    copper: Option<Bounds>,
+    [lo, hi]: Bounds,
     excess: f64,
     opt: &DrawOptions<'_>,
 ) -> Outlined {
@@ -576,7 +579,7 @@ fn silk_outline(
     let (body, out) = match opt.silk {
         SilkOutline::Outer => {
             let [mut lo, mut hi] = largest.envelope();
-            if let Some(b) = bbox(lands) {
+            if let Some(b) = copper {
                 for k in 0..2 {
                     lo[k] = lo[k].min(b[0][k] - opt.silk_clearance);
                     hi[k] = hi[k].max(b[1][k] + opt.silk_clearance);
@@ -634,7 +637,7 @@ fn silk_outline(
 
 /// The outline of a box header with the opening for the key of its plug, about the middle of `drawn`.
 /// Where lands lie in the opening it reaches in past them, so that its end is seen.
-fn keyed(key: &Key, drawn: &Outlined, lands: &[Land], opt: &DrawOptions<'_>) -> Vec<[f64; 2]> {
+fn keyed(key: &Key, drawn: &Outlined, lands: &[Bounds], opt: &DrawOptions<'_>) -> Vec<[f64; 2]> {
     /// How much of its sides is seen past the lands.
     const PAST: f64 = 0.5;
     let out = key.side.out()[0];
@@ -648,7 +651,7 @@ fn keyed(key: &Key, drawn: &Outlined, lands: &[Land], opt: &DrawOptions<'_>) -> 
     let depth = key.depth.min(2.0 * x);
     let keep = opt.silk_clearance + opt.silk_width / 2.0;
     // Distances from the middle towards the side it is open to.
-    let past = (lands.iter().map(Land::bounds))
+    let past = (lands.iter())
         .filter(|b| {
             b[0][1] - keep < drawn.middle[1] + half && b[1][1] + keep > drawn.middle[1] - half
         })
@@ -680,7 +683,7 @@ fn curved_silk(
     ring: &[[f64; 2]],
     mid: [f64; 2],
     width: f64,
-    lands: &[Land],
+    lands: &[Bounds],
     keep: f64,
 ) -> Vec<Draw> {
     let radius = ring.first().map_or(0.0, |p| p[0]);
@@ -694,7 +697,7 @@ fn curved_silk(
         kept.extend(clip_segment(*a, b, lands, keep));
     }
     let whole = kept.len() == ring.len()
-        && (kept.iter().zip(&ring)).all(|((p, q), a)| same(*p, *a) && dist(*p, *q) > 0.0);
+        && (kept.iter().zip(&ring)).all(|((p, q), a)| same(*p, *a) && distance(*p, *q) > 0.0);
     if whole && circle {
         return vec![Draw::Circle {
             layer: Layer::Silk,
@@ -722,7 +725,7 @@ fn curved_silk(
     {
         first.splice(0..0, last);
     }
-    let long = |run: &Vec<_>| run.iter().map(|(a, b)| dist(*a, *b)).sum::<f64>();
+    let long = |run: &Vec<_>| run.iter().map(|(a, b)| distance(*a, *b)).sum::<f64>();
     (runs.into_iter())
         .filter(|run| long(run) > 0.4f64.max(2.0 * width))
         .flatten()
@@ -772,7 +775,7 @@ pub(crate) fn pin1_mirror(pkg: &Package) -> [f64; 2] {
 }
 
 /// Distance from a point to a box, 0 inside it.
-fn distance(p: [f64; 2], [lo, hi]: [[f64; 2]; 2]) -> f64 {
+fn to_box(p: [f64; 2], [lo, hi]: [[f64; 2]; 2]) -> f64 {
     let d = [0, 1].map(|k| (lo[k] - p[k]).max(p[k] - hi[k]).max(0.0));
     d[0].hypot(d[1])
 }
@@ -791,7 +794,7 @@ fn hole_area(h: &MountingHole) -> Land {
 
 /// The largest leg up to `most` of a 45 degree cut at a corner of the outline that
 /// stays `keep` away from the lands; 0 when even a small one does not.
-fn pin1_leg([x, y]: [f64; 2], most: f64, lands: &[Land], keep: f64) -> f64 {
+fn pin1_leg([x, y]: [f64; 2], most: f64, lands: &[Bounds], keep: f64) -> f64 {
     let mut leg = most;
     while leg >= 0.2 {
         let (a, b) = ([x, y - leg * y.signum()], [x - leg * x.signum(), y]);
@@ -806,17 +809,9 @@ fn pin1_leg([x, y]: [f64; 2], most: f64, lands: &[Land], keep: f64) -> f64 {
     0.0
 }
 
-/// The two lines around the outer corner of the land of pin 1, or of all lands when it has none, from
-/// the middle of its sides: `keep` away from it, on the side of the body where pin 1 is.
-fn land_corner(
-    first: Option<&Land>,
-    lands: &[Land],
-    mirror: [f64; 2],
-    keep: f64,
-) -> Vec<([f64; 2], [f64; 2])> {
-    let Some([lo, hi]) = first.map(Land::bounds).or_else(|| bbox(lands)) else {
-        return Vec::new();
-    };
+/// The two lines around the outer corner of a box, that of the land of pin 1 or of all lands, from the
+/// middle of its sides: `keep` away from it, on the side of the body where pin 1 is.
+fn land_corner([lo, hi]: Bounds, mirror: [f64; 2], keep: f64) -> [([f64; 2], [f64; 2]); 2] {
     // Not less than the clearance once it is rounded.
     let keep = keep + 1e-6;
     let x = if mirror[0] > 0.0 {
@@ -830,7 +825,7 @@ fn land_corner(
         lo[1] - keep
     };
     let middle = [0, 1].map(|k| f64::midpoint(lo[k], hi[k]));
-    vec![([x, middle[1]], [x, y]), ([x, y], [middle[0], y])]
+    [([x, middle[1]], [x, y]), ([x, y], [middle[0], y])]
 }
 
 /// A plus sign at the upper left of a round body, or beside the box around it, `out` from its middle.
@@ -858,7 +853,7 @@ fn filled(
     pen: f64,
     half: impl Fn(f64) -> f64,
     middle: f64,
-    lands: &[Land],
+    lands: &[Bounds],
     keep: f64,
 ) -> Vec<Draw> {
     let room = (to - from - pen).max(0.0);
@@ -884,11 +879,7 @@ fn filled(
 
 /// Whether two points are the same place.
 fn same(a: [f64; 2], b: [f64; 2]) -> bool {
-    dist(a, b) < 1e-9
-}
-
-fn dist(a: [f64; 2], b: [f64; 2]) -> f64 {
-    (a[0] - b[0]).hypot(a[1] - b[1])
+    distance(a, b) < 1e-9
 }
 
 /// Bounds of the lands.
@@ -897,12 +888,16 @@ pub fn bbox(lands: &[Land]) -> Option<[[f64; 2]; 2]> {
 }
 
 /// The pieces of segment `a`–`b` that stay `keep` away from every land's bounds.
-fn clip_segment(a: [f64; 2], b: [f64; 2], lands: &[Land], keep: f64) -> Vec<([f64; 2], [f64; 2])> {
+fn clip_segment(
+    a: [f64; 2],
+    b: [f64; 2],
+    lands: &[Bounds],
+    keep: f64,
+) -> Vec<([f64; 2], [f64; 2])> {
     // Parameter intervals [t0, t1] removed by each grown land box (Liang–Barsky).
     let mut cuts: Vec<(f64, f64)> = Vec::new();
     let d = [b[0] - a[0], b[1] - a[1]];
-    for l in lands {
-        let bb = l.bounds();
+    for bb in lands {
         let lo = [bb[0][0] - keep, bb[0][1] - keep];
         let hi = [bb[1][0] + keep, bb[1][1] + keep];
         let (mut t0, mut t1) = (0.0f64, 1.0f64);
