@@ -912,11 +912,7 @@ fn file(index: usize, name: &str, entry: &Model3d, bytes: &[u8]) -> Result<Read,
 /// The display value of a linear one.
 #[cfg(feature = "models")]
 pub(crate) fn srgb(v: f32) -> f32 {
-    if v <= 0.003_130_8 {
-        v * 12.92
-    } else {
-        (1.055 * v.powf(1.0 / 2.4) - 0.055).min(1.0)
-    }
+    pcb_scene3d::linear_to_srgb(v).min(1.0)
 }
 
 /// Attaches the caller's bindings to the parts.

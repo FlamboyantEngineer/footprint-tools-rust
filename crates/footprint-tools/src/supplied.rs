@@ -1159,7 +1159,7 @@ mod file {
     };
     use crate::component::ecad::srgb;
     use crate::component::{Finish, NamedMesh, View};
-    use crate::solid::Material;
+    use crate::solid::{Material, hex};
     use crate::spec::{Color, ModelArea, SuppliedModel};
 
     type Colors = BTreeMap<String, Color>;
@@ -1228,12 +1228,7 @@ mod file {
         pub fn recommended(&self, survey: &Survey) -> Choices {
             let mut all = survey.recommended();
             let chosen = self.colors.values().filter_map(Color::rgba);
-            let chosen: BTreeSet<String> = chosen
-                .map(|[r, g, b, _]| {
-                    let [r, g, b] = [r, g, b].map(|v| (v * 255.0).round() as u8);
-                    format!("#{r:02x}{g:02x}{b:02x}")
-                })
-                .collect();
+            let chosen: BTreeSet<String> = chosen.map(hex).collect();
             all.finishes.retain(|key, id| {
                 let is_metal = refine::finish(id).is_some_and(|f| f.kind == FinishKind::Metal);
                 is_metal || !chosen.contains(key)
@@ -1575,14 +1570,8 @@ mod file {
                 let own = self.solids()?;
                 out.parts.resize(own.len(), None);
                 for (color, part) in out.parts.iter_mut().zip(own) {
-                    let key = color.or(part.color).map_or_else(
-                        || refine::NO_COLOR.to_owned(),
-                        |[r, g, b, _]| {
-                            let [r, g, b] =
-                                [r, g, b].map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8);
-                            format!("#{r:02x}{g:02x}{b:02x}")
-                        },
-                    );
+                    let key =
+                        (color.or(part.color)).map_or_else(|| refine::NO_COLOR.to_owned(), hex);
                     let chosen =
                         (choices.finishes.iter()).find(|(k, _)| k.eq_ignore_ascii_case(&key));
                     if let Some(finish) = chosen.and_then(|(_, id)| refine::finish(id)) {
