@@ -176,7 +176,13 @@ pub(super) fn plated_within(
 
 impl Plated {
     /// The pad at `center`. The `first` one of a part with a polarity is square.
-    pub(super) fn land(self, id: &str, center: [f64; 2], first: bool, o: &Options) -> Land {
+    pub(super) fn land(
+        self,
+        id: impl Into<String>,
+        center: [f64; 2],
+        first: bool,
+        o: &Options,
+    ) -> Land {
         let shape = if o.shape.is_some() {
             land_shape(o).round_as(self.size)
         } else if first && o.polarized {
@@ -187,18 +193,10 @@ impl Plated {
             LandShape::Oval
         };
         Land {
-            number: id.to_owned(),
-            center,
-            size: self.size,
-            rotation: 0.0,
-            shape,
             drill: Some(self.drill),
             slot: self.slot,
             paste: Some(Vec::new()),
-            paste_margin: 0.0,
-            mask: None,
-            mask_margin: None,
-            side: None,
+            ..Land::new(id, center, self.size, shape)
         }
     }
 }
@@ -243,11 +241,7 @@ fn two(
     (leads.into_iter().zip(at).enumerate())
         .map(|(i, (lead, x))| {
             let id = (i + 1).to_string();
-            Slot {
-                land: hole.land(&id, [x, 0.0], i == 0, o),
-                lead: Some(lead),
-                id,
-            }
+            Slot::new(hole.land(id, [x, 0.0], i == 0, o), lead)
         })
         .collect()
 }
@@ -757,11 +751,10 @@ pub(super) fn radial(
                 let (w, t) = (wide / 2.0, thickness / 2.0);
                 shapes.push(block([x - w, y - t, 0.0], [x + w, y + t, STOP]));
             }
-            Slot {
-                land: hole.land(&id, [*x, y], i == 0, o),
-                lead: Some(pin.lead([*x, y], pick, false, shapes)),
-                id,
-            }
+            Slot::new(
+                hole.land(id, [*x, y], i == 0, o),
+                pin.lead([*x, y], pick, false, shapes),
+            )
         })
         .collect();
     let body = Body {
@@ -1096,11 +1089,10 @@ pub(super) fn dual_in_line(
                     straight(0.0),
                 ]
             };
-            slots.push(Slot {
-                land: hole.land(&id, at, slots.is_empty(), o),
-                lead: Some(pin.lead(at, pick, true, shapes)),
-                id,
-            });
+            slots.push(Slot::new(
+                hole.land(id, at, slots.is_empty(), o),
+                pin.lead(at, pick, true, shapes),
+            ));
         }
     }
     let ends = line.max(row / 2.0) + thick / 2.0;
@@ -1147,11 +1139,10 @@ pub(super) fn row_of_pins(
         .map(|(i, x)| {
             let id = (i + 1).to_string();
             let at = [x, stagger[i % 2]];
-            Slot {
-                land: hole.land(&id, at, i == 0, o),
-                lead: Some(pin.lead(at, pick, false, shapes(i, at))),
-                id,
-            }
+            Slot::new(
+                hole.land(id, at, i == 0, o),
+                pin.lead(at, pick, false, shapes(i, at)),
+            )
         })
         .collect()
 }
@@ -1441,11 +1432,10 @@ fn rhombic(d: &Dims, pick: Pick, o: &Options, prefix: &str, e: Dim) -> Result<Ra
                 [at[0], at[1], z0 + 0.05],
                 b.pick(pick),
             );
-            Slot {
-                land: plated.land(&id, at, i == 0, o),
-                lead: Some(pin.lead(at, pick, false, vec![wire])),
-                id,
-            }
+            Slot::new(
+                plated.land(id, at, i == 0, o),
+                pin.lead(at, pick, false, vec![wire]),
+            )
         })
         .collect();
     let (long, wide) = (e.pick(pick), dia.pick(pick));
@@ -1595,11 +1585,10 @@ pub(super) fn round_can(
                 [at[0], at[1], z0 + 0.05],
                 b.pick(pick),
             );
-            Slot {
-                land: hole.land(&id, at, k == 0, o),
-                lead: Some(pin.lead(at, pick, false, vec![wire])),
-                id,
-            }
+            Slot::new(
+                hole.land(id, at, k == 0, o),
+                pin.lead(at, pick, false, vec![wire]),
+            )
         })
         .collect();
     let mut holes = Vec::new();
@@ -1684,11 +1673,10 @@ pub(super) fn test_point(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Res
     let hole = plated(o, pin, [f64::INFINITY; 2], &mut notes);
     let line = [[0.0, -below(d, pick)], [0.0, 0.05]];
     let wire = rod([0.0; 2], [0.0, 1.0], &line, pin.section(pick));
-    let slots = vec![Slot {
-        id: "1".into(),
-        land: hole.land("1", [0.0; 2], false, o),
-        lead: Some(pin.lead([0.0; 2], pick, false, vec![wire])),
-    }];
+    let slots = vec![Slot::new(
+        hole.land("1", [0.0; 2], false, o),
+        pin.lead([0.0; 2], pick, false, vec![wire]),
+    )];
     let shape = if square {
         block([-x / 2.0, -x / 2.0, 0.0], [x / 2.0, x / 2.0, top])
     } else {

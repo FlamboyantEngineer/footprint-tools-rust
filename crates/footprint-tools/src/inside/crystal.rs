@@ -70,8 +70,7 @@ fn plan(part: &Part) -> Option<Plan<'_>> {
         Shape::Can { ring, z, .. } => (ring, *z),
         _ => return None,
     };
-    let area = ring.iter().map(|p| Area { lo: *p, hi: *p });
-    Some((area.reduce(Area::with)?, z, ring))
+    Some((Area::around(ring)?, z, ring))
 }
 
 /// A round plate as wide as asked each way, with flat sides where the axes cross it.

@@ -7,6 +7,7 @@ use std::collections::BTreeSet;
 
 use ecad_model::Diagnostic;
 
+use crate::area::Area;
 use crate::boolean::{cut, join, touch};
 use crate::model::{colors, lead_start, shape_solid};
 use crate::package::{Body, BodyKind, Lead, Package, Section, Shape, Side};
@@ -180,26 +181,7 @@ impl Family {
     }
 }
 
-/// A rectangle in plan.
-#[derive(Debug, Clone, Copy)]
-struct Area {
-    lo: [f64; 2],
-    hi: [f64; 2],
-}
-
 impl Area {
-    fn about(at: [f64; 2], size: [f64; 2]) -> Self {
-        Self {
-            lo: [0, 1].map(|k| at[k] - size[k] / 2.0),
-            hi: [0, 1].map(|k| at[k] + size[k] / 2.0),
-        }
-    }
-
-    fn ring(self) -> Vec<[f64; 2]> {
-        let ([x0, y0], [x1, y1]) = (self.lo, self.hi);
-        vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1]]
-    }
-
     /// Size of the usual die at a place of this area: as much of `most` as fits around it, in steps
     /// of 10 um.
     fn usual(self, at: [f64; 2], most: [f64; 2]) -> [f64; 2] {
@@ -208,43 +190,6 @@ impl Area {
             let most = most[k].min(2.0 * half);
             ((most * 100.0).floor() / 100.0).max(most.min(0.01))
         })
-    }
-
-    fn grown(self, by: f64) -> Self {
-        Self {
-            lo: self.lo.map(|v| v - by),
-            hi: self.hi.map(|v| v + by),
-        }
-    }
-
-    fn within(self, o: Self) -> Self {
-        Self {
-            lo: [0, 1].map(|k| self.lo[k].max(o.lo[k])),
-            hi: [0, 1].map(|k| self.hi[k].min(o.hi[k])),
-        }
-    }
-
-    fn with(self, o: Self) -> Self {
-        Self {
-            lo: [0, 1].map(|k| self.lo[k].min(o.lo[k])),
-            hi: [0, 1].map(|k| self.hi[k].max(o.hi[k])),
-        }
-    }
-
-    fn size(self) -> [f64; 2] {
-        [0, 1].map(|k| self.hi[k] - self.lo[k])
-    }
-
-    fn center(self) -> [f64; 2] {
-        [0, 1].map(|k| f64::midpoint(self.lo[k], self.hi[k]))
-    }
-
-    fn holds(self, o: Self) -> bool {
-        (0..2).all(|k| self.lo[k] <= o.lo[k] + 1e-9 && o.hi[k] <= self.hi[k] + 1e-9)
-    }
-
-    fn meets(self, o: Self) -> bool {
-        (0..2).all(|k| self.lo[k] < o.hi[k] && o.lo[k] < self.hi[k])
     }
 
     /// Whether a rectangle that is turned lies over part of it: no line along a side of either
@@ -378,10 +323,7 @@ fn entry<'a>(number: &'a str, lead: &Lead, body: Area, own: &Body) -> Option<Ent
                         let o = s.out();
                         out[0] * o[0] + out[1] * o[1] > 1e-6
                     })?;
-                let at = Area {
-                    lo: [p[0], p[1]],
-                    hi: [p[0], p[1]],
-                };
+                let at = Area::under(*p, *p);
                 if (next[2] - p[2]).abs() > 1e-6 || !body.holds(at) {
                     return None;
                 }
@@ -433,14 +375,13 @@ struct Plate {
 /// The contact as a plate under the body, when it is one.
 fn plate(lead: &Lead) -> Option<Plate> {
     let flat = |ring: &Vec<[f64; 2]>, top: f64| {
-        let corner = |p: &[f64; 2]| Area { lo: *p, hi: *p };
-        let whole = ring.iter().map(corner).reduce(Area::with)?;
+        let whole = Area::around(ring)?;
         // As long as its two sides along X.
         let sides = ring.iter().filter(|p| {
             let off = (p[1] - whole.lo[1]).min(whole.hi[1] - p[1]);
             off < 0.25 * whole.size()[1]
         });
-        let area = sides.map(corner).reduce(Area::with)?;
+        let area = Area::around(sides)?;
         Some(Plate {
             ring: ring.clone(),
             whole,
@@ -450,10 +391,7 @@ fn plate(lead: &Lead) -> Option<Plate> {
     };
     match lead {
         Lead::Box { min, max } => {
-            let area = Area {
-                lo: [min[0], min[1]],
-                hi: [max[0], max[1]],
-            };
+            let area = Area::under(*min, *max);
             Some(Plate {
                 ring: area.ring(),
                 whole: area,
@@ -1073,11 +1011,7 @@ impl Frame<'_> {
             }
             let corner = |s: f64, t: f64| [o[0] * s + a[0] * t, o[1] * s + a[1] * t];
             let (p, q) = (corner(from, middle - half), corner(to, middle + half));
-            let bar = Area {
-                lo: [p[0].min(q[0]), p[1].min(q[1])],
-                hi: [p[0].max(q[0]), p[1].max(q[1])],
-            };
-            self.metal(TIE_BAR, bar, z);
+            self.metal(TIE_BAR, Area::between(p, q), z);
         }
         if !free.is_empty() {
             return;

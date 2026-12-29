@@ -1,59 +1,29 @@
 //! Usual dimensions of the families that came after those of [`super::assume`].
 
 use super::Named;
-use super::assume::lead_width;
+use super::assume::{Filler, lead_width, neat};
 use crate::dim::{Dim, Table};
 use crate::family::usual_header;
 use crate::spec::Family;
-
-/// A value without the noise of its calculation.
-fn neat(v: f64) -> f64 {
-    (v * 100.0).round() / 100.0
-}
 
 fn tol(v: f64, t: f64) -> Dim {
     Dim::new(neat(v - t), neat(v), neat(v + t))
 }
 
-/// Fills a table for one name.
-struct Filler<'a> {
-    n: &'a Named,
-    t: &'a mut Table,
-}
-
-impl Filler<'_> {
-    fn get(&self, s: &str) -> Option<f64> {
-        self.t.get(s).map(Dim::nominal)
-    }
-
-    /// The row of a name with a tolerance.
-    fn spread(&mut self, s: &str, by: f64) {
-        if let Some(v) = self.n.get(s) {
-            self.t.set(s, tol(v, by));
-        }
-    }
-
-    fn put(&mut self, s: &str, d: Dim) {
-        if self.t.get(s).is_none() {
-            self.t.set(s, d);
-        }
-    }
-}
-
 /// Fills the rows that `family` needs and the table lacks.
 pub(super) fn fill(n: &Named, family: &Family, t: &mut Table) {
-    let mut f = Filler { n, t };
+    let f = &mut Filler { n, t, tol };
     match family {
-        Family::Melf { .. } | Family::Can { .. } => two_pin(&mut f, family),
-        Family::Dfn { pins, .. } => dfn(&mut f, *pins),
-        Family::ChipArray { .. } | Family::CornerConcave { .. } => ceramic(&mut f, family),
-        Family::ChipFeedthrough { .. } => feedthrough(&mut f),
-        Family::SmallOutline { prefix, pins } => small_outline(&mut f, prefix, *pins),
-        Family::ChipCarrier { prefix, .. } => carrier(&mut f, prefix),
-        Family::Tab { pins, .. } => tab(&mut f, *pins),
-        Family::Standoff { prefix } => standoff(&mut f, prefix),
-        Family::GridArray { prefix, .. } => grid(&mut f, prefix),
-        _ => through(&mut f, family),
+        Family::Melf { .. } | Family::Can { .. } => two_pin(f, family),
+        Family::Dfn { pins, .. } => dfn(f, *pins),
+        Family::ChipArray { .. } | Family::CornerConcave { .. } => ceramic(f, family),
+        Family::ChipFeedthrough { .. } => feedthrough(f),
+        Family::SmallOutline { prefix, pins } => small_outline(f, prefix, *pins),
+        Family::ChipCarrier { prefix, .. } => carrier(f, prefix),
+        Family::Tab { pins, .. } => tab(f, *pins),
+        Family::Standoff { prefix } => standoff(f, prefix),
+        Family::GridArray { prefix, .. } => grid(f, prefix),
+        _ => through(f, family),
     }
 }
 
@@ -139,17 +109,17 @@ fn dfn(f: &mut Filler, pins: usize) {
     f.put("A", Dim::max_only(0.5));
     let l = 0.25 * x;
     f.put("L", tol(l, 0.05));
-    f.put("e", Dim::basic(((0.92 * x - l) * 100.0).round() / 100.0));
+    f.put("e", Dim::basic(neat(0.92 * x - l)));
     match pins {
         2 => f.put("b", tol(0.8 * y, 0.05)),
         3 => {
             f.put("b", tol(0.28 * y, 0.05));
-            f.put("e1", Dim::basic((0.58 * y * 100.0).round() / 100.0));
+            f.put("e1", Dim::basic(neat(0.58 * y)));
             f.put("b1", tol(0.8 * y, 0.05));
         }
         _ => {
             f.put("b", tol(0.33 * y, 0.05));
-            f.put("e1", Dim::basic((0.55 * y * 100.0).round() / 100.0));
+            f.put("e1", Dim::basic(neat(0.55 * y)));
         }
     }
 }

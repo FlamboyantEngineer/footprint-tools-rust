@@ -1,6 +1,6 @@
 //! Outlines of packages with terminals under the body.
 
-use super::{DFN, Outline, QFN, bsc, max, n, outline, r, tol};
+use super::{DFN, NUMBERS, Outline, QFN, bsc, max, n, outline, r, reference, tol};
 use crate::dim::Dim;
 use crate::spec::{Family, Form};
 
@@ -21,15 +21,51 @@ fn terminal(e: f64) -> Dim {
     }
 }
 
-/// Pin numbers of the packages with the most pins that are not numbered from the top left.
-const NUMBERS: [&str; 20] = [
-    "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17",
-    "18", "19", "20",
-];
+/// A QFN with a typical exposed pad: terminals on the left and at the bottom, body, pitch, length
+/// of the terminals and pad along X and Y.
+pub(super) fn quad(
+    [x, y]: [usize; 2],
+    [bx, by]: [f64; 2],
+    e: f64,
+    l: Dim,
+    pad: [f64; 2],
+) -> Outline {
+    let pins = 2 * (x + y);
+    outline(
+        format!("QFN-{pins}-{bx}x{by}-{e}"),
+        // MO-220 has 28 terminals at most on 4 x 4 mm.
+        if (pins, bx) == (32, 4.0) {
+            "Common use (typical)"
+        } else {
+            "JEDEC MO-220 (exposed pad typical)"
+        },
+        format!("QFN-{pins}, {bx:.0} x {by:.0} mm body, {e} mm pitch"),
+        Family::NoLeadQuad {
+            pins_x: x,
+            pins_y: y,
+        },
+        rows(n(0.80, 0.90, 1.00), [bx, by], e, l, pad),
+    )
+    .classes(QFN)
+    .typical(&["D2", "E2"])
+}
 
-/// Whole numbers without decimals.
-fn mm(v: f64) -> String {
-    format!("{v}")
+/// A DFN with a typical exposed pad: its body and pad along X and Y.
+pub(super) fn dual(pins: usize, [bx, by]: [f64; 2], e: f64, l: Dim, pad: [f64; 2]) -> Outline {
+    outline(
+        format!("DFN-{pins}-{bx}x{by}-{e}"),
+        // MO-229 has no pitch of 0.45 or 1.27 mm.
+        if [0.45, 1.27].contains(&e) {
+            "Common use (typical)"
+        } else {
+            "JEDEC MO-229 (exposed pad typical)"
+        },
+        format!("DFN-{pins}, {bx:.0} x {by:.0} mm body, {e} mm pitch"),
+        Family::NoLeadDual { pins },
+        rows(n(0.70, 0.75, 0.80), [bx, by], e, l, pad),
+    )
+    .classes(DFN)
+    .typical(&["D2", "E2"])
 }
 
 /// MO-220, MO-241 and MO-248, with typical exposed pads.
@@ -59,27 +95,8 @@ fn qfn() -> Vec<Outline> {
         (8, 6, 4.0, 5.0, 0.5, 2.65, 3.65),
         (12, 7, 5.0, 7.0, 0.5, 3.15, 5.15),
     ] {
-        let pins = 2 * (x + y);
-        let id = format!("QFN-{pins}-{}x{}-{e}", mm(bx), mm(by));
-        out.push(
-            outline(
-                id,
-                // MO-220 has 28 terminals at most on 4 x 4 mm.
-                if (pins, bx) == (32, 4.0) {
-                    "Common use (typical)"
-                } else {
-                    "JEDEC MO-220 (exposed pad typical)"
-                },
-                format!("QFN-{pins}, {bx:.0} x {by:.0} mm body, {e} mm pitch"),
-                Family::NoLeadQuad {
-                    pins_x: x,
-                    pins_y: y,
-                },
-                rows(n(0.80, 0.90, 1.00), bx, by, e, 0.40, px, py),
-            )
-            .classes(QFN)
-            .typical(&["D2", "E2"]),
-        );
+        let long = tol(0.40, 0.10);
+        out.push(quad([x, y], [bx, by], e, long, [px, py]));
     }
     for (v, x, y, by, py) in [
         ("AA", 5, 2, 3.0, 1.50),
@@ -95,7 +112,13 @@ fn qfn() -> Vec<Outline> {
                 pins_x: x,
                 pins_y: y,
             },
-            rows(n(0.80, 0.90, 1.00), 2.5, by, 0.5, 0.40, 1.0, py),
+            rows(
+                n(0.80, 0.90, 1.00),
+                [2.5, by],
+                0.5,
+                tol(0.40, 0.10),
+                [1.0, py],
+            ),
         )
         .classes(&["DHVQFN", "QFN", "VQFN", "DHWQFN"])
         .typical(&["D2", "E2"]);
@@ -112,24 +135,18 @@ fn qfn() -> Vec<Outline> {
     out
 }
 
-fn rows(a: Dim, x: f64, y: f64, e: f64, l: f64, px: f64, py: f64) -> Vec<(&'static str, Dim)> {
+fn rows(a: Dim, [x, y]: [f64; 2], e: f64, l: Dim, [px, py]: [f64; 2]) -> Vec<(&'static str, Dim)> {
     vec![
         ("A", a),
         ("A1", n(0.00, 0.02, 0.05)),
-        (
-            "A3",
-            Dim {
-                qualifier: crate::dim::Qualifier::Reference,
-                ..bsc(0.20)
-            },
-        ),
+        ("A3", reference(0.20)),
         ("b", terminal(e)),
         ("D", bsc(y)),
         ("E", bsc(x)),
         ("D2", tol(py, 0.05)),
         ("E2", tol(px, 0.05)),
         ("e", bsc(e)),
-        ("L", tol(l, 0.10)),
+        ("L", l),
     ]
 }
 
@@ -148,23 +165,7 @@ fn dfn() -> Vec<Outline> {
         (16, 3.0, 5.0, 0.5, 0.40, 1.65, 4.40),
         (8, 6.0, 5.0, 1.27, 0.60, 3.40, 4.00),
     ] {
-        let id = format!("DFN-{pins}-{}x{}-{e}", mm(bx), mm(by));
-        out.push(
-            outline(
-                id,
-                // MO-229 has no pitch of 0.45 or 1.27 mm.
-                if [0.45, 1.27].contains(&e) {
-                    "Common use (typical)"
-                } else {
-                    "JEDEC MO-229 (exposed pad typical)"
-                },
-                format!("DFN-{pins}, {bx:.0} x {by:.0} mm body, {e} mm pitch"),
-                Family::NoLeadDual { pins },
-                rows(n(0.70, 0.75, 0.80), bx, by, e, l, px, py),
-            )
-            .classes(DFN)
-            .typical(&["D2", "E2"]),
-        );
+        out.push(dual(pins, [bx, by], e, tol(l, 0.10), [px, py]));
     }
     out.push(
         outline(

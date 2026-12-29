@@ -95,6 +95,7 @@
     )
 )]
 
+mod area;
 mod boolean;
 pub mod carrier;
 pub mod codes;
@@ -777,8 +778,8 @@ pub fn generate_with(
     // The terminals of a chip can stand higher than its body.
     for slot in &largest.slots {
         match &slot.lead {
-            Some(package::Lead::EndCap { max, .. }) => fp.height = fp.height.max(max[2]),
-            Some(package::Lead::Formed { shapes, .. })
+            package::Lead::EndCap { max, .. } => fp.height = fp.height.max(max[2]),
+            package::Lead::Formed { shapes, .. }
                 if matches!(
                     family,
                     spec::Family::Chip { .. }

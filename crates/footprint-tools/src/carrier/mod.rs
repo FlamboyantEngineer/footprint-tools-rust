@@ -29,6 +29,7 @@ use ecad_model::geometry::{Coord, Point, to_mm as mm};
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
 
+use crate::area::bounds;
 use crate::component::{
     Appearance, Component, Error, Finish, Marking, NamedMesh, Nm3, Pose, Rule, Subject, View,
     Visibility, meshes,
@@ -517,7 +518,7 @@ pub fn build_reel(
             first_contact: Point::from_mm(offset[0] + first[0], offset[1] + first[1]),
         });
     }
-    let bounds = surface::bounds(groups.iter().flat_map(|(_, m)| m).flat_map(|m| m.bounds));
+    let bounds = bounds(groups.iter().flat_map(|(_, m)| m).flat_map(|m| m.bounds));
     Ok(Loaded {
         groups,
         pockets,
@@ -567,7 +568,7 @@ fn place(m: &NamedMesh, pocket: u32, turn: &Turn, offset: P3) -> NamedMesh {
             .collect(),
         indices: m.mesh.indices.clone(),
     };
-    let bounds = surface::bounds(mesh.positions.iter().map(|p| p.map(f64::from)));
+    let bounds = bounds(mesh.positions.iter().map(|p| p.map(f64::from)));
     NamedMesh {
         name: format!("pocket-{pocket}-{}", m.name),
         mesh,

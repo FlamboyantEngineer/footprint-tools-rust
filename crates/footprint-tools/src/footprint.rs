@@ -5,6 +5,7 @@ use ecad_model::geometry::{BBox, to_mm};
 #[cfg(feature = "serde")]
 use serde::Serialize;
 
+use crate::area::joined;
 use crate::package::{Body, BodyKind, Key, Land, LandShape, Outline, Package};
 use crate::shape::DrawingLayer;
 use crate::spec::{Automatic, MountingHole, Settings};
@@ -313,13 +314,8 @@ pub(crate) fn build(
 
     // What the courtyard goes around. Marks of pin 1 can be outside of it.
     let ex = pkg.courtyard_excess;
-    let [mut lo, mut hi] = body_max.envelope();
-    if let Some(b) = bbox(&lands) {
-        for k in 0..2 {
-            lo[k] = lo[k].min(b[0][k]);
-            hi[k] = hi[k].max(b[1][k]);
-        }
-    }
+    let copper = lands.iter().map(Land::bounds);
+    let [mut lo, mut hi] = joined(std::iter::once(body_max.envelope()).chain(copper));
 
     // Silkscreen: the outline of a body or a box around everything, cut where it would come within
     // the clearance of a land.
@@ -785,19 +781,13 @@ fn distance(p: [f64; 2], [lo, hi]: [[f64; 2]; 2]) -> f64 {
 
 /// The area of a hole, as a land the drawing can keep clear of.
 fn hole_area(h: &MountingHole) -> Land {
+    let size = [h.slot_length.unwrap_or(h.diameter), h.diameter];
+    let shape = h.slot_length.map_or(LandShape::Circle, |_| LandShape::Oval);
     Land {
-        number: String::new(),
-        center: h.at,
-        size: [h.slot_length.unwrap_or(h.diameter), h.diameter],
         rotation: h.slot_length.map_or(0.0, |_| h.slot_rotation),
-        shape: h.slot_length.map_or(LandShape::Circle, |_| LandShape::Oval),
         drill: Some(h.diameter),
-        slot: None,
         paste: Some(Vec::new()),
-        paste_margin: 0.0,
-        mask: None,
-        mask_margin: None,
-        side: None,
+        ..Land::new("", h.at, size, shape)
     }
 }
 
@@ -905,14 +895,7 @@ fn dist(a: [f64; 2], b: [f64; 2]) -> f64 {
 
 /// Bounds of the lands.
 pub fn bbox(lands: &[Land]) -> Option<[[f64; 2]; 2]> {
-    let mut it = lands.iter().map(Land::bounds);
-    let first = it.next()?;
-    Some(it.fold(first, |acc, b| {
-        [
-            [acc[0][0].min(b[0][0]), acc[0][1].min(b[0][1])],
-            [acc[1][0].max(b[1][0]), acc[1][1].max(b[1][1])],
-        ]
-    }))
+    (!lands.is_empty()).then(|| joined(lands.iter().map(Land::bounds)))
 }
 
 /// The pieces of segment `a`–`b` that stay `keep` away from every land's bounds.

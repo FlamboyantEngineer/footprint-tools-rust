@@ -74,16 +74,8 @@ pub struct Dim {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max: Option<f64>,
     /// Basic or reference marking.
-    #[serde(skip_serializing_if = "is_toleranced")]
+    #[serde(skip_serializing_if = "crate::spec::is_default")]
     pub qualifier: Qualifier,
-}
-
-#[expect(
-    clippy::trivially_copy_pass_by_ref,
-    reason = "serde passes the field by reference"
-)]
-fn is_toleranced(q: &Qualifier) -> bool {
-    *q == Qualifier::Toleranced
 }
 
 impl Dim {

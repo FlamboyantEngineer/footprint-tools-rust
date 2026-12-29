@@ -19,6 +19,7 @@ use ecad_model::board::Model3d;
 use ecad_model::geometry::to_mm;
 
 use crate::Error;
+use crate::area::bounds;
 use crate::footprint::Footprint;
 use crate::model::Model;
 use crate::package::Land;
@@ -145,14 +146,7 @@ pub(crate) fn describe_at(
     let mut out = Vec::with_capacity(parts.len());
     let mut shapes = Vec::with_capacity(parts.len());
     for (id, name, color, triangles) in parts {
-        let mut min = [f64::INFINITY; 3];
-        let mut max = [f64::NEG_INFINITY; 3];
-        for p in triangles.iter().flatten() {
-            for k in 0..3 {
-                min[k] = min[k].min(p[k]);
-                max[k] = max[k].max(p[k]);
-            }
-        }
+        let [min, max] = bounds(triangles.iter().flatten());
         out.push(Part {
             id,
             name,

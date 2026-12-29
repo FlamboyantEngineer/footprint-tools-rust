@@ -6,14 +6,14 @@ use super::lamps;
 use super::rounds::{self, Axis};
 use super::through::GLASS_BELOW;
 use super::{
-    Dims, Options, Raw, Slot, along_positions, clear_corners, hundredths, land_shape, molded_body,
-    row_land, shorter,
+    Dims, Options, Raw, Slot, along_positions, clear_corners, free_land, hundredths, land_shape,
+    molded_body, shorter,
 };
 use crate::Error;
 use crate::dim::{Dim, Pick};
-use crate::ipc::{Ipc, LandPair, LeadFamily};
+use crate::ipc::{Ipc, LeadFamily};
 use crate::model::colors;
-use crate::package::{Body, BodyKind, Land, LandShape, Lead, Part, Seat, Shape, Side};
+use crate::package::{Body, BodyKind, Land, Lead, Part, Seat, Shape, Side};
 use crate::panel::Panel;
 use crate::plan;
 use crate::solid::{Material, Rgba};
@@ -22,39 +22,6 @@ use crate::spec::{Face, Form};
 /// Tenths of a millimetre, as in the names of chips.
 fn tenths(v: f64) -> String {
     format!("{:02}", (v * 10.0).round() as i64)
-}
-
-/// The land of a pair, at its place in a row.
-pub(super) fn land_of(id: &str, place: Place, pair: LandPair, o: &Options) -> Land {
-    row_land(
-        id.to_owned(),
-        place.side,
-        place.along,
-        pair.pitch() / 2.0,
-        pair.length(),
-        pair.x,
-        land_shape(o),
-        o.paste_margin,
-    )
-}
-
-/// A land of a given size and centre that belongs to no row.
-fn free_land(id: &str, center: [f64; 2], size: [f64; 2], shape: LandShape, o: &Options) -> Land {
-    Land {
-        center,
-        size,
-        side: None,
-        ..row_land(
-            id.to_owned(),
-            Side::Left,
-            0.0,
-            0.0,
-            1.0,
-            1.0,
-            shape,
-            o.paste_margin,
-        )
-    }
 }
 
 /// The two rows of a dual package in order: left from the top down, right from the bottom up.
@@ -113,11 +80,10 @@ pub(super) fn melf(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Ra
                 [s * lp / 2.0, 0.0, axis],
                 dp,
             );
-            Slot {
-                land: land_of(&id, place, pair, o),
-                lead: Some(place.lead(lp / 2.0 - tp, lp / 2.0, vec![cap])),
-                id,
-            }
+            Slot::new(
+                place.land(id, pair, o),
+                place.lead(lp / 2.0 - tp, lp / 2.0, vec![cap]),
+            )
         })
         .collect();
     let long = lp - 2.0 * tp;
@@ -181,11 +147,7 @@ pub(super) fn can(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Raw
             let tip = l.pick(pick) / 2.0;
             let inner = tip - foot.pick(pick);
             let strip = place.strip(&[[inner, c / 2.0], [tip, c / 2.0]], c);
-            Slot {
-                land: land_of(&id, place, pair, o),
-                lead: Some(place.lead(inner, tip, vec![strip])),
-                id,
-            }
+            Slot::new(place.land(id, pair, o), place.lead(inner, tip, vec![strip]))
         })
         .collect();
     let base = z0 + (0.12 * (top - z0)).clamp(0.1, 1.0).min(0.5 * (top - z0));
@@ -227,13 +189,13 @@ pub(super) fn can(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Raw
         // The base holds the can between its corners, which stand higher.
         let rim = base + (0.08 * (top - z0)).min(0.6);
         let near = 0.72 * around;
-        for (name, [sx, sy]) in [
+        for (name, signs) in [
             ("corner_1", [-1.0, 1.0]),
             ("corner_2", [-1.0, -1.0]),
             ("corner_3", [1.0, -1.0]),
             ("corner_4", [1.0, 1.0]),
         ] {
-            let cut = if sx < 0.0 { cut } else { 0.0 };
+            let cut = if signs[0] < 0.0 { cut } else { 0.0 };
             let mut ring = vec![[hx, near - hx], [hx, hy - cut], [hx - cut, hy]];
             if cut <= 0.0 {
                 ring.pop();
@@ -242,14 +204,8 @@ pub(super) fn can(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Raw
             if near - hx >= hy - cut {
                 continue;
             }
-            for p in &mut ring {
-                *p = [p[0] * sx, p[1] * sy];
-            }
-            if sx * sy < 0.0 {
-                ring.reverse();
-            }
             let shape = Shape::Prism {
-                ring,
+                ring: plan::mirrored(ring, signs),
                 z0: base,
                 z1: rim,
             };
@@ -383,7 +339,7 @@ fn posts([hx, hy]: [f64; 2], r: f64, [z0, z1]: [f64; 2]) -> Vec<Part> {
     let names = ["corner_1", "corner_2", "corner_3", "corner_4"];
     let turns = [[-1.0, 1.0], [-1.0, -1.0], [1.0, -1.0], [1.0, 1.0]];
     (names.into_iter().zip(turns))
-        .map(|(name, [sx, sy])| {
+        .map(|(name, signs)| {
             // Along the flange, a little off it, from its end to its side.
             let mut ring: Vec<[f64; 2]> = (1..=4)
                 .map(|k| {
@@ -395,12 +351,9 @@ fn posts([hx, hy]: [f64; 2], r: f64, [z0, z1]: [f64; 2]) -> Vec<Part> {
             if let (Some(first), Some(last)) = (ring.first().copied(), ring.last().copied()) {
                 ring.extend([[last[0], hy], [hx, hy], [hx, first[1]]]);
             }
-            for p in &mut ring {
-                *p = [p[0] * sx, p[1] * sy];
-            }
-            if crate::solid::signed_area(&ring) < 0.0 {
-                ring.reverse();
-            }
+            // Those points run clockwise.
+            ring.reverse();
+            let ring = plan::mirrored(ring, signs);
             part(
                 name,
                 Some(colors::MOLD),
@@ -704,11 +657,7 @@ pub(super) fn dfn(
             }
             None => Lead::Box { min, max },
         };
-        slots.push(Slot {
-            land: free_land(&id, at, size, land_shape(o), o),
-            lead: Some(lead),
-            id,
-        });
+        slots.push(Slot::new(free_land(id, at, size, land_shape(o), o), lead));
     }
     let mut notes = Vec::new();
     let least = o.settings.least_gap();
@@ -1039,11 +988,7 @@ pub(super) fn chip_array(
                 edge,
             }
         };
-        slots.push(Slot {
-            land: land_of(&id, place, pair, o),
-            lead: Some(lead),
-            id,
-        });
+        slots.push(Slot::new(place.land(id, pair, o), lead));
     }
     let parted = o.drawn.is_none() && part_terminals(&mut slots, least);
     let (x, y) = (bx.nominal(), by.nominal());
@@ -1115,9 +1060,9 @@ pub(super) fn corner_concave(
             };
             let up = if lid { 0.6 } else { 0.8 } * body.z1;
             let shapes = vec![box_of([lp, bp], 0.03), box_of([0.4 * lp.min(bp); 2], up)];
-            Slot {
-                land: free_land(&id, [x * center[0], y * center[1]], size, land_shape(o), o),
-                lead: Some(Lead::Formed {
+            Slot::new(
+                free_land(id, [x * center[0], y * center[1]], size, land_shape(o), o),
+                Lead::Formed {
                     side: None,
                     seat: Seat {
                         center: [x * (ex - lp / 2.0), y * (ey - bp / 2.0)],
@@ -1125,9 +1070,8 @@ pub(super) fn corner_concave(
                         round: false,
                     },
                     shapes,
-                }),
-                id,
-            }
+                },
+            )
         })
         .collect();
     let stem = format!(
@@ -1329,11 +1273,10 @@ pub(super) fn small_outline(
             };
             let [half, neck] = [&wide, &b].map(|v| v.pick(pick) / 2.0);
             let shape = super::forms::stepped(place, [far, inner, tip], [neck, half], t);
-            slots.push(Slot {
-                land: land_of(&id, place, own, o),
-                lead: Some(place.lead(inner, tip, vec![shape])),
-                id,
-            });
+            slots.push(Slot::new(
+                place.land(id, own, o),
+                place.lead(inner, tip, vec![shape]),
+            ));
             continue;
         }
         let (pair, foot) = match (&first, side) {
@@ -1365,11 +1308,7 @@ pub(super) fn small_outline(
         } else {
             place.inward(edge, tip, foot, exit, t)
         };
-        slots.push(Slot {
-            land: land_of(&id, place, pair, o),
-            lead: Some(lead),
-            id,
-        });
+        slots.push(Slot::new(place.land(id, pair, o), lead));
     }
     let (p, h) = (hundredths(pitch), hundredths(height));
     let stem = if kind.starts_with("OSC") {
@@ -1567,11 +1506,7 @@ pub(super) fn chip_carrier(
             let contact = contact.max((outer + end + c / 2.0) / 2.0).min(outer);
             place.j_lead(edge, [outer, contact], exit, c, wide)
         };
-        slots.push(Slot {
-            land: land_of(&id, place, pair, o),
-            lead: Some(lead),
-            id,
-        });
+        slots.push(Slot::new(place.land(id, pair, o), lead));
     }
     if leadless {
         lidded(&mut body, o, &Cut::default());
@@ -1636,7 +1571,7 @@ pub(super) fn cut_leads(
     [wide, long]: [Option<Dim>; 2],
     pick: Pick,
 ) {
-    for lead in absent.iter().filter_map(|s| s.lead.as_ref()) {
+    for lead in absent.iter().map(|s| &s.lead) {
         if let Lead::GullWing {
             along,
             width,
@@ -1785,11 +1720,7 @@ pub(super) fn tab(
                 shoulder,
             }
         };
-        slots.push(Slot {
-            land: land_of(&id, place, pair, o),
-            lead: Some(lead),
-            id,
-        });
+        slots.push(Slot::new(place.land(id, pair, o), lead));
     }
     let id = (pins + 1).to_string();
     let slug = d.or("c2", c).pick(pick);
@@ -1806,19 +1737,18 @@ pub(super) fn tab(
     };
     let step = tip - out.pick(pick) - body.inset() - 0.02;
     let wings = (d.get("D4").zip(d.get("b4"))).map(|(w, l)| [w.pick(pick) / 2.0, l.pick(pick)]);
-    slots.push(Slot {
-        land: Land {
+    slots.push(Slot::new(
+        Land {
             side: Some(Side::Right),
-            ..free_land(&id, [far - size[0] / 2.0, 0.0], size, land_shape(o), o)
+            ..free_land(id, [far - size[0] / 2.0, 0.0], size, land_shape(o), o)
         },
-        lead: Some(tab_lead(
+        tab_lead(
             [tip, metal, step],
             [ty, outer].map(|v| v.pick(pick) / 2.0),
             wings,
             [low, low + slug],
-        )),
-        id,
-    });
+        ),
+    ));
     let height = d.get("A").map_or(body.z1, |a| a.maximum());
     let stem = format!(
         "{prefix}{}P{}X{}-{{n}}{{s}}",

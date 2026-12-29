@@ -16,11 +16,6 @@ pub(super) fn all() -> Vec<Outline> {
     out
 }
 
-/// A length in inches, as many of these drawings have them.
-pub(super) fn inch(v: f64) -> f64 {
-    (v * 25.4 * 1000.0).round() / 1000.0
-}
-
 /// Variation, pins and body length, by body width and pitch.
 pub(super) type Bodies = (f64, f64, &'static [(&'static str, usize, f64)]);
 
@@ -134,38 +129,46 @@ pub(super) const TSSOP: [Bodies; 9] = [
     ),
 ];
 
+/// A TSSOP: its registration and variation, pins, width and length of the body, and pitch.
+fn thin_shrink(
+    [standard, v]: [&'static str; 2],
+    pins: usize,
+    [width, long]: [f64; 2],
+    e: f64,
+) -> Outline {
+    let b = match e {
+        0.65 => r(0.17, 0.30),
+        0.5 => r(0.17, 0.27),
+        _ => r(0.13, 0.23),
+    };
+    outline(
+        format!("{}-{v}", standard.trim_start_matches("JEDEC ")),
+        standard,
+        format!("TSSOP-{pins}, {width} mm body, {e} mm pitch"),
+        Family::GullWingDual { pins },
+        vec![
+            ("A", max(1.20)),
+            ("A1", r(0.05, 0.15)),
+            ("A2", n(0.80, 1.00, 1.05)),
+            ("b", b),
+            ("c", r(0.09, 0.20)),
+            ("D", tol(long, 0.10)),
+            ("E", tol(width + 2.0, 0.20)),
+            ("E1", tol(width, 0.10)),
+            ("e", bsc(e)),
+            ("L", n(0.45, 0.60, 0.75)),
+        ],
+    )
+    .lead_exit(THIN_EXIT)
+}
+
 /// The variations of MO-153 besides those of 4.4 mm with a pitch of 0.65 mm.
 fn tssop() -> Vec<Outline> {
     let mut out = Vec::new();
     for (width, e, variations) in TSSOP.into_iter().skip(1) {
-        let b = match e {
-            0.65 => r(0.17, 0.30),
-            0.5 => r(0.17, 0.27),
-            _ => r(0.13, 0.23),
-        };
         for (v, pins, long) in variations {
-            out.push(
-                outline(
-                    format!("MO-153-{v}"),
-                    "JEDEC MO-153",
-                    format!("TSSOP-{pins}, {width} mm body, {e} mm pitch"),
-                    Family::GullWingDual { pins: *pins },
-                    vec![
-                        ("A", max(1.20)),
-                        ("A1", r(0.05, 0.15)),
-                        ("A2", n(0.80, 1.00, 1.05)),
-                        ("b", b),
-                        ("c", r(0.09, 0.20)),
-                        ("D", tol(*long, 0.10)),
-                        ("E", tol(width + 2.0, 0.20)),
-                        ("E1", tol(width, 0.10)),
-                        ("e", bsc(e)),
-                        ("L", n(0.45, 0.60, 0.75)),
-                    ],
-                )
-                .classes(&["TSSOP", "HTSSOP"])
-                .lead_exit(THIN_EXIT),
-            );
+            let made = thin_shrink(["JEDEC MO-153", v], *pins, [width, *long], e);
+            out.push(made.classes(&["TSSOP", "HTSSOP"]));
         }
     }
     out
@@ -182,26 +185,7 @@ fn tssop_fine() -> Vec<Outline> {
     ]
     .into_iter()
     .map(|(v, pins, width, long)| {
-        outline(
-            format!("MO-194-{v}"),
-            "JEDEC MO-194",
-            format!("TSSOP-{pins}, {width} mm body, 0.4 mm pitch"),
-            Family::GullWingDual { pins },
-            vec![
-                ("A", max(1.20)),
-                ("A1", r(0.05, 0.15)),
-                ("A2", n(0.80, 1.00, 1.05)),
-                ("b", r(0.13, 0.23)),
-                ("c", r(0.09, 0.20)),
-                ("D", tol(long, 0.10)),
-                ("E", tol(width + 2.0, 0.20)),
-                ("E1", tol(width, 0.10)),
-                ("e", bsc(0.4)),
-                ("L", n(0.45, 0.60, 0.75)),
-            ],
-        )
-        .classes(&["TSSOP", "TVSOP"])
-        .lead_exit(THIN_EXIT)
+        thin_shrink(["JEDEC MO-194", v], pins, [width, long], 0.4).classes(&["TSSOP", "TVSOP"])
     })
     .collect()
 }
@@ -592,18 +576,67 @@ fn transistors() -> Vec<Outline> {
     out
 }
 
-/// Quad flat packs: the other bodies and pitches of MS-026, and MS-022 and MS-029.
-fn quad_flat() -> Vec<Outline> {
-    let quad = |x: usize, y: usize| Family::GullWingQuad {
-        pins_x: x,
-        pins_y: y,
-    };
-    let lead = |e: f64| match e {
+/// The width of a lead of MS-026 at a pitch.
+fn lead(e: f64) -> Dim {
+    match e {
         1.0 => n(0.35, 0.42, 0.50),
         0.8 => n(0.30, 0.37, 0.45),
         0.65 => n(0.22, 0.32, 0.38),
         0.5 => n(0.17, 0.22, 0.27),
         _ => n(0.13, 0.18, 0.23),
+    }
+}
+
+/// An LQFP (1.4 mm body) or TQFP (1.0 mm body) by MS-026: pins on the left and at the bottom, body
+/// along X and Y, and pitch. `own` is one that the standard does not register.
+pub(super) fn thin_quad(
+    kind: &'static str,
+    [x, y]: [usize; 2],
+    [bx, by]: [f64; 2],
+    e: f64,
+    own: bool,
+) -> Outline {
+    let pins = 2 * (x + y);
+    let (a, a2, classes): (_, _, Names) = if kind == "LQFP" {
+        (1.60, n(1.35, 1.40, 1.45), &["LQFP", "QFP", "HLQFP"])
+    } else {
+        (1.20, n(0.95, 1.00, 1.05), &["TQFP", "QFP", "HTQFP"])
+    };
+    outline(
+        format!("{kind}-{pins}-{bx:.0}x{by:.0}-{e}"),
+        if own {
+            "Common use, rows as MS-026 (typical)"
+        } else {
+            "JEDEC MS-026"
+        },
+        format!("{kind}-{pins}, {bx:.0} x {by:.0} mm body, {e} mm pitch"),
+        Family::GullWingQuad {
+            pins_x: x,
+            pins_y: y,
+        },
+        vec![
+            ("A", max(a)),
+            ("A1", r(0.05, 0.15)),
+            ("A2", a2),
+            ("b", lead(e)),
+            ("c", r(0.09, 0.20)),
+            ("D", bsc(by + 2.0)),
+            ("D1", bsc(by)),
+            ("E", bsc(bx + 2.0)),
+            ("E1", bsc(bx)),
+            ("e", bsc(e)),
+            ("L", n(0.45, 0.60, 0.75)),
+        ],
+    )
+    .classes(classes)
+    .typical(if own { &["*"] } else { &[] })
+}
+
+/// Quad flat packs: the other bodies and pitches of MS-026, and MS-022 and MS-029.
+fn quad_flat() -> Vec<Outline> {
+    let quad = |x: usize, y: usize| Family::GullWingQuad {
+        pins_x: x,
+        pins_y: y,
     };
     let mut out = Vec::new();
     // Pins on the left and at the bottom, body along X and Y, pitch.
@@ -641,10 +674,7 @@ fn quad_flat() -> Vec<Outline> {
         (30, 20, 14.0, 20.0, 0.65),
     ] {
         let pins = 2 * (x + y);
-        for (kind, a, a2) in [
-            ("LQFP", max(1.60), n(1.35, 1.40, 1.45)),
-            ("TQFP", max(1.20), n(0.95, 1.00, 1.05)),
-        ] {
+        for kind in ["LQFP", "TQFP"] {
             // Registered at 1.4 mm only.
             if kind == "TQFP" && (pins, e) == (160, 0.65) {
                 continue;
@@ -656,37 +686,7 @@ fn quad_flat() -> Vec<Outline> {
                 (_, 28.0) => kind == "TQFP",
                 _ => false,
             };
-            out.push(
-                outline(
-                    format!("{kind}-{pins}-{bx:.0}x{by:.0}-{e}"),
-                    if own {
-                        "Common use, rows as MS-026 (typical)"
-                    } else {
-                        "JEDEC MS-026"
-                    },
-                    format!("{kind}-{pins}, {bx:.0} x {by:.0} mm body, {e} mm pitch"),
-                    quad(x, y),
-                    vec![
-                        ("A", a),
-                        ("A1", r(0.05, 0.15)),
-                        ("A2", a2),
-                        ("b", lead(e)),
-                        ("c", r(0.09, 0.20)),
-                        ("D", bsc(by + 2.0)),
-                        ("D1", bsc(by)),
-                        ("E", bsc(bx + 2.0)),
-                        ("E1", bsc(bx)),
-                        ("e", bsc(e)),
-                        ("L", n(0.45, 0.60, 0.75)),
-                    ],
-                )
-                .classes(if kind == "LQFP" {
-                    &["LQFP", "QFP", "HLQFP"]
-                } else {
-                    &["TQFP", "QFP", "HTQFP"]
-                })
-                .typical(if own { &["*"] } else { &[] }),
-            );
+            out.push(thin_quad(kind, [x, y], [bx, by], e, own));
         }
     }
     for (standard, x, y, bx, by, e, a, a2) in [

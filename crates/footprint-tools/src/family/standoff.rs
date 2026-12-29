@@ -250,11 +250,7 @@ fn upright(d: &Dims, pick: Pick, o: &Options, prefix: &str, form: Form) -> Resul
         }],
     };
     let ring = Ring::of(d, o, dia.nominal(), peg.map(|p| p.0.nominal()))?;
-    let slot = Slot {
-        id: "1".into(),
-        land: ring.land(o),
-        lead: Some(lead),
-    };
+    let slot = Slot::new(ring.land(o), lead);
     let body = Body {
         outline: Outline::Circle,
         panels: Some(Vec::new()),
@@ -385,22 +381,11 @@ impl Ring {
     }
 
     fn land(&self, o: &Options) -> Land {
+        let shape = self.inner.map_or(LandShape::Circle, LandShape::Ring);
         Land {
-            number: "1".into(),
-            center: [0.0; 2],
-            size: [self.outer; 2],
-            rotation: 0.0,
-            shape: match self.inner {
-                Some(inner) => LandShape::Ring(inner),
-                None => LandShape::Circle,
-            },
-            drill: None,
-            slot: None,
             paste: Some(self.openings()),
             paste_margin: o.paste_margin,
-            mask: None,
-            mask_margin: None,
-            side: None,
+            ..Land::new("1", [0.0; 2], [self.outer; 2], shape)
         }
     }
 
@@ -513,18 +498,6 @@ fn level(d: &Dims, pick: Pick, o: &Options, prefix: &str, form: Form) -> Result<
         to: y / 2.0,
         facing: PlateAxis::Front,
     };
-    let lead = Lead::Formed {
-        side: None,
-        seat: Seat {
-            center: [0.0; 2],
-            size: [2.0 * foot, y],
-            round: false,
-        },
-        shapes: vec![Shape::Bored {
-            blank: Box::new(blank),
-            bore: hole,
-        }],
-    };
     // Four lands under it, which the gaps between them hold level.
     let gap = d.get("g").map_or(0.25, |g| g.nominal());
     let reach = 0.075 + toe(o, [0.1, 0.0, -0.05]);
@@ -536,25 +509,27 @@ fn level(d: &Dims, pick: Pick, o: &Options, prefix: &str, form: Form) -> Result<
         ));
     }
     let at = each.map(|v| f64::midpoint(v, gap));
-    let mut lead = Some(lead);
+    // One foot over each land. The block is drawn with the first of them.
+    let mut block = vec![Shape::Bored {
+        blank: Box::new(blank),
+        bore: hole,
+    }];
     let slots = [[-1.0, 1.0], [-1.0, -1.0], [1.0, -1.0], [1.0, 1.0]];
     let slots = (1..).zip(slots).map(|(i, [sx, sy])| Slot {
         id: i.to_string(),
         land: Land {
-            number: "1".into(),
-            center: [sx * at[0], sy * at[1]],
-            size: each,
-            rotation: 0.0,
-            shape: land_shape(o),
-            drill: None,
-            slot: None,
-            paste: None,
             paste_margin: o.paste_margin - LEVEL_PASTE,
-            mask: None,
-            mask_margin: None,
-            side: None,
+            ..Land::new("1", [sx * at[0], sy * at[1]], each, land_shape(o))
         },
-        lead: lead.take(),
+        lead: Lead::Formed {
+            side: None,
+            seat: Seat {
+                center: [sx * foot / 2.0, sy * y / 4.0],
+                size: [foot, y / 2.0],
+                round: false,
+            },
+            shapes: std::mem::take(&mut block),
+        },
     });
     let body = Body {
         panels: Some(Vec::new()),

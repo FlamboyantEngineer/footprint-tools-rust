@@ -3,7 +3,6 @@
 //! No standard gives their sizes. The usual ones are those that several makers share.
 
 use super::forms::{PARTS, Place, bent, block, body, part, rod, tipped};
-use super::surface::land_of;
 use super::through::{Pin, boxed, courtyard, invalid, plated_within};
 use super::{Dims, Options, Raw, Slot, along_positions, hundredths};
 use ecad_model::Diagnostic;
@@ -517,11 +516,10 @@ impl House<'_> {
                         [Tip::Chamfer; 2]
                     },
                 );
-                Slot {
-                    land: hole.land(&id, at, i == 0, o),
-                    lead: Some(pin.lead(at, pick, self.kind.socket, vec![shape])),
-                    id,
-                }
+                Slot::new(
+                    hole.land(id, at, i == 0, o),
+                    pin.lead(at, pick, self.kind.socket, vec![shape]),
+                )
             })
             .collect()
     }
@@ -559,11 +557,10 @@ impl House<'_> {
                 let low = thick / 2.0;
                 let line = bent(&[[from, end], [from, low], [tip, low]], 0.8 * wide);
                 let shape = tipped(place.strip(&line, thick), [mating, Tip::Blunt]);
-                Slot {
-                    land: land_of(&id, place, pair, o),
-                    lead: Some(place.lead(tip - foot.pick(self.pick), tip, vec![shape])),
-                    id,
-                }
+                Slot::new(
+                    place.land(id, pair, o),
+                    place.lead(tip - foot.pick(self.pick), tip, vec![shape]),
+                )
             })
             .collect();
         (slots, pair.courtyard)

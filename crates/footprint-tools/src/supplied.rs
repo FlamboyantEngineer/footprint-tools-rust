@@ -17,6 +17,7 @@ use ecad_model::board::{Board, Drill, PadKind};
 use ecad_model::geometry::{Point, to_mm};
 use serde::{Deserialize, Serialize};
 
+use crate::area::{bounds, joined};
 use crate::footprint::Footprint;
 use crate::package::{HoleSlot, Land};
 
@@ -663,10 +664,7 @@ impl Piece {
     }
 
     fn join(&mut self, other: &Piece) {
-        for k in 0..2 {
-            self.0[0][k] = self.0[0][k].min(other.0[0][k]);
-            self.0[1][k] = self.0[1][k].max(other.0[1][k]);
-        }
+        self.0 = joined([self.0, other.0]);
     }
 }
 
@@ -1112,10 +1110,7 @@ fn cut<'a>(
     }
     let mut pieces: HashMap<usize, Piece> = HashMap::new();
     for (i, [a, b]) in segments.iter().enumerate() {
-        let own = Piece([
-            [a[0].min(b[0]), a[1].min(b[1])],
-            [a[0].max(b[0]), a[1].max(b[1])],
-        ]);
+        let own = Piece(bounds([a, b]));
         pieces
             .entry(root(&mut group, i))
             .and_modify(|p| p.join(&own))
@@ -1194,9 +1189,10 @@ mod file {
     use super::{
         Fit, Footprint, MAX_WORK, ModelError, ModelReason, Site, Triangle, Work, possible, search,
     };
+    use crate::area::joined;
     use crate::component::ecad::srgb;
     use crate::component::{Finish, NamedMesh, View};
-    use crate::solid::Material;
+    use crate::solid::{Material, hex};
     use crate::spec::{Color, ModelArea, SuppliedModel};
 
     type Colors = BTreeMap<String, Color>;
@@ -1265,12 +1261,7 @@ mod file {
         pub fn recommended(&self, survey: &Survey) -> Choices {
             let mut all = survey.recommended();
             let chosen = self.colors.values().filter_map(Color::rgba);
-            let chosen: BTreeSet<String> = chosen
-                .map(|[r, g, b, _]| {
-                    let [r, g, b] = [r, g, b].map(|v| (v * 255.0).round() as u8);
-                    format!("#{r:02x}{g:02x}{b:02x}")
-                })
-                .collect();
+            let chosen: BTreeSet<String> = chosen.map(hex).collect();
             all.finishes.retain(|key, id| {
                 let is_metal = refine::finish(id).is_some_and(|f| f.kind == FinishKind::Metal);
                 is_metal || !chosen.contains(key)
@@ -1387,7 +1378,6 @@ mod file {
         meshes: impl Iterator<Item = (&'a Mesh, bool)>,
         parts: &[crate::parts::Part],
     ) -> View {
-        let mut bounds = [[f64::INFINITY; 3], [f64::NEG_INFINITY; 3]];
         let mut out = Vec::with_capacity(parts.len());
         for ((mesh, metal), part) in meshes.zip(parts) {
             let contact = match part.pads.as_slice() {
@@ -1397,11 +1387,6 @@ mod file {
             let Some((lo, hi)) = mesh.bounds() else {
                 continue;
             };
-            let own = [lo, hi].map(|p| p.map(f64::from));
-            for k in 0..3 {
-                bounds[0][k] = bounds[0][k].min(own[0][k]);
-                bounds[1][k] = bounds[1][k].max(own[1][k]);
-            }
             out.push(NamedMesh {
                 name: part.id.clone(),
                 role: None,
@@ -1416,12 +1401,12 @@ mod file {
                     normals: mesh.normals.clone(),
                     indices: mesh.indices.clone(),
                 },
-                bounds: own,
+                bounds: [lo, hi].map(|p| p.map(f64::from)),
             });
         }
         View {
+            bounds: joined(out.iter().map(|m| m.bounds)),
             meshes: out,
-            bounds,
         }
     }
 
@@ -1612,14 +1597,8 @@ mod file {
                 let own = self.solids()?;
                 out.parts.resize(own.len(), None);
                 for (color, part) in out.parts.iter_mut().zip(own) {
-                    let key = color.or(part.color).map_or_else(
-                        || refine::NO_COLOR.to_owned(),
-                        |[r, g, b, _]| {
-                            let [r, g, b] =
-                                [r, g, b].map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8);
-                            format!("#{r:02x}{g:02x}{b:02x}")
-                        },
-                    );
+                    let key =
+                        (color.or(part.color)).map_or_else(|| refine::NO_COLOR.to_owned(), hex);
                     let chosen =
                         (choices.finishes.iter()).find(|(k, _)| k.eq_ignore_ascii_case(&key));
                     if let Some(finish) = chosen.and_then(|(_, id)| refine::finish(id)) {

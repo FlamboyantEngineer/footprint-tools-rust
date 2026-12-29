@@ -138,10 +138,7 @@ pub(super) fn build(asked: &Inside, pkg: &Package, all: &mut [Solid]) -> Result<
     };
     let outline = Area::about(body.at, [body.x, body.y]);
     let short = body.x.min(body.y);
-    let cover = Area {
-        lo: [lid[0], lid[1]],
-        hi: [lid_end[0], lid_end[1]],
-    };
+    let cover = Area::under(lid, lid_end);
     let opening = cover.grown(-UNDER_LID * short);
     let [wide, long] = opening.size();
     let shelf = (SHELF * wide.min(long) / 2.0).min(MOST_SHELF);

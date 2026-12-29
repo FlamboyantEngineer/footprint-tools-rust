@@ -9,6 +9,7 @@ mod cover;
 mod feedthrough;
 mod flanges;
 mod forms;
+use forms::Place;
 pub(crate) use forms::bar;
 mod grid;
 mod headers;
@@ -47,7 +48,18 @@ pub struct Slot {
     /// Land.
     pub land: Land,
     /// Lead.
-    pub lead: Option<Lead>,
+    pub lead: Lead,
+}
+
+impl Slot {
+    /// A position with the number of its land.
+    fn new(land: Land, lead: Lead) -> Self {
+        Slot {
+            id: land.number.clone(),
+            land,
+            lead,
+        }
+    }
 }
 
 /// A note that lands are smaller than usual.
@@ -372,43 +384,17 @@ fn along_positions(n: usize, pitch: f64) -> impl Iterator<Item = f64> {
     (0..n).map(move |k| first + k as f64 * pitch)
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "one land is placed from eight independent values"
-)]
-fn row_land(
-    number: String,
-    side: Side,
-    along: f64,
-    center_dist: f64,
-    len: f64,
-    width: f64,
+/// A land of a given size and centre that belongs to no row.
+fn free_land(
+    id: impl Into<String>,
+    center: [f64; 2],
+    size: [f64; 2],
     shape: LandShape,
-    paste_margin: f64,
+    o: &Options,
 ) -> Land {
-    let (o, a) = (side.out(), side.along());
-    let center = [
-        o[0] * center_dist + a[0] * along,
-        o[1] * center_dist + a[1] * along,
-    ];
-    let size = if o[0] == 0.0 {
-        [width, len]
-    } else {
-        [len, width]
-    };
     Land {
-        number,
-        center,
-        size,
-        rotation: 0.0,
-        shape,
-        drill: None,
-        slot: None,
-        paste: None,
-        paste_margin,
-        mask: None,
-        mask_margin: None,
-        side: Some(side),
+        paste_margin: o.paste_margin,
+        ..Land::new(id, center, size, shape)
     }
 }
 
@@ -590,7 +576,6 @@ fn gull_wing(d: &Dims, pick: Pick, o: &Options, sides: &[(Side, usize)]) -> Resu
         _ => body.z0,
     }
     .max(c.pick(pick) / 2.0 + 0.01);
-    let shape = land_shape(o);
     let mut slots = Vec::new();
     let mut n = 0;
     for &(side, count) in sides {
@@ -602,21 +587,15 @@ fn gull_wing(d: &Dims, pick: Pick, o: &Options, sides: &[(Side, usize)]) -> Resu
         };
         for along in along_positions(count, pitch) {
             n += 1;
-            let id = n.to_string();
-            let land = row_land(
-                id.clone(),
-                side,
-                along,
-                pair.pitch() / 2.0,
-                pair.length(),
-                pair.x,
-                shape.clone(),
-                o.paste_margin,
-            );
-            let lead = Lead::GullWing {
+            let place = Place {
                 side,
                 along,
                 width: b.pick(pick),
+            };
+            let lead = Lead::GullWing {
+                side,
+                along,
+                width: place.width,
                 tip: span.pick(pick) / 2.0,
                 foot: l.pick(pick),
                 thickness: c.pick(pick),
@@ -624,11 +603,7 @@ fn gull_wing(d: &Dims, pick: Pick, o: &Options, sides: &[(Side, usize)]) -> Resu
                 edge: bodyw / 2.0,
                 shoulder: None,
             };
-            slots.push(Slot {
-                id,
-                land,
-                lead: Some(lead),
-            });
+            slots.push(Slot::new(place.land(n.to_string(), pair, o), lead));
         }
     }
     let height = d.get("A").map_or(body.z1, |a| a.maximum());
@@ -778,7 +753,6 @@ fn no_lead(d: &Dims, pick: Pick, o: &Options, sides: &[(Side, usize)]) -> Result
         &body,
         [inset, pitch, b.pick(pick)],
     )?);
-    let shape = land_shape(o);
     let mut slots = Vec::new();
     let mut n = 0;
     for &(side, count) in sides {
@@ -790,30 +764,20 @@ fn no_lead(d: &Dims, pick: Pick, o: &Options, sides: &[(Side, usize)]) -> Result
         };
         for along in along_positions(count, pitch) {
             n += 1;
-            let id = n.to_string();
-            let land = row_land(
-                id.clone(),
-                side,
-                along,
-                pair.pitch() / 2.0,
-                pair.length(),
-                pair.x,
-                shape.clone(),
-                o.paste_margin,
-            );
-            let lead = Lead::NoLead {
+            let place = Place {
                 side,
                 along,
                 width: b.pick(pick),
+            };
+            let lead = Lead::NoLead {
+                side,
+                along,
+                width: place.width,
                 length,
                 thickness,
                 edge,
             };
-            slots.push(Slot {
-                id,
-                land,
-                lead: Some(lead),
-            });
+            slots.push(Slot::new(place.land(n.to_string(), pair, o), lead));
         }
     }
     let height = d.get("A").map_or(body.z1, |a| a.maximum());
@@ -1047,18 +1011,8 @@ fn exposed_pad(
         LandShape::Rect
     };
     let land = Land {
-        number,
-        center,
-        size,
-        rotation: 0.0,
-        shape,
-        drill: None,
-        slot: None,
         paste: windows.then_some(paste),
-        paste_margin: 0.0,
-        mask: None,
-        mask_margin: None,
-        side: None,
+        ..Land::new(number, center, size, shape)
     };
     let (px, py) = (e2.pick(pick) / 2.0, d2.pick(pick) / 2.0);
     // Under a leaded body the metal is flush with the plastic, and stands out just enough to show.
@@ -1196,28 +1150,13 @@ fn bga(d: &Dims, pick: Pick, o: &Options, rows: usize, cols: usize) -> Result<Ra
             let x = (c as f64 - (cols as f64 - 1.0) / 2.0) * px;
             let y = ((rows as f64 - 1.0) / 2.0 - r as f64) * py;
             let id = format!("{}{}", bga_row_name(r), c + 1);
-            slots.push(Slot {
-                id: id.clone(),
-                land: Land {
-                    number: id,
-                    center: [x, y],
-                    size: [land_d, land_d],
-                    rotation: 0.0,
-                    shape: LandShape::Circle,
-                    drill: None,
-                    slot: None,
-                    paste: None,
-                    paste_margin: 0.0,
-                    mask: None,
-                    mask_margin: None,
-                    side: None,
-                },
-                lead: Some(Lead::Ball {
-                    at: [x, y],
-                    diameter: ball.pick(pick),
-                    height: a1.pick(pick),
-                }),
-            });
+            let land = Land::new(id, [x, y], [land_d; 2], LandShape::Circle);
+            let lead = Lead::Ball {
+                at: [x, y],
+                diameter: ball.pick(pick),
+                height: a1.pick(pick),
+            };
+            slots.push(Slot::new(land, lead));
         }
     }
     let z0 = a1.pick(pick);
@@ -1283,7 +1222,6 @@ fn chip(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Raw, Error> {
             "the lands are shorter than their fillets ask for, to keep {least} mm between them"
         )));
     }
-    let shape = land_shape(o);
     let (lp, wp, tp, bp) = (l.pick(pick), w.pick(pick), t.pick(pick), band.pick(pick));
     let lamp = prefix.starts_with("LED");
     // The ceramic between them always shows.
@@ -1296,37 +1234,29 @@ fn chip(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Raw, Error> {
     };
     let mut slots = Vec::new();
     for (i, side) in [Side::Left, Side::Right].into_iter().enumerate() {
-        let id = (i + 1).to_string();
         let s = side.out()[0];
         let (x0, x1) = if s < 0.0 {
             (-lp / 2.0, -lp / 2.0 + bp)
         } else {
             (lp / 2.0 - bp, lp / 2.0)
         };
-        slots.push(Slot {
-            id: id.clone(),
-            land: row_land(
-                id,
+        let place = Place {
+            side,
+            along: 0.0,
+            width: wp,
+        };
+        let lead = match narrow {
+            Some(b) => {
+                castellated::plated_end(side, [lp / 2.0, bp], [b.pick(pick).min(wp), wp], tp)
+            }
+            None => Lead::EndCap {
                 side,
-                0.0,
-                pair.pitch() / 2.0,
-                pair.length(),
-                pair.x,
-                shape.clone(),
-                o.paste_margin,
-            ),
-            lead: Some(match narrow {
-                Some(b) => {
-                    castellated::plated_end(side, [lp / 2.0, bp], [b.pick(pick).min(wp), wp], tp)
-                }
-                None => Lead::EndCap {
-                    side,
-                    radius,
-                    min: [x0, -wp / 2.0, 0.0],
-                    max: [x1, wp / 2.0, if lamp { lamps::chip_base(tp) } else { tp }],
-                },
-            }),
-        });
+                radius,
+                min: [x0, -wp / 2.0, 0.0],
+                max: [x1, wp / 2.0, if lamp { lamps::chip_base(tp) } else { tp }],
+            },
+        };
+        slots.push(Slot::new(place.land((i + 1).to_string(), pair, o), lead));
     }
     let body = if lamp {
         lamps::chip([lp, wp, tp], bp, o)
@@ -1391,7 +1321,6 @@ fn molded_flat(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Raw, E
             "the lands are shorter than their fillets ask for, to keep {least} mm between them"
         )));
     }
-    let shape = land_shape(o);
     let low = d.or("A1", Dim::basic(0.05)).pick(pick);
     let thick = c.pick(pick);
     let folded = fam != LeadFamily::Flat;
@@ -1460,14 +1389,13 @@ fn molded_flat(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Raw, E
     let wider = plate.map_or(neck, |(wide, _)| wide).nominal() - b.nominal();
     let mut slots = Vec::new();
     for (i, side) in [Side::Left, Side::Right].into_iter().enumerate() {
-        let id = (i + 1).to_string();
         let edge = body.x / 2.0 + side.out()[0] * body.at[0];
         let (own, width, more, wider) = if i == 0 {
             (long.pick(pick), neck.pick(pick), more, wider)
         } else {
             (foot.pick(pick), b.pick(pick), 0.0, 0.0)
         };
-        let place = |width| forms::Place {
+        let place = |width| Place {
             side,
             along: 0.0,
             width,
@@ -1492,20 +1420,13 @@ fn molded_flat(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Raw, E
                 body_bottom: body.z0,
             }
         };
-        slots.push(Slot {
-            land: row_land(
-                id.clone(),
-                side,
-                0.0,
-                (pair.pitch() - more) / 2.0,
-                pair.length() + more,
-                pair.x + wider,
-                shape.clone(),
-                o.paste_margin,
-            ),
-            lead: Some(lead),
-            id,
-        });
+        let place = place(width);
+        let land = Land {
+            center: place.at((pair.pitch() - more) / 2.0),
+            size: [pair.length() + more, pair.x + wider],
+            ..place.land((i + 1).to_string(), pair, o)
+        };
+        slots.push(Slot::new(land, lead));
     }
     let height = d.get("A").map_or(body.z1, |a| a.maximum());
     let stem = format!(

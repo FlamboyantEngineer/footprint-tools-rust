@@ -43,14 +43,6 @@ fn is_chip(name: &str) -> bool {
     name == "chip" || name.starts_with("chip_")
 }
 
-fn plan(s: &Solid) -> Area {
-    let (lo, hi) = s.bounds();
-    Area {
-        lo: [lo[0], lo[1]],
-        hi: [hi[0], hi[1]],
-    }
-}
-
 /// Puts the solids of such a part together. The text is a note for the author of the spec.
 pub(super) fn sort(
     asked: &Inside,
@@ -203,7 +195,7 @@ fn under_dies(pkg: &Package, all: &[Solid], dies: &[Solid]) -> Vec<Solid> {
         .iter()
         .find(|s| s.name == "body")
         .map(|s| s.bounds().1[2]);
-    let around = dies.iter().map(plan).reduce(Area::with);
+    let around = dies.iter().map(Area::of).reduce(Area::with);
     let (Some(floor), Some(around)) = (floor, around) else {
         return Vec::new();
     };
@@ -215,7 +207,7 @@ fn under_dies(pkg: &Package, all: &[Solid], dies: &[Solid]) -> Vec<Solid> {
             None => leads.push((&s.name, vec![s])),
         }
     }
-    let whole = |pieces: &[&Solid]| pieces.iter().map(|s| plan(s)).reduce(Area::with);
+    let whole = |pieces: &[&Solid]| pieces.iter().map(|s| Area::of(s)).reduce(Area::with);
     let Some(own) = leads.first().and_then(|(_, pieces)| whole(pieces)) else {
         return Vec::new();
     };
@@ -241,10 +233,7 @@ fn under_dies(pkg: &Package, all: &[Solid], dies: &[Solid]) -> Vec<Solid> {
         let level = level.reduce(f64::min);
         let end = level.unwrap_or(if left { -lead.hi[0] } else { lead.lo[0] });
         let end = out * end.max(out * to);
-        let area = |from: f64, to: f64| Area {
-            lo: [from.min(to), lead.lo[1]],
-            hi: [from.max(to), lead.hi[1]],
-        };
+        let area = |from, to| Area::between([from, lead.lo[1]], [to, lead.hi[1]]);
         let own = format!("frame_{}", i + 1);
         let from = end + out * (z[1] - z[0]);
         if (from - to) * out > LEAST_FINGER / 2.0 {

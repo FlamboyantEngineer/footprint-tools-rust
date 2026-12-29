@@ -7,6 +7,7 @@ use eframe::egui;
 use footprint_tools::dim::{Dim, Qualifier};
 use footprint_tools::jedec::catalog::{self, Mount};
 use footprint_tools::kinds::{self, Positions};
+use footprint_tools::solid::{Rgba, hex};
 use footprint_tools::spec::{Color, Contact, Face, Family, Finish, Form, Inside, Marking};
 use footprint_tools::{Spec, Table};
 use rusty_components::{Button, Input, PropertyRow, PropertySection, Select, Size, ToggleButton};
@@ -23,7 +24,7 @@ pub(crate) struct Params {
     /// Texts being typed, by field, until they are left.
     drafts: BTreeMap<String, String>,
     /// Colours of the generated body and leads.
-    pub made: [[u8; 3]; 2],
+    pub made: [Rgba; 2],
     /// The lines that the generator prints on its own, where the spec has none.
     pub automatic: Vec<Marking>,
     /// The pins of a header by number, removed ones too, and where their pads are.
@@ -31,7 +32,7 @@ pub(crate) struct Params {
     /// The drill of the pins and their pads, on a part with pins through the board.
     pub hole: Option<[Option<f64>; 3]>,
     /// The color of the text on it.
-    pub ink: [u8; 3],
+    pub ink: Rgba,
     /// The sides of the body that take markings, the usual one first.
     pub faces: Vec<Face>,
     /// Whether a lead frame and a die can be drawn in it.
@@ -562,7 +563,7 @@ impl Params {
         }
         let first = lines.first();
         let (mut face, before) = (first.and_then(|m| m.face), first.and_then(|m| m.face));
-        let hue = |m: &Marking| Some(hex(bytes(m.color.as_ref()?.rgba()?)));
+        let hue = |m: &Marking| Some(hex(m.color.as_ref()?.rgba()?));
         let hue_before = first.and_then(hue);
         let mut own_hue = hue_before.clone();
         for k in 0..(lines.len() + 1).min(LINES.max(lines.len())) {
@@ -652,7 +653,7 @@ impl Params {
             ("Body color", &mut body.color, self.made[0]),
             ("Lead color", &mut body.lead_color, self.made[1]),
         ] {
-            let before = now.as_ref().and_then(Color::rgba).map(|c| hex(bytes(c)));
+            let before = now.as_ref().and_then(Color::rgba).map(hex);
             let mut own = before.clone();
             color(ui, label, &mut own, &hex(made));
             if own != before {
@@ -782,10 +783,6 @@ pub(crate) fn capital(text: &str) -> String {
     first.into_iter().chain(rest).collect()
 }
 
-fn hex([r, g, b]: [u8; 3]) -> String {
-    format!("#{r:02x}{g:02x}{b:02x}")
-}
-
 /// Gives the row `symbol` of the spec these values in millimetres; without any, the outline's
 /// come back.
 fn set(spec: &mut Spec, symbol: &str, [min, nom, max]: [Option<f64>; 3]) {
@@ -900,16 +897,6 @@ fn form(f: Form) -> &'static str {
         Form::FlatCover => "Metal cover, flat",
         Form::CeramicLid => "Ceramic lid",
     }
-}
-
-/// The colour in sRGB bytes.
-pub(crate) fn bytes(c: [f32; 4]) -> [u8; 3] {
-    #[expect(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        reason = "within 0 to 255"
-    )]
-    [c[0], c[1], c[2]].map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8)
 }
 
 #[cfg(test)]

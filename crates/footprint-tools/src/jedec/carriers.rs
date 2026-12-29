@@ -1,6 +1,9 @@
 //! Outlines with J-leads, and carriers of ceramic.
 
-use super::{Names, Outline, Rows, bsc, inch, n, outline, r, tol};
+use super::{
+    Names, Outline, Rows, bsc, inch, inches, inches_tol, inches3, n, numbers_without, outline, r,
+    tol,
+};
 use crate::dim::Dim;
 use crate::spec::Family;
 
@@ -18,35 +21,12 @@ pub(super) fn all() -> Vec<Outline> {
     out
 }
 
-/// A row in inches.
-fn inches(a: f64, b: f64) -> Dim {
-    r(inch(a), inch(b))
-}
-
-/// A row in inches with its nominal.
-fn about(v: f64, t: f64) -> Dim {
-    Dim::new(inch(v - t), inch(v), inch(v + t))
-}
-
 /// The numbers of two rows of leads, without those in the middle of each: from the first of `gap`
 /// to its last on the left.
 fn numbers(pins: usize, gap: [usize; 2]) -> Vec<&'static str> {
-    const NAMES: [&str; 44] = [
-        "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16",
-        "17", "18", "19", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "30", "31",
-        "32", "33", "34", "35", "36", "37", "38", "39", "40", "41", "42", "43", "44",
-    ];
     let gone = |k: usize| (gap[0]..=gap[1]).contains(&k);
-    (NAMES.iter().enumerate().take(pins))
-        .map(|(i, name)| {
-            // The rows run around, so that what is across counts from the other end.
-            if gone(i + 1) || gone(pins - i) {
-                ""
-            } else {
-                *name
-            }
-        })
-        .collect()
+    // The rows run around, so that what is across counts from the other end.
+    numbers_without(pins, |i| gone(i) || gone(pins + 1 - i))
 }
 
 /// SOJ by MS-023, which took over MO-077 but for its longest one, and MS-027.
@@ -74,10 +54,10 @@ fn soj() -> Vec<Outline> {
     ];
     let common = || -> Rows {
         vec![
-            ("A", about(0.138, 0.010)),
+            ("A", inches_tol(0.138, 0.010)),
             ("A1", bsc(inch(0.082))),
             ("A3", r(0.64, 1.00)),
-            ("b2", Dim::new(inch(0.026), inch(0.028), inch(0.032))),
+            ("b2", inches3(0.026, 0.028, 0.032)),
             ("e", bsc(1.27)),
         ]
     };
@@ -86,15 +66,15 @@ fn soj() -> Vec<Outline> {
         ("b", inches(0.016, 0.020)),
         ("c", inches(0.007, 0.010)),
         ("E", bsc(inch(0.335))),
-        ("E1", about(0.300, 0.005)),
+        ("E1", inches_tol(0.300, 0.005)),
         ("E2", bsc(inch(0.267))),
     ]);
     let mut large = common();
     large.extend([
         ("b", inches(0.015, 0.020)),
         ("c", inches(0.007, 0.013)),
-        ("E", about(0.440, 0.005)),
-        ("E1", about(0.400, 0.005)),
+        ("E", inches_tol(0.440, 0.005)),
+        ("E1", inches_tol(0.400, 0.005)),
         ("E2", bsc(inch(0.370))),
     ]);
     let mut out = Vec::new();
@@ -104,13 +84,7 @@ fn soj() -> Vec<Outline> {
     ] {
         for (v, pins, long, gap) in group {
             let mut rows = rows.clone();
-            rows.push(("D", about(*long, 0.005)));
-            let leads = gap.map_or(*pins, |[a, b]| pins - 2 * (b - a + 1));
-            let what = if gap.is_some() {
-                format!("SOJ-{leads} in {pins} positions")
-            } else {
-                format!("SOJ-{leads}")
-            };
+            rows.push(("D", inches_tol(*long, 0.005)));
             let (standard, names): (_, Names) = match (standard, *v) {
                 ("JEDEC MS-023", "AA") => (standard, &["MO-077-AD"]),
                 ("JEDEC MS-023", "AB") => (standard, &["MO-077-AA"]),
@@ -120,23 +94,8 @@ fn soj() -> Vec<Outline> {
                 ("JEDEC MS-023", "AF") => ("JEDEC MO-077", &[]),
                 _ => (standard, &[]),
             };
-            let mut o = outline(
-                format!("{}-{v}", standard.trim_start_matches("JEDEC ")),
-                standard,
-                format!("{what}, {body} mm body, 1.27 mm pitch"),
-                Family::SmallOutline {
-                    prefix: "SOJ".into(),
-                    pins: *pins,
-                },
-                rows,
-            )
-            .names(names)
-            .classes(&["SOJ"])
-            .typical(&["A3"]);
-            if let Some(gap) = gap {
-                o.numbers = numbers(*pins, *gap);
-            }
-            out.push(o);
+            let o = j_outline([standard, v], *pins, [body, 1.27], rows, *gap);
+            out.push(o.names(names).typical(&["A3"]));
         }
     }
     out
@@ -208,16 +167,16 @@ fn soj_wide() -> Vec<Outline> {
         ));
     }
 
-    let wide = Dim::new(inch(0.026), inch(0.028), inch(0.032));
+    let wide = inches3(0.026, 0.028, 0.032);
     for (v, pins, long, gap) in [("AA", 26, 0.675, Some([6, 8])), ("BA", 28, 0.725, None)] {
         let mut rows = vec![
-            ("A", about(0.138, 0.010)),
+            ("A", inches_tol(0.138, 0.010)),
             ("b", inches(0.016, 0.020)),
             ("b2", wide),
             ("c", inches(0.007, 0.010)),
-            ("D", about(long, 0.005)),
-            ("E", about(0.385, 0.005)),
-            ("E1", about(0.350, 0.005)),
+            ("D", inches_tol(long, 0.005)),
+            ("E", inches_tol(0.385, 0.005)),
+            ("E1", inches_tol(0.350, 0.005)),
             ("E2", inches(0.310, 0.330)),
             ("e", bsc(1.27)),
         ];
@@ -240,14 +199,14 @@ fn soj_wide() -> Vec<Outline> {
         let rows = vec![
             ("A", inches(0.117, 0.133)),
             ("A1", inches(0.035, 0.039)),
-            ("A2", about(0.088, 0.006)),
-            ("b", Dim::new(inch(0.014), inch(0.016), inch(0.020))),
+            ("A2", inches_tol(0.088, 0.006)),
+            ("b", inches3(0.014, 0.016, 0.020)),
             ("b2", wide),
-            ("c", Dim::new(inch(0.007), inch(0.008), inch(0.0125))),
-            ("D", about(long, 0.006)),
-            ("E", about(0.368, 0.005)),
-            ("E1", Dim::new(inch(0.326), inch(0.330), inch(0.333))),
-            ("E2", about(0.298, 0.010)),
+            ("c", inches3(0.007, 0.008, 0.0125)),
+            ("D", inches_tol(long, 0.006)),
+            ("E", inches_tol(0.368, 0.005)),
+            ("E1", inches3(0.326, 0.330, 0.333)),
+            ("E2", inches_tol(0.298, 0.010)),
             ("e", bsc(1.27)),
         ];
         out.push(j_outline(
@@ -347,15 +306,15 @@ fn soj_metric() -> Vec<Outline> {
 /// Low SOJ by MO-105 and MO-199.
 fn soj_low() -> Vec<Outline> {
     let thin = vec![
-        ("A", about(0.070, 0.004)),
-        ("A1", about(0.047, 0.003)),
+        ("A", inches_tol(0.070, 0.004)),
+        ("A1", inches_tol(0.047, 0.003)),
         ("A3", r(0.20, 0.30)),
         ("b", inches(0.016, 0.020)),
         ("b2", inches(0.026, 0.032)),
         ("c", inches(0.0055, 0.008)),
         ("D", inches(0.645, 0.680)),
-        ("E", about(0.335, 0.005)),
-        ("E1", about(0.295, 0.005)),
+        ("E", inches_tol(0.335, 0.005)),
+        ("E1", inches_tol(0.295, 0.005)),
         ("E2", inches(0.290, 0.305)),
         ("e", bsc(1.27)),
     ];
@@ -495,8 +454,8 @@ fn plcc() -> Vec<Outline> {
                 (0.059, 0.080)
             };
             rows.extend([
-                ("A", Dim::new(inch(0.165), inch(0.172), inch(0.180))),
-                ("A1", about(0.105, 0.015)),
+                ("A", inches3(0.165, 0.172, 0.180)),
+                ("A1", inches_tol(0.105, 0.015)),
                 ("A2", inches(deep.0, deep.1)),
             ]);
         } else {
@@ -554,8 +513,8 @@ fn ceramic_plcc() -> Vec<Outline> {
     ]
     .into_iter()
     .map(|(v, side, over, half)| {
-        let body = Dim::new(inch(over - 0.060), inch(over - 0.040), inch(over - 0.025));
-        let span = about(2.0 * half, 0.030);
+        let body = inches3(over - 0.060, over - 0.040, over - 0.025);
+        let span = inches_tol(2.0 * half, 0.030);
         outline(
             format!("MO-087-{v}"),
             "JEDEC MO-087",
@@ -570,16 +529,16 @@ fn ceramic_plcc() -> Vec<Outline> {
                 pins_y: side,
             },
             vec![
-                ("A", Dim::new(inch(0.155), inch(0.172), inch(0.190))),
-                ("A1", Dim::new(inch(0.090), inch(0.100), inch(0.120))),
+                ("A", inches3(0.155, 0.172, 0.190)),
+                ("A1", inches3(0.090, 0.100, 0.120)),
                 ("A3", inches(0.025, 0.055)),
-                ("b", about(0.019, 0.002)),
-                ("b1", about(0.029, 0.003)),
-                ("c", Dim::new(inch(0.006), inch(0.007), inch(0.010))),
-                ("D", about(over, 0.005)),
+                ("b", inches_tol(0.019, 0.002)),
+                ("b1", inches_tol(0.029, 0.003)),
+                ("c", inches3(0.006, 0.007, 0.010)),
+                ("D", inches_tol(over, 0.005)),
                 ("D1", body),
                 ("D2", span),
-                ("E", about(over, 0.005)),
+                ("E", inches_tol(over, 0.005)),
                 ("E1", body),
                 ("E2", span),
                 ("e", bsc(1.27)),

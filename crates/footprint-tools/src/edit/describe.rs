@@ -8,7 +8,7 @@ use serde::Serialize;
 
 use super::corner_ratio;
 use crate::shape::Primitive;
-use crate::spec::is_zero;
+use crate::spec::is_default;
 
 /// A footprint as [`FootprintEdit`](super::FootprintEdit) can change it: lengths in millimetres,
 /// x to the right and y up.
@@ -57,13 +57,13 @@ pub struct PadDescription {
     /// Width and height before rotation. For a custom shape those of its anchor.
     pub size: [f64; 2],
     /// Degrees counter-clockwise.
-    #[serde(skip_serializing_if = "is_zero")]
+    #[serde(skip_serializing_if = "is_default")]
     pub rotation: f64,
     /// Shape, by its [name](PadShape::as_str): those of [`Outline`](super::Outline) for the shapes an
     /// edit can give.
     pub shape: &'static str,
     /// An edit cannot give this shape, and changes the size only along with another one.
-    #[serde(skip_serializing_if = "is_false")]
+    #[serde(skip_serializing_if = "is_default")]
     pub own_shape: bool,
     /// Corner radius of a rounded rectangle, as a part of the shorter side.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -81,10 +81,10 @@ pub struct PadDescription {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hole_offset: Option<[f64; 2]>,
     /// Its hole is not plated.
-    #[serde(skip_serializing_if = "is_false")]
+    #[serde(skip_serializing_if = "is_default")]
     pub unplated: bool,
     /// It has no copper: an opening in the mask or the stencil.
-    #[serde(skip_serializing_if = "is_false")]
+    #[serde(skip_serializing_if = "is_default")]
     pub opening: bool,
 }
 
@@ -105,7 +105,7 @@ pub struct DrawingDescription {
     /// Line width.
     pub width: f64,
     /// Whether the inside is filled.
-    #[serde(skip_serializing_if = "is_false")]
+    #[serde(skip_serializing_if = "is_default")]
     pub filled: bool,
 }
 
@@ -125,7 +125,7 @@ pub struct ModelDescription {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scale: Option<[f64; 3]>,
     /// The library keeps it out of sight.
-    #[serde(skip_serializing_if = "is_false")]
+    #[serde(skip_serializing_if = "is_default")]
     pub hidden: bool,
     /// How much of it is seen, from 0 to 1; absent when it is not seen through.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -150,14 +150,6 @@ impl ModelDescription {
             opacity: Some(m.opacity).filter(|v| *v < 1.0),
         }
     }
-}
-
-#[expect(
-    clippy::trivially_copy_pass_by_ref,
-    reason = "serde passes a reference"
-)]
-fn is_false(v: &bool) -> bool {
-    !v
 }
 
 /// The corner of a rounded rectangle in as few digits as give the same radius back.

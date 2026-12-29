@@ -12,9 +12,11 @@ use super::{
     Placement, Role, SourceMesh, View, from_ecad,
 };
 use crate::Generated;
+use crate::area::joined;
 use crate::cover::COVER;
 use crate::explicit::Contact;
 use crate::inside;
+use crate::package::Lead;
 use crate::seat;
 use crate::solid::{Material, Solid};
 use crate::spec::MountingHole;
@@ -50,7 +52,7 @@ pub fn from_generated(made: &Generated) -> Result<Component, Error> {
     let through = (seated.iter().filter(|s| s.land.drill.is_some()))
         .map(|s| s.contact.id.clone())
         .collect();
-    let contacts = joined(made, seated.into_iter().map(|s| s.contact).collect());
+    let contacts = by_lead(made, seated.into_iter().map(|s| s.contact).collect());
     let origin = seat::origin(made);
     let ep = exposed(made);
     let mut meshes = Vec::new();
@@ -118,11 +120,15 @@ pub fn from_generated(made: &Generated) -> Result<Component, Error> {
 
 /// The contacts with one for each lead: one that stands on several lands of the same number, as a
 /// block does, touches the board on all that lies between them.
-fn joined(made: &Generated, contacts: Vec<Contact>) -> Vec<Contact> {
+fn by_lead(made: &Generated, contacts: Vec<Contact>) -> Vec<Contact> {
     let one_lead = |id: &str| {
         let mut own = (made.package.pins.iter())
             .filter(|p| p.lands.first().is_some_and(|land| land.number == id));
-        own.next().is_some_and(|pin| pin.leads.len() == 1) && own.next().is_none()
+        own.next().is_some_and(|pin| {
+            // Only the first foot of a block has its shape.
+            let empty = |l: &&Lead| matches!(l, Lead::Formed { shapes, .. } if shapes.is_empty());
+            pin.leads.iter().filter(|l| !empty(l)).count() == 1
+        }) && own.next().is_none()
     };
     let mut out: Vec<Contact> = Vec::new();
     for c in contacts {
@@ -184,7 +190,6 @@ pub enum Faces {
 pub fn drawn(made: &Generated, faces: Faces) -> View {
     let ep = exposed(made);
     let numbers: BTreeSet<&str> = made.package.lands().map(|l| l.number.as_str()).collect();
-    let mut bounds = [[f64::INFINITY; 3], [f64::NEG_INFINITY; 3]];
     let mut meshes = Vec::with_capacity(made.model.solids.len());
     let solids = match faces {
         Faces::All => without_walls(&made.model),
@@ -203,11 +208,6 @@ pub fn drawn(made: &Generated, faces: Faces) -> View {
             && !["body", "lid", COVER].contains(&s.name.as_str());
         let known = !metal && !inside::NAMES.contains(&s.name.as_str());
         let role = known.then(|| role(made, s, contact, ep));
-        let (lo, hi) = s.bounds();
-        for k in 0..3 {
-            bounds[0][k] = bounds[0][k].min(lo[k]);
-            bounds[1][k] = bounds[1][k].max(hi[k]);
-        }
         let slot = match s.material {
             Material::Body => 0,
             Material::Metal => 1,
@@ -224,8 +224,11 @@ pub fn drawn(made: &Generated, faces: Faces) -> View {
             },
             material: Some(s.material),
             mesh,
-            bounds: [lo, hi],
+            bounds: s.bounds().into(),
         });
     }
-    View { meshes, bounds }
+    View {
+        bounds: joined(meshes.iter().map(|m| m.bounds)),
+        meshes,
+    }
 }

@@ -2,7 +2,7 @@
 
 use super::forms::{PARTS, Place, bent, part, rod};
 use super::rounds;
-use super::surface::{land_of, on_two_feet};
+use super::surface::on_two_feet;
 use super::{Dims, Ipc, LeadFamily, Options, Raw, Slot, hundredths};
 use crate::Error;
 use crate::dim::{Dim, Pick};
@@ -89,11 +89,10 @@ pub(super) fn shielded(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Resul
                 along: 0.0,
                 width: s.width,
             };
-            Slot {
-                land: land_of(&id, place, pair, o),
-                lead: Some(terminal(form, &s, place, tip, foot.pick(pick))),
-                id,
-            }
+            Slot::new(
+                place.land(id, pair, o),
+                terminal(form, &s, place, tip, foot.pick(pick)),
+            )
         })
         .collect();
     let flat = if form == Form::Tower {

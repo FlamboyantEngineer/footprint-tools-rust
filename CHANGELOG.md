@@ -134,6 +134,8 @@ sharper. The picture itself has at most 4096 a side. `Document::with_limits` set
 
 ### New
 
+- `package::Land::new`: a plain land, to end a literal with `..Land::new(number, center, size, shape)`.
+- `solid::hex`: a colour as `#rrggbb`.
 - `kinds`: the kinds of packages with an id, a name and a group, for a form. `Family::{label, prefixes, part}`.
 - `spec::schema()`: the JSON Schema of a spec.
 - `library::{kicad, altium}` (features `kicad` and `altium`): every file of a library folder with its path.

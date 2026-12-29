@@ -10,7 +10,7 @@ use super::{
 use crate::Error;
 use crate::model::colors;
 use crate::package::{Body, BodyKind, Lead, Package, Section, Shape, Side};
-use crate::solid::{Material, Solid};
+use crate::solid::{Material, Solid, signed_area};
 use crate::spec::{Family, Inside};
 
 /// Shares of the body's shorter side that the usual die covers each way, and that the pad under it is
@@ -325,11 +325,7 @@ impl Frame<'_> {
             [o[0] * s + a[0] * t, o[1] * s + a[1] * t]
         };
         let mut ring: Vec<[f64; 2]> = turn.ring().into_iter().map(at).collect();
-        let next = ring.iter().skip(1).chain(ring.first());
-        let area: f64 = (ring.iter().zip(next))
-            .map(|(p, q)| p[0] * q[1] - q[0] * p[1])
-            .sum();
-        if area < 0.0 {
+        if signed_area(&ring) < 0.0 {
             ring.reverse();
         }
         let [z0, z1] = lead.z;

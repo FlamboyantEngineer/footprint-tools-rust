@@ -141,7 +141,7 @@ pub struct Inside {
     /// that is less.
     pub die_thickness: Option<f64>,
     /// How the contacts of a socket for a pin header are drawn.
-    #[serde(skip_serializing_if = "Contact::is_usual")]
+    #[serde(skip_serializing_if = "is_default")]
     pub contact: Contact,
 }
 
@@ -155,16 +155,6 @@ pub enum Contact {
     /// The fewest faces that still touch the pin on two sides: a fork with straight tines, for a light
     /// mesh.
     Simplified,
-}
-
-impl Contact {
-    #[expect(
-        clippy::trivially_copy_pass_by_ref,
-        reason = "serde passes the field by reference"
-    )]
-    fn is_usual(&self) -> bool {
-        *self == Self::default()
-    }
 }
 
 impl Default for Inside {
@@ -258,17 +248,13 @@ pub struct MountingHole {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub slot_length: Option<f64>,
     /// Direction of the slot, degrees counter-clockwise from the X axis.
-    #[serde(default, skip_serializing_if = "is_zero")]
+    #[serde(default, skip_serializing_if = "is_default")]
     pub slot_rotation: f64,
 }
 
 /// Whether a field has its usual value and need not be written.
-#[allow(
-    clippy::trivially_copy_pass_by_ref,
-    reason = "serde passes a reference; the lint fires on 64-bit targets only"
-)]
-pub(crate) fn is_zero(v: &f64) -> bool {
-    *v == 0.0
+pub(crate) fn is_default<T: Default + PartialEq>(v: &T) -> bool {
+    *v == T::default()
 }
 
 impl MountingHole {
