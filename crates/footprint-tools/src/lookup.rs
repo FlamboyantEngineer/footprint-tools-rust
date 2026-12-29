@@ -453,7 +453,7 @@ fn complete(n: Named, fits: impl Fn(&Outline) -> bool) -> Result<Vec<Candidate>,
         })
         .collect();
     // Sizes for this kind of chip go before those for any.
-    let own = |o: &Outline| o.family() == n.family;
+    let own = |o: &Outline| o.family == n.family;
     if matches!(n.family, Family::Chip { .. }) && found.iter().any(|f| own(f.1)) {
         found.retain(|f| own(f.1));
     }

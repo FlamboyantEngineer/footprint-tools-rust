@@ -62,6 +62,8 @@ pub struct Outline {
     extra: Vec<CustomPad>,
     /// What its pins are called before their number: the outer of two rows is `A1`, `A2` and on.
     letter: Option<char>,
+    /// How many leads it has, counted when all of it is known.
+    leads: usize,
     /// The form of its body, when it is not the usual one of its family.
     pub(crate) form: Option<Form>,
     /// The color of its body, when it is not the usual one of its family.
@@ -168,6 +170,10 @@ impl Outline {
 
     /// How many leads the package has, without the exposed pad.
     pub fn pin_count(&self) -> usize {
+        self.leads
+    }
+
+    fn count_leads(&self) -> usize {
         let positions = self.family.positions();
         let empty = |n: &&&str| matches!(n.trim(), "" | "-");
         let empty = self.numbers.iter().filter(empty).count();
@@ -297,6 +303,7 @@ fn outline(
         overrides: Vec::new(),
         extra: Vec::new(),
         letter: None,
+        leads: 0,
         missing: Vec::new(),
         names: &[],
         classes: &[],
@@ -739,6 +746,9 @@ fn make() -> Vec<Outline> {
     out.extend(inductors::all());
     out.extend(quads::all());
     out.extend(sops::all());
+    for o in &mut out {
+        o.leads = o.count_leads();
+    }
     out
 }
 

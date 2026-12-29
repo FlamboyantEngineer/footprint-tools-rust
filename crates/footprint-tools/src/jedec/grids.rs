@@ -124,7 +124,7 @@ fn balls(p: &Pattern, [x, y]: [f64; 2], missing: Vec<String>) -> Outline {
         .classes(BGA)
         .typical(&["A", "A1"])
         .missing(missing);
-    let count = o.pin_count();
+    let count = o.count_leads();
     o.id = format!("BGA-{count}-{x}x{y}-{pitch}");
     let sizes = format!("{x} x {y} mm body, {} mm pitch", pitch.replace('x', " x "));
     o.description = if count == rows * cols {
@@ -604,7 +604,7 @@ fn pins() -> impl Iterator<Item = Outline> {
         .missing(vec![inside([m, m], rings)]);
         o.description = format!(
             "PGA-{}, {m} x {m} grid, 2.54 mm pitch, ceramic",
-            o.pin_count()
+            o.count_leads()
         );
         o
     })
