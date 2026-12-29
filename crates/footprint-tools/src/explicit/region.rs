@@ -22,10 +22,7 @@ pub(super) struct Region {
 impl Region {
     /// The region of one polygon, or why it is none.
     pub(super) fn new(polygon: &Polygon) -> Result<Self, &'static str> {
-        let rings: Vec<Vec<Point>> = std::iter::once(&polygon.outline)
-            .chain(&polygon.holes)
-            .map(|c| c.flatten(CHORD))
-            .collect();
+        let rings: Vec<Vec<Point>> = polygon.rings().map(|c| c.flatten(CHORD)).collect();
         for (i, ring) in rings.iter().enumerate() {
             if ring.len() < 3 {
                 return Err("a ring has collapsed");
@@ -56,13 +53,9 @@ impl Region {
         if area(&rings[0]).abs() - voids < 2 {
             return Err("the region has no area");
         }
-        let mut bounds = BBox::EMPTY;
-        for p in &rings[0] {
-            bounds.include(*p);
-        }
         Ok(Self {
+            bounds: rings[0].iter().copied().collect(),
             rings,
-            bounds,
             allowance: if curved(&polygon.outline) {
                 CURVE_ALLOWANCE
             } else {
@@ -95,8 +88,7 @@ impl Region {
 
     /// Whether every point of `inner` is in the region or on its edge.
     fn covers(&self, inner: &Region) -> bool {
-        let (o, i) = (&self.bounds, &inner.bounds);
-        if i.min.x < o.min.x || i.min.y < o.min.y || i.max.x > o.max.x || i.max.y > o.max.y {
+        if !self.bounds.contains_box(&inner.bounds) {
             return false;
         }
         // The edges of `inner` stay in the region. An edge that crosses none of the region's
