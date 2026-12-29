@@ -29,26 +29,32 @@ pub(crate) struct List {
 }
 
 /// A package of the list.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 struct Package {
     /// Empty for a type that is one package.
     title: String,
     /// What it opens: a name, a spec in TOML or the title of an example.
     what: String,
-    about: String,
     /// The ids of the outlines that it also stands for.
     also: Vec<String>,
+    /// All that its words are looked for in, in lower case.
+    words: String,
 }
 
 impl Package {
+    fn new(title: &str, what: &str, also: Vec<String>, about: &str) -> Self {
+        Self {
+            words: format!("{title} {what} {} {about}", also.join(" ")).to_lowercase(),
+            title: title.to_owned(),
+            what: what.to_owned(),
+            also,
+        }
+    }
+
     fn of(entry: &Entry) -> Self {
         let about: Vec<&str> = entry.outlines().map(|o| o.description.as_str()).collect();
-        Self {
-            title: entry.title.clone(),
-            what: entry.source.text().to_owned(),
-            about: about.join(" "),
-            also: entry.also.iter().map(|o| o.id.clone()).collect(),
-        }
+        let also = entry.also.iter().map(|o| o.id.clone()).collect();
+        Self::new(&entry.title, entry.source.text(), also, &about.join(" "))
     }
 
     /// Whether it opens this, or stands for it.
@@ -58,18 +64,18 @@ impl Package {
 }
 
 /// Packages of related types.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 struct Group {
     title: &'static str,
     kinds: Vec<Type>,
 }
 
 /// A type of package.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 struct Type {
     title: &'static str,
-    /// More words that find it.
-    words: &'static str,
+    /// What finds all of its packages, in lower case.
+    words: String,
     /// Whether it is a package itself instead of having outlines.
     single: bool,
     packages: Vec<Package>,
@@ -84,6 +90,33 @@ impl Group {
     fn id_of(&self, kind: &Type) -> String {
         format!("{TYPE}{}/{}", self.title, kind.title)
     }
+}
+
+/// The packages of a type that a filter leaves.
+type Rows<'a> = (&'a Type, Vec<&'a Package>);
+
+/// The packages that a filter leaves, in their types and groups.
+fn wanted<'a>(all: &'a [Group], filter: &str) -> Vec<(&'a Group, Vec<Rows<'a>>)> {
+    let filter = filter.to_lowercase();
+    let words: Vec<&str> = filter.split_whitespace().collect();
+    let mut groups = Vec::with_capacity(all.len());
+    for group in all {
+        let mut kinds = Vec::with_capacity(group.kinds.len());
+        for kind in &group.kinds {
+            let found = |p: &&Package| {
+                let mut words = words.iter();
+                words.all(|w| kind.words.contains(w) || p.words.contains(w))
+            };
+            let packages: Vec<&Package> = kind.packages.iter().filter(found).collect();
+            if !packages.is_empty() {
+                kinds.push((kind, packages));
+            }
+        }
+        if !kinds.is_empty() {
+            groups.push((group, kinds));
+        }
+    }
+    groups
 }
 
 /// What the reader asked of the list.
@@ -102,26 +135,22 @@ impl List {
                 kinds: (group.types.iter())
                     .map(|t| Type {
                         title: t.name,
-                        words: t.words,
+                        words: format!("{} {} {}", group.name, t.name, t.words).to_lowercase(),
                         single: matches!(&t.packages[..], [only] if only.title.is_empty()),
                         packages: t.packages.iter().map(Package::of).collect(),
                     })
                     .collect(),
             })
             .collect();
+        let examples = "Examples";
         let example = |(title, _): &(&'static str, &str)| Type {
             title,
-            words: "",
+            words: format!("{examples} {title} ").to_lowercase(),
             single: true,
-            packages: vec![Package {
-                title: (*title).to_owned(),
-                what: (*title).to_owned(),
-                about: String::new(),
-                also: Vec::new(),
-            }],
+            packages: vec![Package::new(title, title, Vec::new(), "")],
         };
         all.push(Group {
-            title: "Examples",
+            title: examples,
             kinds: EXAMPLES.iter().map(example).collect(),
         });
         Self {
@@ -133,48 +162,26 @@ impl List {
         }
     }
 
-    /// The packages that the filter leaves.
-    fn wanted(&self) -> Vec<Group> {
-        let words: Vec<String> = (self.filter.split_whitespace())
-            .map(str::to_lowercase)
-            .collect();
-        let mut groups = self.all.clone();
-        if words.is_empty() {
-            return groups;
-        }
-        for group in &mut groups {
-            for kind in &mut group.kinds {
-                let place = format!("{} {} {}", group.title, kind.title, kind.words).to_lowercase();
-                kind.packages.retain(|p| {
-                    let also = p.also.join(" ");
-                    let own = format!("{} {} {also} {}", p.title, p.what, p.about).to_lowercase();
-                    words.iter().all(|w| place.contains(w) || own.contains(w))
-                });
-            }
-            group.kinds.retain(|k| !k.packages.is_empty());
-        }
-        groups.retain(|g| !g.kinds.is_empty());
-        groups
+    /// The packages that the filter leaves, from the top.
+    fn rows(&self) -> impl Iterator<Item = &Package> {
+        let groups = wanted(&self.all, &self.filter).into_iter();
+        groups.flat_map(|(_, kinds)| kinds).flat_map(|(_, p)| p)
     }
 
     /// What the packages of the list open, from the top.
     pub fn items(&self) -> Vec<String> {
-        (self.wanted().into_iter())
-            .flat_map(|g| g.kinds)
-            .flat_map(|k| k.packages)
-            .map(|p| p.what)
-            .collect()
+        self.rows().map(|p| p.what.clone()).collect()
     }
 
     /// The package `by` places from the open one, or the first.
     pub fn step(&self, by: isize) -> Option<String> {
-        let mut all = self.items();
-        let now = all.iter().position(|w| Some(w) == self.open.as_ref());
+        let all: Vec<&str> = self.rows().map(|p| p.what.as_str()).collect();
+        let now = all.iter().position(|w| Some(*w) == self.open.as_deref());
         let next = match now {
             Some(i) => i.checked_add_signed(by)?,
             None => 0,
         };
-        (next < all.len()).then(|| all.swap_remove(next))
+        all.get(next).map(|w| (*w).to_owned())
     }
 
     /// Takes `what` as the open package and brings it into view.
@@ -215,21 +222,20 @@ impl List {
 
     /// The tree of packages; the one chosen in it.
     fn tree(&mut self, ui: &mut egui::Ui) -> Option<String> {
-        let groups = self.wanted();
+        let groups = wanted(&self.all, &self.filter);
         let mut branches = Vec::new();
         let mut nodes = Vec::new();
-        for group in &groups {
+        for (group, kinds) in &groups {
             let mut rows = Vec::new();
-            for kind in &group.kinds {
-                if let (true, [only]) = (kind.single, kind.packages.as_slice()) {
+            for (kind, packages) in kinds {
+                if let (true, [only]) = (kind.single, packages.as_slice()) {
                     rows.push(TreeNode::new(&only.what, kind.title));
                     continue;
                 }
                 let id = group.id_of(kind);
-                let outlines = kind.packages.iter();
-                let outlines = outlines.map(|p| TreeNode::new(&p.what, &p.title));
+                let outlines = packages.iter().map(|p| TreeNode::new(&p.what, &p.title));
                 let row = TreeNode::new(&id, kind.title)
-                    .meta(kind.packages.len().to_string())
+                    .meta(packages.len().to_string())
                     .children(outlines.collect());
                 rows.push(row);
                 branches.push(id);

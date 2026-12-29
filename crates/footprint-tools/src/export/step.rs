@@ -7,10 +7,15 @@
 //! Colours are `STYLED_ITEM`s on the solids, which KiCad, `FreeCAD` and the MCAD tools read.
 
 use std::collections::{HashMap, HashSet};
-use std::fmt::Write as _;
+use std::fmt::{self, Write as _};
 
+use ecad_model::sets::Sets;
+
+use crate::area;
 use crate::model::Model;
-use crate::solid::{Curve, CurveShape, Exact, Rgba, Solid, add, cross, dot, normalize, scale, sub};
+use crate::solid::{
+    Curve, CurveShape, Exact, P3, Rgba, Solid, add, cross, dot, normalize, scale, sub,
+};
 
 /// Header information.
 #[derive(Debug, Clone, Default)]
@@ -30,7 +35,7 @@ struct Writer {
 }
 
 impl Writer {
-    fn add(&mut self, entity: &str) -> usize {
+    fn add(&mut self, entity: fmt::Arguments) -> usize {
         let id = self.next;
         self.next += 1;
         let _ = writeln!(self.out, "#{id}={entity};");
@@ -65,19 +70,8 @@ fn text(s: &str) -> String {
 
 /// Splits a solid's faces into connected shells.
 fn shells(s: &Solid) -> Vec<Vec<usize>> {
-    fn find(p: &mut [usize], mut x: usize) -> usize {
-        while p[x] != x {
-            p[x] = p[p[x]];
-            x = p[x];
-        }
-        x
-    }
-    let n = s.vertices.len();
-    let mut parent: Vec<usize> = (0..n).collect();
-    let mut join = |a: u32, b: u32| {
-        let (a, b) = (find(&mut parent, a as usize), find(&mut parent, b as usize));
-        parent[a] = b;
-    };
+    let mut joined = Sets::new(s.vertices.len());
+    let mut join = |a: u32, b: u32| joined.join(a as usize, b as usize);
     for (i, f) in s.faces.iter().enumerate() {
         for w in f.windows(2) {
             join(w[0], w[1]);
@@ -92,56 +86,47 @@ fn shells(s: &Solid) -> Vec<Vec<usize>> {
             }
         }
     }
-    let mut groups: HashMap<usize, Vec<usize>> = HashMap::new();
-    let mut order = Vec::new();
+    let mut shells: Vec<Vec<usize>> = Vec::new();
+    let mut places: HashMap<usize, usize> = HashMap::new();
     for (i, f) in s.faces.iter().enumerate() {
         // A face without corners has nothing to write.
         if f.is_empty() {
             continue;
         }
-        let r = find(&mut parent, f[0] as usize);
-        groups
-            .entry(r)
-            .or_insert_with(|| {
-                order.push(r);
-                Vec::new()
-            })
-            .push(i);
+        let next = shells.len();
+        let place = *places.entry(joined.find(f[0] as usize)).or_insert(next);
+        if place == next {
+            shells.push(Vec::new());
+        }
+        shells[place].push(i);
     }
-    order
-        .into_iter()
-        .filter_map(|r| groups.remove(&r))
-        .collect()
+    shells
+}
+
+/// The outlines of some faces, then their holes.
+fn loops<'a>(s: &'a Solid, faces: &'a [usize]) -> impl Iterator<Item = &'a Vec<u32>> {
+    let holes = faces.iter().flat_map(|f| s.face_holes(*f));
+    faces.iter().map(|f| &s.faces[*f]).chain(holes)
 }
 
 /// The shells of a solid, each with those around the hollows in it, which face inward.
 fn hollows(s: &Solid, shells: Vec<Vec<usize>>) -> Vec<(Vec<usize>, Vec<Vec<usize>>)> {
-    let part = |faces: &[usize]| Solid {
-        faces: (faces.iter())
-            .filter_map(|f| s.faces.get(*f).cloned())
-            .collect(),
-        holes: faces.iter().map(|f| s.face_holes(*f).to_vec()).collect(),
-        ..s.clone()
-    };
     if shells.len() < 2 {
         return shells.into_iter().map(|f| (f, Vec::new())).collect();
     }
     let bounds = |faces: &[usize]| {
-        let mut part = part(faces);
-        part.drop_unused();
-        part.bounds()
+        let corners = loops(s, faces).flatten();
+        area::bounds(corners.map(|k| s.vertices[*k as usize]))
     };
     let (outer, inner): (Vec<_>, Vec<_>) =
-        (shells.into_iter()).partition(|faces| part(faces).volume() > 0.0);
+        (shells.into_iter()).partition(|faces| s.volume_in(loops(s, faces)) > 0.0);
     let mut all: Vec<_> = (outer.into_iter())
         .map(|f| (bounds(&f), f, Vec::new()))
         .collect();
     for hollow in inner {
-        let (lo, hi) = bounds(&hollow);
-        let around = |((a, b), _, _): &&mut ((_, _), _, _)| {
-            let (a, b): (&[f64; 3], &[f64; 3]) = (a, b);
-            (0..3).all(|k| a[k] <= lo[k] && hi[k] <= b[k])
-        };
+        let [lo, hi] = bounds(&hollow);
+        let around =
+            |([a, b], _, _): &&mut ([P3; 2], _, _)| (0..3).all(|k| a[k] <= lo[k] && hi[k] <= b[k]);
         if let Some((_, _, voids)) = all.iter_mut().find(around) {
             voids.push(hollow);
         }
@@ -196,34 +181,44 @@ pub(crate) fn write_named(
         "FILE_SCHEMA(('AUTOMOTIVE_DESIGN {{ 1 0 10303 214 1 1 1 1 }}'));\nENDSEC;\nDATA;"
     );
 
-    let app = w.add("APPLICATION_CONTEXT('automotive design')");
-    w.add(&format!(
+    let app = w.add(format_args!("APPLICATION_CONTEXT('automotive design')"));
+    w.add(format_args!(
         "APPLICATION_PROTOCOL_DEFINITION('international standard','automotive_design',2000,#{app})"
     ));
-    let pctx = w.add(&format!("PRODUCT_CONTEXT('',#{app},'mechanical')"));
-    let product = w.add(&format!("PRODUCT({0},{0},'',(#{pctx}))", text(name)));
-    w.add(&format!(
+    let pctx = w.add(format_args!("PRODUCT_CONTEXT('',#{app},'mechanical')"));
+    let product = w.add(format_args!("PRODUCT({0},{0},'',(#{pctx}))", text(name)));
+    w.add(format_args!(
         "PRODUCT_RELATED_PRODUCT_CATEGORY('part',$,(#{product}))"
     ));
-    let pdf = w.add(&format!("PRODUCT_DEFINITION_FORMATION('','',#{product})"));
-    let pdctx = w.add(&format!(
+    let pdf = w.add(format_args!(
+        "PRODUCT_DEFINITION_FORMATION('','',#{product})"
+    ));
+    let pdctx = w.add(format_args!(
         "PRODUCT_DEFINITION_CONTEXT('part definition',#{app},'design')"
     ));
-    let pd = w.add(&format!("PRODUCT_DEFINITION('design','',#{pdf},#{pdctx})"));
-    let pds = w.add(&format!("PRODUCT_DEFINITION_SHAPE('','',#{pd})"));
-    let len = w.add("(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT(.MILLI.,.METRE.))");
-    let ang = w.add("(NAMED_UNIT(*)PLANE_ANGLE_UNIT()SI_UNIT($,.RADIAN.))");
-    let sol = w.add("(NAMED_UNIT(*)SI_UNIT($,.STERADIAN.)SOLID_ANGLE_UNIT())");
-    let unc = w.add(&format!(
+    let pd = w.add(format_args!(
+        "PRODUCT_DEFINITION('design','',#{pdf},#{pdctx})"
+    ));
+    let pds = w.add(format_args!("PRODUCT_DEFINITION_SHAPE('','',#{pd})"));
+    let len = w.add(format_args!(
+        "(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT(.MILLI.,.METRE.))"
+    ));
+    let ang = w.add(format_args!(
+        "(NAMED_UNIT(*)PLANE_ANGLE_UNIT()SI_UNIT($,.RADIAN.))"
+    ));
+    let sol = w.add(format_args!(
+        "(NAMED_UNIT(*)SI_UNIT($,.STERADIAN.)SOLID_ANGLE_UNIT())"
+    ));
+    let unc = w.add(format_args!(
         "UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(1.E-06),#{len},'distance_accuracy_value','confusion accuracy')"
     ));
-    let ctx = w.add(&format!(
+    let ctx = w.add(format_args!(
         "(GEOMETRIC_REPRESENTATION_CONTEXT(3)GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#{unc}))GLOBAL_UNIT_ASSIGNED_CONTEXT((#{len},#{ang},#{sol}))REPRESENTATION_CONTEXT('Context #1','3D Context with UNIT and UNCERTAINTY'))"
     ));
-    let o = w.add("CARTESIAN_POINT('',(0.,0.,0.))");
-    let z = w.add("DIRECTION('',(0.,0.,1.))");
-    let x = w.add("DIRECTION('',(1.,0.,0.))");
-    let origin = w.add(&format!("AXIS2_PLACEMENT_3D('',#{o},#{z},#{x})"));
+    let o = w.add(format_args!("CARTESIAN_POINT('',(0.,0.,0.))"));
+    let z = w.add(format_args!("DIRECTION('',(0.,0.,1.))"));
+    let x = w.add(format_args!("DIRECTION('',(1.,0.,0.))"));
+    let origin = w.add(format_args!("AXIS2_PLACEMENT_3D('',#{o},#{z},#{x})"));
 
     let mut items = vec![origin];
     let mut styled: Vec<(usize, Rgba)> = Vec::new();
@@ -236,7 +231,7 @@ pub(crate) fn write_named(
                 .map(|f| format!("#{}", write_shell(&mut w, s, f)))
                 .collect();
             if !shells.is_empty() {
-                let model = w.add(&format!(
+                let model = w.add(format_args!(
                     "SHELL_BASED_SURFACE_MODEL({},({}))",
                     text(&s.name),
                     shells.join(",")
@@ -256,34 +251,36 @@ pub(crate) fn write_named(
             let shell = write_shell(&mut w, s, &outer);
             let name = text(&s.name);
             let brep = if voids.is_empty() {
-                w.add(&format!("MANIFOLD_SOLID_BREP({name},#{shell})"))
+                w.add(format_args!("MANIFOLD_SOLID_BREP({name},#{shell})"))
             } else {
                 let mut within = Vec::with_capacity(voids.len());
                 for faces in voids {
                     let shell = write_shell(&mut w, s, &faces);
-                    within.push(w.add(&format!("ORIENTED_CLOSED_SHELL('',*,#{shell},.T.)")));
+                    within.push(w.add(format_args!("ORIENTED_CLOSED_SHELL('',*,#{shell},.T.)")));
                 }
                 let within = list(&within);
-                w.add(&format!("BREP_WITH_VOIDS({name},#{shell},({within}))"))
+                w.add(format_args!("BREP_WITH_VOIDS({name},#{shell},({within}))"))
             };
             items.push(brep);
             styled.push((brep, s.color));
         }
     }
-    let rep = w.add(&format!(
+    let rep = w.add(format_args!(
         "ADVANCED_BREP_SHAPE_REPRESENTATION({},({}),#{ctx})",
         text(name),
         list(&items)
     ));
-    w.add(&format!("SHAPE_DEFINITION_REPRESENTATION(#{pds},#{rep})"));
+    w.add(format_args!(
+        "SHAPE_DEFINITION_REPRESENTATION(#{pds},#{rep})"
+    ));
     if !surfaces.is_empty() {
         surfaces.insert(0, origin);
-        let msr = w.add(&format!(
+        let msr = w.add(format_args!(
             "MANIFOLD_SURFACE_SHAPE_REPRESENTATION({},({}),#{ctx})",
             text(name),
             list(&surfaces)
         ));
-        w.add(&format!(
+        w.add(format_args!(
             "SHAPE_REPRESENTATION_RELATIONSHIP('','',#{rep},#{msr})"
         ));
     }
@@ -296,37 +293,37 @@ pub(crate) fn write_named(
         let psa = if let Some(&p) = styles.get(&key) {
             p
         } else {
-            let col = w.add(&format!(
+            let col = w.add(format_args!(
                 "COLOUR_RGB('{}',{},{},{})",
                 name_of(c),
                 real(f64::from(c[0])),
                 real(f64::from(c[1])),
                 real(f64::from(c[2]))
             ));
-            let fac = w.add(&format!("FILL_AREA_STYLE_COLOUR('',#{col})"));
-            let fa = w.add(&format!("FILL_AREA_STYLE('',(#{fac}))"));
-            let ssfa = w.add(&format!("SURFACE_STYLE_FILL_AREA(#{fa})"));
+            let fac = w.add(format_args!("FILL_AREA_STYLE_COLOUR('',#{col})"));
+            let fa = w.add(format_args!("FILL_AREA_STYLE('',(#{fac}))"));
+            let ssfa = w.add(format_args!("SURFACE_STYLE_FILL_AREA(#{fa})"));
             let mut look = vec![ssfa];
             if c[3] < 1.0 {
-                let clear = w.add(&format!(
+                let clear = w.add(format_args!(
                     "SURFACE_STYLE_TRANSPARENT({})",
                     real(1.0 - f64::from(c[3]))
                 ));
-                look.push(w.add(&format!(
+                look.push(w.add(format_args!(
                     "SURFACE_STYLE_RENDERING_WITH_PROPERTIES(.NORMAL_SHADING.,#{col},(#{clear}))"
                 )));
             }
-            let sss = w.add(&format!("SURFACE_SIDE_STYLE('',({}))", list(&look)));
-            let ssu = w.add(&format!("SURFACE_STYLE_USAGE(.BOTH.,#{sss})"));
-            let p = w.add(&format!("PRESENTATION_STYLE_ASSIGNMENT((#{ssu}))"));
+            let sss = w.add(format_args!("SURFACE_SIDE_STYLE('',({}))", list(&look)));
+            let ssu = w.add(format_args!("SURFACE_STYLE_USAGE(.BOTH.,#{sss})"));
+            let p = w.add(format_args!("PRESENTATION_STYLE_ASSIGNMENT((#{ssu}))"));
             styles.insert(key, p);
             p
         };
-        styled_items.push(w.add(&format!("STYLED_ITEM('color',(#{psa}),#{brep})")));
+        styled_items.push(w.add(format_args!("STYLED_ITEM('color',(#{psa}),#{brep})")));
     }
     // A representation has at least one item.
     if !styled_items.is_empty() {
-        w.add(&format!(
+        w.add(format_args!(
             "MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION('',({}),#{ctx})",
             list(&styled_items)
         ));
@@ -335,7 +332,7 @@ pub(crate) fn write_named(
 }
 
 fn point(w: &mut Writer, p: [f64; 3]) -> usize {
-    w.add(&format!(
+    w.add(format_args!(
         "CARTESIAN_POINT('',({},{},{}))",
         real(p[0]),
         real(p[1]),
@@ -343,46 +340,41 @@ fn point(w: &mut Writer, p: [f64; 3]) -> usize {
     ))
 }
 
+/// A placement whose reference direction is along X.
 fn placement(w: &mut Writer, at: [f64; 3], z: [f64; 3]) -> usize {
-    let p = point(w, at);
-    let d = w.add(&format!(
-        "DIRECTION('',({},{},{}))",
-        real(z[0]),
-        real(z[1]),
-        real(z[2])
-    ));
-    let x = w.add("DIRECTION('',(1.,0.,0.))");
-    w.add(&format!("AXIS2_PLACEMENT_3D('',#{p},#{d},#{x})"))
+    frame(w, at, z, [1.0, 0.0, 0.0])
 }
 
 /// A horizontal circle edge (counter-clockwise from above), closed on one vertex.
 fn circle_edge(w: &mut Writer, c: [f64; 3], r: f64) -> usize {
     let ax = placement(w, c, [0.0, 0.0, 1.0]);
-    let circle = w.add(&format!("CIRCLE('',#{ax},{})", real(r)));
+    let circle = w.add(format_args!("CIRCLE('',#{ax},{})", real(r)));
     let p = point(w, [c[0] + r, c[1], c[2]]);
-    let v = w.add(&format!("VERTEX_POINT('',#{p})"));
-    w.add(&format!("EDGE_CURVE('',#{v},#{v},#{circle},.T.)"))
+    let v = w.add(format_args!("VERTEX_POINT('',#{p})"));
+    w.add(format_args!("EDGE_CURVE('',#{v},#{v},#{circle},.T.)"))
 }
 
 fn disc_face(w: &mut Writer, c: [f64; 3], edge: usize, up: bool) -> usize {
     let sense = if up { ".T." } else { ".F." };
-    let oe = w.add(&format!("ORIENTED_EDGE('',*,*,#{edge},{sense})"));
-    let lp = w.add(&format!("EDGE_LOOP('',(#{oe}))"));
-    let b = w.add(&format!("FACE_OUTER_BOUND('',#{lp},.T.)"));
+    let oe = w.add(format_args!("ORIENTED_EDGE('',*,*,#{edge},{sense})"));
+    let lp = w.add(format_args!("EDGE_LOOP('',(#{oe}))"));
+    let b = w.add(format_args!("FACE_OUTER_BOUND('',#{lp},.T.)"));
     let ax = placement(w, c, [0.0, 0.0, if up { 1.0 } else { -1.0 }]);
-    let pl = w.add(&format!("PLANE('',#{ax})"));
-    w.add(&format!("ADVANCED_FACE('',(#{b}),#{pl},.T.)"))
+    let pl = w.add(format_args!("PLANE('',#{ax})"));
+    w.add(format_args!("ADVANCED_FACE('',(#{b}),#{pl},.T.)"))
 }
 
 /// A curved side face between a lower and an upper circle edge.
 fn band_face(w: &mut Writer, surface: usize, lower: usize, upper: usize) -> usize {
-    let a = w.add(&format!("ORIENTED_EDGE('',*,*,#{lower},.T.)"));
-    let la = w.add(&format!("EDGE_LOOP('',(#{a}))"));
-    let ba = w.add(&format!("FACE_BOUND('',#{la},.T.)"));
-    let b = w.add(&format!("ORIENTED_EDGE('',*,*,#{upper},.F.)"));
-    let lb = w.add(&format!("EDGE_LOOP('',(#{b}))"));
-    let bb = w.add(&format!("FACE_BOUND('',#{lb},.T.)"));
-    w.add(&format!("ADVANCED_FACE('',(#{ba},#{bb}),#{surface},.T.)"))
+    let a = w.add(format_args!("ORIENTED_EDGE('',*,*,#{lower},.T.)"));
+    let la = w.add(format_args!("EDGE_LOOP('',(#{a}))"));
+    let ba = w.add(format_args!("FACE_BOUND('',#{la},.T.)"));
+    let b = w.add(format_args!("ORIENTED_EDGE('',*,*,#{upper},.F.)"));
+    let lb = w.add(format_args!("EDGE_LOOP('',(#{b}))"));
+    let bb = w.add(format_args!("FACE_BOUND('',#{lb},.T.)"));
+    w.add(format_args!(
+        "ADVANCED_FACE('',(#{ba},#{bb}),#{surface},.T.)"
+    ))
 }
 
 fn write_exact(w: &mut Writer, name: &str, e: Exact) -> usize {
@@ -396,7 +388,7 @@ fn write_exact(w: &mut Writer, name: &str, e: Exact) -> usize {
         } => {
             let r = |z: f64| (radius * radius - (z - center[2]).powi(2)).max(0.0).sqrt();
             let ax = placement(w, center, [0.0, 0.0, 1.0]);
-            let surf = w.add(&format!("SPHERICAL_SURFACE('',#{ax},{})", real(radius)));
+            let surf = w.add(format_args!("SPHERICAL_SURFACE('',#{ax},{})", real(radius)));
             (
                 [center[0], center[1], z0],
                 r(z0),
@@ -411,7 +403,10 @@ fn write_exact(w: &mut Writer, name: &str, e: Exact) -> usize {
             height,
         } => {
             let ax = placement(w, center, [0.0, 0.0, 1.0]);
-            let surf = w.add(&format!("CYLINDRICAL_SURFACE('',#{ax},{})", real(radius)));
+            let surf = w.add(format_args!(
+                "CYLINDRICAL_SURFACE('',#{ax},{})",
+                real(radius)
+            ));
             (
                 center,
                 radius,
@@ -426,8 +421,8 @@ fn write_exact(w: &mut Writer, name: &str, e: Exact) -> usize {
     let f0 = disc_face(w, bottom_c, lower, false);
     let f1 = disc_face(w, top_c, upper, true);
     let side = band_face(w, surface, lower, upper);
-    let shell = w.add(&format!("CLOSED_SHELL('',(#{f0},#{f1},#{side}))"));
-    w.add(&format!("MANIFOLD_SOLID_BREP({},#{shell})", text(name)))
+    let shell = w.add(format_args!("CLOSED_SHELL('',(#{f0},#{f1},#{side}))"));
+    w.add(format_args!("MANIFOLD_SOLID_BREP({},#{shell})", text(name)))
 }
 
 /// A full sphere as eight equal faces between vertices on the axes, so that both poles are
@@ -442,7 +437,7 @@ fn write_sphere(w: &mut Writer, name: &str, center: [f64; 3], radius: f64) -> us
     let vertices = [0, 1, 2].map(|axis| {
         [0, 1].map(|sign| {
             let p = point(w, add(center, scale(unit(axis, sign), radius)));
-            w.add(&format!("VERTEX_POINT('',#{p})"))
+            w.add(format_args!("VERTEX_POINT('',#{p})"))
         })
     });
     // Quarter circles from each axis to the next, by the axis and the signs at both ends.
@@ -452,9 +447,9 @@ fn write_sphere(w: &mut Writer, name: &str, center: [f64; 3], radius: f64) -> us
             [0, 1].map(|t| {
                 let (from, to) = (unit(axis, s), unit(next, t));
                 let ax = frame(w, center, cross(from, to), from);
-                let circle = w.add(&format!("CIRCLE('',#{ax},{})", real(radius)));
+                let circle = w.add(format_args!("CIRCLE('',#{ax},{})", real(radius)));
                 let (a, b) = (vertices[axis][s], vertices[next][t]);
-                w.add(&format!("EDGE_CURVE('',#{a},#{b},#{circle},.T.)"))
+                w.add(format_args!("EDGE_CURVE('',#{a},#{b},#{circle},.T.)"))
             })
         })
     });
@@ -466,24 +461,24 @@ fn write_sphere(w: &mut Writer, name: &str, center: [f64; 3], radius: f64) -> us
         let mut side = [0, 1, 2].map(|axis| {
             let edge = edges[axis][sign[axis]][sign[(axis + 1) % 3]];
             let sense = if left { ".T." } else { ".F." };
-            w.add(&format!("ORIENTED_EDGE('',*,*,#{edge},{sense})"))
+            w.add(format_args!("ORIENTED_EDGE('',*,*,#{edge},{sense})"))
         });
         if !left {
             side.reverse();
         }
-        let lp = w.add(&format!("EDGE_LOOP('',({}))", list(&side)));
-        let bound = w.add(&format!("FACE_OUTER_BOUND('',#{lp},.T.)"));
+        let lp = w.add(format_args!("EDGE_LOOP('',({}))", list(&side)));
+        let bound = w.add(format_args!("FACE_OUTER_BOUND('',#{lp},.T.)"));
         let back = normalize(sign.map(|s| -SIGNS[s]));
         let ax = frame(w, center, normalize(cross(back, [1.0, 0.0, 0.0])), back);
-        let surface = w.add(&format!("SPHERICAL_SURFACE('',#{ax},{})", real(radius)));
-        faces.push(w.add(&format!("ADVANCED_FACE('',(#{bound}),#{surface},.T.)")));
+        let surface = w.add(format_args!("SPHERICAL_SURFACE('',#{ax},{})", real(radius)));
+        faces.push(w.add(format_args!("ADVANCED_FACE('',(#{bound}),#{surface},.T.)")));
     }
-    let shell = w.add(&format!("CLOSED_SHELL('',({}))", list(&faces)));
-    w.add(&format!("MANIFOLD_SOLID_BREP({},#{shell})", text(name)))
+    let shell = w.add(format_args!("CLOSED_SHELL('',({}))", list(&faces)));
+    w.add(format_args!("MANIFOLD_SOLID_BREP({},#{shell})", text(name)))
 }
 
 fn direction(w: &mut Writer, d: [f64; 3]) -> usize {
-    w.add(&format!(
+    w.add(format_args!(
         "DIRECTION('',({},{},{}))",
         real(d[0]),
         real(d[1]),
@@ -494,7 +489,7 @@ fn direction(w: &mut Writer, d: [f64; 3]) -> usize {
 /// A placement with its own reference direction.
 fn frame(w: &mut Writer, at: [f64; 3], z: [f64; 3], x: [f64; 3]) -> usize {
     let (p, z, x) = (point(w, at), direction(w, z), direction(w, x));
-    w.add(&format!("AXIS2_PLACEMENT_3D('',#{p},#{z},#{x})"))
+    w.add(format_args!("AXIS2_PLACEMENT_3D('',#{p},#{z},#{x})"))
 }
 
 /// A face as STEP gets it: one flat face of the solid, or all facets of one curved surface.
@@ -703,7 +698,10 @@ fn circle_through(w: &mut Writer, run: &[[f64; 3]]) -> Option<usize> {
         0.5 / size,
     );
     let ax = frame(w, add(p, to), normalize(n), normalize(scale(to, -1.0)));
-    Some(w.add(&format!("CIRCLE('',#{ax},{})", real(dot(to, to).sqrt()))))
+    Some(w.add(format_args!(
+        "CIRCLE('',#{ax},{})",
+        real(dot(to, to).sqrt())
+    )))
 }
 
 /// The line or circle through a run of vertices on the border of `curves`.
@@ -727,11 +725,11 @@ fn edge_geometry(w: &mut Writer, run: &[[f64; 3]], curves: impl Iterator<Item = 
             axis
         };
         let ax = frame(w, sub(run[0], from), axis, normalize(from));
-        return w.add(&format!("CIRCLE('',#{ax},{})", real(c.radius)));
+        return w.add(format_args!("CIRCLE('',#{ax},{})", real(c.radius)));
     }
     let (p, u) = (point(w, run[0]), direction(w, normalize(d)));
-    let vec = w.add(&format!("VECTOR('',#{u},{})", real(dot(d, d).sqrt())));
-    w.add(&format!("LINE('',#{p},#{vec})"))
+    let vec = w.add(format_args!("VECTOR('',#{u},{})", real(dot(d, d).sqrt())));
+    w.add(format_args!("LINE('',#{p},#{vec})"))
 }
 
 /// The surface of a patch and whether its normal points out of the solid.
@@ -741,7 +739,7 @@ fn surface(w: &mut Writer, s: &Solid, p: &Patch) -> (usize, bool) {
     let Some(c) = p.curve else {
         let along = normalize(sub(s.vertices[f[1] as usize], p0));
         let ax = frame(w, p0, s.face_normal(f), along);
-        return (w.add(&format!("PLANE('',#{ax})")), true);
+        return (w.add(format_args!("PLANE('',#{ax})")), true);
     };
     // The seam goes on the far side, and a sphere's poles beside the patch.
     let mean = p.loops[0].iter().fold([0.0; 3], |m, v| {
@@ -762,7 +760,7 @@ fn surface(w: &mut Writer, s: &Solid, p: &Patch) -> (usize, bool) {
         CurveShape::Torus { axis, major } => {
             let ax = frame(w, c.center, axis, back);
             let (major, minor) = (real(major), real(c.radius));
-            let id = w.add(&format!("TOROIDAL_SURFACE('',#{ax},{major},{minor})"));
+            let id = w.add(format_args!("TOROIDAL_SURFACE('',#{ax},{major},{minor})"));
             return (id, !c.concave);
         }
         CurveShape::Sphere => {
@@ -775,7 +773,7 @@ fn surface(w: &mut Writer, s: &Solid, p: &Patch) -> (usize, bool) {
         }
     };
     let ax = frame(w, c.center, axis, back);
-    let id = w.add(&format!("{kind}('',#{ax},{})", real(c.radius)));
+    let id = w.add(format_args!("{kind}('',#{ax},{})", real(c.radius)));
     (id, !c.concave)
 }
 
@@ -818,37 +816,40 @@ fn write_shell(w: &mut Writer, s: &Solid, faces: &[usize]) -> usize {
                     let [va, vb] = [a, b].map(|v| {
                         *vertices.entry(v).or_insert_with(|| {
                             let p = point(w, at(v));
-                            w.add(&format!("VERTEX_POINT('',#{p})"))
+                            w.add(format_args!("VERTEX_POINT('',#{p})"))
                         })
                     });
                     let points: Vec<[f64; 3]> = run.iter().map(|v| at(*v)).collect();
                     let curves = [own, other].into_iter().filter_map(|p| all[p].curve);
                     let g = edge_geometry(w, &points, curves);
-                    (w.add(&format!("EDGE_CURVE('',#{va},#{vb},#{g},.T.)")), a)
+                    (
+                        w.add(format_args!("EDGE_CURVE('',#{va},#{vb},#{g},.T.)")),
+                        a,
+                    )
                 });
                 let sense = if a == from { ".T." } else { ".F." };
-                oriented.push(w.add(&format!("ORIENTED_EDGE('',*,*,#{edge},{sense})")));
+                oriented.push(w.add(format_args!("ORIENTED_EDGE('',*,*,#{edge},{sense})")));
             }
-            let lp = w.add(&format!("EDGE_LOOP('',({}))", list(&oriented)));
+            let lp = w.add(format_args!("EDGE_LOOP('',({}))", list(&oriented)));
             let kind = if li == 0 {
                 "FACE_OUTER_BOUND"
             } else {
                 "FACE_BOUND"
             };
-            bounds.push(w.add(&format!("{kind}('',#{lp},.T.)")));
+            bounds.push(w.add(format_args!("{kind}('',#{lp},.T.)")));
         }
         let (surface, out) = surface(w, s, patch);
         let sense = if out { ".T." } else { ".F." };
-        face_ids.push(w.add(&format!(
+        face_ids.push(w.add(format_args!(
             "ADVANCED_FACE('',({}),#{surface},{sense})",
             list(&bounds)
         )));
     }
     let faces = list(&face_ids);
     if s.sheet {
-        return w.add(&format!("OPEN_SHELL('',({faces}))"));
+        return w.add(format_args!("OPEN_SHELL('',({faces}))"));
     }
-    w.add(&format!("CLOSED_SHELL('',({faces}))"))
+    w.add(format_args!("CLOSED_SHELL('',({faces}))"))
 }
 
 #[cfg(test)]

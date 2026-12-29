@@ -1,6 +1,6 @@
 //! Existing ECAD models, placed over physical contacts.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use ecad_model::Diagnostic;
 use ecad_model::board::{Board, Model3d, ModelSource};
@@ -15,8 +15,8 @@ use crate::explicit::{Contact, Envelope};
 use crate::footprint::Footprint;
 use crate::package::{Land, LandShape};
 use crate::parts;
-use crate::seat::{even, nm};
-use crate::solid::{Material, Mesh, P3, Rgba, Solid, add, cross, dot, normalize, signed_area, sub};
+use crate::seat::{self, even, nm};
+use crate::solid::{Material, Mesh, P3, Rgba, Solid, add, cross, dot, normalize, sub};
 use crate::spec::MountingHole;
 use crate::supplied::{COPLANARITY, Triangle, Turn, fit, fits, is_via, standing};
 
@@ -120,20 +120,18 @@ impl Pinout {
             })
             .collect();
         Self {
-            first_contact: first_of(&contacts),
+            first_contact: seat::first_of(&contacts),
             contacts,
             through,
             holes: outline.holes,
             bindings: Vec::new(),
         }
     }
-}
 
-/// Id of the contact that is taken for the first where nobody says which it is.
-pub(super) fn first_of(contacts: &[Contact]) -> String {
-    let usual = |c: &&Contact| ["1", "A1"].contains(&c.id.as_str());
-    let first = contacts.iter().find(usual).or(contacts.first());
-    first.map(|c| c.id.clone()).unwrap_or_default()
+    /// The ids of its contacts.
+    fn ids(&self) -> HashSet<&str> {
+        self.contacts.iter().map(|c| c.id.as_str()).collect()
+    }
 }
 
 /// What a part of a model is.
@@ -400,8 +398,8 @@ pub fn from_ecad(
         &Subject::Pinout,
     )?;
     holes(&pinout.holes)?;
-    let known = |id: &&String| pinout.contacts.iter().any(|c| c.id == **id);
-    if let Some(id) = pinout.through.iter().find(|id| !known(id)) {
+    let known = pinout.ids();
+    if let Some(id) = (pinout.through.iter()).find(|id| !known.contains(id.as_str())) {
         return Err(Error::new(
             Rule::Unknown,
             Subject::Contact(id.clone()),
@@ -478,6 +476,7 @@ pub fn from_ecad(
     ))
 }
 
+/// The triangles of all parts, one part after the other.
 fn triangles(raw: &[Raw]) -> Vec<Triangle> {
     raw.iter().flat_map(Raw::triangles).collect()
 }
@@ -732,10 +731,7 @@ fn load(
 /// which is refused like that of a file.
 fn extruded(outline: &Contour, heights: [Coord; 2], color: Option<Color>) -> SourceMesh {
     let ring = outline.flatten(CURVE).into_iter();
-    let mut ring: Vec<[f64; 2]> = ring.map(|p| [to_mm(p.x), to_mm(p.y)]).collect();
-    if signed_area(&ring) < 0.0 {
-        ring.reverse();
-    }
+    let ring: Vec<[f64; 2]> = ring.map(|p| [to_mm(p.x), to_mm(p.y)]).collect();
     let color = color.map(|c| [c.r, c.g, c.b, c.a].map(|v| f32::from(v) / 255.0));
     let [z0, z1] = heights.map(to_mm);
     let block = if ring.len() > 2 && z1 > z0 {
@@ -743,13 +739,33 @@ fn extruded(outline: &Contour, heights: [Coord; 2], color: Option<Color>) -> Sou
     } else {
         Mesh::default()
     };
-    SourceMesh {
-        id: "1".to_owned(),
-        name: String::new(),
+    let (id, name) = ("1".to_owned(), String::new());
+    source(
+        id,
+        name,
         color,
-        positions: block.positions.iter().map(|p| p.map(f64::from)).collect(),
-        normals: block.normals.iter().map(|p| p.map(f64::from)).collect(),
-        indices: block.indices,
+        &block.positions,
+        &block.normals,
+        block.indices,
+    )
+}
+
+/// A source mesh from the positions and the normals of a drawn one.
+pub(super) fn source(
+    id: String,
+    name: String,
+    color: Option<Rgba>,
+    positions: &[[f32; 3]],
+    normals: &[[f32; 3]],
+    indices: Vec<u32>,
+) -> SourceMesh {
+    SourceMesh {
+        id,
+        name,
+        color,
+        positions: positions.iter().map(|p| p.map(f64::from)).collect(),
+        normals: normals.iter().map(|p| p.map(f64::from)).collect(),
+        indices,
     }
 }
 
@@ -830,13 +846,8 @@ fn file(index: usize, name: &str, entry: &Model3d, bytes: &[u8]) -> Result<Read,
     } else {
         bytes
     };
-    let mesh = |id: String, name: String, color, m: pcb_scene3d::mesh::Mesh| SourceMesh {
-        id,
-        name,
-        color,
-        positions: m.positions.iter().map(|p| p.map(f64::from)).collect(),
-        normals: m.normals.iter().map(|p| p.map(f64::from)).collect(),
-        indices: m.indices,
+    let mesh = |id: String, name: String, color, m: pcb_scene3d::mesh::Mesh| {
+        source(id, name, color, &m.positions, &m.normals, m.indices)
     };
     match format {
         #[cfg(feature = "step")]
@@ -872,8 +883,7 @@ fn file(index: usize, name: &str, entry: &Model3d, bytes: &[u8]) -> Result<Read,
             // An STL file has no colours.
             let color = |i: usize| {
                 let m = model.materials.get(i)?;
-                let [r, g, b, a] = m.color;
-                (format == ModelFormat::Wrl).then_some([srgb(r), srgb(g), srgb(b), a])
+                (format == ModelFormat::Wrl).then(|| shown(m))
             };
             let meshes = model.meshes.iter().filter(|m| !m.is_empty()).cloned();
             let meshes = meshes.enumerate().map(|(i, m)| {
@@ -889,10 +899,12 @@ fn file(index: usize, name: &str, entry: &Model3d, bytes: &[u8]) -> Result<Read,
     }
 }
 
-/// The display value of a linear one.
+/// The colour of a material, which is linear there, as it is shown.
 #[cfg(feature = "models")]
-pub(crate) fn srgb(v: f32) -> f32 {
-    pcb_scene3d::linear_to_srgb(v).min(1.0)
+pub(crate) fn shown(m: &pcb_scene3d::Material) -> Rgba {
+    let [r, g, b, a] = m.color;
+    let [r, g, b] = [r, g, b].map(|v| pcb_scene3d::linear_to_srgb(v).min(1.0));
+    [r, g, b, a]
 }
 
 /// Attaches the caller's bindings to the parts.
@@ -907,6 +919,7 @@ fn bind(raw: &mut [Raw], models: &[EcadModel], pinout: &Pinout) -> Result<(), Er
     let mut index: HashMap<(usize, String), usize> = (raw.iter().enumerate())
         .map(|(i, r)| ((r.model, r.id.clone()), i))
         .collect();
+    let known = pinout.ids();
     let mut seen = BTreeSet::new();
     for b in &pinout.bindings {
         let fail = |rule, detail| Err(Error::new(rule, part_of(b.model, &b.part), detail));
@@ -916,7 +929,7 @@ fn bind(raw: &mut [Raw], models: &[EcadModel], pinout: &Pinout) -> Result<(), Er
         if (b.role == Role::Body) != b.contact.is_none() {
             return fail(Rule::Shape, "every part but the body belongs to a contact");
         }
-        if (b.contact.iter()).any(|id| !pinout.contacts.iter().any(|c| c.id == *id)) {
+        if (b.contact.iter()).any(|id| !known.contains(id.as_str())) {
             return fail(Rule::Unknown, "the pinout has no such contact");
         }
         match index.remove(&(b.model, b.part.clone())) {
@@ -933,23 +946,46 @@ fn stands(part: &[Triangle], land: &Land) -> bool {
     if land.drill.is_some() {
         parts::in_hole(part, land)
     } else {
-        parts::touches(part, land)
+        parts::touches(part, land.bounds())
     }
 }
 
-/// A part that the caller bound to a contact, with the land of that contact.
-fn on_contact<'a>(r: &Raw, footprint: &'a Footprint) -> Option<(Vec<Triangle>, &'a Land)> {
-    let id = r.binding.as_ref()?.1.as_ref()?;
-    let land = footprint.lands.iter().find(|l| l.number == *id)?;
-    Some((r.triangles().collect(), land))
+/// The triangles of each part, out of those of all [`triangles`].
+fn each<'a>(raw: &[Raw], mut triangles: &'a [Triangle]) -> Vec<&'a [Triangle]> {
+    raw.iter()
+        .map(|r| {
+            let (own, rest) = triangles.split_at(r.indices.len() / 3);
+            triangles = rest;
+            own
+        })
+        .collect()
+}
+
+/// The parts that the caller bound to a contact: the place of each in the list, then its triangles with the
+/// land of that contact.
+fn on_contacts<'a>(
+    raw: &[Raw],
+    shapes: &[&'a [Triangle]],
+    footprint: &'a Footprint,
+) -> (Vec<usize>, Vec<(&'a [Triangle], &'a Land)>) {
+    let lands: HashMap<&str, &Land> = (footprint.lands.iter())
+        .map(|l| (l.number.as_str(), l))
+        .collect();
+    let land = |r: &Raw| {
+        let (_, contact) = r.binding.as_ref()?;
+        lands.get(contact.as_deref()?).copied()
+    };
+    (raw.iter().zip(shapes).enumerate())
+        .filter_map(|(i, (r, shape))| Some((i, (*shape, land(r)?))))
+        .unzip()
 }
 
 /// Which of the parts bound to a contact contradict where they stand. A contact may have several:
 /// the riser of a lead stands on nothing, and need not where its foot is on the contact.
-fn strays(bound: &[(Vec<Triangle>, &Land)], footprint: &Footprint) -> Vec<bool> {
+fn strays(bound: &[(impl AsRef<[Triangle]>, &Land)], footprint: &Footprint) -> Vec<bool> {
     let seated: Vec<bool> = bound
         .iter()
-        .map(|(part, land)| stands(part, land))
+        .map(|(part, land)| stands(part.as_ref(), land))
         .collect();
     let taken: BTreeSet<&str> = (bound.iter().zip(&seated))
         .filter(|(_, seated)| **seated)
@@ -959,7 +995,7 @@ fn strays(bound: &[(Vec<Triangle>, &Land)], footprint: &Footprint) -> Vec<bool> 
         .map(|((part, land), seated)| {
             !seated
                 && (!taken.contains(land.number.as_str())
-                    || footprint.lands.iter().any(|l| stands(part, l)))
+                    || footprint.lands.iter().any(|l| stands(part.as_ref(), l)))
         })
         .collect()
 }
@@ -1055,9 +1091,7 @@ fn infer(
         ));
     }
     // Where the parts that the caller knows stand on their contacts.
-    let bound: Vec<(Vec<Triangle>, &Land)> = (raw.iter())
-        .filter_map(|r| on_contact(r, footprint))
-        .collect();
+    let (_, bound) = on_contacts(raw, &each(raw, triangles), footprint);
     let agree = |pose: &Pose| {
         let turn = Turn::new(pose.rotation);
         let placed: Vec<(Vec<Triangle>, &Land)> = (bound.iter())
@@ -1123,7 +1157,7 @@ fn finish(
     if let Some(height) = height.filter(|h| h.abs() > COPLANARITY) {
         conflicts.push(Conflict::Seating { height });
     }
-    let shapes: Vec<Vec<Triangle>> = raw.iter().map(|r| r.triangles().collect()).collect();
+    let shapes = each(&raw, triangles);
     let mut matches = Vec::new();
     let mut unmatched = Vec::new();
     for (land, found) in (footprint.lands.iter()).zip(standing(&shapes, footprint, lowest)) {
@@ -1133,14 +1167,7 @@ fn finish(
             None => unmatched.push(contact),
         }
     }
-    let shapes = (shapes.into_iter())
-        .map(|triangles| (String::new(), String::new(), None, triangles))
-        .collect();
-    let described = parts::describe(shapes, footprint);
-    // The parts that the caller bound to a contact, and what contradicts that.
-    let (owners, bound): (Vec<usize>, Vec<(Vec<Triangle>, &Land)>) = (raw.iter().enumerate())
-        .filter_map(|(i, r)| Some((i, on_contact(r, footprint)?)))
-        .unzip();
+    let (owners, bound) = on_contacts(&raw, &shapes, footprint);
     for (i, (_, land)) in (owners.iter().zip(&bound))
         .zip(strays(&bound, footprint))
         .filter_map(|(part, stray)| stray.then_some(part))
@@ -1150,6 +1177,10 @@ fn finish(
             contact: land.number.clone(),
         });
     }
+    let shapes = (shapes.into_iter())
+        .map(|triangles| (String::new(), String::new(), None, triangles))
+        .collect();
+    let described = parts::describe(shapes, footprint);
     let mut parts = Vec::with_capacity(raw.len());
     for (r, d) in raw.into_iter().zip(described) {
         let (role, contact, bound) = if let Some((role, contact)) = r.binding.clone() {
@@ -1161,8 +1192,9 @@ fn finish(
         };
         parts.push(part(r, role, contact, bound));
     }
+    let owned: HashSet<&str> = parts.iter().filter_map(|p| p.contact.as_deref()).collect();
     let unbound = (pinout.contacts.iter())
-        .filter(|c| !parts.iter().any(|p| p.contact.as_ref() == Some(&c.id)))
+        .filter(|c| !owned.contains(c.id.as_str()))
         .map(|c| c.id.clone())
         .collect();
     Supplied {

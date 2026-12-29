@@ -1,6 +1,6 @@
 //! The surfaces that solder can wet, as something to draw.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 use super::{Finish, NamedMesh, Role, View};
 use crate::elements::{self, Element, Kind, Surface, SurfaceClass};
@@ -51,9 +51,14 @@ pub fn wettable(
         | Kind::Metal
         | Kind::Insulator => None,
     };
+    let mut by_id: HashMap<&str, &Element> = HashMap::new();
+    for e in elements {
+        // Of two with one name it is the first.
+        by_id.entry(&e.id).or_insert(e);
+    }
     let mut meshes: Vec<NamedMesh> = (surfaces.iter())
         .map(|s| {
-            let own = elements.iter().find(|e| e.id == s.element);
+            let own = by_id.get(s.element.as_str());
             NamedMesh {
                 name: format!("{} {}", s.element, s.class().label()),
                 role: own.and_then(|e| role(e.kind)),
@@ -70,7 +75,7 @@ pub fn wettable(
         .collect();
     let shown: BTreeSet<&str> = surfaces.iter().map(|s| s.element.as_str()).collect();
     for solid in without_walls(&elements::model(elements)) {
-        let own = elements.iter().find(|e| e.id == solid.name);
+        let own = by_id.get(solid.name.as_str());
         let Some(e) = own.filter(|e| !shown.contains(e.id.as_str())) else {
             continue;
         };

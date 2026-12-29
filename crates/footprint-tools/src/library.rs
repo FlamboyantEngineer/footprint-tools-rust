@@ -29,6 +29,7 @@ use ecad_model::Diagnostic;
 use ecad_model::board::{Model3d, ModelFormat, ModelSource};
 
 use crate::export::{self, safe_name};
+use crate::footprint::Footprint;
 use crate::{Generated, Pick, ecad};
 
 /// The code of the note that the models for analysis are not in an Altium library.
@@ -186,7 +187,36 @@ impl Part {
         });
         each.collect()
     }
+
+    fn no_nominal(&self) -> Error {
+        Error::NoNominal {
+            footprint: self.name().to_owned(),
+        }
+    }
+
+    /// The nominal one of its [`Self::steps`].
+    fn nominal<'a>(&self, steps: Vec<Step<'a>>) -> Result<Step<'a>, Error> {
+        let nominal = steps.into_iter().find(|s| s.of.pick == Pick::Nom);
+        nominal.ok_or_else(|| self.no_nominal())
+    }
+
+    /// The footprint and the supplied model of a part that has one, with the name and the contents of
+    /// its file.
+    fn own_model(&self) -> Result<Option<OwnModel<'_>>, Error> {
+        let Some(model) = &self.supplied else {
+            return Ok(None);
+        };
+        let first = self.picks().next().ok_or_else(|| self.no_nominal())?;
+        let ModelSource::Embedded { name, data } = &model.source else {
+            return Err(Error::NotEmbedded {
+                footprint: self.name().to_owned(),
+            });
+        };
+        Ok(Some((&first.footprint, model, name, data)))
+    }
 }
+
+type OwnModel<'a> = (&'a Footprint, &'a Model3d, &'a String, &'a Arc<[u8]>);
 
 /// The STEP file of a pick.
 struct Step<'a> {
@@ -216,15 +246,6 @@ impl Builder {
                 Ok(())
             }
         }
-    }
-}
-
-/// A STEP file inside the board it goes with.
-fn embedded(name: String, data: Arc<[u8]>) -> Model3d {
-    Model3d {
-        source: ModelSource::Embedded { name, data },
-        format: ModelFormat::Step,
-        ..Model3d::from_path("x.step")
     }
 }
 
@@ -268,31 +289,23 @@ pub fn kicad(parts: &[Part], options: &KicadOptions) -> Result<Files, Error> {
     let pretty = PathBuf::from(format!("{}.pretty", options.name));
     let shapes = PathBuf::from(format!("{}.3dshapes", options.name));
     for part in parts {
-        let no_nominal = || Error::NoNominal {
-            footprint: part.name().to_owned(),
-        };
         // A detailed model can only be inside the footprint, and the other goes with it.
         let embed = options.embed || part.analysis.is_some();
-        let (footprint, model, file) = if let Some(own) = &part.supplied {
-            let first = part.picks().next().ok_or_else(no_nominal)?;
-            let ModelSource::Embedded { name, data } = &own.source else {
-                return Err(Error::NotEmbedded {
-                    footprint: part.name().to_owned(),
-                });
+        let (footprint, model, file) =
+            if let Some((footprint, own, name, data)) = part.own_model()? {
+                files.add(shapes.join(name), data.clone())?;
+                (footprint, own.clone(), name.clone())
+            } else {
+                let steps = part.steps(&mut files, &shapes)?;
+                for step in &steps {
+                    let path = shapes.join(&step.file).with_extension("wrl");
+                    files.add(path, export::wrl::write(&step.of.model).into_bytes())?;
+                }
+                let Step { of, file, data } = part.nominal(steps)?;
+                let data = if embed { data } else { Arc::default() };
+                let model = Model3d::embedded(&file, ModelFormat::Step, data);
+                (&of.footprint, model, file)
             };
-            files.add(shapes.join(name), data.clone())?;
-            (&first.footprint, own.clone(), name.clone())
-        } else {
-            let steps = part.steps(&mut files, &shapes)?;
-            for step in &steps {
-                let path = shapes.join(&step.file).with_extension("wrl");
-                files.add(path, export::wrl::write(&step.of.model).into_bytes())?;
-            }
-            let nominal = steps.into_iter().find(|s| s.of.pick == Pick::Nom);
-            let Step { of, file, data } = nominal.ok_or_else(no_nominal)?;
-            let data = if embed { data } else { Arc::default() };
-            (&of.footprint, embedded(file.clone(), data), file)
-        };
         let mut board = ecad::to_board(footprint, vec![model]);
         if let (Some(analysis), Some(component)) = (&part.analysis, board.components.first_mut()) {
             component.analysis_models.push(analysis.clone());
@@ -338,16 +351,7 @@ pub fn altium(parts: &[Part], name: &str) -> Result<Files, Error> {
         files.files.diagnostics.push(said);
     }
     for part in parts {
-        let no_nominal = || Error::NoNominal {
-            footprint: part.name().to_owned(),
-        };
-        let (footprint, model) = if let Some(own) = &part.supplied {
-            let first = part.picks().next().ok_or_else(no_nominal)?;
-            let ModelSource::Embedded { name: file, .. } = &own.source else {
-                return Err(Error::NotEmbedded {
-                    footprint: part.name().to_owned(),
-                });
-            };
+        let (footprint, model) = if let Some((footprint, own, file, _)) = part.own_model()? {
             if own.format != ModelFormat::Step {
                 let message =
                     format!("{file}: written as STEP surfaces, the format of Altium libraries");
@@ -363,12 +367,12 @@ pub fn altium(parts: &[Part], name: &str) -> Result<Files, Error> {
                     .into_iter()
                     .filter(|n| n.code == crate::supplied::LEFT_OUT),
             );
-            (&first.footprint, step)
+            (footprint, step)
         } else {
             let steps = part.steps(&mut files, &shapes)?;
-            let nominal = steps.into_iter().find(|s| s.of.pick == Pick::Nom);
-            let Step { of, file, data } = nominal.ok_or_else(no_nominal)?;
-            (&of.footprint, embedded(file, data))
+            let Step { of, file, data } = part.nominal(steps)?;
+            let model = Model3d::embedded(file, ModelFormat::Step, data);
+            (&of.footprint, model)
         };
         boards.push(ecad::to_board(footprint, vec![model]));
     }

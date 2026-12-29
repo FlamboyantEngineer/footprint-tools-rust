@@ -132,21 +132,21 @@ fn resolve(
 }
 
 /// Boxes of the parts, and the pads they belong to.
-pub(crate) fn describe(
-    parts: Vec<(String, String, Option<Rgba>, Vec<Triangle>)>,
+pub(crate) fn describe<T: AsRef<[Triangle]>>(
+    parts: Vec<(String, String, Option<Rgba>, T)>,
     footprint: &Footprint,
 ) -> Vec<Part> {
     describe_at(parts, &Site::of(footprint))
 }
 
-pub(crate) fn describe_at(
-    parts: Vec<(String, String, Option<Rgba>, Vec<Triangle>)>,
+pub(crate) fn describe_at<T: AsRef<[Triangle]>>(
+    parts: Vec<(String, String, Option<Rgba>, T)>,
     site: &Site,
 ) -> Vec<Part> {
     let mut out = Vec::with_capacity(parts.len());
     let mut shapes = Vec::with_capacity(parts.len());
     for (id, name, color, triangles) in parts {
-        let [min, max] = bounds(triangles.iter().flatten());
+        let [min, max] = bounds(triangles.as_ref().iter().flatten());
         out.push(Part {
             id,
             name,
@@ -159,12 +159,14 @@ pub(crate) fn describe_at(
     }
     let lands = site.lands.iter().zip(&site.bores);
     for (land, bore) in lands.filter(|(l, _)| !l.number.is_empty()) {
+        let on = land.bounds();
         // The triangles are looked at only where the box of the part says that they can matter: a grid
         // has thousands of balls, and each land one of them.
         let owners: Vec<usize> = if let Some(bore) = bore {
-            let goes_through = |i: usize| out[i].min[2] < -CONTACT && in_bore(&shapes[i], bore);
+            let goes_through =
+                |i: usize| out[i].min[2] < -CONTACT && in_bore(shapes[i].as_ref(), bore);
             (0..shapes.len())
-                .filter(|&i| within(&out[i], land) || goes_through(i))
+                .filter(|&i| within(&out[i], on) || goes_through(i))
                 .collect()
         } else {
             // The body may reach as low as the contacts: the smallest part there is the contact.
@@ -174,8 +176,8 @@ pub(crate) fn describe_at(
                     .product::<f64>()
             };
             (0..shapes.len())
-                .filter(|&i| out[i].min[2] <= CONTACT && over(&out[i], land))
-                .filter(|&i| touches(&shapes[i], land))
+                .filter(|&i| out[i].min[2] <= CONTACT && over(&out[i], on))
+                .filter(|&i| touches(shapes[i].as_ref(), on))
                 .min_by(|&a, &b| volume(a).total_cmp(&volume(b)))
                 .into_iter()
                 .collect()
@@ -198,21 +200,18 @@ fn in_bore(part: &[Triangle], bore: &Bore) -> bool {
     (part.iter().flatten()).any(|p| p[2] < -CONTACT && bore.holds([p[0], p[1]], 1e-6))
 }
 
-/// Whether a part lies within a land's outline, seen from above.
-fn within(part: &Part, land: &Land) -> bool {
-    let [lo, hi] = land.bounds();
+/// Whether a part lies within the box of a land, seen from above.
+fn within(part: &Part, [lo, hi]: [[f64; 2]; 2]) -> bool {
     (0..2).all(|k| lo[k] - 1e-6 <= part.min[k] && part.max[k] <= hi[k] + 1e-6)
 }
 
 /// Whether the box of a part meets that of a land, seen from above.
-fn over(part: &Part, land: &Land) -> bool {
-    let [lo, hi] = land.bounds();
+fn over(part: &Part, [lo, hi]: [[f64; 2]; 2]) -> bool {
     (0..2).all(|k| part.min[k] <= hi[k] + 1e-6 && lo[k] - 1e-6 <= part.max[k])
 }
 
-/// Whether a part comes down onto a land.
-pub(crate) fn touches(part: &[Triangle], land: &Land) -> bool {
-    let [lo, hi] = land.bounds();
+/// Whether a part comes down onto the box of a land.
+pub(crate) fn touches(part: &[Triangle], [lo, hi]: [[f64; 2]; 2]) -> bool {
     part.iter().any(|t| {
         let span = |k: usize| {
             let v = t.map(|p| p[k]);

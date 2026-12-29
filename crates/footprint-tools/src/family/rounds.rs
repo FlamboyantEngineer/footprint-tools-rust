@@ -397,18 +397,8 @@ pub(super) fn bare_can(at: [f64; 2], [z0, z1]: [f64; 2], diameter: f64) -> Shape
 
 /// A plain round block that stands about `at`.
 pub(super) fn bare_disc(at: [f64; 2], [z0, z1]: [f64; 2], diameter: f64) -> Shape {
-    Shape::Turned {
-        base: [at[0], at[1], z0],
-        axis: [0.0, 0.0, 1.0],
-        from: [0.0, 0.0],
-        outline: vec![
-            Turn::Line([0.0, diameter / 2.0]),
-            Turn::Line([z1 - z0, diameter / 2.0]),
-            Turn::Line([z1 - z0, 0.0]),
-        ],
-        skin: None,
-        on: None,
-    }
+    let (h, r) = (z1 - z0, diameter / 2.0);
+    (Profile::new([0.0, 0.0]).to(0.0, r).to(h, r).to(h, 0.0)).shape(Axis::standing(at, z0))
 }
 
 /// How far the edge of the sleeve of a standing capacitor is over its metal top.
@@ -528,9 +518,14 @@ pub(super) fn drum([z0, z1]: [f64; 2], d: f64) -> (Shape, [f64; 2], f64) {
     (shape, [z0 + from, z1 - from], r - 0.07 * d)
 }
 
+/// The radius of the ball that stands `rise` out of a circle of radius `r`.
+fn ball_radius(r: f64, rise: f64) -> f64 {
+    (r * r + rise * rise) / (2.0 * rise)
+}
+
 /// The part of a ball that stands `rise` high on a circle of radius `r` at `z`.
 pub(super) fn cap_of_ball(z: f64, rise: f64, r: f64) -> Shape {
-    let ball = (r * r + rise * rise) / (2.0 * rise);
+    let ball = ball_radius(r, rise);
     Profile::new([0.0, r])
         .arc([rise, 0.0], [rise - ball, 0.0])
         .shape(Axis::standing([0.0; 2], z))
@@ -563,13 +558,9 @@ pub(super) fn cased(color: Option<Rgba>, [x, y]: [f64; 2], [z0, z1]: [f64; 2]) -
         ("foot_3", 1.0, -1.0),
         ("foot_4", 1.0, 1.0),
     ] {
-        let (a, b) = (
-            [sx * far_x, sy * far_y],
-            [sx * (far_x - side), sy * (far_y - side)],
-        );
         let shape = block(
-            [a[0].min(b[0]), a[1].min(b[1]), z0],
-            [a[0].max(b[0]), a[1].max(b[1]), z0 + foot + 0.01],
+            [sx * far_x, sy * far_y, z0],
+            [sx * (far_x - side), sy * (far_y - side), z0 + foot + 0.01],
         );
         parts.push(part(name, color, Material::Body, shape));
     }
@@ -641,7 +632,7 @@ pub(super) fn lamp(
     } else {
         // A dome that is a half ball, or flatter where the lens is low.
         let rise = r.min(0.9 * (h - low));
-        let ball = (r * r + rise * rise) / (2.0 * rise);
+        let ball = ball_radius(r, rise);
         lens.to(h - rise, r).arc([h, 0.0], [h - ball, 0.0])
     };
     let ring = match foot {
@@ -664,7 +655,7 @@ pub(super) fn lamp(
 /// The lens on the front of a lamp that shines sideways, `d` across, on the face at `y`.
 pub(super) fn side_lens(color: Rgba, y: f64, z: f64, d: f64) -> (Part, f64) {
     let (r, foot, rise) = (d / 2.0, 0.04 * d, 0.3 * d);
-    let ball = (r * r + rise * rise) / (2.0 * rise);
+    let ball = ball_radius(r, rise);
     let on = Axis {
         base: [0.0, y, z],
         along: [0.0, -1.0, 0.0],

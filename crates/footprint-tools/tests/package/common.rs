@@ -1,0 +1,173 @@
+//! What the tests of many areas need: packages made of the text of a spec, and their solids.
+
+use std::collections::BTreeMap;
+
+use footprint_tools::solid::{P3, Solid, cross, dot, sub};
+use footprint_tools::supplied::Triangle;
+use footprint_tools::{Error, Generated, Pick, Settings, Spec, generate, generate_with};
+
+pub fn try_make_with(text: &str, settings: &Settings) -> Result<Generated, Error> {
+    generate_with(
+        &Spec::from_toml(text)?,
+        Pick::Nom,
+        &BTreeMap::new(),
+        settings,
+    )
+}
+
+pub fn try_make_at(text: &str, pick: Pick) -> Result<Generated, Error> {
+    generate(&Spec::from_toml(text)?, pick, &BTreeMap::new())
+}
+
+pub fn try_make(text: &str) -> Result<Generated, Error> {
+    try_make_at(text, Pick::Nom)
+}
+
+pub fn make_at(text: &str, pick: Pick) -> Generated {
+    try_make_at(text, pick).unwrap_or_else(|e| panic!("{text}: {e}"))
+}
+
+pub fn make(text: &str) -> Generated {
+    make_at(text, Pick::Nom)
+}
+
+/// The built-in outline with this id.
+pub fn outline(id: &str) -> Generated {
+    outline_at(id, Pick::Nom)
+}
+
+pub fn outline_at(id: &str, pick: Pick) -> Generated {
+    make_at(&format!("jedec = \"{id}\""), pick)
+}
+
+/// Why a spec that reads makes no package.
+pub fn refused(text: &str) -> String {
+    refused_at(text, Pick::Nom)
+}
+
+pub fn refused_at(text: &str, pick: Pick) -> String {
+    match try_make_at(text, pick) {
+        Err(Error::Invalid(m) | Error::Field { message: m, .. }) => m,
+        Err(e) => panic!("{text}: {e}"),
+        Ok(g) => panic!("{text}: made {}", g.footprint.name),
+    }
+}
+
+/// A row of a pin map: a pad of 1 mm with these other keys.
+pub fn extra_pad(number: &str, more: &str) -> String {
+    format!("[[pins.extra]]\nnumber = \"{number}\"\nsize = [1.0, 1.0]\n{more}\n")
+}
+
+/// The first solid with this name.
+pub fn solid<'a>(g: &'a Generated, name: &str) -> &'a Solid {
+    let mut all = g.model.solids.iter();
+    all.find(|s| s.name == name).unwrap_or_else(|| {
+        let names: Vec<&str> = g.model.solids.iter().map(|s| s.name.as_str()).collect();
+        panic!("no {name} in {names:?}")
+    })
+}
+
+/// The only solid with this name.
+pub fn one<'a>(solids: &'a [Solid], name: &str) -> &'a Solid {
+    let mut found = solids.iter().filter(|s| s.name == name);
+    let first = found.next().unwrap_or_else(|| panic!("no {name}"));
+    assert!(found.next().is_none(), "two of {name}");
+    first
+}
+
+/// The lowest and the highest corner of all solids with this name.
+pub fn bounds(g: &Generated, name: &str) -> [P3; 2] {
+    let mut all = [[f64::INFINITY; 3], [f64::NEG_INFINITY; 3]];
+    for s in g.model.solids.iter().filter(|s| s.name == name) {
+        let (lo, hi) = s.bounds();
+        for k in 0..3 {
+            all[0][k] = all[0][k].min(lo[k]);
+            all[1][k] = all[1][k].max(hi[k]);
+        }
+    }
+    assert!(all[0][0] < all[1][0], "no {name} in {}", g.package.ipc_name);
+    all
+}
+
+pub fn near(a: f64, b: f64) -> bool {
+    (a - b).abs() < 1e-6
+}
+
+/// Whether points are in a closed solid. Its faces are cut into triangles for the first point that is
+/// within its bounds, and once.
+pub struct Filled<'a> {
+    pub solid: &'a Solid,
+    bounds: (P3, P3),
+    triangles: std::cell::OnceCell<Vec<Triangle>>,
+}
+
+impl<'a> Filled<'a> {
+    pub fn new(solid: &'a Solid) -> Self {
+        Self {
+            solid,
+            bounds: solid.bounds(),
+            triangles: std::cell::OnceCell::new(),
+        }
+    }
+
+    /// A ray from a point inside leaves the solid one time more than it enters.
+    pub fn holds(&self, p: P3) -> bool {
+        let (lo, hi) = self.bounds;
+        if (0..3).any(|k| p[k] < lo[k] || p[k] > hi[k]) {
+            return false;
+        }
+        let way = [0.2137, 0.5311, 0.8197];
+        let triangles = self.triangles.get_or_init(|| {
+            let all = (0..self.solid.faces.len()).flat_map(|i| self.solid.face_triangles(i));
+            all.map(|t| t.map(|i| self.solid.vertices[i as usize]))
+                .collect()
+        });
+        let crossed = triangles.iter().filter(|[a, b, c]| {
+            let (e, f) = (sub(*b, *a), sub(*c, *a));
+            let h = cross(way, f);
+            let det = dot(e, h);
+            let from = sub(p, *a);
+            let u = dot(from, h) / det;
+            let q = cross(from, e);
+            let v = dot(way, q) / det;
+            u >= 0.0 && v >= 0.0 && u + v <= 1.0 && dot(f, q) / det > 0.0
+        });
+        crossed.count() % 2 == 1
+    }
+}
+
+/// Whether a point is in a closed solid; [`Filled`] is for many points of one.
+pub fn holds(solid: &Solid, p: P3) -> bool {
+    Filled::new(solid).holds(p)
+}
+
+/// Points all over a box, none of them on a plane that a part may have.
+pub fn points((lo, hi): (P3, P3), count: u32) -> impl Iterator<Item = P3> {
+    (1..=count).map(move |i| {
+        let share = [0.754_877_666, 0.569_840_291, 0.430_159_709];
+        [0, 1, 2].map(|k| lo[k] + (f64::from(i) * share[k]).fract() * (hi[k] - lo[k]))
+    })
+}
+
+/// The twelve triangles of a box, its top moved sideways by `lean`.
+pub fn block(lo: P3, hi: P3, lean: f64) -> Vec<Triangle> {
+    let p = |i: usize| {
+        let pick = |k: usize| if i >> k & 1 == 1 { hi[k] } else { lo[k] };
+        [
+            pick(0),
+            pick(1) + if i & 4 == 4 { lean } else { 0.0 },
+            pick(2),
+        ]
+    };
+    [
+        [0, 1, 3, 2],
+        [4, 5, 7, 6],
+        [0, 1, 5, 4],
+        [2, 3, 7, 6],
+        [0, 2, 6, 4],
+        [1, 3, 7, 5],
+    ]
+    .iter()
+    .flat_map(|q| [[p(q[0]), p(q[1]), p(q[2])], [p(q[0]), p(q[2]), p(q[3])]])
+    .collect()
+}

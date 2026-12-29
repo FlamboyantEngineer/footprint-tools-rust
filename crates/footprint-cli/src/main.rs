@@ -493,18 +493,12 @@ fn run_generate(args: &[String]) -> Result<(), String> {
             "--analysis-model" => analysis_model = Some(PathBuf::from(next()?)),
             "--lib" => lib = next()?,
             "--naming" => {
-                settings.naming = match next()?.as_str() {
-                    "ipc" => Naming::Ipc,
-                    "kicad" => Naming::Kicad,
-                    v => return Err(format!("--naming takes ipc or kicad, not {v:?}")),
-                };
+                let all = [("ipc", Naming::Ipc), ("kicad", Naming::Kicad)];
+                settings.naming = one_of(a, &next()?, &all)?;
             }
             "--heels" => {
-                settings.heels = match next()?.as_str() {
-                    "goals" => Heels::Goals,
-                    "equation" => Heels::Equation,
-                    v => return Err(format!("--heels takes goals or equation, not {v:?}")),
-                };
+                let all = [("goals", Heels::Goals), ("equation", Heels::Equation)];
+                settings.heels = one_of(a, &next()?, &all)?;
             }
             "--density" => {
                 let v = next()?;
@@ -521,12 +515,12 @@ fn run_generate(args: &[String]) -> Result<(), String> {
             "--exposed-pads" => settings.exposed_pads = corners(a, &next()?)?,
             "--paste" => settings.paste = corners(a, &next()?)?,
             "--vias" => {
-                settings.vias = match next()?.as_str() {
-                    "package" => Vias::Package,
-                    "always" => Vias::Always,
-                    "never" => Vias::Never,
-                    v => return Err(format!("--vias takes package, always or never, not {v:?}")),
-                };
+                let all = [
+                    ("package", Vias::Package),
+                    ("always", Vias::Always),
+                    ("never", Vias::Never),
+                ];
+                settings.vias = one_of(a, &next()?, &all)?;
             }
             "--via-drill" => settings.via_drill = Some(millimetres(a, &next()?)?),
             "--via-diameter" => settings.via_diameter = Some(millimetres(a, &next()?)?),
@@ -538,31 +532,24 @@ fn run_generate(args: &[String]) -> Result<(), String> {
             "--courtyard-width" => settings.courtyard_width = Some(millimetres(a, &next()?)?),
             "--text-height" => settings.text_height = Some(millimetres(a, &next()?)?),
             "--markings" => {
-                settings.markings = match next()?.as_str() {
-                    "along" => MarkingDirection::Along,
-                    "across" => MarkingDirection::Across,
-                    v => return Err(format!("--markings takes along or across, not {v:?}")),
-                };
+                let all = [
+                    ("along", MarkingDirection::Along),
+                    ("across", MarkingDirection::Across),
+                ];
+                settings.markings = one_of(a, &next()?, &all)?;
             }
             "--exposed-pin1-corner" => settings.exposed_pin1_corner = yes_no(a, &next()?)?,
             "--silkscreen" => {
-                settings.silkscreen = match next()?.as_str() {
-                    "outer" => Silkscreen::Outer,
-                    "edge" => Silkscreen::Edge,
-                    "under" => Silkscreen::Under,
-                    v => {
-                        return Err(format!(
-                            "--silkscreen takes outer, edge or under, not {v:?}"
-                        ));
-                    }
-                };
+                let all = [
+                    ("outer", Silkscreen::Outer),
+                    ("edge", Silkscreen::Edge),
+                    ("under", Silkscreen::Under),
+                ];
+                settings.silkscreen = one_of(a, &next()?, &all)?;
             }
             "--silk-polarity" => {
-                settings.silk_polarity = match next()?.as_str() {
-                    "plus" => SilkPolarity::Plus,
-                    "half" => SilkPolarity::Half,
-                    v => return Err(format!("--silk-polarity takes plus or half, not {v:?}")),
-                }
+                let all = [("plus", SilkPolarity::Plus), ("half", SilkPolarity::Half)];
+                settings.silk_polarity = one_of(a, &next()?, &all)?;
             }
             "--silk-pin1-corner" => settings.silk_pin1_corner = yes_no(a, &next()?)?,
             "--format" => {
@@ -985,12 +972,20 @@ fn report_supplied(plan: &mut Plan, placed: &Placed) -> serde_json::Value {
         "alternatives": fit.map(|f| f.alternatives) })
 }
 
-fn corners(option: &str, v: &str) -> Result<Corners, String> {
-    match v {
-        "rounded" => Ok(Corners::Rounded),
-        "square" => Ok(Corners::Square),
-        _ => Err(format!("{option} takes rounded or square, not {v:?}")),
+/// The value of the word that an option was given, one of `all`.
+fn one_of<T: Copy>(option: &str, v: &str, all: &[(&str, T)]) -> Result<T, String> {
+    if let Some((_, value)) = all.iter().find(|(word, _)| *word == v) {
+        return Ok(*value);
     }
+    let words: Vec<&str> = all.iter().map(|(word, _)| *word).collect();
+    let (last, others) = words.split_last().unwrap_or((&"nothing", &[]));
+    let others = others.join(", ");
+    Err(format!("{option} takes {others} or {last}, not {v:?}"))
+}
+
+fn corners(option: &str, v: &str) -> Result<Corners, String> {
+    let all = [("rounded", Corners::Rounded), ("square", Corners::Square)];
+    one_of(option, v, &all)
 }
 
 /// A size, or none.
@@ -1009,11 +1004,7 @@ fn millimetres(option: &str, v: &str) -> Result<f64, String> {
 }
 
 fn yes_no(option: &str, v: &str) -> Result<bool, String> {
-    match v {
-        "yes" => Ok(true),
-        "no" => Ok(false),
-        _ => Err(format!("{option} takes yes or no, not {v:?}")),
-    }
+    one_of(option, v, &[("yes", true), ("no", false)])
 }
 
 /// The model and footprint files of one spec in `out`.

@@ -1,0 +1,55 @@
+//! What is generated, and what is read and written of it. A new file of tests is a module here; only
+//! tests of a feature that most callers leave out are programs of their own.
+
+mod carrier;
+mod catalog;
+mod ceramic_lids;
+mod chips_and_inductors;
+mod coincident;
+mod common;
+mod component;
+mod courtyards;
+mod density;
+mod drawings;
+mod elements;
+mod explicit;
+mod families;
+mod feedthrough;
+mod file_names;
+mod generated;
+mod handovers;
+mod inside;
+mod invalid_specs;
+mod jedec_bga;
+mod jedec_forms;
+mod jedec_nolead;
+mod jedec_pwr;
+mod jedec_so;
+mod jedec_sot;
+mod jedec_tht;
+mod kinds;
+mod lands_names;
+mod lands_pads;
+mod lands_specs;
+mod lands_tables;
+mod lookup;
+mod markings;
+mod metal_covers;
+mod outlines;
+mod round_bodies;
+mod rules;
+mod settings;
+mod slots;
+mod sockets;
+mod solid_body;
+mod solid_exports;
+mod solid_leads;
+mod solid_marking;
+mod solid_names;
+mod solid_shapes;
+mod solid_standoff;
+#[cfg(feature = "step")]
+mod solid_step;
+mod supplied;
+mod two_leads;
+mod wettable;

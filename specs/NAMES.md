@@ -1,6 +1,6 @@
 # Package names
 
-Main tests: [`tests/lookup.rs`](../crates/footprint-tools/tests/lookup.rs).
+Main tests: [`tests/package/lookup.rs`](../crates/footprint-tools/tests/package/lookup.rs).
 
 `lookup::find` turns the name of a package into specs with every dimension filled in, to be changed
 where the datasheet differs and generated. It needs no feature.

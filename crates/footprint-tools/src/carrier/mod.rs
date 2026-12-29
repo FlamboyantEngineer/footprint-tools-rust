@@ -569,10 +569,14 @@ fn place(m: &NamedMesh, pocket: u32, turn: &Turn, offset: P3) -> NamedMesh {
         indices: m.mesh.indices.clone(),
     };
     let bounds = bounds(mesh.positions.iter().map(|p| p.map(f64::from)));
+    // Every field by its name: `..m.clone()` would copy the mesh to drop it.
     NamedMesh {
         name: format!("pocket-{pocket}-{}", m.name),
+        role: m.role,
+        contact: m.contact.clone(),
+        finish: m.finish,
+        material: m.material,
         mesh,
         bounds,
-        ..m.clone()
     }
 }

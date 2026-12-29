@@ -1,7 +1,7 @@
 # Land pattern rules
 
 Main tests: the tests of [`src/ipc.rs`](../crates/footprint-tools/src/ipc.rs) and
-[`tests/density.rs`](../crates/footprint-tools/tests/density.rs).
+[`tests/package/density.rs`](../crates/footprint-tools/tests/package/density.rs).
 
 Calculated lands follow equations 3-5 to 3-7 and the fillet goals of IPC-7352, *Generic Guideline
 for Land Pattern Design*, May 2023. [docs/ipc-sources.md](../docs/ipc-sources.md) names the
