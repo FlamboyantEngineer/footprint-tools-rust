@@ -4,8 +4,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use ecad_model::board::{
-    Board, BoardText, Component, Drill, Graphic, Hole, Model3d, ModelFormat, ModelSource, Pad,
-    PadCopper, PadKind, PadShape, TextRole,
+    Board, BoardText, Component, Drill, Graphic, Hole, Model3d, ModelFormat, Pad, PadCopper,
+    PadKind, PadShape, TextRole,
 };
 use ecad_model::geometry::{
     BBox, Contour, HAlign, Point, Polygon, Shape, Size, Stroke, Text, TextStyle, VAlign, mm,
@@ -246,14 +246,8 @@ fn step_model(g: &crate::Generated, mark: &str) -> Model3d {
     };
     let step = crate::export::step::write(&g.model, &info);
     let name = crate::export::safe_name(&g.footprint.name);
-    Model3d {
-        source: ModelSource::Embedded {
-            name: format!("{name}{mark}.step"),
-            data: step.into_bytes().into(),
-        },
-        format: ModelFormat::Step,
-        ..Model3d::from_path("")
-    }
+    let name = format!("{name}{mark}.step");
+    Model3d::embedded(name, ModelFormat::Step, step.into_bytes().into())
 }
 
 /// The footprint as a board with one component at the origin. `models` are attached to the
