@@ -3,19 +3,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::common::{make, outline};
 use footprint_tools::footprint::{Draw, Layer};
 use footprint_tools::package::Lead;
 use footprint_tools::solid::Solid;
 use footprint_tools::{Generated, Pick, Spec, generate, jedec};
-
-fn make(text: &str) -> Generated {
-    let spec = Spec::from_toml(text).unwrap_or_else(|e| panic!("{text}: {e}"));
-    generate(&spec, Pick::Nom, &BTreeMap::new()).unwrap_or_else(|e| panic!("{text}: {e}"))
-}
-
-fn outline(id: &str) -> Generated {
-    make(&format!("jedec = \"{id}\""))
-}
 
 fn solids<'a>(g: &'a Generated, name: &str) -> Vec<&'a Solid> {
     g.model.solids.iter().filter(|s| s.name == name).collect()

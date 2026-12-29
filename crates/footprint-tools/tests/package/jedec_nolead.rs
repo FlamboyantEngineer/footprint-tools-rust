@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use crate::common::bounds;
 use footprint_tools::dim::Dim;
 use footprint_tools::package::BodyKind;
 use footprint_tools::{Error, Generated, Pick, Spec, generate, jedec};
@@ -19,22 +20,6 @@ fn built_in(id: &str) -> Spec {
         jedec: Some(id.into()),
         ..Spec::default()
     }
-}
-
-/// The lowest and highest corner of everything named `name`.
-fn bounds(g: &Generated, name: &str) -> [[f64; 3]; 2] {
-    let mut b = [[f64::INFINITY; 3], [f64::NEG_INFINITY; 3]];
-    for v in (g.model.solids.iter())
-        .filter(|s| s.name == name)
-        .flat_map(|s| &s.vertices)
-    {
-        for k in 0..3 {
-            b[0][k] = b[0][k].min(v[k]);
-            b[1][k] = b[1][k].max(v[k]);
-        }
-    }
-    assert!(b[0][0] < b[1][0], "nothing is called {name}");
-    b
 }
 
 fn near(a: f64, b: f64) {

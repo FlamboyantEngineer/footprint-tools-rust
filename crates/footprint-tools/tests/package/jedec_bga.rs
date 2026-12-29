@@ -1,18 +1,12 @@
 //! Grids of balls, columns and pins as the package standards have them.
 
-use std::collections::BTreeMap;
-
+use crate::common::make;
 use footprint_tools::package::Lead;
 use footprint_tools::spec::Family;
-use footprint_tools::{Generated, Pick, Spec, generate, jedec, lookup};
-
-fn made(spec: &str) -> Generated {
-    let spec = Spec::from_toml(spec).expect("a spec");
-    generate(&spec, Pick::Nom, &BTreeMap::new()).expect("a package")
-}
+use footprint_tools::{Generated, jedec, lookup};
 
 fn array(family: &str, more: &str) -> Generated {
-    made(&format!(
+    make(&format!(
         "family = {{ {family}, rows = 4, cols = 4 }}\n[dims]\nA = 3.3\nA1 = 0.9\nb = 0.89\nD = 8\nE = 8\ne = 1.27\n{more}"
     ))
 }
@@ -105,7 +99,7 @@ fn a_ceramic_grid_array_has_a_lid() {
 }
 
 fn lands(more: &str) -> Vec<String> {
-    let g = made(more);
+    let g = make(more);
     g.footprint.lands.into_iter().map(|l| l.number).collect()
 }
 
@@ -172,7 +166,7 @@ fn an_outline_leaves_out_the_positions_of_its_pattern() {
 #[test]
 fn a_pin_grid_array_has_a_ring_of_pins() {
     for (id, count) in [("MS-017-AA", 84), ("MS-017-AD", 144), ("MS-017-AM", 320)] {
-        let g = made(&format!("jedec = '{id}'"));
+        let g = make(&format!("jedec = '{id}'"));
         assert_eq!(g.footprint.lands.len(), count, "{id}");
         assert!(g.footprint.lands.iter().all(|l| l.drill.is_some()), "{id}");
     }
@@ -182,7 +176,7 @@ fn a_pin_grid_array_has_a_ring_of_pins() {
 #[test]
 fn a_ball_that_keeps_its_shape_has_a_larger_land() {
     let width = |id: &str| {
-        let g = made(&format!("jedec = '{id}'"));
+        let g = make(&format!("jedec = '{id}'"));
         g.footprint.lands[0].size[0]
     };
     assert!((width("CBGA-361-25x25-1.27") - 0.98).abs() < 1e-9);

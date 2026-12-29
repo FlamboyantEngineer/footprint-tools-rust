@@ -1,5 +1,6 @@
 //! What a run may write, and calls that go wrong.
 
+use crate::fixture::fptool;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
@@ -8,12 +9,6 @@ use ecad_model::board::ModelFormat;
 /// A new empty folder of one test.
 fn folder(name: &str) -> crate::fixture::Folder {
     crate::fixture::folder(&format!("writes-{name}"))
-}
-
-fn fptool(dir: &Path, args: &[&str]) -> Output {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_fptool"));
-    command.current_dir(dir).args(args);
-    command.output().expect("runs")
 }
 
 fn said(out: &Output) -> String {

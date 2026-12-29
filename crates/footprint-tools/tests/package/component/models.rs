@@ -2,9 +2,9 @@
 
 use std::collections::BTreeSet;
 
+use super::fixture::{all, chip, header, made, mini4, soic};
 use ecad_model::board::Model3d;
 use ecad_model::geometry::{Point, Size};
-use super::fixture::{all, chip, header, made, mini4, soic};
 use footprint_tools::component::*;
 use footprint_tools::explicit::Contact;
 use footprint_tools::spec::MountingHole;

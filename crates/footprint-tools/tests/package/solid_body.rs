@@ -1,26 +1,9 @@
 //! Molded bodies with a pin 1 chamfer (FP-BODY-1.1).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 
+use crate::common::{make, solid};
 use footprint_tools::solid::Solid;
-use footprint_tools::{Generated, Pick, Spec, generate};
-
-fn make(text: &str) -> Generated {
-    generate(
-        &Spec::from_toml(text).expect("spec"),
-        Pick::Nom,
-        &BTreeMap::new(),
-    )
-    .unwrap_or_else(|e| panic!("{text}: {e}"))
-}
-
-fn solid<'a>(g: &'a Generated, name: &str) -> &'a Solid {
-    g.model
-        .solids
-        .iter()
-        .find(|s| s.name == name)
-        .unwrap_or_else(|| panic!("{name}"))
-}
 
 /// Edges of the triangles that no other triangle has in the opposite direction.
 fn open_edges(s: &Solid) -> usize {

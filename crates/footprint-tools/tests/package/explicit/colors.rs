@@ -2,18 +2,14 @@
 
 use std::collections::BTreeMap;
 
+use crate::common::make;
+use footprint_tools::parts;
 use footprint_tools::spec::Color;
-use footprint_tools::{Generated, Pick, Settings, Spec, generate_with, parts};
-
-fn generate(text: &str) -> Generated {
-    let spec = Spec::from_toml(text).expect("a spec");
-    generate_with(&spec, Pick::Nom, &BTreeMap::new(), &Settings::default()).expect("generates")
-}
 
 /// FP-SUP-3.5
 #[test]
 fn a_color_that_does_not_read_is_refused() {
-    let mut model = generate("jedec = 'SOT-23'").model;
+    let mut model = make("jedec = 'SOT-23'").model;
     let mut paint = |c: Color| {
         let colors = BTreeMap::from([("body".to_owned(), c)]);
         parts::color_model(&mut model, &colors)

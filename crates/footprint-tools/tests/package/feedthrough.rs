@@ -2,17 +2,10 @@
 
 use std::collections::BTreeMap;
 
+use crate::common::{outline, try_make, try_make_at};
 use footprint_tools::package::{Land, Lead};
 use footprint_tools::spec::Naming;
-use footprint_tools::{Error, Generated, Pick, Settings, Spec, generate, generate_with, jedec};
-
-fn made(text: &str, pick: Pick) -> Result<Generated, Error> {
-    generate(&Spec::from_toml(text)?, pick, &BTreeMap::new())
-}
-
-fn outline(id: &str) -> Generated {
-    made(&format!("jedec = \"{id}\""), Pick::Nom).unwrap_or_else(|e| panic!("{id}: {e}"))
-}
+use footprint_tools::{Generated, Pick, Settings, Spec, generate, generate_with, jedec};
 
 fn ids() -> Vec<&'static str> {
     let all = jedec::outlines().iter().map(|o| o.id.as_str());
@@ -61,7 +54,7 @@ fn the_ends_are_pads_1_and_3() {
 #[test]
 fn both_sides_can_be_pad_2() {
     let text = "jedec = \"FEEDTHROUGH-0805\"\n[pins.rename]\n4 = \"2\"\n";
-    let g = made(text, Pick::Nom).expect("a part");
+    let g = try_make(text).expect("a part");
     let lands = &g.footprint.lands;
     let numbers: Vec<&str> = lands.iter().map(|l| l.number.as_str()).collect();
     assert_eq!(numbers, ["1", "2", "3", "2"]);
@@ -76,8 +69,8 @@ fn both_sides_can_be_pad_2() {
 fn the_terminals_go_around_the_chip() {
     for id in ids() {
         for pick in [Pick::Min, Pick::Nom, Pick::Max] {
-            let g =
-                made(&format!("jedec = \"{id}\""), pick).unwrap_or_else(|e| panic!("{id}: {e}"));
+            let g = try_make_at(&format!("jedec = \"{id}\""), pick)
+                .unwrap_or_else(|e| panic!("{id}: {e}"));
             let bounds = |name: &str| {
                 let own = g.model.solids.iter().filter(|s| s.name == name);
                 own.map(footprint_tools::solid::Solid::bounds)
@@ -107,7 +100,7 @@ fn the_lands_of_ends_and_sides_keep_apart() {
     for id in ids() {
         for level in ["A", "B", "C"] {
             let text = format!("jedec = \"{id}\"\n[footprint.ipc]\ndensity = \"{level}\"\n");
-            let g = made(&text, Pick::Nom).unwrap_or_else(|e| panic!("{id}: {e}"));
+            let g = try_make(&text).unwrap_or_else(|e| panic!("{id}: {e}"));
             let lands = &g.footprint.lands;
             for end in [&lands[0], &lands[2]] {
                 for side in [&lands[1], &lands[3]] {
@@ -163,7 +156,7 @@ fn terminals_that_meet_are_refused() {
         ("b = 1.6", "wider than the chip"),
     ] {
         let text = format!("jedec = \"FEEDTHROUGH-0805\"\n[dims]\n{rows}\n");
-        let error = made(&text, Pick::Nom).expect_err(rows).to_string();
+        let error = try_make(&text).expect_err(rows).to_string();
         assert!(error.contains(words), "{rows}: {error}");
     }
 }
@@ -172,7 +165,7 @@ fn terminals_that_meet_are_refused() {
 #[test]
 fn terminals_do_not_reach_over_by_less_than_nothing() {
     let rows = "[family]\ntype = 'chip_feedthrough'\n[dims]\nL = 2\nW = 1.25\nT = 0.85\nt = 0.3\nb1 = 0.5\nt1 =";
-    let error = made(&format!("{rows} -0.05"), Pick::Nom).unwrap_err();
+    let error = try_make(&format!("{rows} -0.05")).unwrap_err();
     assert_eq!(error.at().as_deref(), Some("dims.t1"));
-    made(&format!("{rows} 0.2"), Pick::Nom).expect("a part");
+    try_make(&format!("{rows} 0.2")).expect("a part");
 }

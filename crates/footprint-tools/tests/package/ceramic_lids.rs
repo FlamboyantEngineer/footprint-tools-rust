@@ -2,34 +2,18 @@
 
 use std::collections::BTreeMap;
 
+use crate::common::{make, near, solid, try_make, try_make_at};
 use footprint_tools::solid::{Material, Solid};
 use footprint_tools::spec::{Form, Naming};
-use footprint_tools::{Error, Generated, Pick, Settings, Spec, generate, lookup};
+use footprint_tools::{Pick, Settings, Spec, lookup};
 
 const DRAWING: &str = include_str!("../../../../examples/specs/crystal-ceramic-lid.toml");
 const OUTLINES: [&str; 3] = ["XTAL-5032-2", "XTAL-6035-2", "XTAL-8045-2"];
 
-fn tried(text: &str, pick: Pick) -> Result<Generated, Error> {
-    generate(&Spec::from_toml(text)?, pick, &BTreeMap::new())
-}
-
-fn made(text: &str) -> Generated {
-    tried(text, Pick::Nom).unwrap_or_else(|e| panic!("{text}: {e}"))
-}
-
-fn solid<'a>(g: &'a Generated, name: &str) -> &'a Solid {
-    let found = g.model.solids.iter().find(|s| s.name == name);
-    found.unwrap_or_else(|| panic!("no {name}"))
-}
-
-fn near(a: f64, b: f64) -> bool {
-    (a - b).abs() < 1e-6
-}
-
 /// The lands and the sizes are those of the drawing.
 #[test]
 fn a_crystal_is_as_its_datasheet_draws_it() {
-    let g = made(DRAWING);
+    let g = make(DRAWING);
     let lands: Vec<_> = (g.footprint.lands.iter())
         .map(|l| (l.number.as_str(), l.center, l.size))
         .collect();
@@ -65,7 +49,7 @@ fn a_crystal_is_as_its_datasheet_draws_it() {
 fn the_lid_is_ceramic_on_glass() {
     for id in OUTLINES {
         for pick in [Pick::Min, Pick::Nom, Pick::Max] {
-            let g = tried(&format!("jedec = \"{id}\""), pick).expect(id);
+            let g = try_make_at(&format!("jedec = \"{id}\""), pick).expect(id);
             let [body, seam, lid] = ["body", "seam", "lid"].map(|name| solid(&g, name));
             assert!(
                 [body, seam, lid]
@@ -83,7 +67,7 @@ fn the_lid_is_ceramic_on_glass() {
             assert!(near(seam.bounds().1[2], lid.bounds().0[2]), "{id}");
         }
     }
-    let red = made("jedec = \"XTAL-5032-2\"\n[body]\ncolor = \"#ff0000\"");
+    let red = make("jedec = \"XTAL-5032-2\"\n[body]\ncolor = \"#ff0000\"");
     for name in ["body", "lid"] {
         assert_eq!(solid(&red, name).color, [1.0, 0.0, 0.0, 1.0], "{name}");
     }
@@ -93,11 +77,11 @@ fn the_lid_is_ceramic_on_glass() {
 #[test]
 fn four_terminals_have_the_lid_too() {
     for id in ["XTAL-5032-4", "OSC-7050-4"] {
-        let g = made(&format!("jedec = \"{id}\"\n[body]\nform = \"ceramic_lid\""));
+        let g = make(&format!("jedec = \"{id}\"\n[body]\nform = \"ceramic_lid\""));
         assert_eq!(g.footprint.lands.len(), 4, "{id}");
         assert_eq!(solid(&g, "lid").material, Material::Body, "{id}");
         assert_eq!(solid(&g, "corner_1").material, Material::Metal, "{id}");
-        let usual = made(&format!("jedec = \"{id}\""));
+        let usual = make(&format!("jedec = \"{id}\""));
         assert_eq!(solid(&usual, "lid").material, Material::Metal, "{id}");
     }
 }
@@ -106,7 +90,7 @@ fn four_terminals_have_the_lid_too() {
 #[test]
 fn the_quartz_is_under_the_lid() {
     for id in OUTLINES {
-        let g = made(&format!("jedec = \"{id}\"\n[inside]"));
+        let g = make(&format!("jedec = \"{id}\"\n[inside]"));
         let (quartz, lid) = (solid(&g, "quartz").bounds(), solid(&g, "lid").bounds());
         assert!(quartz.1[2] < lid.0[2], "{id}");
         assert!((0..2).all(|k| quartz.1[k] < lid.1[k]), "{id}");
@@ -118,11 +102,11 @@ fn the_quartz_is_under_the_lid() {
 fn what_does_not_fit_is_refused() {
     let with = |rows: &str| format!("jedec = \"XTAL-5032-2\"\n[dims]\n{rows}");
     for (rows, says) in [("b3 = 2.2", "b3"), ("T = 0.9", "T 0.90")] {
-        let error = tried(&with(rows), Pick::Nom).expect_err(rows).to_string();
+        let error = try_make(&with(rows)).expect_err(rows).to_string();
         assert!(error.contains(says), "{error}");
     }
     let text = "jedec = \"2X0603\"\n[body]\nform = \"ceramic_lid\"";
-    let error = tried(text, Pick::Nom).expect_err("an array").to_string();
+    let error = try_make(text).expect_err("an array").to_string();
     assert!(error.contains("body.form"), "{error}");
     let rows: Vec<&str> = Form::CeramicLid.rows().iter().map(|r| r.symbol).collect();
     assert_eq!(rows, ["b3", "T"]);

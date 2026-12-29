@@ -3,10 +3,11 @@
 
 use std::collections::BTreeMap;
 
+use crate::outlines;
 use footprint_tools::footprint::{Draw, Layer};
 use footprint_tools::package::Shape;
 use footprint_tools::spec::{Face, Marking};
-use footprint_tools::{Error, Generated, Pick, Spec, generate, jedec, lookup};
+use footprint_tools::{Error, Generated, Pick, Spec, generate, lookup};
 
 fn make(spec: &Spec) -> Result<Generated, Error> {
     generate(spec, Pick::Nom, &BTreeMap::new())
@@ -47,7 +48,7 @@ fn extents(g: &Generated) -> [[[f64; 3]; 2]; 2] {
 /// The text stays on the part. Only lamps take none.
 #[test]
 fn every_outline_can_be_marked() {
-    for outline in jedec::outlines() {
+    outlines::each_outline(|outline| {
         let name = outline.id.as_str();
         let spec = Spec::from_toml(&format!("jedec = \"{name}\"")).expect(name);
         let plain = make(&spec).unwrap_or_else(|e| panic!("{name}: {e}"));
@@ -58,7 +59,7 @@ fn every_outline_can_be_marked() {
             assert!(name.starts_with("LED"), "{name} takes no text");
             let refused = make(&marked(spec, &[None])).expect_err(name);
             assert!(refused.to_string().contains("no surface"), "{refused}");
-            continue;
+            return;
         }
         let sides: Vec<Option<Face>> = faces.iter().map(|f| Some(*f)).collect();
         let mut spec = marked(spec, &sides);
@@ -84,7 +85,7 @@ fn every_outline_can_be_marked() {
             let refused = make(&marked(spec, &[Some(other)])).expect_err(name);
             assert!(refused.to_string().contains(faces[0].name()), "{refused}");
         }
-    }
+    });
 }
 
 /// FP-BODY-4.9: where text is without a side of its own.

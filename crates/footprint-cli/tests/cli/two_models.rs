@@ -1,15 +1,10 @@
 //! A simplified model that shows a part, and a detailed one for analysis.
 
+use crate::fixture::fptool;
 use std::path::Path;
-use std::process::{Command, Output};
+use std::process::Output;
 
 use ecad_model::board::{Component, Model3d, ModelSource};
-
-fn fptool(dir: &Path, args: &[&str]) -> Output {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_fptool"));
-    command.current_dir(dir).args(args);
-    command.output().expect("runs")
-}
 
 /// The run's messages, once it succeeded.
 fn done(out: &Output) -> String {

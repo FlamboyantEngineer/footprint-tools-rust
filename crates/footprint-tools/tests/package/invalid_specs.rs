@@ -2,27 +2,19 @@
 
 use std::collections::BTreeMap;
 
+use crate::common::{self, extra_pad, try_make};
 use footprint_tools::dim::Dim;
-use footprint_tools::{Error, Generated, Pick, Spec, codes, ecad, export, generate, jedec};
+use footprint_tools::{Error, Pick, Spec, codes, ecad, export, generate, jedec};
 
-fn make(text: &str) -> Result<Generated, Error> {
-    generate(&Spec::from_toml(text)?, Pick::Nom, &BTreeMap::new())
-}
-
-/// The message of a spec that must not generate.
+/// The message of a spec that does not read or makes no package.
 fn refused(text: &str) -> String {
-    match make(text) {
-        Err(Error::Invalid(m) | Error::Field { message: m, .. } | Error::Parse(m)) => m,
-        Err(e) => panic!("{text}: {e}"),
-        Ok(g) => panic!("{text}: made {}", g.footprint.name),
+    match try_make(text) {
+        Err(Error::Parse(m)) => m,
+        _ => common::refused(text),
     }
 }
 
 const CUSTOM: &str = "family = { type = \"custom\" }\ndims = { A = 1.0, D = 5.0, E = 5.0 }\n";
-
-fn pad(number: &str, more: &str) -> String {
-    format!("[[pins.extra]]\nnumber = \"{number}\"\nsize = [1.0, 1.0]\n{more}\n")
-}
 
 #[test]
 fn impossible_dimensions_are_refused_by_name() {
@@ -69,7 +61,7 @@ fn an_error_says_where_it_is() {
             "markings[0].color",
         ),
         (
-            custom(&(pad("1", "") + &pad("2", "drill = -2.0"))),
+            custom(&(extra_pad("1", "") + &extra_pad("2", "drill = -2.0"))),
             "pins.extra[1].drill",
         ),
         (
@@ -80,7 +72,7 @@ fn an_error_says_where_it_is() {
         ("jedec = 'nothing'".into(), "jedec"),
         ("name = 'x'".into(), "family"),
     ] {
-        let e = make(&text).expect_err(&text);
+        let e = try_make(&text).expect_err(&text);
         assert_eq!(e.at().as_deref(), Some(at), "{text}: {e}");
     }
     let mut spec = Spec::from_toml(&soic("")).expect("a spec");
@@ -99,27 +91,27 @@ fn an_error_says_where_it_is() {
 #[test]
 fn impossible_pads_and_markings_are_refused() {
     let terminal = |t: &str| {
-        pad(
+        extra_pad(
             "1",
             &format!("terminals = [{{ edge = \"left\", at = 0.0, {t} }}]"),
         )
     };
     for text in [
-        pad("1", "drill = -2.0"),
-        pad("1", "drill = 0.0"),
-        pad("1", "boxes = [[0.0, 0.0, nan, 1.0]]"),
-        pad("1", "boxes = [[0.0, 0.0, 1.0, 1.0], [0.0, 0.0, inf, 2.0]]"),
-        pad("1", "radius = -0.1"),
-        pad("1", "rotation = nan"),
-        pad("1", "lead_height = 0.0"),
+        extra_pad("1", "drill = -2.0"),
+        extra_pad("1", "drill = 0.0"),
+        extra_pad("1", "boxes = [[0.0, 0.0, nan, 1.0]]"),
+        extra_pad("1", "boxes = [[0.0, 0.0, 1.0, 1.0], [0.0, 0.0, inf, 2.0]]"),
+        extra_pad("1", "radius = -0.1"),
+        extra_pad("1", "rotation = nan"),
+        extra_pad("1", "lead_height = 0.0"),
         terminal("width = 0.3, length = -1.0"),
         terminal("width = 0.0, length = 1.0"),
         terminal("width = [0.4, 0.2], length = 1.0"),
-        pad("1", "") + "[[markings]]\ntext = \"A\"\nheight = nan",
-        pad("1", "") + "[[markings]]\ntext = \"A\"\nheight = 0.0",
-        pad("1", "") + "[footprint.ipc]\ntoe = nan",
-        pad("1", "") + "[pin1]\nkind = \"dot\"\ndiameter = 0.0",
-        pad("1", "") + "[body]\ndraft = 4.0",
+        extra_pad("1", "") + "[[markings]]\ntext = \"A\"\nheight = nan",
+        extra_pad("1", "") + "[[markings]]\ntext = \"A\"\nheight = 0.0",
+        extra_pad("1", "") + "[footprint.ipc]\ntoe = nan",
+        extra_pad("1", "") + "[pin1]\nkind = \"dot\"\ndiameter = 0.0",
+        extra_pad("1", "") + "[body]\ndraft = 4.0",
     ] {
         refused(&format!("{CUSTOM}{text}"));
     }
@@ -158,7 +150,7 @@ fn lands_and_openings_must_survive_rounding_to_board_units() {
         )
     };
     assert!(refused(&soic("-0.0999996")).contains("paste_margin"));
-    let made = make(&soic("-0.0999994")).expect("2 nm of paste left");
+    let made = try_make(&soic("-0.0999994")).expect("2 nm of paste left");
     let pad = &ecad::pads(&made.footprint.lands[0])[0];
     assert_eq!(
         pad.size.height + 2 * pad.paste_margin.unwrap_or_default(),
@@ -213,7 +205,7 @@ fn explicit_vias_obey_the_same_limit_as_a_grid() {
          drill = 0.04\ndiameter = 0.08\npositions = [{positions}{extra}]"
         )
     };
-    let made = make(&spec("")).unwrap();
+    let made = try_make(&spec("")).unwrap();
     let holes = made.footprint.lands.iter().filter(|l| l.drill.is_some());
     assert_eq!(holes.count(), 1024);
     let message = refused(&spec(",[1.6,1.6]"));
@@ -311,11 +303,14 @@ fn no_value_panics() {
             run(format!("jedec = \"QFN-16-3x3-0.5\"\n{option} = {v}\n"));
         }
         for option in ["radius", "rotation", "mask_defined", "lead_height", "drill"] {
-            run(format!("{CUSTOM}{}", pad("1", &format!("{option} = {v}"))));
+            run(format!(
+                "{CUSTOM}{}",
+                extra_pad("1", &format!("{option} = {v}"))
+            ));
             let boxes = "boxes = [[0.0, 0.0, 1.0, 1.0], [0.0, 0.0, 0.5, 2.0]]";
             run(format!(
                 "{CUSTOM}{}",
-                pad("1", &format!("{boxes}\n{option} = {v}"))
+                extra_pad("1", &format!("{boxes}\n{option} = {v}"))
             ));
         }
         for t in ["width", "length", "setback", "radius"] {
@@ -327,7 +322,7 @@ fn no_value_panics() {
             };
             run(format!(
                 "{CUSTOM}{}",
-                pad(
+                extra_pad(
                     "1",
                     &format!(
                         "terminals = [{{ edge = \"top\", at = 0.0, {rest} = 0.4, {other}{t} = {v} }}]"
@@ -348,7 +343,7 @@ fn no_value_panics() {
 #[test]
 fn a_pad_no_larger_than_its_hole_is_refused() {
     let sized = |size: &str| {
-        make(&format!(
+        try_make(&format!(
             "jedec = 'DIP-8'\n[pins.overrides]\n1 = {{ size = {size} }}"
         ))
     };
@@ -369,7 +364,7 @@ fn terminals_that_meet_are_refused() {
         |t: f64| format!("family = {{ type = 'melf' }}\ndims = {{ L = 3.5, D = 1.5, t = {t} }}");
     let m = refused(&melf(1.9));
     assert!(m.contains("1.9") && m.contains("3.5"), "{m}");
-    assert!(make(&melf(0.4)).is_ok());
+    assert!(try_make(&melf(0.4)).is_ok());
     let can = |foot: f64| {
         format!(
             "family = {{ type = 'can' }}\ndims = {{ L = 6.0, Lp = {foot}, b = 0.8, D = 5.3, E = 5.3, A = 5.4 }}"
@@ -377,7 +372,7 @@ fn terminals_that_meet_are_refused() {
     };
     let m = refused(&can(3.5));
     assert!(m.contains("3.5") && m.contains('6'), "{m}");
-    assert!(make(&can(2.0)).is_ok());
+    assert!(try_make(&can(2.0)).is_ok());
 }
 
 /// FP-FAM-7.15: a prefix that would choose another form without a word is an error.
@@ -396,7 +391,7 @@ fn a_prefix_that_chooses_no_form_is_refused() {
     );
     let m = refused(&rows("sotfl"));
     assert!(m.contains("\"SOTFL\""), "{m}");
-    assert!(make(&rows("SOTFL")).is_ok());
+    assert!(try_make(&rows("SOTFL")).is_ok());
     let grid = |prefix: &str| {
         format!(
             "family = {{ type = 'grid_array', prefix = '{prefix}', rows = 4, cols = 4 }}\n\
@@ -413,7 +408,7 @@ fn a_prefix_that_chooses_no_form_is_refused() {
     };
     assert!(refused(&array("RESARRAY")).contains("CAV"));
     // What it is an array of is only a name.
-    assert!(make(&array("VARCAF")).is_ok());
+    assert!(try_make(&array("VARCAF")).is_ok());
     // Where the prefix changes no more than the look, a note says that it is not known.
     let chip = |prefix: &str| {
         format!(
@@ -421,20 +416,21 @@ fn a_prefix_that_chooses_no_form_is_refused() {
              dims = {{ L = 2.0, W = 1.25, T = 0.5, t = 0.4 }}"
         )
     };
-    let made = make(&chip("ANTC")).expect("generates");
+    let made = try_make(&chip("ANTC")).expect("generates");
     assert!(made.notes.iter().any(|n| n.code == codes::UNKNOWN_PREFIX
         && n.items == ["ANTC"]
         && n.message.contains("RESC")));
     assert!(refused(&chip("capc")).contains("\"CAPC\""));
-    let made = make(&chip("CAPC")).expect("generates");
+    let made = try_make(&chip("CAPC")).expect("generates");
     assert_eq!(made.notes, []);
 }
 
 /// FP-VAL-4.9: a row or a grid of contacts is not longer than its side of the body.
 #[test]
 fn contacts_past_the_corner_of_the_body_are_refused() {
-    let sized =
-        |family: &str, dims: &str| make(&format!("family = {{ {family} }}\ndims = {{ {dims} }}"));
+    let sized = |family: &str, dims: &str| {
+        try_make(&format!("family = {{ {family} }}\ndims = {{ {dims} }}"))
+    };
     let son = "type = 'no_lead_dual', pins = 12";
     let turned = "A = 0.8, D = 2.0, E = 3.0, b = 0.25, L = 0.4, e = 0.5";
     match sized(son, turned) {
@@ -473,14 +469,14 @@ fn contacts_past_the_corner_of_the_body_are_refused() {
     // The contacts that a package lacks do not count, and lands of a drawing stand as they are.
     let few = "[pins]\nmissing = ['1', '6', '7', '12']";
     assert!(
-        make(&format!(
+        try_make(&format!(
             "family = {{ {son} }}\ndims = {{ {turned} }}\n{few}"
         ))
         .is_ok()
     );
     let drawn = "footprint.drawn = { outer = 3.4, inner = 1.8, width = 0.3 }";
     assert!(
-        make(&format!(
+        try_make(&format!(
             "{drawn}\nfamily = {{ {son} }}\ndims = {{ {turned} }}"
         ))
         .is_ok()

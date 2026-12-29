@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 
+use crate::common::{make, solid};
 use footprint_tools::footprint::{Draw, Layer};
 use footprint_tools::solid::Solid;
 use footprint_tools::spec::{Settings, SilkPolarity, Silkscreen};
@@ -12,15 +13,6 @@ fn make_with(text: &str, settings: &Settings) -> Generated {
     let spec = Spec::from_toml(text).unwrap_or_else(|e| panic!("{text}: {e}"));
     let made = generate_with(&spec, Pick::Nom, &BTreeMap::new(), settings);
     made.unwrap_or_else(|e| panic!("{text}: {e}"))
-}
-
-fn make(text: &str) -> Generated {
-    make_with(text, &Settings::default())
-}
-
-fn solid<'a>(g: &'a Generated, name: &str) -> &'a Solid {
-    let found = g.model.solids.iter().find(|s| s.name == name);
-    found.unwrap_or_else(|| panic!("no {name}"))
 }
 
 /// How many corners the largest flat end of a round solid has.

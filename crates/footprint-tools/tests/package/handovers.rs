@@ -1,30 +1,13 @@
 //! What crosses the areas of round 8: leads that do not leave the body, the 3D mark of pin 1, what
 //! a file may start with, colours of the body, and the copper of joined balls.
 
-use std::collections::BTreeMap;
-
+use crate::common::{make, refused_at};
 use ecad_model::board::{Pad, PadCopper};
 use ecad_model::geometry::{Point, to_mm};
 use footprint_tools::package::LandShape;
-use footprint_tools::{Error, Generated, Pick, Spec, ecad, generate};
+use footprint_tools::{Error, Generated, Pick, Spec, ecad};
 
 const PICKS: [Pick; 3] = [Pick::Min, Pick::Nom, Pick::Max];
-
-fn try_make(text: &str, pick: Pick) -> Result<Generated, Error> {
-    generate(&Spec::from_toml(text)?, pick, &BTreeMap::new())
-}
-
-fn make(text: &str) -> Generated {
-    try_make(text, Pick::Nom).unwrap_or_else(|e| panic!("{text}: {e}"))
-}
-
-fn refused(text: &str, pick: Pick) -> String {
-    match try_make(text, pick) {
-        Err(Error::Invalid(m) | Error::Field { message: m, .. }) => m,
-        Err(e) => panic!("{text}: {e}"),
-        Ok(g) => panic!("{text}: made {} solids", g.model.solids.len()),
-    }
-}
 
 /// FP-BODY-2.1
 #[test]
@@ -40,7 +23,7 @@ fn a_body_wider_than_its_leads_is_refused() {
                 "D1",
             ),
         ] {
-            let m = refused(text, pick);
+            let m = refused_at(text, pick);
             let named = m.contains(&format!("{span} is")) && m.contains(&format!("{body} is"));
             assert!(named, "{text}: {m}");
         }
@@ -148,11 +131,11 @@ fn a_colour_of_the_body_or_the_ink_that_does_not_read_is_refused() {
     ];
     for color in bad {
         for field in ["body.color", "body.lead_color", "body.marking_color"] {
-            let m = refused(&format!("jedec = 'SOT-23'\n{field} = {color}"), Pick::Nom);
+            let m = refused_at(&format!("jedec = 'SOT-23'\n{field} = {color}"), Pick::Nom);
             assert!(m.contains(field), "{field} = {color}: {m}");
         }
         let text = format!("jedec = 'SOT-23'\n[[markings]]\ntext = 'A'\ncolor = {color}");
-        let m = refused(&text, Pick::Nom);
+        let m = refused_at(&text, Pick::Nom);
         assert!(m.contains("markings"), "{color}: {m}");
     }
     let g = make(

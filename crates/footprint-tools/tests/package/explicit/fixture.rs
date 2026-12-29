@@ -3,9 +3,9 @@
 //! generator: never write them from this library's output.
 
 use ecad_model::Board;
-use ecad_model::board::{Drill, Hole, PadShape};
-use ecad_model::geometry::{Coord, Point, Point3, Polygon, Size};
-use ecad_model::layer::Side;
+use ecad_model::board::{Component, Drill, Hole, Pad, PadShape};
+use ecad_model::geometry::{Coord, Point, Point3, Polygon, Size, mm};
+use ecad_model::layer::{Layer, LayerSpan, Side};
 use footprint_tools::explicit::{
     Artwork, Contact, Envelope, Land, Minima, ModelFrame, Mounting, Paste, Placement, Revision,
     Spec, Window,
@@ -200,4 +200,32 @@ pub fn spec(case: &str) -> Spec {
         .find(|v| v.case == case)
         .expect("a reference case")
         .spec()
+}
+
+/// A rectangular pad of the first component, sizes in millimetres.
+pub fn pad(number: &str, at: [f64; 2], size: [f64; 2]) -> Pad {
+    Pad {
+        component: Some(0),
+        number: number.into(),
+        position: Point::from_mm(at[0], at[1]),
+        shape: PadShape::Rect,
+        size: Size::new(mm(size[0]), mm(size[1])),
+        copper: Some(LayerSpan::on(Layer::TOP_COPPER)),
+        mask: [true, false],
+        paste: [true, false],
+        ..Pad::default()
+    }
+}
+
+/// The board of a library footprint with these pads.
+pub fn board(pads: Vec<Pad>) -> Board {
+    Board {
+        copper_layer_count: 2,
+        pads,
+        components: vec![Component {
+            footprint: "X".into(),
+            ..Component::default()
+        }],
+        ..Board::default()
+    }
 }

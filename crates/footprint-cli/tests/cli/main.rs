@@ -6,16 +6,9 @@ mod libraries;
 mod two_models;
 mod writes;
 
-use fixture::folder;
+use fixture::{folder, fptool};
 use std::fmt::Write as _;
 use std::path::Path;
-use std::process::{Command, Output};
-
-fn fptool(dir: &Path, args: &[&str]) -> Output {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_fptool"));
-    command.current_dir(dir).args(args);
-    command.output().expect("runs")
-}
 
 fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()

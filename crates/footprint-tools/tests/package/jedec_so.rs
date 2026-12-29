@@ -3,29 +3,9 @@
 
 use std::collections::BTreeMap;
 
+use crate::common::{bounds, outline, outline_at};
 use footprint_tools::spec::Family;
-use footprint_tools::{Generated, Pick, Spec, generate, jedec};
-
-fn at(text: &str, pick: Pick) -> Generated {
-    let spec = Spec::from_toml(text).expect("spec");
-    generate(&spec, pick, &BTreeMap::new()).expect("package")
-}
-
-fn outline(id: &str, pick: Pick) -> Generated {
-    at(&format!("jedec = \"{id}\"\n"), pick)
-}
-
-/// The lowest and the highest corner of the solids named `name`.
-fn bounds(g: &Generated, name: &str) -> [[f64; 3]; 2] {
-    let mut b = [[f64::MAX; 3], [f64::MIN; 3]];
-    for v in (g.model.solids.iter().filter(|s| s.name == name)).flat_map(|s| &s.vertices) {
-        for k in 0..3 {
-            b[0][k] = b[0][k].min(v[k]);
-            b[1][k] = b[1][k].max(v[k]);
-        }
-    }
-    b
-}
+use footprint_tools::{Pick, Spec, generate, jedec};
 
 fn near(a: f64, b: f64) -> bool {
     (a - b).abs() < 0.006
@@ -36,7 +16,7 @@ fn near(a: f64, b: f64) -> bool {
 fn a_heat_slug_reaches_the_ends_of_the_body() {
     for (id, name) in [("HSOP-20", "pin_21"), ("HSOP-36-UP", "heatsink")] {
         for pick in Pick::ALL {
-            let g = outline(id, pick);
+            let g = outline_at(id, pick);
             let (body, slug) = (bounds(&g, "body"), bounds(&g, name));
             assert!(near(slug[1][1], body[1][1]), "{id}: {slug:?} in {body:?}");
             let thick = slug[1][2] - slug[0][2];
@@ -68,7 +48,7 @@ fn impossible_ends_of_a_slug_are_errors() {
 /// FP-FAM-2.3: both halves of a quad flat pack lean 12 degrees, and leads leave at half its height.
 #[test]
 fn quad_bodies_lean_as_registered() {
-    let g = outline("LQFP-48-7x7-0.5", Pick::Nom);
+    let g = outline("LQFP-48-7x7-0.5");
     let solid = g.model.solids.iter().find(|s| s.name == "body");
     let body = &solid.expect("a body").vertices;
     let edge = |z: f64| (body.iter().filter(|v| near(v[2], z))).fold(0.0, |m: f64, v| m.max(v[0]));
@@ -81,7 +61,7 @@ fn quad_bodies_lean_as_registered() {
 /// FP-OUT-2.4: pins 1 and 2 of the five-lead package are the pair, and 5 is across from 1.
 #[test]
 fn five_leads_are_numbered_from_the_pair() {
-    let g = outline("MO-155-AA", Pick::Nom);
+    let g = outline("MO-155-AA");
     let place = |n: &str| {
         let land = g.footprint.lands.iter().find(|l| l.number == n);
         land.expect("a land").center
@@ -107,7 +87,7 @@ fn registered_heights() {
         ),
     ] {
         for (k, pick) in Pick::ALL.into_iter().enumerate() {
-            let body = bounds(&outline(id, pick), "body");
+            let body = bounds(&outline_at(id, pick), "body");
             assert!(near(body[0][2], bottom[k]), "{id} {pick:?}: {body:?}");
             assert!(near(body[1][2], top[k]), "{id} {pick:?}: {body:?}");
         }
@@ -200,7 +180,7 @@ fn a_long_heat_slug_stands_out_of_the_body() {
         ("MO-226-AA", "pin_13", 7.8, 0.8),
         ("MO-230-AA", "pin_21", 15.9, 1.3),
     ] {
-        let g = outline(id, Pick::Nom);
+        let g = outline(id);
         let (body, slug) = (bounds(&g, "body"), bounds(&g, name));
         assert!(near(slug[1][1] - slug[0][1], long), "{id}: {slug:?}");
         assert!(slug[1][1] > body[1][1] + 0.5, "{id}: {slug:?} in {body:?}");

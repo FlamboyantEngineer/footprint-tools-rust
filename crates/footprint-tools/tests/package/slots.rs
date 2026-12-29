@@ -1,25 +1,15 @@
 //! Slotted holes of generated footprints.
 
-use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
+use crate::common::{make, near, try_make};
+use crate::outlines;
 use ecad_model::board::{PadKind, PadShape};
 use footprint_tools::package::{Land, LandShape};
-use footprint_tools::{Error, Generated, Pick, Spec, ecad, export, generate, jedec};
-
-fn try_make(text: &str) -> Result<Generated, Error> {
-    generate(&Spec::from_toml(text)?, Pick::Nom, &BTreeMap::new())
-}
-
-fn make(text: &str) -> Generated {
-    try_make(text).unwrap_or_else(|e| panic!("{text}: {e}"))
-}
+use footprint_tools::{ecad, export};
 
 fn custom(rest: &str) -> String {
     format!("family = {{ type = 'custom' }}\ndims = {{ A = 1.0, D = 5.0, E = 5.0 }}\n{rest}")
-}
-
-fn close(a: f64, b: f64) -> bool {
-    (a - b).abs() < 1e-6
 }
 
 /// Whether a box, relative to the hole of a land, lies in its slot.
@@ -37,8 +27,8 @@ fn holds(land: &Land, corner: [f64; 2]) -> bool {
 /// stand in them.
 #[test]
 fn flat_leads_stand_in_their_slots() {
-    let mut seen = 0;
-    for outline in jedec::outlines() {
+    let seen = AtomicUsize::new(0);
+    outlines::each_outline(|outline| {
         let text = format!(
             "jedec = '{}'\nfootprint = {{ through = {{ slots = true }} }}",
             outline.id
@@ -51,7 +41,7 @@ fn flat_leads_stand_in_their_slots() {
                 assert_eq!(land.size, usual.size, "{}", outline.id);
                 continue;
             };
-            seen += 1;
+            seen.fetch_add(1, Ordering::Relaxed);
             assert!(drill < usual.drill.expect("a hole"), "{}", outline.id);
             assert!(slot.length > drill, "{}", outline.id);
             assert!(land.ring().expect("a ring") >= 0.0499, "{}", outline.id);
@@ -69,7 +59,8 @@ fn flat_leads_stand_in_their_slots() {
             }
             assert!(metal > 0, "{}: no lead in {land:?}", outline.id);
         }
-    }
+    });
+    let seen = seen.into_inner();
     assert!(seen > 20, "{seen}");
 }
 
@@ -81,8 +72,8 @@ fn the_size_of_a_slot_is_given() {
     let first = &g.footprint.lands[0];
     assert_eq!(first.drill, Some(0.7));
     let slot = first.slot.expect("a slot");
-    assert!(close(slot.length, 1.2) && close(slot.rotation, 90.0));
-    assert!(close(first.size[0], 1.3) && close(first.size[1], 1.8));
+    assert!(near(slot.length, 1.2) && near(slot.rotation, 90.0));
+    assert!(near(first.size[0], 1.3) && near(first.size[1], 1.8));
     // Pin 1 is told by its shape.
     assert_eq!(g.footprint.lands[1].shape, LandShape::Oval);
     let e = try_make("jedec = 'DIP-8'\n[footprint.through]\nslot_length = 0.5").unwrap_err();
@@ -106,7 +97,7 @@ fn an_extra_pad_has_a_slot() {
         (drill.diameter, drill.slot_length),
         (1_000_000, Some(1_900_000))
     );
-    assert!(drill.plated && close(drill.slot_rotation, 10.0) && close(made.rotation, 30.0));
+    assert!(drill.plated && near(drill.slot_rotation, 10.0) && near(made.rotation, 30.0));
     for (rest, why) in [
         ("slot_length = 1.0", "longer than wide"),
         ("slot_length = 2.0\nslot_rotation = 90", "leaves no ring"),
@@ -132,7 +123,7 @@ fn a_free_form_slot_uses_the_copper_under_the_mask() {
     };
     let g = make(&pad("slot_length = 1.1"));
     let land = &g.footprint.lands[0];
-    assert!(close(land.ring().unwrap(), 0.15));
+    assert!(near(land.ring().unwrap(), 0.15));
     let made = &ecad::pads(land)[0];
     assert_eq!(made.mask_margin, Some(-200_000));
     assert_eq!(made.drill.unwrap().slot_length, Some(1_100_000));
@@ -148,7 +139,7 @@ fn a_free_form_slot_uses_the_copper_under_the_mask() {
         g.footprint.lands[0]
             .center
             .into_iter()
-            .all(|v| close(v, 0.5))
+            .all(|v| near(v, 0.5))
     );
     for slot in [
         "slot_length = 1.4",
@@ -187,7 +178,7 @@ fn an_unplated_slot_reaches_the_board_and_the_drawing() {
     let pad = board.pads.iter().find(|p| p.kind == PadKind::NonPlated);
     let pad = pad.expect("an unplated pad");
     assert_eq!((pad.size.width, pad.size.height), (2_100_000, 900_000));
-    assert!(close(pad.rotation, 45.0) && pad.shape == PadShape::Oval);
+    assert!(near(pad.rotation, 45.0) && pad.shape == PadShape::Oval);
     let drill = pad.drill.expect("a hole");
     assert_eq!((drill.slot_length, drill.plated), (Some(2_100_000), false));
     let svg = export::svg::write(&g.footprint);

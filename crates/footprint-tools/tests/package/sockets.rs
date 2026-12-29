@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use crate::common::{Filled, holds, points};
 use footprint_tools::elements::{self, Kind};
 use footprint_tools::solid::{P3, Solid};
 use footprint_tools::spec::{Contact, Inside};
@@ -49,45 +50,6 @@ fn triangles(s: &Solid) -> usize {
     (0..s.faces.len()).map(|i| s.face_triangles(i).len()).sum()
 }
 
-/// Whether a point is in a closed solid: a ray from it leaves one time more than it enters.
-fn holds(s: &Solid, p: P3) -> bool {
-    let way = [0.2137, 0.5311, 0.8197];
-    let minus = |a: P3, b: P3| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
-    let dot = |a: P3, b: P3| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-    let cross = |a: P3, b: P3| {
-        [
-            a[1] * b[2] - a[2] * b[1],
-            a[2] * b[0] - a[0] * b[2],
-            a[0] * b[1] - a[1] * b[0],
-        ]
-    };
-    let (lo, hi) = s.bounds();
-    if (0..3).any(|k| p[k] < lo[k] || p[k] > hi[k]) {
-        return false;
-    }
-    let triangles = (0..s.faces.len()).flat_map(|i| s.face_triangles(i));
-    let crossed = triangles.filter(|t| {
-        let [a, b, c] = t.map(|i| s.vertices[i as usize]);
-        let (e, f) = (minus(b, a), minus(c, a));
-        let h = cross(way, f);
-        let det = dot(e, h);
-        let from = minus(p, a);
-        let u = dot(from, h) / det;
-        let q = cross(from, e);
-        let v = dot(way, q) / det;
-        u >= 0.0 && v >= 0.0 && u + v <= 1.0 && dot(f, q) / det > 0.0
-    });
-    crossed.count() % 2 == 1
-}
-
-/// Points all over a box, none of them on a plane that a part may have.
-fn points((lo, hi): (P3, P3)) -> impl Iterator<Item = P3> {
-    (1..400).map(move |i| {
-        let share = [0.754_877_666, 0.569_840_291, 0.430_159_709];
-        [0, 1, 2].map(|k| lo[k] + (f64::from(i) * share[k]).fract() * (hi[k] - lo[k]))
-    })
-}
-
 fn pins(g: &Generated) -> Vec<&Solid> {
     let all = g.model.solids.iter();
     all.filter(|s| s.name.starts_with("pin_")).collect()
@@ -118,8 +80,9 @@ fn a_socket_has_a_fork_on_each_pin() {
             let (old, new) = (body(&plain), body(&with));
             let same = |a: P3, b: P3| (0..3).all(|k| (a[k] - b[k]).abs() < 1e-5);
             assert!(same(old.bounds().0, new.bounds().0) && same(old.bounds().1, new.bounds().1));
-            for p in points(new.bounds()) {
-                let of = with.model.solids.iter().filter(|s| holds(s, p)).count();
+            let solids: Vec<Filled<'_>> = with.model.solids.iter().map(Filled::new).collect();
+            for p in points(new.bounds(), 399) {
+                let of = solids.iter().filter(|s| s.holds(p)).count();
                 assert!(of <= 1, "{name} {pick:?}: {p:?} is in {of} solids");
             }
         }
@@ -174,13 +137,15 @@ fn a_header_that_is_plugged_in_touches_the_contacts() {
             (pins(&header)[0].bounds().1[2] - long).abs() < 0.01,
             "{size}"
         );
+        let solids: Vec<Filled<'_>> = socket.model.solids.iter().map(Filled::new).collect();
+        let contacts: Vec<Filled<'_>> = pins(&socket).into_iter().map(Filled::new).collect();
         for pin in pins(&header) {
             let (lo, hi) = pin.bounds();
             // Upside down, over the socket.
             let turned = |[x, y, z]: P3| [-x, y, face + base - z];
             let inserted = ([lo[0], lo[1], base], hi);
-            for p in points(inserted) {
-                let hit = socket.model.solids.iter().find(|s| holds(s, turned(p)));
+            for p in points(inserted, 399) {
+                let hit = solids.iter().find(|s| s.holds(turned(p))).map(|s| s.solid);
                 assert!(hit.is_none(), "{size} {}: {p:?} is in {hit:?}", pin.name);
             }
             let middle = [0, 1].map(|k| f64::midpoint(lo[k], hi[k]));
@@ -188,7 +153,7 @@ fn a_header_that_is_plugged_in_touches_the_contacts() {
             for (y, out) in [(lo[1], -1.0), (hi[1], 1.0)] {
                 let against = |z: f64| {
                     let p = turned([middle[0] + 0.003, y + out * 1e-4, z]);
-                    pins(&socket).into_iter().find(|s| holds(s, p))
+                    contacts.iter().find(|s| s.holds(p)).map(|s| s.solid)
                 };
                 let steps = 200;
                 let depth =

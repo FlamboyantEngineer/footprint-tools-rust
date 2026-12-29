@@ -2,6 +2,7 @@
 
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 pub struct Folder {
@@ -48,4 +49,11 @@ impl Drop for Folder {
             eprintln!("cannot remove {}: {e}", self.root.display());
         }
     }
+}
+
+/// Runs the program in `dir`.
+pub fn fptool(dir: &Path, args: &[&str]) -> Output {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_fptool"));
+    command.current_dir(dir).args(args);
+    command.output().expect("runs")
 }

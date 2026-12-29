@@ -3,41 +3,14 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
+use crate::common::{block, make};
 use crate::outlines;
 use footprint_tools::spec::Family;
 use footprint_tools::supplied::{Fit, Triangle, fit, fits};
-use footprint_tools::{Generated, Pick, Settings, Spec, generate_with, parts};
-
-fn generate(text: &str) -> Generated {
-    let spec = Spec::from_toml(text).expect("a spec");
-    generate_with(&spec, Pick::Nom, &BTreeMap::new(), &Settings::default()).expect("generates")
-}
+use footprint_tools::{Pick, Settings, Spec, generate_with, parts};
 
 fn unturned(f: &Fit) -> bool {
     f.rotation.iter().all(|r| r.abs() < 1e-9)
-}
-
-/// The twelve triangles of a box, its top moved sideways by `lean`.
-fn block(lo: [f64; 3], hi: [f64; 3], lean: f64) -> Vec<Triangle> {
-    let p = |i: usize| {
-        let pick = |k: usize| if i >> k & 1 == 1 { hi[k] } else { lo[k] };
-        [
-            pick(0),
-            pick(1) + if i & 4 == 4 { lean } else { 0.0 },
-            pick(2),
-        ]
-    };
-    [
-        [0, 1, 3, 2],
-        [4, 5, 7, 6],
-        [0, 1, 5, 4],
-        [2, 3, 7, 6],
-        [0, 2, 6, 4],
-        [1, 3, 7, 5],
-    ]
-    .iter()
-    .flat_map(|q| [[p(q[0]), p(q[1]), p(q[2])], [p(q[0]), p(q[2]), p(q[3])]])
-    .collect()
 }
 
 const PINS: [[f64; 2]; 4] = [[-2.0, -1.5], [2.0, -1.5], [-2.0, 1.5], [2.0, 1.5]];
@@ -97,7 +70,7 @@ fn put(f: &Fit, mut p: [f64; 3]) -> [f64; 3] {
 
 #[test]
 fn a_header_goes_into_its_holes_from_any_frame() {
-    let fp = generate(&header_spec()).footprint;
+    let fp = make(&header_spec()).footprint;
     let frames: [fn([f64; 3]) -> [f64; 3]; 5] = [
         |[x, y, z]| [x, y, z],
         |[x, y, z]| [x + 12.5, y - 3.25, z - 4.955],
@@ -132,7 +105,7 @@ fn a_surface_part_with_pegs_goes_into_its_holes() {
         footprint.holes = [{ at = [-2.0, 1.0], diameter = 1.0 }, { at = [2.0, 1.0], diameter = 0.7 }]\n\
         [[pins.extra]]\nnumber = \"1\"\nat = [-1.0, -1.5]\nsize = [0.6, 1.4]\n\
         [[pins.extra]]\nnumber = \"2\"\nat = [1.0, -1.5]\nsize = [0.6, 1.4]\n";
-    let fp = generate(spec).footprint;
+    let fp = make(spec).footprint;
     let part = |pegs: &[(f64, f64, f64)]| {
         let mut t = Vec::new();
         for x in [-1.0, 1.0] {
@@ -185,7 +158,7 @@ fn a_surface_part_with_pegs_goes_into_its_holes() {
 
 #[test]
 fn a_model_that_does_not_fit_is_refused() {
-    let fp = generate(&header_spec()).footprint;
+    let fp = make(&header_spec()).footprint;
     // Stretched by a tenth: the pegs miss their holes.
     let wide = moved(&header(), |[x, y, z]| [x * 1.2, y, z]);
     assert!(fit(&wide, &fp, None).is_err());
@@ -198,7 +171,7 @@ fn a_model_that_does_not_fit_is_refused() {
 
 #[test]
 fn a_part_that_fits_both_ways_says_so() {
-    let fp = generate(&header_spec().replace("holes", "tags = []\nholes = []\n#")).footprint;
+    let fp = make(&header_spec().replace("holes", "tags = []\nholes = []\n#")).footprint;
     let t: Vec<Triangle> = header();
     // Without pegs the four pins fit turned half around as well.
     let no_pegs: Vec<Triangle> = (t[..4 * 24].iter().chain(&t[t.len() - 12..]).copied()).collect();
@@ -209,7 +182,7 @@ fn a_part_that_fits_both_ways_says_so() {
 /// FP-SUP-2.12: every way around that fits as well is there to choose from, the best first.
 #[test]
 fn a_part_that_fits_both_ways_can_be_turned_around() {
-    let fp = generate("jedec = \"0805\"").footprint;
+    let fp = make("jedec = \"0805\"").footprint;
     let chip = block([-1.0, -0.625, 0.0], [1.0, 0.625, 0.6], 0.0);
     let all = fits(&chip, &fp, None).expect("fits");
     let first = fit(&chip, &fp, None).expect("fits");
@@ -226,7 +199,7 @@ fn a_part_that_fits_both_ways_can_be_turned_around() {
 #[test]
 fn generated_models_fit_their_footprints() {
     outlines::each_outline(|o| {
-        let g = generate(&format!("jedec = \"{}\"", o.id));
+        let g = make(&format!("jedec = \"{}\"", o.id));
         let mut t: Vec<Triangle> = Vec::new();
         for mesh in g
             .model
@@ -279,7 +252,7 @@ fn pin1_marks_follow_pin1() {
     ] {
         let [x, y] = turn;
         let text = text.replacen("at = [-2.0, -1.5]", &format!("at = [{x}, {y}]"), 1);
-        let fp = generate(&text).footprint;
+        let fp = make(&text).footprint;
         let dot = fp.draws.iter().find_map(|d| match d {
             Draw::Circle {
                 layer: Layer::Silk,
@@ -357,7 +330,7 @@ fn forked(gap: f64) -> (String, Vec<Triangle>) {
 #[test]
 fn the_prongs_of_a_forked_leg_share_a_slot() {
     let (spec, model) = forked(0.7);
-    let fp = generate(&spec).footprint;
+    let fp = make(&spec).footprint;
     let frames: [fn([f64; 3]) -> [f64; 3]; 3] = [
         |[x, y, z]| [x, y, z],
         |[x, y, z]| [y + 1.0, -x, z - 3.0],
@@ -374,7 +347,7 @@ fn the_prongs_of_a_forked_leg_share_a_slot() {
     }
     // Both prongs have to go into the slot.
     let short = spec.replace("slot_length = 2.1", "slot_length = 1.2");
-    let e = fit(&model, &generate(&short).footprint, None).expect_err("does not fit");
+    let e = fit(&model, &make(&short).footprint, None).expect_err("does not fit");
     assert!(e.to_string().contains("holes"), "{e}");
 }
 
@@ -444,7 +417,7 @@ coordIndex [ 0,1,5,-1, 0,5,4,-1, 1,2,6,-1, 1,6,5,-1, 2,3,7,-1, 2,7,6,-1, 3,0,4,-
 #[test]
 fn unplated_holes_reach_the_board() {
     use ecad_model::board::PadKind;
-    let g = generate(&header_spec());
+    let g = make(&header_spec());
     let board = footprint_tools::ecad::to_board(&g.footprint, Vec::new());
     let holes: Vec<_> = (board.pads.iter())
         .filter(|p| p.kind == PadKind::NonPlated)
@@ -470,7 +443,7 @@ fn a_step_file_is_placed() {
     use footprint_tools::spec::SuppliedModel;
     use footprint_tools::{export, supplied};
 
-    let g = generate("jedec = \"MS-012-AA\"");
+    let g = make("jedec = \"MS-012-AA\"");
     let info = export::step::StepInfo {
         name: "part".into(),
         description: String::new(),
@@ -506,7 +479,7 @@ fn mechanical_models_default_to_their_own_frame() {
     use footprint_tools::spec::SuppliedModel;
     use footprint_tools::{ecad, export, supplied};
 
-    let made = generate("family = { type = 'custom' }\ndims = { A = 2, D = 6, E = 4 }");
+    let made = make("family = { type = 'custom' }\ndims = { A = 2, D = 6, E = 4 }");
     let bytes = export::wrl::write(&made.model).into_bytes();
     let mut spec = SuppliedModel {
         file: "spacer.wrl".into(),
@@ -528,7 +501,7 @@ fn mechanical_models_default_to_their_own_frame() {
 #[test]
 fn a_generated_model_takes_colors_by_solid() {
     let text = "jedec = \"SOT-23\"\n[model]\ncolors = { body = \"#ffffff\", \"pin_*\" = \"#ff0000\", pin_3 = [0.0, 1.0, 0.0] }\n";
-    let g = generate(text);
+    let g = make(text);
     let color = |name: &str| {
         let s = g.model.solids.iter().find(|s| s.name == name);
         s.map(|s| s.color)
@@ -560,7 +533,7 @@ fn a_supplied_step_file_takes_colors_by_part() {
     use footprint_tools::spec::{Color, SuppliedModel};
     use footprint_tools::{export, supplied};
 
-    let g = generate("jedec = \"SOT-23\"");
+    let g = make("jedec = \"SOT-23\"");
     let info = export::step::StepInfo::default();
     let step = export::step::write(&g.model, &info).into_bytes();
     let mut spec = SuppliedModel {
@@ -607,7 +580,7 @@ fn a_step_file_in_latin_1_takes_colors() {
     use footprint_tools::spec::{Color, SuppliedModel};
     use footprint_tools::{export, supplied};
 
-    let g = generate("jedec = \"SOT-23\"");
+    let g = make("jedec = \"SOT-23\"");
     let info = export::step::StepInfo {
         name: "GehXuse".into(),
         ..export::step::StepInfo::default()
@@ -645,7 +618,7 @@ fn a_model_file_is_placed_again() {
     use footprint_tools::spec::SuppliedModel;
     use footprint_tools::supplied::{ModelFile, place};
 
-    let small = generate("jedec = \"MS-012-AA\"");
+    let small = make("jedec = \"MS-012-AA\"");
     let wrl = export::wrl::write(&small.model).into_bytes();
     let spec = SuppliedModel {
         file: "models/part.wrl".into(),
@@ -664,7 +637,7 @@ fn a_model_file_is_placed_again() {
     assert_eq!(first.0.format, ModelFormat::Wrl);
     assert!(std::sync::Arc::ptr_eq(&data(&first.0), &data(&again.0)));
     // Another footprint is searched anew.
-    let other = generate("jedec = \"SOT-23\"");
+    let other = make("jedec = \"SOT-23\"");
     file.place(&spec, &other.footprint)
         .expect_err("does not fit");
     file.place(&spec, &small.footprint).expect("fits once more");
@@ -677,7 +650,7 @@ fn a_file_that_is_no_model_is_refused_wherever_it_goes() {
     use footprint_tools::spec::SuppliedModel;
     use footprint_tools::supplied::place;
 
-    let made = generate("jedec = 'SOT-23'");
+    let made = make("jedec = 'SOT-23'");
     for file in ["a.wrl", "a.stl", "a.step", "a.sldprt"] {
         let spec = SuppliedModel {
             file: file.into(),
@@ -696,7 +669,7 @@ fn a_file_that_is_no_model_is_refused_wherever_it_goes() {
 fn a_step_file_needs_the_step_feature() {
     use footprint_tools::spec::SuppliedModel;
 
-    let g = generate("jedec = \"SOT-23\"");
+    let g = make("jedec = \"SOT-23\"");
     let info = footprint_tools::export::step::StepInfo::default();
     let step = footprint_tools::export::step::write(&g.model, &info);
     let spec = SuppliedModel {
@@ -718,7 +691,7 @@ mod refined {
     use pcb_scene3d::loaders::read_bytes;
 
     fn part() -> Generated {
-        super::generate("jedec = \"SOT-23\"")
+        super::make("jedec = \"SOT-23\"")
     }
 
     /// The model of a SOT-23 as STEP and VRML.
@@ -909,7 +882,7 @@ mod iges {
     use footprint_tools::spec::SuppliedModel;
     use footprint_tools::supplied::{CONVERTED, LEFT_OUT, ModelFile, to_step, triangles};
 
-    use super::generate;
+    use super::make;
 
     type P = [f64; 3];
 
@@ -981,7 +954,7 @@ mod iges {
     /// FP-SUP-1.8
     #[test]
     fn an_iges_model_goes_in_as_step() {
-        let made = generate("jedec = '0603'");
+        let made = make("jedec = '0603'");
         let own = SuppliedModel {
             file: "maker/R0603.IGS".into(),
             ..SuppliedModel::default()

@@ -227,10 +227,7 @@ fn a_turned_bottom_part_moves_lands_and_windows_together() {
         (p(1_100_000, 1_210_000), &PadShape::Oval)
     );
     assert_eq!((w.paste, w.copper), ([false, true], None));
-    let bottom = Some(LayerSpan {
-        from: Layer::BOTTOM_COPPER,
-        to: Layer::BOTTOM_COPPER,
-    });
+    let bottom = Some(LayerSpan::on(Layer::BOTTOM_COPPER));
     assert_eq!(b.pads[0].copper, bottom);
     assert_eq!(b.zones[0].keepout, Some(KeepOut::ALL));
     assert_eq!(

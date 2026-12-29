@@ -1,21 +1,17 @@
 //! Placing supplied models: thermal vias, unplated holes, slots, free-form pads, dense models.
 
-use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::time::{Duration, Instant};
 
-use ecad_model::board::{Board, Component, Drill, Pad, PadKind, PadShape};
-use ecad_model::geometry::{Contour, Point, Polygon, Size, mm};
+use super::fixture::{board, pad};
+use crate::common::make;
+use ecad_model::board::{Board, Drill, Pad, PadKind, PadShape};
+use ecad_model::geometry::{Contour, Point, Polygon, mm};
 use ecad_model::layer::{Layer, LayerSpan};
 use footprint_tools::edit::outline;
 use footprint_tools::package::Land;
 use footprint_tools::supplied::{Fit, Triangle, fit, fit_board};
-use footprint_tools::{Generated, Pick, Settings, Spec, ecad, generate_with};
-
-fn generate(text: &str) -> Generated {
-    let spec = Spec::from_toml(text).expect("a spec");
-    generate_with(&spec, Pick::Nom, &BTreeMap::new(), &Settings::default()).expect("generates")
-}
+use footprint_tools::{Generated, ecad};
 
 fn triangles(g: &Generated) -> Vec<Triangle> {
     let mut t = Vec::new();
@@ -27,18 +23,7 @@ fn triangles(g: &Generated) -> Vec<Triangle> {
 }
 
 fn block(lo: [f64; 3], hi: [f64; 3]) -> Vec<Triangle> {
-    let p = |i: usize| [0, 1, 2].map(|k| if i >> k & 1 == 1 { hi[k] } else { lo[k] });
-    [
-        [0, 1, 3, 2],
-        [4, 5, 7, 6],
-        [0, 1, 5, 4],
-        [2, 3, 7, 6],
-        [0, 2, 6, 4],
-        [1, 3, 7, 5],
-    ]
-    .iter()
-    .flat_map(|q| [[p(q[0]), p(q[1]), p(q[2])], [p(q[0]), p(q[2]), p(q[3])]])
-    .collect()
+    crate::common::block(lo, hi, 0.0)
 }
 
 /// A pin of 0.6 mm from 3 mm below the board.
@@ -56,11 +41,11 @@ const VIAS: &str = "[pins.exposed]\nvias = { drill = 0.3, diameter = 0.6, pitch 
 /// FP-SUP-2.4: a via takes no pin, and no contact stands on it.
 #[test]
 fn thermal_vias_are_not_holes_for_pins() {
-    let plain = generate(QFN);
+    let plain = make(QFN);
     let f = fit(&triangles(&plain), &plain.footprint, None).expect("fits without vias");
     assert_eq!(f.matched, 33);
 
-    let g = generate(&format!("{QFN}{VIAS}"));
+    let g = make(&format!("{QFN}{VIAS}"));
     assert_eq!(
         (g.footprint.lands.iter())
             .filter(|l| l.drill.is_some())
@@ -84,10 +69,7 @@ fn thermal_vias_are_not_holes_for_pins() {
         .find(|p| p.number == "33" && p.kind == PadKind::Smd)
         .expect("the exposed pad")
         .clone();
-    below.copper = Some(LayerSpan {
-        from: Layer::BOTTOM_COPPER,
-        to: Layer::BOTTOM_COPPER,
-    });
+    below.copper = Some(LayerSpan::on(Layer::BOTTOM_COPPER));
     board.pads.push(below);
     let f = fit_board(&model, &board, None).expect("fits with copper below");
     assert_eq!(f.matched, 33);
@@ -114,7 +96,7 @@ fn drilled(at: &[[f64; 2]], holes: &[[f64; 2]]) -> String {
 /// A plain land of the same number elsewhere does not make a pin's hole a via.
 #[test]
 fn a_hole_beside_a_land_of_its_number_needs_a_pin() {
-    let mut fp = generate(&drilled(&[[-1.27, 0.0], [1.27, 0.0]], &[])).footprint;
+    let mut fp = make(&drilled(&[[-1.27, 0.0], [1.27, 0.0]], &[])).footprint;
     fp.lands.push(Land {
         number: "1".into(),
         center: [-1.27, 5.0],
@@ -133,7 +115,7 @@ fn a_hole_beside_a_land_of_its_number_needs_a_pin() {
 #[test]
 fn pins_go_into_the_plated_holes() {
     let body = block([-4.0, -4.0, 0.0], [4.0, 4.0, 5.0]);
-    let g = generate(&drilled(
+    let g = make(&drilled(
         &[[-2.5, -2.5], [0.0, -2.5], [2.5, 0.0]],
         &[[-2.54, 2.54], [0.0, 2.54], [2.54, 5.08]],
     ));
@@ -148,30 +130,13 @@ fn pins_go_into_the_plated_holes() {
     assert_eq!(f.matched, 3);
     assert!(stays(&f, 0.1) && f.error < 0.06, "{f:?}");
 
-    let g = generate(&drilled(
+    let g = make(&drilled(
         &[[-1.25, -3.0], [1.25, -3.0]],
         &[[-1.27, 3.0], [1.27, 3.0]],
     ));
     let model = [pin(-1.27, -3.0), pin(1.27, -3.0), body].concat();
     let f = fit(&model, &g.footprint, Some([0.0; 3])).expect("fits");
     assert!(stays(&f, 0.1), "{f:?}");
-}
-
-fn pad(number: &str, at: [f64; 2], size: [f64; 2]) -> Pad {
-    Pad {
-        component: Some(0),
-        number: number.into(),
-        position: Point::from_mm(at[0], at[1]),
-        shape: PadShape::Rect,
-        size: Size::new(mm(size[0]), mm(size[1])),
-        copper: Some(LayerSpan {
-            from: Layer::TOP_COPPER,
-            to: Layer::TOP_COPPER,
-        }),
-        mask: [true, false],
-        paste: [true, false],
-        ..Pad::default()
-    }
 }
 
 fn through(number: &str, at: [f64; 2], size: [f64; 2], drill: Drill) -> Pad {
@@ -182,18 +147,6 @@ fn through(number: &str, at: [f64; 2], size: [f64; 2], drill: Drill) -> Pad {
         paste: [false; 2],
         drill: Some(drill),
         ..pad(number, at, size)
-    }
-}
-
-fn board(pads: Vec<Pad>) -> Board {
-    Board {
-        copper_layer_count: 2,
-        pads,
-        components: vec![Component {
-            footprint: "X".into(),
-            ..Component::default()
-        }],
-        ..Board::default()
     }
 }
 
@@ -296,7 +249,7 @@ fn contacts_stand_on_all_of_a_free_form_pad() {
 
 /// `n` by `n` pins of `levels` blocks each, and their holes.
 fn grid(n: usize, levels: usize) -> (Vec<Triangle>, footprint_tools::footprint::Footprint) {
-    let mut fp = generate("jedec = 'MS-012-AA'").footprint;
+    let mut fp = make("jedec = 'MS-012-AA'").footprint;
     let land = fp.lands[0].clone();
     fp.lands.clear();
     let mut t = Vec::new();
@@ -338,7 +291,7 @@ fn a_dense_pin_grid_fits_soon() {
 /// Nothing overflows on a vertex or an angle that no part has.
 #[test]
 fn impossible_numbers_are_refused() {
-    let g = generate("jedec = 'MS-012-AA'");
+    let g = make("jedec = 'MS-012-AA'");
     let model = triangles(&g);
     for r in [f64::NAN, f64::INFINITY, 1e300] {
         let e = fit(&model, &g.footprint, Some([r, 0.0, 0.0])).expect_err("no such turn");
@@ -355,7 +308,7 @@ fn impossible_numbers_are_refused() {
 fn an_impossible_placement_is_refused() {
     use footprint_tools::spec::SuppliedModel;
     use footprint_tools::supplied::place;
-    let g = generate("jedec = 'MS-012-AA'");
+    let g = make("jedec = 'MS-012-AA'");
     let zero = Some([0.0; 3]);
     for (rotation, offset, what) in [
         (Some([f64::NAN, 0.0, 0.0]), zero, "rotation"),

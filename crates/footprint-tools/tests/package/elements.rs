@@ -2,12 +2,13 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::common::make;
+use crate::outlines;
 use footprint_tools::elements::{self, Element, Kind};
-use footprint_tools::{Generated, Pick, Spec, export, generate, jedec};
+use footprint_tools::{Generated, Pick, Spec, export, generate};
 
 fn made(id: &str) -> Generated {
-    let spec = Spec::from_toml(&format!("jedec = \"{id}\"\n[inside]\n")).expect("a spec");
-    generate(&spec, Pick::Nom, &BTreeMap::new()).unwrap_or_else(|e| panic!("{id}: {e}"))
+    make(&format!("jedec = \"{id}\"\n[inside]\n"))
 }
 
 fn of(all: &[Element], kind: Kind) -> Vec<&Element> {
@@ -77,14 +78,7 @@ fn a_package_comes_apart_into_its_elements() {
 /// and what is within the encapsulant comes before it.
 #[test]
 fn every_element_can_be_meshed() {
-    let outlines = jedec::outlines();
-    let threads = std::thread::available_parallelism().map_or(4, usize::from);
-    std::thread::scope(|scope| {
-        for k in 0..threads {
-            let own = outlines.iter().skip(k).step_by(threads);
-            scope.spawn(move || own.for_each(|o| meshable(&o.id)));
-        }
-    });
+    outlines::each_outline(|o| meshable(&o.id));
 }
 
 fn meshable(id: &str) {

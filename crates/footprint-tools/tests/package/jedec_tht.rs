@@ -2,37 +2,10 @@
 
 use std::collections::BTreeMap;
 
-use footprint_tools::{Dim, Generated, Pick, Spec, generate, jedec, spec::Family};
+use crate::common::{bounds, make, make_at, near, outline, outline_at};
+use footprint_tools::{Dim, Pick, Spec, generate, jedec, spec::Family};
 
 const PICKS: [Pick; 3] = [Pick::Min, Pick::Nom, Pick::Max];
-
-fn make(text: &str, pick: Pick) -> Generated {
-    Spec::from_toml(text)
-        .and_then(|s| generate(&s, pick, &BTreeMap::new()))
-        .unwrap_or_else(|e| panic!("{text}: {e}"))
-}
-
-fn built_in(id: &str, pick: Pick) -> Generated {
-    make(&format!("jedec = '{id}'"), pick)
-}
-
-/// The box around all solids of a name.
-fn around(g: &Generated, name: &str) -> [[f64; 3]; 2] {
-    let mut all = [[f64::INFINITY; 3], [f64::NEG_INFINITY; 3]];
-    for s in g.model.solids.iter().filter(|s| s.name == name) {
-        let (low, high) = s.bounds();
-        for k in 0..3 {
-            all[0][k] = all[0][k].min(low[k]);
-            all[1][k] = all[1][k].max(high[k]);
-        }
-    }
-    assert!(all[0][0] < all[1][0], "no {name} in {}", g.package.ipc_name);
-    all
-}
-
-fn near(a: f64, b: f64) -> bool {
-    (a - b).abs() < 1e-6
-}
 
 const SIDE_BRAZED: &str = "family = { type = 'dual_in_line', prefix = 'DIPC', pins = 16 }
 dims = { A = [2.16, 5.08], A1 = [0.64, 1.78], b = [0.38, 0.56], b1 = [1.14, 1.65], c = [0.23, 0.38], \
@@ -43,8 +16,8 @@ D = [19.81, 20.83], E1 = [7.11, 7.87], e = 2.54, eA = 7.62, L = [3.18, 5.08] }";
 fn leads_of_a_dip_are_beside_its_body() {
     for id in ["DIP-8", "DIP-28", "CDIP-14", "CDIP-40", "DIP-64"] {
         for pick in PICKS {
-            let g = built_in(id, pick);
-            let (body, pin) = (around(&g, "body"), around(&g, "pin_1"));
+            let g = outline_at(id, pick);
+            let (body, pin) = (bounds(&g, "body"), bounds(&g, "pin_1"));
             let row = if id == "DIP-64" { 22.86 } else { 7.62 };
             assert!(pin[1][2] > 1.5, "{id} {pick:?}: {pin:?}");
             assert!(pin[0][0] < body[0][0], "{id} {pick:?}");
@@ -58,8 +31,8 @@ fn leads_of_a_dip_are_beside_its_body() {
 fn half_leads_stay_within_the_body() {
     for id in ["DIP-8", "DIP-16", "CDIP-16", "CDIP-20"] {
         for pick in PICKS {
-            let g = built_in(id, pick);
-            let (body, end, next) = (around(&g, "body"), around(&g, "pin_1"), around(&g, "pin_2"));
+            let g = outline_at(id, pick);
+            let (body, end, next) = (bounds(&g, "body"), bounds(&g, "pin_1"), bounds(&g, "pin_2"));
             assert!(end[1][1] < body[1][1] - 0.1, "{id} {pick:?}: {end:?}");
             assert!(end[1][1] - end[0][1] < next[1][1] - next[0][1], "{id}");
         }
@@ -70,8 +43,8 @@ fn half_leads_stay_within_the_body() {
 #[test]
 fn brazed_leads_are_on_the_sides() {
     for pick in PICKS {
-        let g = make(SIDE_BRAZED, pick);
-        let (body, pin, lid) = (around(&g, "body"), around(&g, "pin_1"), around(&g, "lid"));
+        let g = make_at(SIDE_BRAZED, pick);
+        let (body, pin, lid) = (bounds(&g, "body"), bounds(&g, "pin_1"), bounds(&g, "lid"));
         assert!(pin[1][2] > f64::midpoint(body[0][2], body[1][2]), "{pin:?}");
         if pick != Pick::Min {
             let thick = if pick == Pick::Nom { 0.305 } else { 0.38 };
@@ -84,8 +57,8 @@ fn brazed_leads_are_on_the_sides() {
 /// FP-BODY-1.2: a ceramic DIP is two halves and a seam, within the height of the table.
 #[test]
 fn a_ceramic_dip_has_a_seam() {
-    let g = built_in("CDIP-14", Pick::Max);
-    let (base, seam, top) = (around(&g, "base"), around(&g, "seam"), around(&g, "body"));
+    let g = outline_at("CDIP-14", Pick::Max);
+    let (base, seam, top) = (bounds(&g, "base"), bounds(&g, "seam"), bounds(&g, "body"));
     assert!(near(base[1][2], seam[0][2]) && near(seam[1][2], top[0][2]));
     assert!(top[1][2] - base[0][2] <= 4.45 && top[1][2] <= 5.08 + 1e-6);
 }
@@ -95,8 +68,8 @@ fn a_ceramic_dip_has_a_seam() {
 fn a_zip_spreads_to_both_sides() {
     let zip = "family = { type = 'single_in_line', prefix = 'ZIP', pins = 16 }
 dims = { A = 8.35, A1 = 1.5, b = 0.5, c = 0.25, D = 20.1, E1 = 2.8, e = 1.27, e1 = 2.54, L = 3.2 }";
-    let g = make(zip, Pick::Nom);
-    let body = around(&g, "body");
+    let g = make(zip);
+    let body = bounds(&g, "body");
     assert!(near(body[0][1], -body[1][1]), "{body:?}");
     let y: Vec<f64> = g
         .footprint
@@ -116,9 +89,9 @@ fn flange_leads_are_at_the_distance_of_the_table() {
         ("TO-264-3", "back", [2.59, 3.00]),
         ("TO-251-3", "flange", [0.89, 1.14]),
     ] {
-        let g = built_in(id, Pick::Nom);
-        let back = around(&g, metal)[1][1];
-        let gap = back - around(&g, "pin_1")[1][1];
+        let g = outline(id);
+        let back = bounds(&g, metal)[1][1];
+        let gap = back - bounds(&g, "pin_1")[1][1];
         assert!((range[0]..=range[1]).contains(&gap), "{id}: {gap}");
     }
 }
@@ -126,9 +99,9 @@ fn flange_leads_are_at_the_distance_of_the_table() {
 /// FP-FAM-8.5: metal narrower than the body has plastic beside it.
 #[test]
 fn a_narrow_tab_is_closed_at_its_sides() {
-    let g = built_in("TO-251-3", Pick::Nom);
-    let (tab, body) = (around(&g, "flange"), around(&g, "body"));
-    let side = around(&g, "side_2");
+    let g = outline("TO-251-3");
+    let (tab, body) = (bounds(&g, "flange"), bounds(&g, "body"));
+    let side = bounds(&g, "side_2");
     assert!(tab[1][0] < body[1][0] - 0.4);
     assert!(near(side[0][0], tab[1][0]) && near(side[1][0], body[1][0]));
 }
@@ -138,7 +111,7 @@ fn a_narrow_tab_is_closed_at_its_sides() {
 fn notches_follow_their_rows() {
     let faces = |more: &str| {
         let text = format!("jedec = 'TO-264-3'\n{more}");
-        let g = make(&text, Pick::Nom);
+        let g = make(&text);
         let body = g.model.solids.iter().find(|s| s.name == "body");
         body.map_or(0, |s| s.vertices.len())
     };
@@ -161,8 +134,8 @@ fn cans_are_as_high_as_registered() {
         ("TO-100-10", 4.19, 4.70),
     ] {
         for (pick, want) in [(Pick::Min, low), (Pick::Max, high)] {
-            let g = built_in(id, pick);
-            let can = around(&g, "body")[1][2] - around(&g, "flange")[0][2];
+            let g = outline_at(id, pick);
+            let can = bounds(&g, "body")[1][2] - bounds(&g, "flange")[0][2];
             assert!((can - want).abs() < 0.011, "{id} {pick:?}: {can}");
         }
     }
@@ -171,10 +144,10 @@ fn cans_are_as_high_as_registered() {
 /// FP-FAM-8.6: the tab is 45 degrees from pin 1 with two leads too, and as wide as registered.
 #[test]
 fn two_leads_of_a_can_are_diagonal() {
-    let g = built_in("TO-18-2", Pick::Nom);
+    let g = outline("TO-18-2");
     let at = |k: usize| g.footprint.lands[k].center;
     assert!(near(at(0)[0].abs(), at(0)[1].abs()) && near(at(0)[0], -at(1)[0]));
-    let tab = around(&g, "tab");
+    let tab = bounds(&g, "tab");
     assert!(near(tab[1][0] - tab[0][0], 1.04), "{tab:?}");
 }
 
@@ -249,7 +222,7 @@ fn kinds_of_dual_in_line_packages_are_found() {
 /// FP-OUT-2.4: a zig-zag package of 19 leads has 20 positions, without the tenth.
 #[test]
 fn a_zip_can_lack_a_lead() {
-    let g = built_in("ZIP-19", Pick::Nom);
+    let g = outline("ZIP-19");
     let ids: Vec<&str> = g
         .footprint
         .lands
@@ -316,12 +289,12 @@ fn a_metal_case_is_gold_with_round_edges() {
         "TO-257-3-FACE-DOWN",
         "TO-267-3",
     ] {
-        let g = built_in(id, Pick::Nom);
+        let g = outline(id);
         for name in ["body", "flange", "pin_1"] {
             let mut own = g.model.solids.iter().filter(|s| s.name == name);
             assert!(own.any(|s| same(s.color, gold)), "{id} {name}");
         }
-        let ([lo, hi], width) = (around(&g, "body"), g.package.body.x);
+        let ([lo, hi], width) = (bounds(&g, "body"), g.package.body.x);
         let body = g.model.solids.iter().find(|s| s.name == "body");
         let along = if id == "TO-254-3" || id == "TO-267-3" {
             2
@@ -351,9 +324,9 @@ fn a_metal_case_has_round_leads() {
         ("TO-258-3", 3.55, 1.52, 13.71),
         ("TO-267-3", 4.00, 1.50, 16.65),
     ] {
-        let g = built_in(id, Pick::Nom);
-        let (body, flange) = (around(&g, "body"), around(&g, "flange"));
-        let pin = around(&g, "pin_1");
+        let g = outline(id);
+        let (body, flange) = (bounds(&g, "body"), bounds(&g, "flange"));
+        let pin = bounds(&g, "pin_1");
         assert!(
             (body[1][2] - body[0][2] - case).abs() < 0.02,
             "{id}: {body:?}"
@@ -379,10 +352,10 @@ fn a_metal_case_has_round_leads() {
 #[test]
 fn both_rows_can_be_in_front() {
     for id in ["MO-048-AA", "MO-168-AB"] {
-        let g = built_in(id, Pick::Nom);
+        let g = outline(id);
         let at = |k: usize| g.footprint.lands[k].center[1];
         assert!(near(at(1) - at(0), 5.08) && at(1) < -1.0, "{id}");
-        let back = around(&g, if id == "MO-048-AA" { "flange" } else { "back" })[1][1];
+        let back = bounds(&g, if id == "MO-048-AA" { "flange" } else { "back" })[1][1];
         assert!((back - at(1) - 4.29).abs() < 0.06, "{id}: {}", back - at(1));
     }
 }

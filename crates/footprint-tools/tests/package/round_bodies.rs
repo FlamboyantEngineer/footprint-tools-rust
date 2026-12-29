@@ -3,34 +3,11 @@
 
 use std::collections::BTreeMap;
 
+use crate::common::{make, refused, solid};
 use footprint_tools::footprint::{Draw, Layer};
 use footprint_tools::solid::Solid;
 use footprint_tools::spec::Silkscreen;
-use footprint_tools::{Error, Generated, Pick, Settings, Spec, generate, lookup};
-
-fn try_make(text: &str) -> Result<Generated, Error> {
-    generate(&Spec::from_toml(text)?, Pick::Nom, &BTreeMap::new())
-}
-
-fn make(text: &str) -> Generated {
-    try_make(text).unwrap_or_else(|e| panic!("{text}: {e}"))
-}
-
-fn refused(text: &str) -> String {
-    match try_make(text) {
-        Err(Error::Invalid(m) | Error::Field { message: m, .. }) => m,
-        Err(e) => panic!("{text}: {e}"),
-        Ok(_) => panic!("{text}: made"),
-    }
-}
-
-fn solid<'a>(g: &'a Generated, name: &str) -> &'a Solid {
-    let mut all = g.model.solids.iter();
-    all.find(|s| s.name == name).unwrap_or_else(|| {
-        let names: Vec<&str> = g.model.solids.iter().map(|s| s.name.as_str()).collect();
-        panic!("no {name} in {names:?}")
-    })
-}
+use footprint_tools::{Generated, Pick, Settings, Spec, generate, lookup};
 
 fn has(g: &Generated, name: &str) -> bool {
     g.model.solids.iter().any(|s| s.name == name)
@@ -124,7 +101,7 @@ fn round_bodies_read_back_from_step() {
     ];
     let built_in = built_in.map(|id| format!("jedec = '{id}'"));
     let texts = built_in.iter().map(String::as_str).chain(VARIANTS);
-    for text in texts.filter(|t| !t.contains("CAPAE") || try_make(t).is_ok()) {
+    for text in texts.filter(|t| !t.contains("CAPAE") || crate::common::try_make(t).is_ok()) {
         let g = make(text);
         for s in g
             .model

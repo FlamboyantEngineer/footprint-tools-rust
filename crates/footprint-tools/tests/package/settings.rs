@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use crate::outlines;
 use footprint_tools::footprint::Footprint;
 use footprint_tools::footprint::{Draw, Layer};
 use footprint_tools::package::LandShape;
@@ -336,7 +337,7 @@ fn silk(f: &Footprint) -> Vec<[[f64; 2]; 2]> {
 #[test]
 fn the_silkscreen_has_three_places() {
     let pen = 0.12;
-    for o in footprint_tools::jedec::outlines() {
+    outlines::each_outline(|o| {
         let s = spec(&format!("jedec = \"{}\"", o.id));
         let [outer, edge, under] =
             [Silkscreen::Outer, Silkscreen::Edge, Silkscreen::Under].map(|silkscreen| {
@@ -401,7 +402,7 @@ fn the_silkscreen_has_three_places() {
                 assert!(out < half[k] + 1e-9, "{name}: {p:?} is in sight");
             }
         }
-    }
+    });
 }
 
 /// FP-ART-1.1, FP-ART-1.2, FP-ART-1.6 and FP-ART-1.7: the lines and texts of the house style.

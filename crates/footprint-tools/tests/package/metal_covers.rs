@@ -2,40 +2,21 @@
 
 use std::collections::BTreeMap;
 
+use crate::common::{make, make_at, near, one};
 use footprint_tools::component::{self, Faces, PinStyles, Style};
 use footprint_tools::elements::{self, Kind};
 use footprint_tools::package::BodyKind;
 use footprint_tools::solid::Solid;
 use footprint_tools::spec::Form;
-use footprint_tools::{Generated, Pick, Spec, codes, generate, jedec};
+use footprint_tools::{Pick, Spec, codes, generate, jedec};
 
 const EXAMPLE: &str = include_str!("../../../../examples/specs/fcbga-cover.toml");
-
-fn made_at(text: &str, pick: Pick) -> Generated {
-    let spec = Spec::from_toml(text).expect("a spec");
-    generate(&spec, pick, &BTreeMap::new()).unwrap_or_else(|e| panic!("{e}: {text}"))
-}
-
-fn made(text: &str) -> Generated {
-    made_at(text, Pick::Nom)
-}
 
 fn small(form: &str, rows: &str) -> String {
     format!(
         "family = {{ type = 'bga', rows = 4, cols = 4 }}\nbody.form = '{form}'\n[dims]\nA = 2.4\n\
          A1 = 0.4\nb = 0.5\nD = 10\nE = 12\ne = 0.8\n{rows}\n"
     )
-}
-
-fn solid<'a>(g: &'a Generated, name: &str) -> &'a Solid {
-    let mut all = g.model.solids.iter().filter(|s| s.name == name);
-    let first = all.next().unwrap_or_else(|| panic!("no {name}"));
-    assert!(all.next().is_none(), "{name} is in pieces");
-    first
-}
-
-fn near(a: f64, b: f64) -> bool {
-    (a - b).abs() < 1e-6
 }
 
 /// The half sizes in plan of what a solid has at a height.
@@ -48,8 +29,8 @@ fn at(s: &Solid, z: f64) -> [f64; 2] {
 #[test]
 fn a_raised_cover_has_the_sizes_of_its_rows() {
     let rows = "c = 0.7\nc2 = 0.5\nE4 = 11.4\nD4 = 9.6\nE3 = 8\nD3 = 6\nS = 1";
-    let g = made(&small("raised_cover", rows));
-    let cover = solid(&g, "cover");
+    let g = make(&small("raised_cover", rows));
+    let cover = one(&g.model.solids, "cover");
     assert!(cover.is_closed());
     let (lo, hi) = cover.bounds();
     assert!(near(lo[2], 1.1) && near(hi[2], 2.4), "{lo:?} {hi:?}");
@@ -70,17 +51,17 @@ fn a_raised_cover_has_the_sizes_of_its_rows() {
         cover.volume()
     );
 
-    let (lo, hi) = solid(&g, "mask_2").bounds();
+    let (lo, hi) = one(&g.model.solids, "mask_2").bounds();
     assert!(near(hi[2], 1.1) && near(hi[0], 6.0) && lo[2] < hi[2]);
-    assert!(near(solid(&g, "mask_1").bounds().0[2], 0.4));
+    assert!(near(one(&g.model.solids, "mask_1").bounds().0[2], 0.4));
     assert!(g.notes.is_empty(), "{:?}", g.notes);
 }
 
 /// FP-FAM-2.11: a flat cover is level on top up to its edges.
 #[test]
 fn a_flat_cover_is_level() {
-    let g = made(&small("flat_cover", ""));
-    let cover = solid(&g, "cover");
+    let g = make(&small("flat_cover", ""));
+    let cover = one(&g.model.solids, "cover");
     assert!(cover.is_closed());
     let [x, y] = at(cover, 2.4);
     assert!(near(x, 5.8) && near(y, 4.8), "{x} {y}");
@@ -89,23 +70,26 @@ fn a_flat_cover_is_level() {
 /// FP-FAM-2.11: the mark of ball A1 lies on the brim beside the slope, and the text on the flat.
 #[test]
 fn the_mark_is_on_the_brim_and_the_text_on_the_flat() {
-    let g = made(EXAMPLE);
+    let g = make(EXAMPLE);
     assert_eq!(g.footprint.lands.len(), 594);
-    let (lo, hi) = solid(&g, "pin1_mark").bounds();
+    let (lo, hi) = one(&g.model.solids, "pin1_mark").bounds();
     let brim = 0.307 + 0.66 + 0.59;
     assert!(near(lo[2], brim), "{lo:?}");
     let slope = 11.6 / 2.0 + 1.0;
     assert!(lo[0] > -8.8 && hi[0] < -slope, "{lo:?} {hi:?}");
     assert!(hi[1] < 8.8 && lo[1] > slope, "{lo:?} {hi:?}");
-    let text = solid(&g, "marking_part").bounds();
+    let text = one(&g.model.solids, "marking_part").bounds();
     assert!(text.0[2] > 2.359 && text.1[0] < 5.8, "{text:?}");
 
     // One that is asked for on the flat is there.
     let asked = format!("{EXAMPLE}\n[pin1]\nkind = 'dot'\nat = [-4, 4]\n");
-    assert!(near(solid(&made(&asked), "pin1_mark").bounds().0[2], 2.359));
+    assert!(near(
+        one(&make(&asked).model.solids, "pin1_mark").bounds().0[2],
+        2.359
+    ));
     // Without room on the brim it goes to the corner of the flat.
-    let g = made(&small("raised_cover", "E3 = 10.6\nD3 = 8.6\nS = 0.4"));
-    let (lo, hi) = solid(&g, "pin1_mark").bounds();
+    let g = make(&small("raised_cover", "E3 = 10.6\nD3 = 8.6\nS = 0.4"));
+    let (lo, hi) = one(&g.model.solids, "pin1_mark").bounds();
     assert!(
         near(lo[2], 2.4) && lo[0] > -5.3 && hi[1] < 4.3,
         "{lo:?} {hi:?}"
@@ -132,7 +116,7 @@ fn a_cover_that_does_not_fit_names_its_row() {
 /// FP-FAM-2.11: the rows of a cover are read with its form only, and `Form::rows` lists them.
 #[test]
 fn the_rows_belong_to_the_form() {
-    let notes = made(&small("ceramic", "c = 0.7")).notes;
+    let notes = make(&small("ceramic", "c = 0.7")).notes;
     assert!(
         notes.iter().any(|n| n.code == codes::UNUSED_ROW),
         "{notes:?}"
@@ -154,9 +138,9 @@ fn every_grid_takes_a_cover() {
             "type = 'bga'",
             &format!("type = 'grid_array', prefix = '{prefix}'"),
         );
-        let g = made(&text);
-        assert!(solid(&g, "cover").is_closed(), "{prefix}");
-        assert!(solid(&g, "substrate").is_closed(), "{prefix}");
+        let g = make(&text);
+        assert!(one(&g.model.solids, "cover").is_closed(), "{prefix}");
+        assert!(one(&g.model.solids, "substrate").is_closed(), "{prefix}");
     }
 }
 
@@ -164,11 +148,14 @@ fn every_grid_takes_a_cover() {
 #[test]
 fn the_die_is_under_the_cover() {
     for form in ["raised_cover", "flat_cover"] {
-        let plain = made(&small(form, ""));
+        let plain = make(&small(form, ""));
         for more in ["[inside]", "[inside]\ndie_thickness = 0.2"] {
-            let g = made(&small(form, more));
-            let (die, cover) = (solid(&g, "die"), solid(&g, "cover"));
-            assert!(cover.is_closed() && cover.volume() < 0.95 * solid(&plain, "cover").volume());
+            let g = make(&small(form, more));
+            let (die, cover) = (one(&g.model.solids, "die"), one(&g.model.solids, "cover"));
+            assert!(
+                cover.is_closed()
+                    && cover.volume() < 0.95 * one(&plain.model.solids, "cover").volume()
+            );
             let ((_, top), (low, high)) = (die.bounds(), cover.bounds());
             assert!(near(die.bounds().0[2], low[2]));
             // The underside of the roof.
@@ -197,8 +184,8 @@ fn balls_are_light_and_smooth() {
         (0.7, 8 * 2 + 2 * 6),
     ] {
         let text = small("raised_cover", "").replace("A1 = 0.4", &format!("A1 = {height}"));
-        let g = made(&text);
-        let ball = solid(&g, "pin_A1");
+        let g = make(&text);
+        let ball = one(&g.model.solids, "pin_A1");
         assert_eq!(ball.mesh().indices.len() / 3, count, "{height}");
         let flat = (0..ball.faces.len()).filter(|i| ball.face_curve(*i).is_none());
         let level = |i: usize| ball.face_normal(&ball.faces[i])[2].abs() > 0.999;
@@ -209,7 +196,7 @@ fn balls_are_light_and_smooth() {
 /// FP-ELEM-1.1: the laminate and its solder mask are one element.
 #[test]
 fn the_substrate_is_one_element() {
-    let all = elements::of(&made(&small("raised_cover", "[inside]")));
+    let all = elements::of(&make(&small("raised_cover", "[inside]")));
     let of = |kind| {
         all.iter()
             .filter(move |e| e.kind == kind)
@@ -244,14 +231,17 @@ fn the_built_in_outlines_have_a_cover() {
         .filter(|o| o.id.starts_with("FCBGA-"))
     {
         for pick in Pick::ALL {
-            let g = made_at(&format!("jedec = '{}'\n[inside]", o.id), pick);
+            let g = make_at(&format!("jedec = '{}'\n[inside]", o.id), pick);
             let count: usize =
                 o.id.split('-')
                     .nth(1)
                     .and_then(|n| n.parse().ok())
                     .expect("a count");
             assert_eq!(g.footprint.lands.len(), count, "{}", o.id);
-            assert!(solid(&g, "cover").is_closed() && solid(&g, "die").is_closed());
+            assert!(
+                one(&g.model.solids, "cover").is_closed()
+                    && one(&g.model.solids, "die").is_closed()
+            );
             assert!(g.notes.is_empty(), "{}: {:?}", o.id, g.notes);
         }
         seen += 1;
@@ -263,7 +253,7 @@ fn the_built_in_outlines_have_a_cover() {
 #[test]
 fn the_cover_fades_with_the_body() {
     for form in ["raised_cover", "flat_cover"] {
-        let view = component::drawn(&made(&small(form, "[inside]")), Faces::All);
+        let view = component::drawn(&make(&small(form, "[inside]")), Faces::All);
         let styles = PinStyles {
             body: Style::faded(0.3),
             ..PinStyles::default()
@@ -286,9 +276,9 @@ fn the_mark_of_ball_a1_is_never_in_the_air() {
     for side in [5.0, 6.0, 8.0, 10.0, 12.0, 14.0, 16.0, 20.0, 30.0] {
         let text =
             small("raised_cover", "").replace("D = 10\nE = 12", &format!("D = {side}\nE = {side}"));
-        let g = made(&text);
-        let (lo, hi) = solid(&g, "pin1_mark").bounds();
-        let cover = solid(&g, "cover");
+        let g = make(&text);
+        let (lo, hi) = one(&g.model.solids, "pin1_mark").bounds();
+        let cover = one(&g.model.solids, "cover");
         let reach = lo[0].abs().max(hi[1].abs());
         let inner = hi[0].abs().min(lo[1].abs());
         let top = cover.bounds().1[2];
@@ -327,7 +317,7 @@ fn a_reference_size_of_the_cover_follows_the_body() {
         let body = "D = [9.9, 10, 10.1]\nE = [11.9, 12, 12.1]";
         let text = small(form, rows).replace("D = 10\nE = 12", body);
         for (pick, x) in [(Pick::Min, 11.9), (Pick::Nom, 12.0), (Pick::Max, 12.0)] {
-            let (lo, hi) = solid(&made_at(&text, pick), "cover").bounds();
+            let (lo, hi) = one(&make_at(&text, pick).model.solids, "cover").bounds();
             assert!(near(hi[0] - lo[0], x), "{form} {pick:?}: {}", hi[0] - lo[0]);
         }
         let large = text.replace("E4 = 12", "E4 = 12.5");
@@ -362,5 +352,5 @@ fn a_plain_name_of_a_grid_of_balls_has_no_metal_cover() {
     }
     let lids = footprint_tools::lookup::find("FCBGA-841-24x24-0.8").expect("a built-in outline");
     let made = generate(&lids[0].spec, Pick::Nom, &BTreeMap::new()).expect("a package");
-    solid(&made, "cover");
+    one(&made.model.solids, "cover");
 }

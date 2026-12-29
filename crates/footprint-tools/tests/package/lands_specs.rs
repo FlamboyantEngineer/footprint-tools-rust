@@ -1,32 +1,10 @@
 //! Specs whose keys, rows and settings do not fit together: an error or a note, never silence.
 
-use std::collections::BTreeMap;
-
+use crate::common::{make, refused, try_make, try_make_with};
 use footprint_tools::ipc::Density;
 use footprint_tools::package::Lead;
 use footprint_tools::spec::Corners;
-use footprint_tools::{Error, Generated, Pick, Settings, Spec, generate_with};
-
-fn with(text: &str, settings: Settings) -> Result<Generated, Error> {
-    generate_with(
-        &Spec::from_toml(text)?,
-        Pick::Nom,
-        &BTreeMap::new(),
-        &settings,
-    )
-}
-
-fn make(text: &str) -> Generated {
-    with(text, Settings::default()).unwrap_or_else(|e| panic!("{text}: {e}"))
-}
-
-fn refused(text: &str) -> String {
-    match with(text, Settings::default()) {
-        Err(Error::Invalid(m) | Error::Field { message: m, .. }) => m,
-        Err(e) => panic!("{text}: {e}"),
-        Ok(g) => panic!("{text}: made {}", g.footprint.name),
-    }
-}
+use footprint_tools::{Error, Settings};
 
 const QFN16: &str = "family = { type = 'no_lead_quad', pins_x = 4, pins_y = 4 }\n[dims]\nA = 0.9\nb = 0.25\nD = 3.0\nE = 3.0\ne = 0.5\nL = 0.4\n";
 const QFN32: &str = "jedec = 'QFN-32-5x5-0.5'\n[pins.exposed]\n";
@@ -35,7 +13,7 @@ const QFN32: &str = "jedec = 'QFN-32-5x5-0.5'\n[pins.exposed]\n";
 fn an_exposed_pad_needs_both_rows() {
     let missing = |text: String, row: &str| {
         assert_eq!(
-            with(&text, Settings::default()).err(),
+            try_make(&text).err(),
             Some(Error::MissingDimension(row.to_owned())),
             "{text}"
         );
@@ -95,9 +73,9 @@ fn a_paste_margin_leaves_paste() {
             ..Settings::default()
         };
         let spec = |m: f64| {
-            with(
+            try_make_with(
                 &format!("jedec = 'QFN-16-3x3-0.5'\nfootprint = {{ paste_margin = {m} }}"),
-                settings,
+                &settings,
             )
         };
         assert!(spec(-0.05).is_ok());
@@ -142,7 +120,7 @@ fn the_density_setting_goes_by_the_family_that_is_made() {
             density,
             ..Settings::default()
         };
-        with(text, settings).unwrap().footprint
+        try_make_with(text, &settings).unwrap().footprint
     };
     let bga = "jedec = 'BGA-64-5x5-0.5'\n";
     let stray = format!("{bga}footprint = {{ drawn = {{ outer = 5, inner = 3, width = 0.3 }} }}");

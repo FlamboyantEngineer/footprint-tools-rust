@@ -3,17 +3,9 @@
 
 use std::collections::BTreeMap;
 
+use crate::common::{make, solid};
 use footprint_tools::solid::Solid;
-use footprint_tools::{Generated, Pick, Spec, generate};
-
-fn made(spec: &str) -> Generated {
-    let spec = Spec::from_toml(spec).expect("a spec");
-    generate(&spec, Pick::Nom, &BTreeMap::new()).expect("a package")
-}
-
-fn solid<'a>(g: &'a Generated, name: &str) -> &'a Solid {
-    (g.model.solids.iter().find(|s| s.name == name)).unwrap_or_else(|| panic!("no {name}"))
-}
+use footprint_tools::{Pick, Spec, generate};
 
 /// Ends along X of what a solid has at a height, from the edges that cross it.
 fn across(s: &Solid, z: f64) -> [f64; 2] {
@@ -40,7 +32,7 @@ fn a_foot_is_measured_at_the_gauge_plane() {
         ("LQFP-48-7x7-0.5", 0.60),
         ("MS-013-AA", 0.835),
     ] {
-        let g = made(&format!("jedec = \"{id}\""));
+        let g = make(&format!("jedec = \"{id}\""));
         let lead = solid(&g, "pin_1");
         let tip = lead.bounds().0[0];
         let length = across(lead, 0.25)[1] - tip;
@@ -52,11 +44,11 @@ fn a_foot_is_measured_at_the_gauge_plane() {
 #[test]
 fn leads_leave_the_body_where_asked() {
     let top = |exit: &str| {
-        let g = made(&format!("jedec = \"MS-012-AA\"\n[body]\n{exit}"));
+        let g = make(&format!("jedec = \"MS-012-AA\"\n[body]\n{exit}"));
         solid(&g, "pin_1").bounds().1[2] - g.package.body.z0
     };
     let height = {
-        let g = made("jedec = \"MS-012-AA\"");
+        let g = make("jedec = \"MS-012-AA\"");
         g.package.body.z1 - g.package.body.z0
     };
     let moved = top("lead_exit = 0.6") - top("lead_exit = 0.4");
@@ -69,7 +61,7 @@ fn leads_leave_the_body_where_asked() {
 /// FP-BODY-2.4: a ball touches the board with its round end.
 #[test]
 fn a_ball_is_round_at_the_board() {
-    let g = made(
+    let g = make(
         "[family]\ntype = 'bga'\nrows = 2\ncols = 2\n[dims]\nA = 1.5\nA1 = 0.3\nb = 0.4\nD = 3\nE = 3\ne = 0.8",
     );
     let ball = solid(&g, "pin_A1");
@@ -82,7 +74,7 @@ fn a_ball_is_round_at_the_board() {
 /// FP-BODY-2.6: the pad of a leaded package is flush with its body.
 #[test]
 fn an_exposed_pad_is_flush_with_a_leaded_body() {
-    let g = made(
+    let g = make(
         "[family]\ntype = 'gull_wing_dual'\npins = 8\n[dims]\nA = 1.7\nA1 = 0.08\nb = 0.4\nc = 0.2\nD = 4.9\nE = 6\nE1 = 3.9\ne = 1.27\nL = 0.6\nE2 = 2.4\nD2 = 3.1",
     );
     let (lo, hi) = solid(&g, "pin_9").bounds();
@@ -96,7 +88,7 @@ fn an_exposed_pad_is_flush_with_a_leaded_body() {
 /// The first lead of an SOT-143 is wider and closer to the second one.
 #[test]
 fn a_shifted_lead_stands_on_its_shifted_land() {
-    let g = made("jedec = \"SOT-143\"");
+    let g = make("jedec = \"SOT-143\"");
     let (lo, hi) = solid(&g, "pin_1").bounds();
     let middle = f64::midpoint(lo[1], hi[1]);
     let land = &g.footprint.lands[0];

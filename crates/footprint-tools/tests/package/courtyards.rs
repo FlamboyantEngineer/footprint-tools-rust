@@ -1,8 +1,10 @@
 //! The courtyard goes around the part and its lands, and around nothing else (FP-ART-1.6).
 
 use std::collections::BTreeMap;
+use std::sync::Mutex;
 
-use footprint_tools::{Pick, Spec, generate, jedec};
+use crate::outlines;
+use footprint_tools::{Pick, Spec, generate};
 
 /// How far a courtyard can be off: its edges are on a grid of 0.01 mm, and what is printed on a part
 /// stands 0.02 mm out of it.
@@ -10,8 +12,8 @@ const NEAR: f64 = 0.021;
 
 #[test]
 fn every_courtyard_fits_the_part_and_its_lands() {
-    let mut wrong = Vec::new();
-    for outline in jedec::outlines() {
+    let wrong = Mutex::new(Vec::new());
+    outlines::each_outline(|outline| {
         let id = &outline.id;
         let spec = Spec::from_toml(&format!("jedec = \"{id}\"")).expect("a spec");
         let made =
@@ -49,8 +51,10 @@ fn every_courtyard_fits_the_part_and_its_lands() {
             b[1] - hi[1] - excess,
         ];
         if off.iter().any(|d| d.abs() > NEAR) {
-            wrong.push(format!("{id}: {off:.3?}"));
+            let line = format!("{id}: {off:.3?}");
+            wrong.lock().expect("no other failed").push(line);
         }
-    }
+    });
+    let wrong = wrong.into_inner().expect("none failed");
     assert!(wrong.is_empty(), "{}\n{}", wrong.len(), wrong.join("\n"));
 }

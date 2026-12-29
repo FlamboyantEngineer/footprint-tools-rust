@@ -1,23 +1,9 @@
 //! Lands after the pin map: shapes, the pin 1 mark, numbers, holes, paste and vias.
 
-use std::collections::BTreeMap;
-
+use crate::common::{make, refused, try_make};
 use footprint_tools::footprint::{Draw, Layer};
 use footprint_tools::package::{Land, LandShape};
-use footprint_tools::{Error, Generated, Pick, Settings, Spec, generate_with};
-
-fn with(text: &str, settings: Settings) -> Result<Generated, Error> {
-    generate_with(
-        &Spec::from_toml(text)?,
-        Pick::Nom,
-        &BTreeMap::new(),
-        &settings,
-    )
-}
-
-fn make(text: &str) -> Generated {
-    with(text, Settings::default()).unwrap_or_else(|e| panic!("{text}: {e}"))
-}
+use footprint_tools::{Error, Generated};
 
 const CUSTOM: &str = "family = { type = 'custom' }\ndims = { A = 1.0, D = 5.0, E = 5.0 }\n";
 
@@ -138,14 +124,6 @@ fn the_pin_1_dot_keeps_clear_of_other_copper_and_holes() {
         let (at, r) = dot(&g);
         assert!(at[0] + r <= -4.7 || at[1] - r >= 2.405, "{at:?} {more}");
         assert!(at[0] < 0.0 && at[1] > 0.0);
-    }
-}
-
-fn refused(text: &str) -> String {
-    match with(text, Settings::default()) {
-        Err(Error::Invalid(m) | Error::Field { message: m, .. }) => m,
-        Err(e) => panic!("{text}: {e}"),
-        Ok(g) => panic!("{text}: made {}", g.footprint.name),
     }
 }
 
@@ -288,13 +266,10 @@ fn copper_under_the_mask_closes_a_narrow_slit() {
 #[test]
 fn a_grid_of_vias_that_fits_exactly_is_whole() {
     let grid = |side: f64, pitch: &str| {
-        with(
-            &format!(
-                "jedec = 'QFN-64-9x9-0.5'\ndims = {{ D2 = {side}, E2 = {side} }}\n\
+        try_make(&format!(
+            "jedec = 'QFN-64-9x9-0.5'\ndims = {{ D2 = {side}, E2 = {side} }}\n\
                  [pins.exposed]\nvias = {{ drill = 0.3, diameter = 0.6, pitch = {pitch} }}"
-            ),
-            Settings::default(),
-        )
+        ))
         .map(|g| {
             (g.footprint.lands.iter())
                 .filter(|l| l.drill.is_some())

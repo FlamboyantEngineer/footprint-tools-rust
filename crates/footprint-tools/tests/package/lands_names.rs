@@ -2,8 +2,9 @@
 
 use std::collections::BTreeMap;
 
+use crate::outlines;
 use footprint_tools::spec::Naming;
-use footprint_tools::{Error, Pick, Settings, Spec, generate_with, jedec, lookup};
+use footprint_tools::{Error, Pick, Settings, Spec, generate_with, lookup};
 
 fn name(text: &str, naming: Naming) -> String {
     let settings = Settings {
@@ -76,20 +77,20 @@ fn the_class_of_a_part_is_that_of_its_prefix() {
             format!("{class}_0603_1608Metric")
         );
     }
-    for o in jedec::outlines() {
+    outlines::each_outline(|o| {
         let name = name(&format!("jedec = '{}'", o.id), Naming::Kicad);
         let family = o.family();
         let diode = family
             .prefix()
             .is_none_or(|p| p.starts_with("DIO") || p.starts_with("SOD"));
         assert!(diode || !name.starts_with("D_"), "{}: {name}", o.id);
-    }
+    });
 }
 
 /// The names of both styles are read back as the outline they were made from.
 #[test]
 fn names_of_the_built_in_outlines_are_read_back() {
-    for o in jedec::outlines() {
+    outlines::each_outline(|o| {
         for naming in [Naming::Ipc, Naming::Kicad] {
             let name = name(&format!("jedec = '{}'", o.id), naming);
             let found = lookup::find(&name).unwrap_or_else(|e| panic!("{}: {name}: {e}", o.id));
@@ -100,7 +101,7 @@ fn names_of_the_built_in_outlines_are_read_back() {
                 found.iter().map(|c| &c.name).collect::<Vec<_>>()
             );
         }
-    }
+    });
 }
 
 #[test]

@@ -2,10 +2,11 @@
 
 use std::collections::BTreeMap;
 
+use crate::outlines;
 use footprint_tools::ipc::{Density, Heels};
 use footprint_tools::package::{Land, LandShape};
 use footprint_tools::spec::Family;
-use footprint_tools::{Generated, Pick, Settings, Spec, generate_with, jedec};
+use footprint_tools::{Generated, Pick, Settings, Spec, generate_with};
 
 fn at(spec: &Spec, density: Density) -> Generated {
     let settings = Settings {
@@ -42,7 +43,7 @@ fn clearance(a: &Land, b: &Land) -> f64 {
 
 #[test]
 fn every_outline_has_three_levels() {
-    for o in jedec::outlines() {
+    outlines::each_outline(|o| {
         let s = spec(&format!("jedec = \"{}\"", o.id));
         let [a, b, c] = Density::ALL.map(|d| at(&s, d));
         // Larger lands and courtyards from least to most material, one name each. The lands of
@@ -112,7 +113,7 @@ fn every_outline_has_three_levels() {
         }
         // The part itself is the same.
         assert_eq!(a.package.body, c.package.body);
-    }
+    });
 }
 
 #[test]

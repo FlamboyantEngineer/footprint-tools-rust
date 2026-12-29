@@ -2,25 +2,14 @@
 
 use std::collections::BTreeMap;
 
+use crate::common::{extra_pad, refused, try_make};
+use crate::outlines;
 use ecad_model::board::PadShape;
 use footprint_tools::package::{Land, LandShape, Lead, Side};
 use footprint_tools::spec::{Corners, Naming};
 use footprint_tools::{
-    Error, Generated, Pick, Settings, Spec, codes, ecad, export, generate, generate_with, jedec,
+    Generated, Pick, Settings, Spec, codes, ecad, export, generate, generate_with,
 };
-
-fn make(text: &str) -> Result<Generated, Error> {
-    generate(&Spec::from_toml(text)?, Pick::Nom, &BTreeMap::new())
-}
-
-/// The message of a spec that must not generate.
-fn refused(text: &str) -> String {
-    match make(text) {
-        Err(Error::Invalid(m) | Error::Field { message: m, .. } | Error::Parse(m)) => m,
-        Err(e) => panic!("{text}: {e}"),
-        Ok(g) => panic!("{text}: made {}", g.footprint.name),
-    }
-}
 
 const CUSTOM: &str = "family = { type = \"custom\" }\ndims = { A = 1.0, D = 5.0, E = 5.0 }\n";
 
@@ -30,7 +19,7 @@ fn mechanical_parts_keep_the_body_without_inventing_a_contact() {
     use footprint_tools::explicit::{self, Population};
 
     let spec = Spec::from_toml(CUSTOM).expect("a spec");
-    let made = make(&spec.to_toml().expect("a TOML spec")).expect("a mechanical body");
+    let made = try_make(&spec.to_toml().expect("a TOML spec")).expect("a mechanical body");
     assert_eq!(made.package.pins.len(), 0);
     assert_eq!(made.footprint.lands.len(), 0);
     assert!(!made.polarized);
@@ -58,7 +47,7 @@ fn mechanical_parts_keep_the_body_without_inventing_a_contact() {
 #[test]
 fn mechanical_mounting_holes_stay_unplated() {
     let hole = "[footprint]\nholes = [{ at = [0.0, 0.0], diameter = 1.5 }]";
-    let made = make(&format!("{CUSTOM}{hole}")).expect("a drilled mechanical part");
+    let made = try_make(&format!("{CUSTOM}{hole}")).expect("a drilled mechanical part");
     assert_eq!(made.package.pins.len(), 0);
     assert_eq!(made.footprint.holes.len(), 1);
     let board = ecad::library_board(&made);
@@ -67,14 +56,10 @@ fn mechanical_mounting_holes_stay_unplated() {
     assert_eq!(board.pads[0].number, "");
 }
 
-fn pad(number: &str, more: &str) -> String {
-    format!("[[pins.extra]]\nnumber = \"{number}\"\nsize = [1.0, 1.0]\n{more}\n")
-}
-
 #[test]
 fn a_stated_corner_radius_reaches_the_board() {
     let radius = |text: &str, number: &str| {
-        let g = make(text).expect("generates");
+        let g = try_make(text).expect("generates");
         let land = g.footprint.lands.iter().find(|l| l.number == number);
         match ecad::pads(land.expect("the land"))[0].shape {
             PadShape::RoundRect { corner_radius } => corner_radius,
@@ -95,7 +80,7 @@ fn a_stated_corner_radius_reaches_the_board() {
     assert_eq!(radius(qfn, "33"), 250_000);
     let wide = "jedec = \"MS-012-AA\"\n[pins.overrides]\n1 = { size = [2.0, 2.0] }";
     assert_eq!(radius(wide, "1"), 250_000);
-    let g = make(&format!("{qfn}[pins.exposed]\npaste_grid = [1, 1]")).expect("generates");
+    let g = try_make(&format!("{qfn}[pins.exposed]\npaste_grid = [1, 1]")).expect("generates");
     let ep = g.footprint.lands.last().expect("the pad");
     let window = ep.opening(&ep.paste.as_ref().expect("a window")[0]);
     assert!(
@@ -107,10 +92,13 @@ fn a_stated_corner_radius_reaches_the_board() {
 #[test]
 fn the_exposed_pad_of_a_custom_package_follows_its_pads() {
     let numbers = |pads: &[&str], more: &str| -> Vec<String> {
-        let pads: String = pads.iter().map(|n| pad(n, "at = [2.0, 0.0]")).collect();
+        let pads: String = pads
+            .iter()
+            .map(|n| extra_pad(n, "at = [2.0, 0.0]"))
+            .collect();
         let text =
             format!("{CUSTOM}{more}\n{pads}").replace("E = 5.0", "E = 5.0, D2 = 2.0, E2 = 2.0");
-        let g = make(&text).expect("generates");
+        let g = try_make(&text).expect("generates");
         g.footprint.lands.iter().map(|l| l.number.clone()).collect()
     };
     assert_eq!(numbers(&["1", "2"], ""), ["1", "2", "3"]);
@@ -126,7 +114,7 @@ fn a_position_is_missing_or_merged_only_where_it_is() {
     let twice = "merge = [{ pins = [\"5\", \"6\"] }, { pins = [\"6\", \"7\"] }]";
     assert!(refused(&format!("{soic}{twice}")).contains("\"6\""));
     let bga = "jedec = \"BGA-64-5x5-0.5\"\n[pins]\n";
-    assert!(make(&format!("{bga}missing = [\"C3:F6\", \"A1\"]")).is_ok());
+    assert!(try_make(&format!("{bga}missing = [\"C3:F6\", \"A1\"]")).is_ok());
     assert!(refused(&format!("{bga}missing = [\"W30:Y31\"]")).contains("W30:Y31"));
 }
 
@@ -135,7 +123,7 @@ fn a_merge_uses_the_first_listed_position_still_present() {
     let text = "jedec = 'MS-012-AA'\n[pins]\n\
         numbers = ['1', '2', '3', '4', 'A', 'B', 'C', '8']\n\
         missing = ['7']\nmerge = [{ pins = ['7', '6', '5'], pad = 'separate' }]\n";
-    let made = make(text).expect("two joined positions");
+    let made = try_make(text).expect("two joined positions");
     let pin = &made.package.pins[4];
     assert_eq!(pin.id, "6");
     assert_eq!(pin.lands.len(), 2);
@@ -144,7 +132,7 @@ fn a_merge_uses_the_first_listed_position_still_present() {
 
     let edits = "rename = { 5 = 'ignored', 6 = 'OUT' }\n\
         overrides = { 6 = { size = [1.5, 0.5] } }\nno_lead = ['6']";
-    let edited = make(&format!("{text}{edits}")).expect("edits of the merged pin");
+    let edited = try_make(&format!("{text}{edits}")).expect("edits of the merged pin");
     let pin = &edited.package.pins[4];
     assert!(pin.leads.is_empty(), "{:?}", pin.leads);
     assert_eq!(pin.lands.len(), 2);
@@ -158,7 +146,7 @@ fn a_merge_uses_the_first_listed_position_still_present() {
 fn units_are_for_the_dimension_table_only() {
     let mil =
         "units = \"mil\"\nfamily = { type = \"custom\" }\ndims = { A = 40, D = 200, E = 200 }\n";
-    let g = make(&format!("{mil}{}", pad("1", "at = [2.0, 0.0]"))).expect("generates");
+    let g = try_make(&format!("{mil}{}", extra_pad("1", "at = [2.0, 0.0]"))).expect("generates");
     assert!((g.package.body.x - 5.08).abs() < 1e-9);
     let l = &g.footprint.lands[0];
     assert_eq!((l.center, l.size), ([2.0, 0.0], [1.0, 1.0]));
@@ -186,7 +174,7 @@ fn the_height_is_that_of_the_highest_part_at_its_maximum() {
 #[test]
 fn exports_of_holes_and_of_nothing() {
     let holes = "[footprint]\nholes = [{ at = [1.5, 2.0], diameter = 0.94 }]";
-    let g = make(&format!("{CUSTOM}{holes}\n{}", pad("1", ""))).expect("generates");
+    let g = try_make(&format!("{CUSTOM}{holes}\n{}", extra_pad("1", ""))).expect("generates");
     let svg = export::svg::write(&g.footprint);
     assert!(
         svg.contains("cx=\"1.5000\" cy=\"-2.0000\" r=\"0.4700\""),
@@ -215,13 +203,13 @@ fn clearance(a: &Land, b: &Land) -> f64 {
 #[test]
 fn an_exposed_pad_keeps_clear_of_gull_wing_leads() {
     let lqfp = |more: &str| {
-        make(&format!("jedec = \"LQFP-48-7x7-0.5\"\n{more}"))
+        try_make(&format!("jedec = \"LQFP-48-7x7-0.5\"\n{more}"))
             .expect("generates")
             .footprint
             .lands
     };
     let soic = |more: &str| {
-        make(&format!("jedec = \"MS-012-AA\"\n{more}"))
+        try_make(&format!("jedec = \"MS-012-AA\"\n{more}"))
             .expect("generates")
             .footprint
             .lands
@@ -284,7 +272,7 @@ fn vias_need_a_pitch_or_positions() {
         assert!(refused(&qfn(vias)).contains("pitch"), "{vias}");
     }
     let count = |vias: &str| {
-        let g = make(&qfn(vias)).expect("generates");
+        let g = try_make(&qfn(vias)).expect("generates");
         g.footprint.lands.len() - 33
     };
     assert_eq!(count(", positions = [[0.0, 0.0]]"), 1);
@@ -310,7 +298,7 @@ fn the_silkscreen_stays_inside_the_courtyard() {
         dfn && (points.iter()).all(|p| p[0] < hi[0] && p[1] > lo[1] && p[0] > lo[0] - 0.5)
     };
     let inside = |text: &str, what: &str| {
-        let f = make(text)
+        let f = try_make(text)
             .unwrap_or_else(|e| panic!("{what}: {e}"))
             .footprint;
         let [lo, hi] = f.courtyard;
@@ -351,7 +339,7 @@ fn the_silkscreen_stays_inside_the_courtyard() {
         }
         lines
     };
-    for o in jedec::outlines() {
+    outlines::each_outline(|o| {
         for density in ["A", "B", "C"] {
             let text = format!(
                 "jedec = \"{}\"\nfootprint.ipc.density = \"{density}\"",
@@ -359,7 +347,7 @@ fn the_silkscreen_stays_inside_the_courtyard() {
             );
             inside(&text, &format!("{} {density}", o.id));
         }
-    }
+    });
     // The outline of an SOIC is still there at level C, and a wide pen stays inside too.
     let soic = "jedec = \"MS-012-AA\"\nfootprint.ipc.density = \"C\"";
     assert!(inside(soic, "SOIC") >= 2);
@@ -407,7 +395,9 @@ fn kicad_names_count_the_pins_of_the_package() {
     let made = name(qfn);
     assert!(made.starts_with("QFN-30-1EP_"), "{made}");
     // The IPC name counts the pads.
-    let g = make(include_str!("../../../../examples/specs/power-so8-fused.toml"));
+    let g = try_make(include_str!(
+        "../../../../examples/specs/power-so8-fused.toml"
+    ));
     let made = g.expect("generates").footprint.name;
     assert!(made.ends_with("-5N"), "{made}");
 }
@@ -453,10 +443,14 @@ fn the_drawing_rounds_the_other_corners_of_an_angled_land() {
 
 #[test]
 fn notes_tell_what_the_spec_did_not_get() {
-    let coded = |text: &str| make(text).unwrap_or_else(|e| panic!("{text}: {e}")).notes;
+    let coded = |text: &str| {
+        try_make(text)
+            .unwrap_or_else(|e| panic!("{text}: {e}"))
+            .notes
+    };
     let notes =
         |text: &str| -> Vec<String> { coded(text).into_iter().map(|n| n.message).collect() };
-    for o in jedec::outlines() {
+    outlines::each_outline(|o| {
         let own = notes(&format!("jedec = \"{}\"", o.id));
         // Only a pad that is wide for its package or a fine pitch takes something off the lands,
         // and a tight one off the holes.
@@ -475,7 +469,7 @@ fn notes_tell_what_the_spec_did_not_get() {
             "{}: {own:?}",
             o.id
         );
-    }
+    });
     // FP-CONV-3.6: a code tells the kinds apart, and the items what a note is about.
     let codes = |text: &str| -> Vec<(String, Vec<String>)> {
         coded(text).into_iter().map(|n| (n.code, n.items)).collect()
@@ -518,9 +512,9 @@ fn notes_tell_what_the_spec_did_not_get() {
 fn joined_pins_through_the_board_keep_their_holes() {
     let header = "family = { type = 'header', prefix = 'HDRV', rows = 2, pins = 5 }\ndims = { A = 11.5, e = 2.54 }\n";
     for part in ["jedec = 'DIP-8'\n", "jedec = 'TO-220-3'\n", header] {
-        let apart = make(part).expect("generates");
+        let apart = try_make(part).expect("generates");
         let merge = "[pins]\nmerge = [{ pins = ['1', '2'] }]";
-        let made = make(&format!("{part}{merge}")).expect("generates");
+        let made = try_make(&format!("{part}{merge}")).expect("generates");
         let holes = |g: &Generated| {
             g.footprint
                 .lands
@@ -556,7 +550,7 @@ fn joined_pins_through_the_board_keep_their_holes() {
 #[test]
 fn a_note_names_pads_that_overlap() {
     let overlap = |text: &str| {
-        let made = make(text).expect("generates");
+        let made = try_make(text).expect("generates");
         let own = (made.notes.into_iter()).filter(|n| n.code == codes::PADS_OVERLAP);
         own.map(|n| n.message).collect::<Vec<_>>()
     };
@@ -566,19 +560,19 @@ fn a_note_names_pads_that_overlap() {
     assert_eq!(overlap(soic), [""; 0]);
     // Pads of one number are one contact, and a pad without a number is no contact.
     let mut both = String::from(CUSTOM);
-    both += &pad("1", "");
-    both += &pad("1", "at = [0.5, 0.0]");
-    both += &pad("", "at = [0.0, 0.5]");
+    both += &extra_pad("1", "");
+    both += &extra_pad("1", "at = [0.5, 0.0]");
+    both += &extra_pad("", "at = [0.0, 0.5]");
     assert_eq!(overlap(&both), [""; 0]);
     // The boxes around these two meet, and they do not.
     let mut round = String::from(CUSTOM);
-    round += &pad("1", "shape = 'circle'");
-    round += &pad("2", "shape = 'circle'\nat = [0.8, 0.8]");
+    round += &extra_pad("1", "shape = 'circle'");
+    round += &extra_pad("2", "shape = 'circle'\nat = [0.8, 0.8]");
     assert_eq!(overlap(&round), [""; 0]);
     let near = round.replace("0.8, 0.8", "0.6, 0.6");
     assert_eq!(overlap(&near), ["pads overlap: 1 and 2"]);
     let many: String = (0..20)
-        .map(|k| pad(&k.to_string(), "at = [0.0, 0.0]"))
+        .map(|k| extra_pad(&k.to_string(), "at = [0.0, 0.0]"))
         .collect();
     let many = overlap(&format!("{CUSTOM}{many}"));
     assert_eq!(many.len(), 1);
@@ -588,7 +582,7 @@ fn a_note_names_pads_that_overlap() {
 /// FP-LAND-4.4: no built-in outline has lands over each other at any density level.
 #[test]
 fn no_built_in_outline_has_pads_that_overlap() {
-    for outline in jedec::outlines() {
+    outlines::each_outline(|outline| {
         for density in footprint_tools::ipc::Density::ALL {
             let spec = Spec {
                 jedec: Some(outline.id.clone()),
@@ -607,5 +601,5 @@ fn no_built_in_outline_has_pads_that_overlap() {
                 made.notes
             );
         }
-    }
+    });
 }

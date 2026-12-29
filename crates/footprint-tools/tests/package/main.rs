@@ -6,6 +6,7 @@ mod catalog;
 mod ceramic_lids;
 mod chips_and_inductors;
 mod coincident;
+mod common;
 mod component;
 mod courtyards;
 mod density;

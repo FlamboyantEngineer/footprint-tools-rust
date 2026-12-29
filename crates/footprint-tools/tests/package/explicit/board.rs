@@ -1,21 +1,16 @@
 //! Boards of footprints: the reference text, and the board around free-form pads.
 
-use std::collections::BTreeMap;
-
-use ecad_model::board::{Board, Component, Pad, PadShape, TextRole};
-use ecad_model::geometry::{Contour, Point, Polygon, Shape, Size, mm};
-use ecad_model::layer::{Layer, LayerSpan, Side};
-use footprint_tools::{Generated, Pick, Settings, Spec, ecad, generate_with};
-
-fn generate(text: &str) -> Generated {
-    let spec = Spec::from_toml(text).expect("a spec");
-    generate_with(&spec, Pick::Nom, &BTreeMap::new(), &Settings::default()).expect("generates")
-}
+use super::fixture::{board, pad};
+use crate::common::make;
+use ecad_model::board::{Board, Pad, PadShape, TextRole};
+use ecad_model::geometry::{Contour, Point, Polygon, Shape, mm};
+use ecad_model::layer::{Layer, Side};
+use footprint_tools::ecad;
 
 /// FP-FILE-3.6: no drawing of the board shows the name of a variable.
 #[test]
 fn the_reference_text_is_the_designator() {
-    let g = generate("jedec = 'SOT-23'");
+    let g = make("jedec = 'SOT-23'");
     let board = ecad::to_board(&g.footprint, Vec::new());
     let designator = &board.components[0].designator;
     let plain: Vec<&str> = (board.texts.iter())
@@ -29,7 +24,7 @@ fn the_reference_text_is_the_designator() {
 /// FP-FILE-3.4: the reference and an asymmetric silkscreen extend past the courtyard.
 #[test]
 fn a_courtyard_does_not_clip_the_print_on_either_face() {
-    let mut fp = generate("jedec = 'SOT-23'").footprint;
+    let mut fp = make("jedec = 'SOT-23'").footprint;
     let label = fp.fields.iter_mut().find(|f| f.text == "REF**").unwrap();
     label.at = [0.0, 20.0];
     label.height = 1.0;
@@ -51,7 +46,7 @@ fn a_courtyard_does_not_clip_the_print_on_either_face() {
 /// FP-FILE-3.4: the pads alone do not give the size of a library footprint.
 #[test]
 fn a_turned_reference_counts_but_hidden_and_fabrication_text_do_not() {
-    let mut b = ecad::library_board(&generate("jedec = 'SOT-23'"));
+    let mut b = ecad::library_board(&make("jedec = 'SOT-23'"));
     b.graphics.clear();
     for text in &mut b.texts {
         text.text.position = Point::from_mm(100.0, 100.0);
@@ -82,35 +77,6 @@ fn enlarged_mask_and_paste_extend_the_board() {
     p.paste_margin_ratio = Some(0.2);
     let edge = ecad::mounted(board(vec![p]), 0.5).outlines[0].bbox();
     assert_eq!(edge.max, Point::from_mm(1.9, 1.3));
-}
-
-fn pad(number: &str, at: [f64; 2], size: [f64; 2]) -> Pad {
-    Pad {
-        component: Some(0),
-        number: number.into(),
-        position: Point::from_mm(at[0], at[1]),
-        shape: PadShape::Rect,
-        size: Size::new(mm(size[0]), mm(size[1])),
-        copper: Some(LayerSpan {
-            from: Layer::TOP_COPPER,
-            to: Layer::TOP_COPPER,
-        }),
-        mask: [true, false],
-        paste: [true, false],
-        ..Pad::default()
-    }
-}
-
-fn board(pads: Vec<Pad>) -> Board {
-    Board {
-        copper_layer_count: 2,
-        pads,
-        components: vec![Component {
-            footprint: "X".into(),
-            ..Component::default()
-        }],
-        ..Board::default()
-    }
 }
 
 fn lopsided() -> Board {

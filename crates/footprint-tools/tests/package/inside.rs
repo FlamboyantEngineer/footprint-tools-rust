@@ -1,100 +1,54 @@
 //! The lead frame and the die inside packages.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
+use crate::common::{Filled, holds, make, make_at, one, outline, points, try_make, try_make_at};
+use crate::outlines;
 use footprint_tools::component::{self, Faces, Role};
 use footprint_tools::solid::{Material, Solid};
 use footprint_tools::{Error, Generated, Pick, Spec, codes, generate, jedec};
 
-fn made(text: &str, pick: Pick) -> Result<Generated, Error> {
-    generate(&Spec::from_toml(text)?, pick, &BTreeMap::new())
-}
-
 fn part(id: &str, inside: &str) -> Generated {
-    let text = format!("jedec = \"{id}\"\n[inside]\n{inside}");
-    made(&text, Pick::Nom).unwrap_or_else(|e| panic!("{id}: {e}"))
+    make(&format!("jedec = \"{id}\"\n[inside]\n{inside}"))
 }
 
 /// The solids that `[inside]` adds to the model or changes, but for the body.
-fn inner(with: &Generated, id: &str, pick: Pick) -> Vec<Solid> {
-    let plain = made(&format!("jedec = \"{id}\""), pick).expect("generates");
-    assert_eq!(with.footprint, plain.footprint, "{id}");
+fn inner(with: &Generated, plain: &Generated) -> Vec<Solid> {
+    assert_eq!(with.footprint, plain.footprint);
     let new = |s: &&Solid| !plain.model.solids.contains(s);
     let body = |s: &&Solid| s.material == Material::Body && s.name != "die";
     let added = with.model.solids.iter().filter(|s| new(s) && !body(s));
     added.cloned().collect()
 }
 
-/// Whether a point is in a closed solid: a ray from it leaves one time more than it enters.
-fn holds(s: &Solid, p: [f64; 3]) -> bool {
-    let (lo, hi) = s.bounds();
-    if (0..3).any(|k| p[k] < lo[k] || p[k] > hi[k]) {
-        return false;
-    }
-    let way = [0.2137, 0.5311, 0.8197];
-    let minus = |a: [f64; 3], b: [f64; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
-    let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-    let cross = |a: [f64; 3], b: [f64; 3]| {
-        [
-            a[1] * b[2] - a[2] * b[1],
-            a[2] * b[0] - a[0] * b[2],
-            a[0] * b[1] - a[1] * b[0],
-        ]
-    };
-    let triangles = (0..s.faces.len()).flat_map(|i| s.face_triangles(i));
-    let crossed = triangles.filter(|t| {
-        let [a, b, c] = t.map(|i| s.vertices[i as usize]);
-        let (e, f) = (minus(b, a), minus(c, a));
-        let h = cross(way, f);
-        let det = dot(e, h);
-        let from = minus(p, a);
-        let u = dot(from, h) / det;
-        let q = cross(from, e);
-        let v = dot(way, q) / det;
-        u >= 0.0 && v >= 0.0 && u + v <= 1.0 && dot(f, q) / det > 0.0
-    });
-    crossed.count() % 2 == 1
-}
-
-/// Points all over a box, none of them on a plane that a part may have.
-fn points((lo, hi): ([f64; 3], [f64; 3])) -> impl Iterator<Item = [f64; 3]> {
-    (1..60).map(move |i| {
-        let share = [0.754_877_666, 0.569_840_291, 0.430_159_709];
-        [0, 1, 2].map(|k| lo[k] + (f64::from(i) * share[k]).fract() * (hi[k] - lo[k]))
-    })
-}
-
 /// FP-BODY-7.9: every point of the plain body is in one solid only, and none of the body is lost but for
 /// the space around the die in ceramic.
-fn fills(with: &Generated, id: &str, pick: Pick, leadframe: bool) {
-    let plain = made(&format!("jedec = \"{id}\""), pick).expect("generates");
+fn fills(with: &Generated, plain: &Generated, id: &str, leadframe: bool) {
     let real = |s: &&Solid| !s.sheet && s.material != Material::Marking;
     // The mark of a chip lamp is paint, and the glaze of a resistor array a coat.
     let coat = |s: &Solid| ["cathode_mark", "glaze"].contains(&s.name.as_str());
     let plastic = |s: &&Solid| s.material == Material::Body && !coat(s);
     let sealed = |s: &Solid| ["seam", "lid"].contains(&s.name.as_str());
     let sealed = plain.model.solids.iter().any(sealed);
+    let solids: Vec<Filled<'_>> = (with.model.solids.iter().filter(real))
+        .map(Filled::new)
+        .collect();
     for body in plain.model.solids.iter().filter(plastic) {
-        let bounds = body.bounds();
-        for p in points(bounds).filter(|p| holds(body, *p)) {
-            let solids = with.model.solids.iter().filter(real);
-            let of: Vec<&Solid> = solids.filter(|s| holds(s, p)).collect();
+        let filled = Filled::new(body);
+        for p in points(body.bounds(), 59).filter(|p| filled.holds(*p)) {
+            let of = solids.iter().filter(|s| s.holds(p)).map(|s| s.solid);
+            let of: Vec<&Solid> = of.collect();
             let die = of.iter().any(|s| s.name == "die");
             let single = leadframe || die;
             let names: Vec<&str> = of.iter().map(|s| s.name.as_str()).collect();
             assert!(
                 (sealed || !of.is_empty()) && (!single || of.len() <= 1),
-                "{id} {pick:?} leadframe {leadframe}: {p:?} is in {names:?}"
+                "{id} {:?} leadframe {leadframe}: {p:?} is in {names:?}",
+                with.pick
             );
         }
     }
-}
-
-fn one<'a>(solids: &'a [Solid], name: &str) -> &'a Solid {
-    let mut found = solids.iter().filter(|s| s.name == name);
-    let first = found.next().unwrap_or_else(|| panic!("no {name}"));
-    assert!(found.next().is_none(), "two of {name}");
-    first
 }
 
 /// The heights and plans of its level faces.
@@ -141,30 +95,24 @@ fn cross(a: &[[f64; 2]], b: &[[f64; 2]]) -> bool {
 /// body, and nothing that belongs to different pins touches.
 #[test]
 fn every_outline_has_an_inside_that_shorts_nothing() {
-    let outlines = jedec::outlines();
-    let threads = std::thread::available_parallelism().map_or(4, usize::from);
-    let filled: usize = std::thread::scope(|scope| {
-        let own = |k: usize| outlines.iter().skip(k).step_by(threads);
-        let work: Vec<_> = (0..threads)
-            .map(|k| {
-                scope.spawn(move || own(k).map(|o| usize::from(checked(&o.id))).sum::<usize>())
-            })
-            .collect();
-        work.into_iter().map(|w| w.join().expect("checked")).sum()
+    let filled = AtomicUsize::new(0);
+    outlines::each_outline(|o| {
+        filled.fetch_add(usize::from(checked(&o.id)), Ordering::Relaxed);
     });
-    assert!(filled > 1850, "only {filled} of {}", outlines.len());
+    let (filled, all) = (filled.into_inner(), jedec::outlines().len());
+    assert!(filled > 1850, "only {filled} of {all}");
 }
 
 /// Checks one outline, and says whether it has an inside.
 fn checked(id: &str) -> bool {
     let mut any = false;
     for pick in [Pick::Min, Pick::Nom, Pick::Max] {
-        if made(&format!("jedec = \"{id}\""), pick).is_err() {
+        let Ok(plain) = try_make_at(&format!("jedec = \"{id}\""), pick) else {
             continue;
-        }
-        let with = made(&format!("jedec = \"{id}\"\n[inside]\n"), pick);
+        };
+        let with = try_make_at(&format!("jedec = \"{id}\"\n[inside]\n"), pick);
         let with = with.unwrap_or_else(|e| panic!("{id} {pick:?}: {e}"));
-        let solids = inner(&with, id, pick);
+        let solids = inner(&with, &plain);
         if with.model.solids.iter().all(|s| s.name != "die") {
             let said = with.notes.iter().any(|n| n.message.starts_with("inside"));
             let film = with
@@ -179,7 +127,7 @@ fn checked(id: &str) -> bool {
                     .iter()
                     .any(|n| n.message.ends_with("is one block"))
             {
-                fills(&with, id, pick, true);
+                fills(&with, &plain, id, true);
                 for s in with.model.solids.iter().filter(|s| !s.sheet) {
                     assert!(s.is_closed(), "{id} {pick:?} {}", s.name);
                 }
@@ -192,9 +140,9 @@ fn checked(id: &str) -> bool {
             [b.at[0] - b.x / 2.0, b.at[1] - b.y / 2.0, b.z0],
             [b.at[0] + b.x / 2.0, b.at[1] + b.y / 2.0, b.z1],
         );
-        fills(&with, id, pick, true);
+        fills(&with, &plain, id, true);
         let bare = format!("jedec = \"{id}\"\n[inside]\nleadframe = false");
-        fills(&made(&bare, pick).expect("generates"), id, pick, false);
+        fills(&make_at(&bare, pick), &plain, id, false);
         let note = with.notes.iter().find(|n| n.message.contains("overlap"));
         assert_eq!(note, None, "{id} {pick:?}");
         for s in with.model.solids.iter().filter(|s| !s.sheet) {
@@ -251,7 +199,7 @@ fn checked(id: &str) -> bool {
 #[test]
 fn the_die_has_the_size_and_place_asked_for() {
     let usual = part("MS-012-AA", "");
-    let solids = inner(&usual, "MS-012-AA", Pick::Nom);
+    let solids = inner(&usual, &outline("MS-012-AA"));
     let (a, b) = one(&solids, "die").bounds();
     for k in 0..2 {
         assert!((a[k] + b[k]).abs() < 1e-9, "{a:?} {b:?}");
@@ -260,7 +208,7 @@ fn the_die_has_the_size_and_place_asked_for() {
         "MS-012-AA",
         "die = [1.2, 2.0]\ndie_at = [0.1, -0.3]\ndie_thickness = 0.2",
     );
-    let solids = inner(&asked, "MS-012-AA", Pick::Nom);
+    let solids = inner(&asked, &outline("MS-012-AA"));
     let (a, b) = one(&solids, "die").bounds();
     let expected = [[-0.5, 0.7], [-1.3, 0.7]];
     for k in 0..2 {
@@ -284,7 +232,7 @@ fn a_die_too_large_is_refused() {
         "die_at = [50.0, 0.0]",
     ] {
         let text = format!("jedec = \"MS-012-AA\"\n[inside]\n{inside}");
-        let got = made(&text, Pick::Nom);
+        let got = try_make(&text);
         let at = got.as_ref().err().and_then(Error::at);
         let refused = matches!(got, Err(Error::Invalid(_)));
         let named = at.is_some_and(|at| at.starts_with("inside."));
@@ -296,7 +244,7 @@ fn a_die_too_large_is_refused() {
 #[test]
 fn a_tab_or_an_exposed_pad_carries_the_die() {
     let sot = part("SOT-223", "");
-    let solids = inner(&sot, "SOT-223", Pick::Nom);
+    let solids = inner(&sot, &outline("SOT-223"));
     let die = one(&solids, "die").bounds();
     let under = |s: &Solid| {
         let (a, b) = s.bounds();
@@ -312,7 +260,7 @@ fn a_tab_or_an_exposed_pad_carries_the_die() {
     assert_eq!(area(&tab.name), 1, "the lead with its strip and the plate");
 
     let text = "jedec = \"MS-012-AA\"\ndims = { D2 = 3.0, E2 = 2.2 }\n[inside]\n";
-    let soic = made(text, Pick::Nom).expect("generates");
+    let soic = make(text);
     assert!(soic.model.solids.iter().all(|s| s.name != "paddle"));
     let (lo, _) = one(&soic.model.solids, "die").bounds();
     let pad = soic
@@ -328,10 +276,7 @@ fn a_tab_or_an_exposed_pad_carries_the_die() {
 #[test]
 fn the_lead_frame_is_optional() {
     let names = |g: &Generated, id: &str| -> Vec<String> {
-        inner(g, id, Pick::Nom)
-            .into_iter()
-            .map(|s| s.name)
-            .collect()
+        inner(g, &outline(id)).into_iter().map(|s| s.name).collect()
     };
     let bare = part("MS-012-AA", "leadframe = false");
     assert_eq!(names(&bare, "MS-012-AA"), ["die"]);
@@ -342,10 +287,7 @@ fn the_lead_frame_is_optional() {
     assert_eq!(names(&bridge, "WOB"), Vec::<String>::new());
     let note = bridge.notes.first().expect("a note");
     assert!(note.message.starts_with("inside is not used"), "{note:?}");
-    let bga = made(
-        include_str!("../../../../examples/specs/bga-depop.toml"),
-        Pick::Nom,
-    );
+    let bga = try_make(include_str!("../../../../examples/specs/bga-depop.toml"));
     assert!(
         bga.expect("generates")
             .model
@@ -405,7 +347,7 @@ fn the_pad_of_a_no_lead_package_is_held_by_bars() {
     };
     for (id, bars) in [("QFN-32-5x5-0.5", [1, 1]), ("DFN-8-3x3-0.65", [0, 1])] {
         let g = part(id, "");
-        let solids = inner(&g, id, Pick::Nom);
+        let solids = inner(&g, &outline(id));
         // What the inside changes is the pad.
         assert_eq!(solids.len(), 2, "{id}");
         let pad = solids.iter().find(|s| s.name.starts_with("pin_"));
@@ -433,7 +375,7 @@ fn the_pad_of_a_no_lead_package_is_held_by_bars() {
 #[test]
 fn the_die_of_a_flange_mounted_part_lies_on_the_flange() {
     let g = part("TO-220-3", "die = [3.0, 2.5]");
-    let solids = inner(&g, "TO-220-3", Pick::Nom);
+    let solids = inner(&g, &outline("TO-220-3"));
     let (flange, _) = one(&g.model.solids, "flange").bounds();
     // It stands with its plastic in front of the metal, towards -Y.
     let (lo, hi) = one(&solids, "die").bounds();
@@ -464,14 +406,14 @@ fn the_die_of_a_flange_mounted_part_lies_on_the_flange() {
 
     // Where the plastic covers the metal, there is more of it than its back, short of the hole.
     let g = part("TO-247-3", "");
-    let solids = inner(&g, "TO-247-3", Pick::Nom);
+    let solids = inner(&g, &outline("TO-247-3"));
     let (flange, die) = (
         one(&solids, "flange").bounds(),
         one(&solids, "die").bounds(),
     );
     assert!((flange.0[1] - die.1[1]).abs() < 1e-9 && flange.1[1] - flange.0[1] > 1.0);
     let too_high = "jedec = \"TO-220-3\"\n[inside]\ndie_at = [0.0, 17.0]";
-    assert!(matches!(made(too_high, Pick::Nom), Err(Error::Invalid(_))));
+    assert!(matches!(try_make(too_high), Err(Error::Invalid(_))));
 }
 
 fn bounds(g: &Generated, name: &str) -> ([f64; 3], [f64; 3]) {
@@ -514,7 +456,7 @@ fn a_resistor_has_its_element_on_the_ceramic() {
     let (lo, hi) = bounds(&set, "resistive");
     assert!((hi[0] - lo[0] - 0.8).abs() < 1e-9 && (hi[2] - lo[2] - 0.02).abs() < 1e-9);
     let large = "jedec = \"0805\"\n[inside]\ndie = [0.8, 2.0]";
-    let Err(Error::Invalid(said)) = made(large, Pick::Nom) else {
+    let Err(Error::Invalid(said)) = try_make(large) else {
         panic!("a wide element is taken");
     };
     assert!(said.contains("resistive element"), "{said}");
@@ -554,7 +496,7 @@ fn a_tantalum_capacitor_has_a_pellet() {
     );
     assert!(cathode.0[0] < pellet.1[0] && cathode.1[2] > pellet.1[2]);
     let large = "jedec = \"EIA-7343-31\"\n[inside]\ndie_thickness = 5.0";
-    assert!(matches!(made(large, Pick::Nom), Err(Error::Invalid(_))));
+    assert!(matches!(try_make(large), Err(Error::Invalid(_))));
 }
 
 /// FP-BODY-7.14: an in-line bridge has two dies on the plate of its first lead, and one on each of the
@@ -616,7 +558,7 @@ fn what_shows_through_the_body_is_put_together() {
 fn the_metal_in_a_lamp_is_on_its_own_lead() {
     for pick in [Pick::Min, Pick::Nom, Pick::Max] {
         let text = "jedec = \"LED-3528-2\"\n[inside]\n";
-        let with = made(text, pick).expect("generates");
+        let with = make_at(text, pick);
         let first = one(&with.model.solids, "pin_1").bounds();
         let second = one(&with.model.solids, "pin_2").bounds();
         let die = one(&with.model.solids, "die").bounds();
@@ -660,8 +602,8 @@ fn a_dip_has_its_leads_run_along_the_body() {
         "MS-015-AH",
     ] {
         for pick in [Pick::Min, Pick::Nom, Pick::Max] {
-            let with = made(&format!("jedec = \"{id}\"\n[inside]\n"), pick).expect("generates");
-            let plain = made(&format!("jedec = \"{id}\""), pick).expect("generates");
+            let with = make_at(&format!("jedec = \"{id}\"\n[inside]\n"), pick);
+            let plain = make_at(&format!("jedec = \"{id}\""), pick);
             let solids = &with.model.solids;
             let frame = one(solids, "paddle").bounds();
             let die = one(solids, "die").bounds();
@@ -707,7 +649,7 @@ fn the_leads_of_a_metal_case_are_isolated() {
         "TO-267-3",
     ] {
         for pick in [Pick::Min, Pick::Nom, Pick::Max] {
-            let with = made(&format!("jedec = \"{id}\"\n[inside]\n"), pick).expect("generates");
+            let with = make_at(&format!("jedec = \"{id}\"\n[inside]\n"), pick);
             let solids = &with.model.solids;
             let (case, flange) = (one(solids, "body"), one(solids, "flange"));
             let rings: Vec<&Solid> = solids.iter().filter(|s| s.name == "insulator").collect();
@@ -725,7 +667,7 @@ fn the_leads_of_a_metal_case_are_isolated() {
                 }
             }
             let (die, hollow) = (one(solids, "die"), case.volume());
-            let whole = made(&format!("jedec = \"{id}\""), pick).expect("generates");
+            let whole = make_at(&format!("jedec = \"{id}\""), pick);
             assert!(
                 hollow < 0.5 * one(&whole.model.solids, "body").volume(),
                 "{id}"
@@ -763,7 +705,7 @@ fn many<'a>(g: &'a Generated, name: &str) -> Vec<&'a Solid> {
 
 /// Whether two solids share space, seen from points all over the first.
 fn share(a: &Solid, b: &Solid) -> bool {
-    points(a.bounds()).any(|p| holds(a, p) && holds(b, p))
+    points(a.bounds(), 59).any(|p| holds(a, p) && holds(b, p))
 }
 
 /// FP-BODY-7.21: a crystal has a quartz in its hollow case, on two mounts or on its two leads, and an
@@ -779,7 +721,7 @@ fn a_crystal_has_its_quartz_on_what_holds_it() {
         ("OSC-DIP-14", "mount", true),
     ] {
         for pick in [Pick::Min, Pick::Nom, Pick::Max] {
-            let g = made(&format!("jedec = \"{id}\"\n[inside]\n"), pick).expect("generates");
+            let g = make_at(&format!("jedec = \"{id}\"\n[inside]\n"), pick);
             assert!(g.notes.is_empty(), "{id} {pick:?}: {:?}", g.notes);
             let quartz = one(&g.model.solids, "quartz");
             let holders: Vec<&Solid> = if held_by == "pin" {
@@ -808,10 +750,7 @@ fn a_crystal_has_its_quartz_on_what_holds_it() {
     let sized = part("XTAL-3225-4", "die = [1.5, 0.8]");
     let (lo, hi) = bounds(&sized, "quartz");
     assert!((hi[0] - lo[0] - 1.5).abs() < 1e-9 && (hi[1] - lo[1] - 0.8).abs() < 1e-9);
-    let much = made(
-        "jedec = \"XTAL-3225-4\"\n[inside]\ndie = [3.1, 0.8]",
-        Pick::Nom,
-    );
+    let much = try_make("jedec = \"XTAL-3225-4\"\n[inside]\ndie = [3.1, 0.8]");
     assert!(matches!(much, Err(Error::Invalid(m)) if m.contains("quartz")));
 }
 
@@ -831,7 +770,7 @@ fn the_leads_of_a_can_go_through_glass() {
         "TO-66",
     ] {
         for pick in [Pick::Min, Pick::Nom, Pick::Max] {
-            let g = made(&format!("jedec = \"{id}\"\n[inside]\n"), pick).expect("generates");
+            let g = make_at(&format!("jedec = \"{id}\"\n[inside]\n"), pick);
             let solids = &g.model.solids;
             let (cap, header, die) = (
                 one(solids, "body"),
@@ -858,7 +797,7 @@ fn the_leads_of_a_can_go_through_glass() {
         }
     }
     let sensor = "jedec = \"TO-18-3\"\nbody.form = \"window\"\n[inside]\n";
-    let g = made(sensor, Pick::Nom).expect("generates");
+    let g = make(sensor);
     let (cap, window) = (bounds(&g, "body"), one(&g.model.solids, "window"));
     let through = [0.01, 0.02, cap.1[2] - 0.05];
     assert!(holds(window, through) && !holds(one(&g.model.solids, "body"), through));
@@ -879,7 +818,7 @@ fn the_die_of_a_lamp_is_in_the_middle_of_its_cup() {
         ("LED-5MM-4", "pin_2"),
     ] {
         for pick in [Pick::Min, Pick::Nom, Pick::Max] {
-            let g = made(&format!("jedec = \"{id}\"\n[inside]\n"), pick).expect("generates");
+            let g = make_at(&format!("jedec = \"{id}\"\n[inside]\n"), pick);
             let ends = many(&g, "die").into_iter().map(Solid::bounds);
             let all = ends.reduce(|(a, b), (c, d)| {
                 let k = [0, 1, 2];
@@ -917,7 +856,7 @@ fn the_die_of_a_lamp_is_in_the_middle_of_its_cup() {
 fn a_ceramic_carrier_has_fingers_on_a_shelf() {
     for id in ["LCC-20", "MO-041-AB", "MS-014-AH", "MO-082-AA", "MO-114-CA"] {
         for pick in [Pick::Min, Pick::Nom, Pick::Max] {
-            let g = made(&format!("jedec = \"{id}\"\n[inside]\n"), pick).expect("generates");
+            let g = make_at(&format!("jedec = \"{id}\"\n[inside]\n"), pick);
             let (die, floor) = (bounds(&g, "die"), bounds(&g, "paddle"));
             let lid = bounds(&g, "lid");
             assert!((die.0[2] - floor.1[2]).abs() < 1e-9, "{id} {pick:?}");
@@ -945,7 +884,7 @@ fn a_ceramic_carrier_has_fingers_on_a_shelf() {
     let seam = one(&ring.model.solids, "seam");
     let (lo, hi) = seam.bounds();
     assert!(!holds(seam, [0.01, 0.02, f64::midpoint(lo[2], hi[2])]));
-    let much = made("jedec = \"LCC-20\"\n[inside]\ndie = [6.0, 6.0]", Pick::Nom);
+    let much = try_make("jedec = \"LCC-20\"\n[inside]\ndie = [6.0, 6.0]");
     assert!(matches!(much, Err(Error::Invalid(m)) if m.contains("the die")));
 }
 
@@ -963,7 +902,7 @@ fn a_small_dfn_has_its_die_on_a_ledge() {
 fn a_package_without_room_for_the_usual_die_has_no_inside() {
     let thin = "family = { type = 'tab', pins = 2 }\n\
                 dims = { A = 0.45, E = 9.9, E1 = 6.1, D = 6.6, L = 1.5, b = 0.8, c = 0.4, e = 4.58, E2 = 5.5, D2 = 5.3 }\n";
-    let plain = made(thin, Pick::Nom).expect("generates");
+    let plain = make(thin);
     let spec = Spec::from_toml(thin).expect("a spec").for_analysis();
     let with = generate(&spec, Pick::Nom, &BTreeMap::new()).expect("generates");
     assert_eq!(with.model, plain.model);
@@ -978,6 +917,6 @@ fn a_package_without_room_for_the_usual_die_has_no_inside() {
         "{notes:?}"
     );
     assert_eq!(notes[0].code, codes::NO_ROOM_INSIDE);
-    let given = made(&format!("{thin}[inside]\ndie_thickness = 0.1"), Pick::Nom);
+    let given = try_make(&format!("{thin}[inside]\ndie_thickness = 0.1"));
     assert!(matches!(given, Err(Error::Invalid(m)) if m.contains("0.100 mm thick")));
 }

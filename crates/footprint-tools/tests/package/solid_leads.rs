@@ -1,24 +1,18 @@
 //! Gull-wing leads of every built-in outline and of tight packages (FP-BODY-2.1), and what every
 //! model has to satisfy (FP-BODY-1.1).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
+use crate::common::{make, make_at};
+use crate::outlines;
 use footprint_tools::export::{step, wrl};
 use footprint_tools::model;
 use footprint_tools::package::Lead;
 use footprint_tools::solid::Solid;
-use footprint_tools::{Error, Generated, Pick, Spec, generate, jedec};
+use footprint_tools::{Error, Generated, Pick};
 
 const PICKS: [Pick; 3] = [Pick::Min, Pick::Nom, Pick::Max];
-
-fn make(text: &str, pick: Pick) -> Generated {
-    generate(
-        &Spec::from_toml(text).expect("spec"),
-        pick,
-        &BTreeMap::new(),
-    )
-    .unwrap_or_else(|e| panic!("{text}: {e}"))
-}
 
 /// Finite, closed also as triangles, and facing outward.
 fn sound(what: &str, s: &Solid) {
@@ -92,7 +86,7 @@ fn check(what: &str, g: &Generated) {
 
 #[test]
 fn every_outline_is_sound_at_every_pick() {
-    for o in jedec::outlines() {
+    outlines::each_outline(|o| {
         // Lamps take no text.
         let lines = if o.id.starts_with("LED") {
             ""
@@ -101,9 +95,9 @@ fn every_outline_is_sound_at_every_pick() {
         };
         for pick in PICKS {
             let text = format!("jedec = \"{}\"\npolarized = true\n{lines}", o.id);
-            check(&format!("{} {pick:?}", o.id), &make(&text, pick));
+            check(&format!("{} {pick:?}", o.id), &make_at(&text, pick));
         }
-    }
+    });
 }
 
 #[test]
@@ -120,7 +114,7 @@ fn every_family_is_sound_at_every_pick() {
     ];
     for text in families {
         for pick in PICKS {
-            check(&format!("{text} {pick:?}"), &make(text, pick));
+            check(&format!("{text} {pick:?}"), &make_at(text, pick));
         }
     }
 }
@@ -146,7 +140,7 @@ fn packages_with_short_leads_are_sound() {
             );
             for pick in PICKS {
                 let what = format!("{name}, c {c}, {pick:?}");
-                let g = make(&text, pick);
+                let g = make_at(&text, pick);
                 check(&what, &g);
                 let s = step::write(&g.model, &step::StepInfo::default());
                 assert!(!s.contains("NaN") && !s.contains("inf"), "{what}");
@@ -158,7 +152,7 @@ fn packages_with_short_leads_are_sound() {
 
 /// The lower edge of the foot on the board and the lead's room, for the first lead.
 fn feet(id: &str, pick: Pick) -> Option<[f64; 4]> {
-    let g = make(&format!("jedec = \"{id}\""), pick);
+    let g = make_at(&format!("jedec = \"{id}\""), pick);
     let (number, lead) = g.package.leads().next()?;
     let Lead::GullWing {
         side,
@@ -207,8 +201,8 @@ fn feet(id: &str, pick: Pick) -> Option<[f64; 4]> {
 
 #[test]
 fn feet_are_as_long_as_the_table_says() {
-    let mut seen = 0;
-    for o in jedec::outlines() {
+    let seen = AtomicUsize::new(0);
+    outlines::each_outline(|o| {
         let made = PICKS.map(|pick| feet(&o.id, pick));
         for (pick, m) in PICKS.iter().zip(&made) {
             let Some([drawn, foot, out, _]) = *m else {
@@ -219,20 +213,21 @@ fn feet_are_as_long_as_the_table_says() {
                 o.id
             );
             assert!((drawn - foot.min(out)).abs() < 1e-6, "{what}");
-            seen += 1;
+            seen.fetch_add(1, Ordering::Relaxed);
         }
         if let [Some(least), _, Some(most)] = made {
             // A foot ends where the body begins at the latest, as in a TO-277A.
             let whole = most[0] >= most[2] - 1e-9;
             assert!(most[0] > least[0] || whole, "{}: {least:?} {most:?}", o.id);
         }
-    }
+    });
+    let seen = seen.into_inner();
     assert!(seen > 60, "{seen}");
 }
 
 #[test]
 fn a_lead_inside_the_body_is_an_error() {
-    let g = make("jedec = 'SOT-23'", Pick::Nom);
+    let g = make("jedec = 'SOT-23'");
     let mut package = g.package;
     for pin in &mut package.pins {
         for lead in &mut pin.leads {

@@ -1,19 +1,9 @@
 //! Corner cases of the STEP and SVG writers (FP-FILE-1.2, FP-FILE-2.4).
 
-use std::collections::BTreeMap;
-
+use crate::common::make;
+use footprint_tools::Model;
 use footprint_tools::export::step::{self, StepInfo};
 use footprint_tools::export::svg;
-use footprint_tools::{Generated, Model, Pick, Spec, generate};
-
-fn make(text: &str) -> Generated {
-    generate(
-        &Spec::from_toml(text).expect("spec"),
-        Pick::Nom,
-        &BTreeMap::new(),
-    )
-    .expect("generates")
-}
 
 fn step_of(m: &Model) -> String {
     step::write(m, &StepInfo::default())

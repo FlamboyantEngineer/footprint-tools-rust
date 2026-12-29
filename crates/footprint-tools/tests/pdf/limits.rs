@@ -1,39 +1,11 @@
 //! PDF files that ask for more work than their size suggests.
 
-use std::fmt::Write as _;
 use std::sync::mpsc;
 use std::time::Duration;
 
+use crate::source::{file, stream};
 use footprint_tools::table::Page;
 use footprint_tools::{Error, pdf};
-
-/// A PDF file of these objects, numbered from 1. The first is the catalogue.
-fn file(objects: &[String]) -> Vec<u8> {
-    let mut out = "%PDF-1.7\n".to_owned();
-    let mut at = Vec::new();
-    for (i, o) in objects.iter().enumerate() {
-        at.push(out.len());
-        let _ = write!(out, "{} 0 obj\n{o}\nendobj\n", i + 1);
-    }
-    let table = out.len();
-    let n = objects.len() + 1;
-    let _ = write!(out, "xref\n0 {n}\n0000000000 65535 f \n");
-    for a in at {
-        let _ = writeln!(out, "{a:010} 00000 n ");
-    }
-    let _ = write!(
-        out,
-        "trailer\n<< /Size {n} /Root 1 0 R >>\nstartxref\n{table}\n%%EOF\n"
-    );
-    out.into_bytes()
-}
-
-fn stream(dict: &str, body: &str) -> String {
-    format!(
-        "<< {dict} /Length {} >>\nstream\n{body}\nendstream",
-        body.len()
-    )
-}
 
 /// The catalogue and one page that draws the form of object 5, or has it as an annotation.
 fn head(annotation: bool) -> Vec<String> {

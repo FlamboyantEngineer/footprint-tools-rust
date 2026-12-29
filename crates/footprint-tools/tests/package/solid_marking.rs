@@ -1,19 +1,10 @@
 //! Stacked markings (FP-BODY-4.4), and the pin 1 dot under them (FP-BODY-3.1, FP-BODY-4.6).
 
-use std::collections::BTreeMap;
-
+use crate::common::make;
+use crate::outlines;
 use footprint_tools::package::BodyKind;
 use footprint_tools::spec::Face;
-use footprint_tools::{Generated, Pick, Spec, generate, jedec};
-
-fn make(text: &str) -> Generated {
-    generate(
-        &Spec::from_toml(text).expect("spec"),
-        Pick::Nom,
-        &BTreeMap::new(),
-    )
-    .unwrap_or_else(|e| panic!("{text}: {e}"))
-}
+use footprint_tools::{Generated, jedec};
 
 /// A square package whose text reads along X, with these markings.
 fn marked(markings: &str) -> Generated {
@@ -99,7 +90,7 @@ fn the_dot_lies_on_the_flat_top_under_the_ink() {
     bodies.push("jedec = 'SOT-23-6'\nbody = { draft = 0.6 }".into());
     bodies.push("jedec = 'SOT-23-6'\nbody = { pin1_chamfer = 0.7 }".into());
     bodies.push("polarized = true\nfamily = { type = 'chip', prefix = 'LEDC' }\ndims = { L = 0.25, W = 0.125, T = 0.1, t = 0.05 }".into());
-    for text in bodies {
+    outlines::each(&bodies, |text| {
         let dotted = format!("{text}\npin1 = {{ kind = 'dot' }}");
         let plain = make(&dotted);
         // Lamps take no text, and that of round and standing parts is not in the plane of the dot.
@@ -115,7 +106,7 @@ fn the_dot_lies_on_the_flat_top_under_the_ink() {
         let b = &g.package.body;
         // One on the front of a standing part is tested in `chips_and_inductors.rs`.
         if b.front_mark.is_some() {
-            continue;
+            return;
         }
         let rim = match b.kind {
             BodyKind::Molded { draft, .. } => draft,
@@ -141,7 +132,7 @@ fn the_dot_lies_on_the_flat_top_under_the_ink() {
             let ink = g.model.solids.iter().find(|s| s.sheet).expect("ink");
             assert!(ink.bounds().0[2] > hi[2] + 1e-3, "{text}");
         }
-    }
+    });
     // A diameter and a centre of the spec stay as they are.
     let g = make("jedec = '0603'\npin1 = { kind = 'dot', diameter = 0.4, at = [0.1, 0.2] }");
     let dot = g

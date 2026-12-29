@@ -1,17 +1,14 @@
 //! Edits of library footprints: vias, pad stacks, stencil windows, impossible values.
 
-use std::collections::BTreeMap;
-
+use crate::common::make;
 use ecad_model::board::{Board, Component, Drill, Pad, PadCopper, PadKind, PadShape};
 use ecad_model::geometry::{Point, Size, mm};
 use ecad_model::layer::{Layer, LayerSpan};
+use footprint_tools::ecad;
 use footprint_tools::edit::{FootprintEdit, apply, changes};
-use footprint_tools::{Pick, Settings, Spec, ecad, generate_with};
 
 fn made(text: &str) -> Board {
-    let spec = Spec::from_toml(text).expect("a spec");
-    let g = generate_with(&spec, Pick::Nom, &BTreeMap::new(), &Settings::default());
-    ecad::to_board(&g.expect("generates").footprint, Vec::new())
+    ecad::to_board(&make(text).footprint, Vec::new())
 }
 
 fn edited(b: &Board, json: &str) -> Result<Board, String> {
@@ -82,10 +79,7 @@ fn pad(number: &str, x: f64, size: f64) -> Pad {
         position: Point::from_mm(x, 0.0),
         shape: PadShape::Rect,
         size: Size::new(mm(size), mm(size)),
-        copper: Some(LayerSpan {
-            from: Layer::TOP_COPPER,
-            to: Layer::TOP_COPPER,
-        }),
+        copper: Some(LayerSpan::on(Layer::TOP_COPPER)),
         ..Pad::default()
     }
 }

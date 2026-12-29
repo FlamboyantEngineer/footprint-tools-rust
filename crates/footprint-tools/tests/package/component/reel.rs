@@ -1,8 +1,8 @@
 //! Samples and windows of reels.
 
+use super::fixture::{chip, made};
 use ecad_model::Side;
 use ecad_model::geometry::{Coord, Point};
-use super::fixture::{chip, made};
 use footprint_tools::Pick;
 use footprint_tools::carrier::*;
 use footprint_tools::component::*;

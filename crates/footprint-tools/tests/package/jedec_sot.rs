@@ -2,18 +2,10 @@
 
 use std::collections::BTreeMap;
 
+use crate::common::{make, make_at, outline};
 use footprint_tools::package::Land;
 use footprint_tools::solid::Solid;
 use footprint_tools::{Generated, Pick, Spec, generate};
-
-fn picked(spec: &str, pick: Pick) -> Generated {
-    let spec = Spec::from_toml(spec).expect("a spec");
-    generate(&spec, pick, &BTreeMap::new()).expect("a package")
-}
-
-fn built_in(id: &str) -> Generated {
-    picked(&format!("jedec = \"{id}\""), Pick::Nom)
-}
 
 fn solids<'a>(g: &'a Generated, name: &str) -> Vec<&'a Solid> {
     let all: Vec<&Solid> = (g.model.solids.iter()).filter(|s| s.name == name).collect();
@@ -45,7 +37,7 @@ fn close(a: f64, b: f64) {
 /// FP-FAM-3.1: a flat lead 1 has a length and a width of its own, and its land follows both.
 #[test]
 fn a_flat_cathode_has_its_own_size() {
-    let g = built_in("MICROSMP");
+    let g = outline("MICROSMP");
     let ([x1, y1, _], [x2, y2, _]) = (size(&g, "pin_1"), size(&g, "pin_2"));
     close(x1, 1.30);
     close(y1, 0.82);
@@ -61,7 +53,7 @@ fn a_flat_cathode_has_its_own_size() {
 #[test]
 fn a_flat_cathode_can_be_a_plate() {
     for pick in [Pick::Min, Pick::Nom, Pick::Max] {
-        let g = picked("jedec = \"SMP\"", pick);
+        let g = make_at("jedec = \"SMP\"", pick);
         let body = &g.package.body;
         close(size(&g, "pin_1")[1], body.y);
         let lead = solids(&g, "pin_1")[0];
@@ -70,7 +62,7 @@ fn a_flat_cathode_can_be_a_plate() {
         let half = at_tip.fold(0.0, |most: f64, v| most.max(v[1]));
         assert!(half < 0.375 * body.y, "{pick:?}: {half}");
     }
-    let g = built_in("SMP");
+    let g = outline("SMP");
     close(g.package.body.at[0], 0.15 - 3.85 / 2.0 + 3.40 / 2.0);
     // Lands do not meet, whatever the plate asks for.
     let inner = land(&g, "1").center[0] + land(&g, "1").size[0] / 2.0;
@@ -94,7 +86,7 @@ fn a_plate_that_reaches_the_other_lead_is_refused() {
 #[test]
 fn a_folded_package_stands_on_its_base() {
     for (id, long) in [("SMA", 1.65), ("SMB", 1.90), ("SMC", 4.55)] {
-        let g = built_in(id);
+        let g = outline(id);
         close(size(&g, "base")[0], long);
         let low = solids(&g, "base")[0].bounds().0[2];
         close(low, 0.15);
@@ -110,7 +102,7 @@ fn a_body_on_flat_leads_has_one_slope() {
         ("SOD-523", 0.135),
         ("SOT-89", 0.395),
     ] {
-        let g = built_in(id);
+        let g = outline(id);
         let body = solids(&g, "body")[0];
         let widest = body.bounds().1[1];
         for v in body
@@ -124,7 +116,7 @@ fn a_body_on_flat_leads_has_one_slope() {
             );
         }
     }
-    let g = picked("jedec = \"SMF\"\n[body]\nlead_exit = 0.5", Pick::Nom);
+    let g = make("jedec = \"SMF\"\n[body]\nlead_exit = 0.5");
     let body = solids(&g, "body")[0];
     let widest = body.bounds().1[1];
     let at = body.vertices.iter().find(|v| (v[1] - widest).abs() < 1e-6);
@@ -134,7 +126,7 @@ fn a_body_on_flat_leads_has_one_slope() {
 /// FP-FAM-7.6: the tab of an SOT-89-5 goes through to the middle lead that it faces.
 #[test]
 fn the_plate_of_an_sot_89_5_meets_the_middle_lead() {
-    let g = built_in("SOT-89-5");
+    let g = outline("SOT-89-5");
     let reach = |name: &str| {
         let bounds = solids(&g, name)
             .iter()
@@ -166,7 +158,7 @@ fn names_lead_to_the_outline_of_their_standard() {
         assert_eq!(found[0].name, id, "{name}");
     }
     for (id, high) in [("SOT-223", 1.66), ("SC-70", 0.95)] {
-        close(built_in(id).package.body.z1, high);
+        close(outline(id).package.body.z1, high);
     }
 }
 
@@ -179,7 +171,7 @@ fn a_wide_lead_1_is_beside_or_across_from_lead_2() {
         ("SC-82AB", true),
         ("SOT-143", false),
     ] {
-        let g = built_in(id);
+        let g = outline(id);
         let [a, b] = ["1", "2"].map(|n| land(&g, n));
         assert!(a.size[1] > b.size[1] + 0.05, "{id}");
         assert_eq!(a.center[0] * b.center[0] < 0.0, across, "{id}");
@@ -201,7 +193,7 @@ fn small_packages_hold_together_at_the_limits() {
         "TO-243-AB",
     ] {
         for pick in [Pick::Min, Pick::Nom, Pick::Max] {
-            let g = picked(&format!("jedec = \"{id}\""), pick);
+            let g = make_at(&format!("jedec = \"{id}\""), pick);
             let [a, b] = ["pin_1", "pin_2"].map(|n| solids(&g, n)[0].bounds());
             let apart = (0..2).any(|k| a.1[k] < b.0[k] || b.1[k] < a.0[k]);
             assert!(apart, "{id} {pick:?}");

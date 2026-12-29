@@ -2,19 +2,12 @@
 
 use std::collections::BTreeMap;
 
+use crate::common::{make, make_at};
+use crate::outlines;
 use footprint_tools::package::Lead;
-use footprint_tools::{Generated, Pick, Spec, generate, jedec};
+use footprint_tools::{Generated, Pick};
 
 const PICKS: [Pick; 3] = [Pick::Min, Pick::Nom, Pick::Max];
-
-fn make(text: &str, pick: Pick) -> Generated {
-    generate(
-        &Spec::from_toml(text).expect("spec"),
-        pick,
-        &BTreeMap::new(),
-    )
-    .unwrap_or_else(|e| panic!("{text}: {e}"))
-}
 
 /// Every lead stands on the board, or goes through its hole, and ends in the body, at its bottom or
 /// higher. A lead can be of several pieces.
@@ -55,12 +48,12 @@ fn touches(what: &str, g: &Generated) {
 
 #[test]
 fn leads_of_every_outline_touch_the_body() {
-    for o in jedec::outlines() {
+    outlines::each_outline(|o| {
         for pick in PICKS {
             let text = format!("jedec = \"{}\"", o.id);
-            touches(&format!("{} {pick:?}", o.id), &make(&text, pick));
+            touches(&format!("{} {pick:?}", o.id), &make_at(&text, pick));
         }
-    }
+    });
 }
 
 fn folded(prefix: &str, a1: f64, c: &str, draft: f64) -> String {
@@ -76,7 +69,7 @@ fn folded_leads_go_up_to_a_high_body() {
             for c in ["", "c = 0.2", "c = 1.5"] {
                 for draft in [0.0, 0.08, 0.5] {
                     let what = format!("{prefix} A1 {a1} {c} draft {draft}");
-                    let g = make(&folded(prefix, a1, c, draft), Pick::Nom);
+                    let g = make(&folded(prefix, a1, c, draft));
                     touches(&what, &g);
                     let pin = (g.model.solids.iter())
                         .find(|s| s.name == "pin_2")
@@ -101,7 +94,7 @@ fn folded_leads_go_up_to_a_high_body() {
         }
     }
     // A lead that is thick enough stays a plain bar.
-    let g = make(&folded("SODFL", 0.1, "c = 0.2", 0.08), Pick::Nom);
+    let g = make(&folded("SODFL", 0.1, "c = 0.2", 0.08));
     let pin = g
         .model
         .solids
@@ -122,12 +115,9 @@ fn balls_and_terminals_reach_a_high_body() {
         (0.4, 0.422),
         (0.7, 0.401),
     ] {
-        let g = make(
-            &format!(
-                "[family]\ntype = 'bga'\nrows = 2\ncols = 2\n[dims]\nA = 1.5\nA1 = {a1}\nb = 0.4\nD = 3\nE = 3\ne = 0.8"
-            ),
-            Pick::Nom,
-        );
+        let g = make(&format!(
+            "[family]\ntype = 'bga'\nrows = 2\ncols = 2\n[dims]\nA = 1.5\nA1 = {a1}\nb = 0.4\nD = 3\nE = 3\ne = 0.8"
+        ));
         touches(&format!("ball of {a1}"), &g);
         let ball = g
             .model
@@ -141,7 +131,6 @@ fn balls_and_terminals_reach_a_high_body() {
     }
     let g = make(
         "[family]\ntype = 'no_lead_dual'\npins = 4\n[dims]\ne = 0.5\nb = 0.2\nL = 0.3\nE = 2.0\nD = 1.0\nA = 0.8\nA1 = 0.3\nA3 = 0.1",
-        Pick::Nom,
     );
     touches("no lead", &g);
 }
