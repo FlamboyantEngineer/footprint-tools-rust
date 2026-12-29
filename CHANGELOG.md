@@ -90,6 +90,7 @@ These were sentences (`Vec<String>`) and are data now.
 | `LandPair::keep_heels_from(half)` | `keep_heels_from(half, clearance)`, with `LandPair::EXPOSED_CLEARANCE` as before |
 | The modules `family` and `pinmap`; `footprint::{build, DrawOptions, SilkOutline, Pin1Silk}` | Private: use `generate_with` |
 | `explicit::Mounting` of a part with surface lands and holes | `Mounting::Mixed` |
+| `Table::value_or(symbol, pick, default)` | Gone: `table.get(symbol).map_or(default, \|row\| row.pick(pick))` |
 
 Results that differ without a compiler error:
 
@@ -101,6 +102,8 @@ Results that differ without a compiler error:
 - Names in KiCad style have the class of tantalum capacitors, fuses, varistors, thermistors and beads.
 - A draft from a datasheet has no markings and no values.
 - A package without room for the usual die is made without one, with a note. It was an error.
+- Rows of a table in inches or mils that is read from a PDF are rounded to a nanometre, as those of a spec: 175 mil is
+  4.445 and not 4.444999999999999.
 - Descriptions of chips from `lookup` name the kind of part, as `Chip capacitor 0402 (1005 metric)`.
 
 ### Component models, reels and edits
