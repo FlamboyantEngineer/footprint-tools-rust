@@ -77,7 +77,7 @@ rows with a label for a form.
   `QFN`, `SON`, `DFN` or `LGA` in it.
 - **FP-FAM-2.5** `body.pin1_chamfer` cuts the body's pin 1 corner in plan, the one that the silkscreen
   marks. It has no effect on `chip`.
-- **FP-FAM-2.6** A BGA body starts at `A1` and ends at `A`, at least 0.2 mm above. Its lower 35 %, at
+- **FP-FAM-2.6** A BGA body, also that of a staggered `BGAS`, starts at `A1` and ends at `A`, at least 0.2 mm above. Its lower 35 %, at
   most 0.36 mm, is the substrate. From 18.5 mm up it is seen all around the mold cap, 5 % of the
   shorter side wide. With `body.form = "ceramic"` it is one piece of dark ceramic with a metal lid on
   it, a fifth of the height but at most 0.6 mm, which leaves 19 % of the shorter side free all around.
@@ -191,7 +191,8 @@ rows with a label for a form.
   columns, `PCGA` square pillars, `LGA` flat lands and `PGA` pins through the board. `staggered` leaves
   out every other position, and those of `BGAS` are always staggered: a full grid of balls is a `bga`. Positions are named as those of a BGA.
   Columns and pillars have the ceramic body of 2.6, the others with `body.form = "ceramic"`, and
-  otherwise a laminate with a mold cap. `A` is measured from the board, for `PGA` too: a table that
+  otherwise a laminate with a mold cap: `BGAS` that of 2.6, `LGA` and `PGA` with a substrate of at most
+  0.6 mm and a cap as large as it. `A` is measured from the board, for `PGA` too: a table that
   measures it from the underside of the body, as those of pin grid arrays do, needs the standoff
   (`Q` there, `A1` here) added to it. `L` is the length of the pins below the board's surface.
 - **FP-FAM-7.11** The standoff `A1` is by default 0.05 mm for flat and inward leads and `LGA`, 0.6 mm for

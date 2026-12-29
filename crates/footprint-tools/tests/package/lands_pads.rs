@@ -288,3 +288,23 @@ fn a_grid_of_vias_that_fits_exactly_is_whole() {
         assert!(m.contains("1024"), "{m}");
     }
 }
+
+/// FP-PIN-6.2: the margin is for the balls of a full grid as for every other grid.
+#[test]
+fn the_paste_margin_is_for_every_grid() {
+    let margins = |family: &str, footprint: &str| {
+        let made = make(&format!(
+            "family = {{ {family}, rows = 4, cols = 4 }}\n\
+             dims = {{ A = 1.2, A1 = 0.3, b = 0.4, D = 5, E = 5, e = 0.8 }}\n{footprint}"
+        ));
+        let lands = made.footprint.lands.iter().map(|l| l.paste_margin);
+        lands.collect::<Vec<_>>()
+    };
+    let set = "footprint.paste_margin = -0.03";
+    assert_eq!(margins("type = 'bga'", set), [-0.03; 16]);
+    assert_eq!(margins("type = 'bga'", ""), [0.0; 16]);
+    for prefix in ["LGA", "CGA"] {
+        let family = format!("type = 'grid_array', prefix = '{prefix}'");
+        assert_eq!(margins(&family, set), [-0.03; 16], "{prefix}");
+    }
+}

@@ -102,6 +102,10 @@ Results that differ without a compiler error:
 - Names in KiCad style have the class of tantalum capacitors, fuses, varistors, thermistors and beads.
 - A draft from a datasheet has no markings and no values.
 - A package without room for the usual die is made without one, with a note. It was an error.
+- `footprint.paste_margin` changes the paste of a `bga` too. It had no effect there, without a note. The paste of a
+  BGA without it is as before.
+- A staggered BGA (`BGAS`) has the body of a full one: a substrate of at most 0.36 mm, where it had 0.6 mm, and from
+  18.5 mm up a ledge around the mold cap. The bodies of `LGA`, `CGA` and `PGA` are as before.
 - Rows of a table in inches or mils that is read from a PDF are rounded to a nanometre, as those of a spec: 175 mil is
   4.445 and not 4.444999999999999.
 - A solid that is cut or joined can have a hole on the other side of an edge that a corner of the hole is exactly on.
