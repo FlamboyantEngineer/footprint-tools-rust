@@ -490,7 +490,7 @@ impl Turn {
 /// plane at height 0 for drilled lands, and within the coplanarity above `lowest` for the others.
 /// Each is cut by itself, as the terminals of a chip meet its body in every cut.
 pub(crate) fn standing(
-    parts: &[Vec<Triangle>],
+    parts: &[&[Triangle]],
     footprint: &Footprint,
     lowest: f64,
 ) -> Vec<Option<f64>> {
@@ -507,7 +507,7 @@ pub(crate) fn standing(
             continue;
         }
         // Four cuts at most, so without a limit.
-        let cuts = (parts.iter()).filter_map(|part| cut(part, z, &mut Work(u64::MAX)).ok());
+        let cuts = (parts.iter()).filter_map(|part| cut(*part, z, &mut Work(u64::MAX)).ok());
         let pieces: Vec<Piece> = cuts.flatten().collect();
         for (i, land) in footprint.lands.iter().enumerate() {
             if !wanted(i) || out[i].is_some() {

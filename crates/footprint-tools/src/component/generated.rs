@@ -6,9 +6,10 @@ use ecad_model::board::Model3d;
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
 
+use super::ecad::source;
 use super::{
     Binding, Component, Conflict, EcadModel, Error, Finish, ModelData, NamedMesh, Pinout,
-    Placement, Role, SourceMesh, View, from_ecad,
+    Placement, Role, View, from_ecad,
 };
 use crate::Generated;
 use crate::area::joined;
@@ -51,7 +52,8 @@ pub fn from_generated(made: &Generated) -> Result<Component, Error> {
         .collect();
     let contacts: Vec<_> = seated.into_iter().map(|s| s.contact).collect();
     let origin = seat::origin(made);
-    let ep = exposed(made);
+    let (ep, balls) = (exposed(made), made.balls());
+    let known: BTreeSet<&str> = contacts.iter().map(|c| c.id.as_str()).collect();
     let mut meshes = Vec::new();
     let mut bindings = Vec::new();
     let mut used = BTreeSet::new();
@@ -63,9 +65,9 @@ pub fn from_generated(made: &Generated) -> Result<Component, Error> {
             id = format!("{}_{n}", s.name);
         }
         let contact = (s.name.strip_prefix("pin_"))
-            .filter(|c| contacts.iter().any(|k| k.id == *c))
+            .filter(|c| known.contains(c))
             .map(str::to_owned);
-        let role = role(made, s, contact.as_deref(), ep);
+        let role = role(s, contact.as_deref(), ep, &balls);
         bindings.push(Binding {
             model: 0,
             part: id.clone(),
@@ -73,17 +75,20 @@ pub fn from_generated(made: &Generated) -> Result<Component, Error> {
             contact,
         });
         let mesh = s.mesh();
-        meshes.push(SourceMesh {
+        let (name, color) = (s.name.clone(), Some(s.color));
+        let mut mesh = source(
             id,
-            name: s.name.clone(),
-            color: Some(s.color),
-            positions: (mesh.positions.iter())
-                .map(|p| p.map(f64::from))
-                .map(|p| [p[0] - origin[0], p[1] - origin[1], p[2]])
-                .collect(),
-            normals: mesh.normals.iter().map(|p| p.map(f64::from)).collect(),
-            indices: mesh.indices,
-        });
+            name,
+            color,
+            &mesh.positions,
+            &mesh.normals,
+            mesh.indices,
+        );
+        for [x, y, _] in &mut mesh.positions {
+            *x -= origin[0];
+            *y -= origin[1];
+        }
+        meshes.push(mesh);
     }
     let entry = Model3d::from_path(&made.footprint.name);
     let model = EcadModel {
@@ -91,7 +96,7 @@ pub fn from_generated(made: &Generated) -> Result<Component, Error> {
         data: ModelData::Meshes(&meshes),
     };
     let pinout = Pinout {
-        first_contact: super::ecad::first_of(&contacts),
+        first_contact: seat::first_of(&contacts),
         through,
         holes: (made.footprint.holes.iter())
             .map(|h| MountingHole {
@@ -122,11 +127,16 @@ fn exposed(made: &Generated) -> Option<&str> {
 }
 
 /// What a solid of the model is, for one that belongs to `contact`.
-fn role(made: &Generated, solid: &Solid, contact: Option<&str>, exposed: Option<&str>) -> Role {
+fn role(
+    solid: &Solid,
+    contact: Option<&str>,
+    exposed: Option<&str>,
+    balls: &BTreeSet<&str>,
+) -> Role {
     match contact {
         None => Role::Body,
         Some(_) if solid.material == Material::Metal && contact == exposed => Role::ExposedPad,
-        Some(_) if made.is_ball(&solid.name) => Role::Ball,
+        Some(n) if balls.contains(n) => Role::Ball,
         Some(_) => Role::Terminal,
     }
 }
@@ -151,7 +161,7 @@ pub enum Faces {
 /// none, and has the place that the model has on its footprint. The slot of a finish is 0 for the
 /// body, 1 for metal, 2 for markings and 3 for a substrate.
 pub fn drawn(made: &Generated, faces: Faces) -> View {
-    let ep = exposed(made);
+    let (ep, balls) = (exposed(made), made.balls());
     let numbers: BTreeSet<&str> = made.package.lands().map(|l| l.number.as_str()).collect();
     let mut meshes = Vec::with_capacity(made.model.solids.len());
     let solids = match faces {
@@ -170,7 +180,7 @@ pub fn drawn(made: &Generated, faces: Faces) -> View {
             && s.material == Material::Metal
             && !["body", "lid", COVER].contains(&s.name.as_str());
         let known = !metal && !inside::NAMES.contains(&s.name.as_str());
-        let role = known.then(|| role(made, s, contact, ep));
+        let role = known.then(|| role(s, contact, ep, &balls));
         let slot = match s.material {
             Material::Body => 0,
             Material::Metal => 1,

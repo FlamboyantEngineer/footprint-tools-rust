@@ -146,7 +146,7 @@ mod validate;
 mod visible;
 
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use ecad_model::Diagnostic;
@@ -399,10 +399,10 @@ impl Generated {
         self.model.clone().moved([-x, -y, 0.0])
     }
 
-    /// Whether the solid `name` of the model is a solder ball.
-    pub(crate) fn is_ball(&self, name: &str) -> bool {
-        let number = name.strip_prefix("pin_").unwrap_or_default();
-        (self.package.leads()).any(|(n, l)| n == number && matches!(l, package::Lead::Ball { .. }))
+    /// The numbers of the solder balls.
+    pub(crate) fn balls(&self) -> BTreeSet<&str> {
+        let balls = (self.package.leads()).filter(|(_, l)| matches!(l, package::Lead::Ball { .. }));
+        balls.map(|(number, _)| number).collect()
     }
 }
 

@@ -183,11 +183,12 @@ pub fn of(made: &Generated) -> Vec<Element> {
     let board = join(&board);
     let rest = |s: &&Solid| board.is_none() || !layers(s);
     let solids = (board.iter()).chain(made.model.solids.iter().filter(kept).filter(rest));
+    let balls = made.balls();
     let mut elements: Vec<Element> = solids
         .map(|s| {
             let pin = s.name.strip_prefix("pin_");
             let kind = match (pin, s.material) {
-                (Some(_), _) if made.is_ball(&s.name) => Kind::Ball,
+                (Some(n), _) if balls.contains(n) => Kind::Ball,
                 (Some(n), Material::Metal) if pad == Some(n) => Kind::Pad,
                 (Some(_), _) => Kind::Lead,
                 (None, _) if s.name == inside::DIE => Kind::Die,

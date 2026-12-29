@@ -243,6 +243,13 @@ pub(crate) fn contacts(made: &Generated) -> Vec<Seated<'_>> {
     out
 }
 
+/// Id of the contact that is taken for the first where nobody says which it is.
+pub(crate) fn first_of(contacts: &[Contact]) -> String {
+    let usual = |c: &&Contact| ["1", "A1"].contains(&c.id.as_str());
+    let first = contacts.iter().find(usual).or(contacts.first());
+    first.map(|c| c.id.clone()).unwrap_or_default()
+}
+
 /// How the contacts are mounted. Vias do not count.
 pub(crate) fn mounting(made: &Generated) -> Mounting {
     let through = |p: &crate::package::Pin| p.lands.first().is_some_and(|l| l.drill.is_some());
