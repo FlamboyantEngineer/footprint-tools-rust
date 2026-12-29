@@ -35,12 +35,18 @@ pub struct FootprintDescription {
 impl FootprintDescription {
     /// How many different numbers its pads have: thermal vias and split pads share one.
     pub fn contacts(&self) -> usize {
-        let numbers = self.pads.iter().map(|p| p.number.as_str());
-        numbers
-            .filter(|n| !n.is_empty())
-            .collect::<BTreeSet<_>>()
-            .len()
+        contact_count(self.pads.iter().map(|p| p.number.as_str()))
     }
+}
+
+/// Counts distinct, nonempty pad numbers without building a footprint description.
+/// Numbers are compared exactly, including case, whitespace and leading zeroes.
+pub fn contact_count<'a>(numbers: impl IntoIterator<Item = &'a str>) -> usize {
+    numbers
+        .into_iter()
+        .filter(|n| !n.is_empty())
+        .collect::<BTreeSet<_>>()
+        .len()
 }
 
 /// A pad. `number`, `center`, `size`, `rotation`, `corner`, `drill`, `slot_length` and

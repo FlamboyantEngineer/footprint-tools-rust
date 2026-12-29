@@ -26,7 +26,8 @@ use crate::{Error, ecad, export};
 
 pub use changes::{Change, HoleShape, PadChange, changes, diff};
 pub use describe::{
-    DrawingDescription, FootprintDescription, ModelDescription, PadDescription, describe,
+    DrawingDescription, FootprintDescription, ModelDescription, PadDescription, contact_count,
+    describe,
 };
 pub use schema::schema;
 
@@ -1225,6 +1226,13 @@ mod tests {
         assert!(lines.contains(&"Pad 4: removed".to_owned()), "{lines:?}");
         assert!(lines.contains(&"Pad 9: added".to_owned()), "{lines:?}");
         assert!(lines[0].starts_with("Name:"), "{lines:?}");
+    }
+
+    /// FP-EDIT-4.3: pad numbers are identifiers, including case and leading zeroes.
+    #[test]
+    fn contacts_count_each_nonempty_number_exactly_once() {
+        assert_eq!(contact_count(["", ""]), 0);
+        assert_eq!(contact_count(["1", "01", "A", "a", " 1", "", "1", "A"]), 5);
     }
 
     /// FP-EDIT-4.3: what is described goes back into an edit as it is.

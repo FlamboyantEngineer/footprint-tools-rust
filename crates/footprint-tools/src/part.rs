@@ -12,7 +12,7 @@ use ecad_model::Diagnostic;
 use ecad_model::board::ModelFormat;
 use ecad_model::board::{Board, Model3d};
 use ecad_model::schematic::SchSymbol;
-use schematic_tools::pads::pad_map;
+use schematic_tools::pads::pad_map_for_numbers;
 
 use crate::codes;
 #[cfg(feature = "models")]
@@ -102,8 +102,9 @@ pub fn draw(
         let g = made_for(simple.as_ref().unwrap_or(spec), symbol, settings)
             .map_err(|e| within("footprint", e))?;
         if let Some(symbol) = &drawn {
-            let pads = ecad::to_board(&g.footprint, Vec::new());
-            warnings.extend(pad_map(symbol, &pads).diagnostics());
+            // The other pads made by the library writer are unnumbered openings and holes.
+            let numbers = g.footprint.lands.iter().map(|land| land.number.as_str());
+            warnings.extend(pad_map_for_numbers(symbol, numbers).diagnostics());
         }
         warnings.extend(g.notes.iter().cloned());
         #[cfg(feature = "models")]

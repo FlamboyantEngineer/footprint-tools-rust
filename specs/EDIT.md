@@ -107,7 +107,8 @@ Main tests: the tests of [`src/edit.rs`](../crates/footprint-tools/src/edit.rs).
   copper, and shapes of their own by their name (`PadShape::as_str` of `ecad-model`). A drawing that
   FP-ART-1.17 cannot say, such as an ellipse, has the box around it instead. A model has its scale when it
   is not 1, whether it is hidden and its opacity. The models for simulation are listed apart, and an edit
-  leaves them alone.
+  leaves them alone. `edit::contact_count` counts distinct nonempty pad numbers exactly as
+  `FootprintDescription::contacts` does, including case and leading zeroes.
 - **FP-EDIT-4.4** `diff` gives the differences of `changes` as data: a `Change` for all pads that changed
   exactly alike, with the numbers of the pads and the values before and after.
 
