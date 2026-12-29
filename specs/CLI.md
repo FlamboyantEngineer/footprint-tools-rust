@@ -2,7 +2,7 @@
 
 The command line. Its source is one file,
 [`crates/footprint-cli/src/main.rs`](../crates/footprint-cli/src/main.rs). Main tests:
-[`crates/footprint-cli/tests/cli.rs`](../crates/footprint-cli/tests/cli.rs).
+[`crates/footprint-cli/tests/cli/main.rs`](../crates/footprint-cli/tests/cli/main.rs).
 
 ```sh
 fptool list [--json]

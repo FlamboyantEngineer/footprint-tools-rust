@@ -1,6 +1,6 @@
 # Explicit land recommendations
 
-Main tests: [`tests/explicit/main.rs`](../crates/footprint-tools/tests/explicit/main.rs). Example:
+Main tests: [`tests/package/explicit/mod.rs`](../crates/footprint-tools/tests/package/explicit/mod.rs). Example:
 [`examples/explicit_qfn.rs`](../crates/footprint-tools/examples/explicit_qfn.rs).
 
 `explicit` builds a board from a land pattern that the caller already has. It needs no feature. The

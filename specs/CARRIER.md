@@ -1,6 +1,6 @@
 # Reel and loaded tape
 
-Main tests: [`tests/carrier/main.rs`](../crates/footprint-tools/tests/carrier/main.rs). Example:
+Main tests: [`tests/package/carrier.rs`](../crates/footprint-tools/tests/package/carrier.rs). Example:
 [`component_reel.rs`](../crates/footprint-tools/examples/component_reel.rs).
 
 `carrier::build_reel` draws a [component](COMPONENT.md), from either source, in the first pockets of

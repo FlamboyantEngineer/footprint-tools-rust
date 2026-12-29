@@ -1,8 +1,8 @@
 # Footprint drawing, names and house style
 
-Main tests: [`tests/settings.rs`](../crates/footprint-tools/tests/settings.rs),
-[`tests/density.rs`](../crates/footprint-tools/tests/density.rs) and
-[`tests/rules.rs`](../crates/footprint-tools/tests/rules.rs).
+Main tests: [`tests/package/settings.rs`](../crates/footprint-tools/tests/package/settings.rs),
+[`tests/package/density.rs`](../crates/footprint-tools/tests/package/density.rs) and
+[`tests/package/rules.rs`](../crates/footprint-tools/tests/package/rules.rs).
 
 ## 1. Drawing
 
