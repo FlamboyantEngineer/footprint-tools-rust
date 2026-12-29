@@ -80,7 +80,7 @@ fn the_size_of_a_slot_is_given() {
     assert!(e.to_string().contains("longer"), "{e}");
 }
 
-/// FP-PIN-3.3
+/// FP-PIN-3.3, FP-VAL-4.5
 #[test]
 fn an_extra_pad_has_a_slot() {
     let pad = |rest: &str| {
@@ -100,6 +100,7 @@ fn an_extra_pad_has_a_slot() {
     assert!(drill.plated && near(drill.slot_rotation, 10.0) && near(made.rotation, 30.0));
     for (rest, why) in [
         ("slot_length = 1.0", "longer than wide"),
+        ("slot_length = 1.0000001", "longer than wide"),
         ("slot_length = 2.0\nslot_rotation = 90", "leaves no ring"),
     ] {
         let e = try_make(&pad(rest)).expect_err(rest).to_string();
@@ -165,7 +166,7 @@ fn a_diagonal_slot_must_fit_the_rounded_corners() {
     assert!(e.contains("leaves no ring"), "{e}");
 }
 
-/// FP-ART-1.8, FP-FILE-2.1, FP-FILE-3.2
+/// FP-ART-1.8, FP-FILE-2.1, FP-FILE-3.2, FP-VAL-4.5
 #[test]
 fn an_unplated_slot_reaches_the_board_and_the_drawing() {
     let hole = |rest: &str| {
@@ -183,6 +184,8 @@ fn an_unplated_slot_reaches_the_board_and_the_drawing() {
     assert_eq!((drill.slot_length, drill.plated), (Some(2_100_000), false));
     let svg = export::svg::write(&g.footprint);
     assert!(svg.contains("rotate(-45 1 -2)"), "{svg}");
-    let e = try_make(&hole(", slot_length = 0.9")).unwrap_err();
-    assert!(e.to_string().contains("longer than wide"), "{e}");
+    for length in ["0.9", "0.9000001"] {
+        let e = try_make(&hole(&format!(", slot_length = {length}"))).unwrap_err();
+        assert!(e.to_string().contains("longer than wide"), "{e}");
+    }
 }

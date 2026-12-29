@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use ecad_model::board::{Board, Drill, Model3d, Pad, PadKind, PadShape};
-use ecad_model::geometry::{BBox, Coord, Point, Point3, mm, normalize_degrees, to_mm};
+use ecad_model::geometry::{BBox, Coord, Point, Point3, Size, mm, normalize_degrees, to_mm};
 use ecad_model::layer::LayerSpan;
 use serde::{Deserialize, Serialize};
 
@@ -467,40 +467,56 @@ fn change(p: &mut Pad, e: &PadEdit) -> Result<(), EditError> {
     Ok(())
 }
 
-/// Keep the offset in the pad frame, where the slot can approach either rounded corner.
+/// The narrowest ring in the stack. Hole and copper offsets share the pad frame.
 fn pad_ring(p: &Pad) -> Option<f64> {
     let d = p.drill.as_ref()?;
-    let size = [to_mm(p.size.width), to_mm(p.size.height)];
-    let radius = match p.shape {
-        PadShape::Oval | PadShape::Circle => size[0].min(size[1]) / 2.0,
-        PadShape::RoundRect { corner_radius } => to_mm(corner_radius),
-        PadShape::Rect => 0.0,
-        _ => return land(p).ring(),
+    let ring = |shape: &PadShape, size: Size, offset: Point| {
+        let size = [to_mm(size.width), to_mm(size.height)];
+        let radius = match shape {
+            PadShape::Oval | PadShape::Circle => size[0].min(size[1]) / 2.0,
+            PadShape::RoundRect { corner_radius } => to_mm(*corner_radius),
+            PadShape::Rect => 0.0,
+            _ => return None,
+        };
+        Some(crate::package::rounded_ring(
+            size,
+            radius,
+            [
+                to_mm(d.offset.x) - to_mm(offset.x),
+                to_mm(d.offset.y) - to_mm(offset.y),
+            ],
+            to_mm(d.diameter),
+            slot(d),
+        ))
     };
-    Some(crate::package::rounded_ring(
-        size,
-        radius,
-        [to_mm(d.offset.x), to_mm(d.offset.y)],
-        to_mm(d.diameter),
-        slot(d),
-    ))
+    let base = ring(&p.shape, p.size, Point::ZERO).or_else(|| land(p).ring());
+    let layers = p
+        .layer_overrides
+        .iter()
+        .filter_map(|(_, c)| ring(&c.shape, c.size, c.offset));
+    base.into_iter().chain(layers).reduce(f64::min)
 }
 
 fn change_hole(drill: &mut Drill, e: &PadEdit) -> Result<(), &'static str> {
     if let Some(d) = e.drill {
-        // A slot keeps its proportions.
-        if let Some(length) = &mut drill.slot_length {
-            *length += mm(d) - drill.diameter;
+        // Without a replacement length the straight part of the slot stays the same.
+        if e.slot_length.is_none()
+            && let Some(length) = &mut drill.slot_length
+        {
+            *length = length
+                .checked_sub(drill.diameter)
+                .and_then(|straight| straight.checked_add(mm(d)))
+                .ok_or("the new slot length is out of range")?;
         }
         drill.diameter = mm(d);
     }
-    match e.slot_length.map(mm) {
+    match e.slot_length {
         None => {}
-        Some(0) => {
+        Some(0.0) => {
             drill.slot_length = None;
             drill.slot_rotation = 0.0;
         }
-        Some(l) if l > drill.diameter => drill.slot_length = Some(l),
+        Some(l) if mm(l) > drill.diameter => drill.slot_length = Some(mm(l)),
         Some(_) => return Err("a slot is longer than wide; a slot_length of 0 makes a round hole"),
     }
     if let Some(r) = e.slot_rotation {
@@ -539,31 +555,40 @@ fn copper(p: &Pad) -> [[f64; 2]; 2] {
     [half.map(|v| -v), half]
 }
 
-/// For every pad without a number and without copper, a mask or paste opening, the pad it is
-/// for: the smallest one with a number that contains it, one without a hole first.
-fn owners(pads: &[Pad]) -> Vec<Option<usize>> {
+/// Group separate mask and paste openings by the smallest numbered pad that contains them,
+/// preferring a pad without a hole. Most footprints need no geometry here at all.
+fn openings_by_pad(pads: &[Pad]) -> BTreeMap<usize, Vec<usize>> {
+    let mut grouped = BTreeMap::<usize, Vec<usize>>::new();
+    let mut openings = pads
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| p.number.is_empty() && p.copper.is_none())
+        .peekable();
+    if openings.peek().is_none() {
+        return grouped;
+    }
     let boxes: Vec<BBox> = pads.iter().map(ecad::pad_bounds).collect();
     let area = |b: &BBox| i128::from(b.width()) * i128::from(b.height());
-    let owner = |i: usize| {
+    for (i, _) in openings {
         let own = boxes[i];
-        (0..pads.len())
+        if own.is_empty() {
+            continue;
+        }
+        let owner = (0..pads.len())
             .filter(|&k| !pads[k].number.is_empty() && pads[k].copper.is_some())
             .filter(|&k| {
                 let b = boxes[k];
-                own.min.x >= b.min.x - OPENING_MARGIN
-                    && own.min.y >= b.min.y - OPENING_MARGIN
-                    && own.max.x <= b.max.x + OPENING_MARGIN
-                    && own.max.y <= b.max.y + OPENING_MARGIN
+                own.min.x >= b.min.x.saturating_sub(OPENING_MARGIN)
+                    && own.min.y >= b.min.y.saturating_sub(OPENING_MARGIN)
+                    && own.max.x <= b.max.x.saturating_add(OPENING_MARGIN)
+                    && own.max.y <= b.max.y.saturating_add(OPENING_MARGIN)
             })
-            .min_by_key(|&k| (pads[k].drill.is_some(), area(&boxes[k])))
-    };
-    (pads.iter().enumerate())
-        .map(|(i, p)| {
-            (p.number.is_empty() && p.copper.is_none() && !boxes[i].is_empty())
-                .then(|| owner(i))
-                .flatten()
-        })
-        .collect()
+            .min_by_key(|&k| (pads[k].drill.is_some(), area(&boxes[k])));
+        if let Some(k) = owner {
+            grouped.entry(k).or_default().push(i);
+        }
+    }
+    grouped
 }
 
 /// Moves and turns an opening as its pad was.
@@ -597,10 +622,13 @@ fn keeps_shape(before: &Pad, after: &Pad) -> Result<(), EditError> {
 }
 
 fn change_pads(board: &mut Board, edit: &FootprintEdit) -> Result<(), EditError> {
-    let known: BTreeSet<String> = board
+    if edit.pads.is_empty() && edit.add_pads.is_empty() && edit.remove_pads.is_empty() {
+        return Ok(());
+    }
+    let known: BTreeSet<&str> = board
         .pads
         .iter()
-        .map(|p| p.number.clone())
+        .map(|p| p.number.as_str())
         .filter(|n| !n.is_empty())
         .collect();
     let named = edit.pads.iter().enumerate();
@@ -611,8 +639,8 @@ fn change_pads(board: &mut Board, edit: &FootprintEdit) -> Result<(), EditError>
         .chain(removed.map(|(i, n)| ("remove_pads", i, n)))
         .chain(copied.map(|(i, p)| ("add_pads", i, &p.like)))
     {
-        if !known.contains(n) {
-            let all: Vec<&str> = known.iter().map(String::as_str).collect();
+        if !known.contains(n.as_str()) {
+            let all: Vec<&str> = known.into_iter().collect();
             let detail = format!(
                 "the footprint has no pad {n}; its pads are {}",
                 all.join(", ")
@@ -620,9 +648,7 @@ fn change_pads(board: &mut Board, edit: &FootprintEdit) -> Result<(), EditError>
             return refuse(EditReason::UnknownPad, detail).map_err(EditError::item(key, i));
         }
     }
-    let owners = &owners(&board.pads);
-    let openings = |i: usize| (0..owners.len()).filter(move |&k| owners[k] == Some(i));
-    let area = |p: &Pad| i128::from(p.size.width) * i128::from(p.size.height);
+    let openings = openings_by_pad(&board.pads);
     let mut added = Vec::new();
     for (n, new) in edit.add_pads.iter().enumerate() {
         if new.number.trim().is_empty() {
@@ -631,7 +657,7 @@ fn change_pads(board: &mut Board, edit: &FootprintEdit) -> Result<(), EditError>
         }
         // Of several pads of one number the largest is the pad, the others its vias.
         let like = (0..board.pads.len()).filter(|&i| board.pads[i].number == new.like);
-        let Some(like) = like.max_by_key(|&i| area(&board.pads[i])) else {
+        let Some(like) = like.max_by_key(|&i| ecad::pad_area(&board.pads[i])) else {
             continue; // Checked above.
         };
         let old = &board.pads[like];
@@ -664,18 +690,18 @@ fn change_pads(board: &mut Board, edit: &FootprintEdit) -> Result<(), EditError>
         };
         change(&mut pad, &look).map_err(EditError::item("add_pads", n))?;
         // The openings of a surface mount pad are not those of a pad with a hole.
-        let own: Vec<Pad> = (openings(like).filter(|_| drilled.is_none()))
-            .map(|k| {
-                let mut opening = board.pads[k].clone();
-                follow(&mut opening, old, &pad);
-                opening
-            })
-            .collect();
-        if !own.is_empty() {
-            keeps_shape(old, &pad).map_err(EditError::item("add_pads", n))?;
-        }
+        let copy = added.len();
         added.push(pad);
-        added.extend(own);
+        if drilled.is_none()
+            && let Some(own) = openings.get(&like)
+        {
+            keeps_shape(old, &added[copy]).map_err(EditError::item("add_pads", n))?;
+            for &k in own {
+                let mut opening = board.pads[k].clone();
+                follow(&mut opening, old, &added[copy]);
+                added.push(opening);
+            }
+        }
     }
     // Numbers can be swapped, so every edit looks a pad up by the number it had.
     let was: Vec<(String, Point)> = board
@@ -684,13 +710,23 @@ fn change_pads(board: &mut Board, edit: &FootprintEdit) -> Result<(), EditError>
         .map(|p| (p.number.clone(), p.position))
         .collect();
     for (n, e) in edit.pads.iter().enumerate() {
-        change_named(board, e, &was, owners).map_err(EditError::item("pads", n))?;
+        change_named(board, e, &was, &openings).map_err(EditError::item("pads", n))?;
     }
-    let removed: Vec<bool> = (0..was.len())
-        .map(|i| edit.remove_pads.contains(&was[owners[i].unwrap_or(i)].0))
-        .collect();
-    let mut gone = removed.iter();
-    (board.pads).retain(|_| !gone.next().is_some_and(|gone| *gone));
+    if !edit.remove_pads.is_empty() {
+        let mut removed: Vec<bool> = was
+            .iter()
+            .map(|(n, _)| edit.remove_pads.contains(n))
+            .collect();
+        for (i, own) in openings {
+            if removed[i] {
+                for k in own {
+                    removed[k] = true;
+                }
+            }
+        }
+        let mut gone = removed.into_iter();
+        board.pads.retain(|_| !gone.next().unwrap_or_default());
+    }
     board.pads.extend(added);
     Ok(())
 }
@@ -700,9 +736,8 @@ fn change_named(
     board: &mut Board,
     e: &PadEdit,
     was: &[(String, Point)],
-    owners: &[Option<usize>],
+    openings: &BTreeMap<usize, Vec<usize>>,
 ) -> Result<(), EditError> {
-    let area = |p: &Pad| i128::from(p.size.width) * i128::from(p.size.height);
     if e.numbers.is_empty() {
         return refuse(EditReason::Blank, "say the numbers of the pads to change");
     }
@@ -723,31 +758,29 @@ fn change_named(
     }
     // Pads of one number and several kinds are an exposed pad and its vias, which must not
     // get its size.
-    let mut kinds: BTreeMap<&str, (PadKind, bool)> = BTreeMap::new();
+    let mut kinds: BTreeMap<&str, (PadKind, bool, usize)> = BTreeMap::new();
     for &i in &found {
         let kind = board.pads[i].kind;
-        let (first, mixed) = kinds.entry(&was[i].0).or_insert((kind, false));
+        let (first, mixed, largest) = kinds.entry(&was[i].0).or_insert((kind, false, i));
         *mixed |= *first != kind;
+        if e.at.is_some() && ecad::pad_area(&board.pads[i]) >= ecad::pad_area(&board.pads[*largest])
+        {
+            *largest = i;
+        }
     }
-    let mixed = |n: &str| kinds.get(n).is_some_and(|(_, mixed)| *mixed);
     if e.at.is_some() {
         // There the largest is meant.
-        let largest = |n: &str| {
-            (found.iter().copied())
-                .filter(|&i| was[i].0 == n)
-                .max_by_key(|&i| area(&board.pads[i]))
-        };
-        let pads: Vec<usize> = (found.iter().copied())
-            .filter(|&i| !mixed(&was[i].0) || largest(&was[i].0) == Some(i))
-            .collect();
-        found = pads;
+        found.retain(|&i| {
+            let (_, mixed, largest) = kinds[was[i].0.as_str()];
+            !mixed || largest == i
+        });
     } else if (e.size.is_some()
         || e.shape.is_some()
         || e.corner.is_some()
         || e.drill.is_some()
         || e.slot_length.is_some()
         || e.slot_rotation.is_some())
-        && let Some((n, _)) = kinds.iter().find(|(_, (_, mixed))| *mixed)
+        && let Some((n, _)) = kinds.iter().find(|(_, (_, mixed, _))| *mixed)
     {
         return refuse(
             EditReason::AmbiguousPad,
@@ -764,11 +797,15 @@ fn change_named(
         );
     }
     for i in found {
+        let Some(own) = openings.get(&i) else {
+            change(&mut board.pads[i], e)?;
+            continue;
+        };
         let before = board.pads[i].clone();
         change(&mut board.pads[i], e)?;
         let after = board.pads[i].clone();
-        for k in (0..owners.len()).filter(|&k| owners[k] == Some(i)) {
-            keeps_shape(&before, &after)?;
+        keeps_shape(&before, &after)?;
+        for &k in own {
             follow(&mut board.pads[k], &before, &after);
         }
     }
@@ -778,7 +815,7 @@ fn change_named(
 /// Whether an edit means what is at `p` by the place `at`.
 fn near(p: Point, at: [f64; 2]) -> bool {
     let at = pt(at);
-    (p.x - at.x).abs() < 5_000 && (p.y - at.y).abs() < 5_000
+    p.x.abs_diff(at.x) < 5_000 && p.y.abs_diff(at.y) < 5_000
 }
 
 fn change_holes(board: &mut Board, edit: &FootprintEdit) -> Result<(), EditError> {
@@ -1520,6 +1557,10 @@ mod tests {
                 "longer than wide",
             ),
             (
+                r#"{"pads":[{"numbers":["1"],"slot_length":1e-7}]}"#,
+                "longer than wide",
+            ),
+            (
                 r#"{"pads":[{"numbers":["1"],"slot_rotation":90}]}"#,
                 "only a slot",
             ),
@@ -1529,6 +1570,10 @@ mod tests {
             ),
             (
                 r#"{"add_holes":[{"at":[0,0],"diameter":1,"slot_length":1}]}"#,
+                "longer than",
+            ),
+            (
+                r#"{"add_holes":[{"at":[0,0],"diameter":1,"slot_length":1.0000001}]}"#,
                 "longer than",
             ),
             (r#"{"remove_holes":[[0,0]]}"#, "no unplated hole"),

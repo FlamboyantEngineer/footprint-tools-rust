@@ -489,7 +489,7 @@ pub(crate) fn made(body: &Body, pins: &[Pin]) -> Result<(), Error> {
             return invalid(format!("the land of pad {} has no size", land.number));
         }
         if let (Some(hole), None) = (land.drill, &land.side)
-            && !(hole.is_finite() && hole > 0.0)
+            && !(hole.is_finite() && ecad_model::geometry::mm(hole) > 0)
         {
             return invalid(format!("the hole of pad {} has no size", land.number));
         }
@@ -505,10 +505,10 @@ pub(crate) fn made(body: &Body, pins: &[Pin]) -> Result<(), Error> {
             ));
         }
         if let (Some(width), Some(slot)) = (land.drill, land.slot) {
-            if !slot.length.is_finite() || slot.length <= width || !slot.rotation.is_finite() {
+            if !slot.is_drillable(width) {
                 return invalid(format!(
                     "the slot of pad {} is {} mm long and {width} mm wide: it has to be longer \
-                     than wide",
+                     than wide after rounding to nanometres",
                     land.number, slot.length
                 ));
             }

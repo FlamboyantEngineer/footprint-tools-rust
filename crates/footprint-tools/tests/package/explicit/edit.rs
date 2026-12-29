@@ -143,6 +143,38 @@ fn a_pad_stack_keeps_its_shapes() {
     }
 }
 
+/// FP-EDIT-2.7: on a stack, both the drill and the copper can be off centre.
+#[test]
+fn the_ring_must_fit_the_offset_copper_on_each_layer() {
+    let mut p = through("1", 0.0, 2.0, 0.5);
+    p.drill.as_mut().unwrap().offset = Point::from_mm(0.1, 0.0);
+    p.layer_overrides.push((
+        Layer::BOTTOM_COPPER,
+        PadCopper {
+            shape: PadShape::Circle,
+            size: Size::new(mm(1.0), mm(1.0)),
+            offset: Point::from_mm(0.25, 0.0),
+        },
+    ));
+    let b = board(vec![p]);
+    edited(&b, r#"{"pads":[{"numbers":["1"],"drill":0.6}]}"#).expect("0.05 mm left");
+    refused(
+        &b,
+        r#"{"pads":[{"numbers":["1"],"drill":0.8}]}"#,
+        "no copper",
+    );
+    refused(
+        &b,
+        r#"{"pads":[{"numbers":["1"],"slot_length":0.8}]}"#,
+        "no copper",
+    );
+    edited(
+        &b,
+        r#"{"pads":[{"numbers":["1"],"slot_length":0.8,"slot_rotation":90}]}"#,
+    )
+    .expect("both ends fit across the offset");
+}
+
 /// FP-EDIT-2.10: stencil windows go where their pad goes.
 #[test]
 fn stencil_windows_follow_their_pad() {

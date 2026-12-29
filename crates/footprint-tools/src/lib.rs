@@ -754,7 +754,7 @@ pub fn generate_with(
     if let Some((i, h)) = (holes.iter().enumerate()).find(|(_, h)| !h.is_drillable()) {
         let message = match h.slot_length {
             Some(l) => format!(
-                "a slot {} mm wide and {l} mm long cannot be made: it is longer than wide",
+                "a slot {} mm wide and {l} mm long must be longer than wide after rounding to nanometres",
                 h.diameter
             ),
             None => format!("a hole of {} mm cannot be drilled", h.diameter),

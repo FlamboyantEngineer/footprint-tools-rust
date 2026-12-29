@@ -270,9 +270,9 @@ impl MountingHole {
     /// Whether it can be made: it has a diameter, and a slot is longer than that.
     pub(crate) fn is_drillable(&self) -> bool {
         self.diameter.is_finite()
-            && self.diameter > 0.0
+            && ecad_model::geometry::mm(self.diameter) > 0
             && self.slot_rotation.is_finite()
-            && (self.slot_length).is_none_or(|l| l.is_finite() && l > self.diameter)
+            && self.slot().is_none_or(|s| s.is_drillable(self.diameter))
     }
 }
 

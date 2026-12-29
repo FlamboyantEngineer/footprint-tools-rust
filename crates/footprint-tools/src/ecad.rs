@@ -391,15 +391,19 @@ pub(crate) fn pad_bounds(p: &Pad) -> BBox {
     b
 }
 
+/// Size used to choose among pads with the same number, independent of rotation.
+pub(crate) fn pad_area(pad: &Pad) -> i128 {
+    i128::from(pad.size.width) * i128::from(pad.size.height)
+}
+
 /// Writes the number of every pad on it, in place of the texts on the board, for a picture in which
 /// the pins are compared with a datasheet. Of several pads with one number, as an exposed pad and
 /// its vias, the largest gets it.
 pub fn number_pads(board: &mut Board) {
-    let area = |p: &Pad| i128::from(p.size.width) * i128::from(p.size.height);
     let mut largest: BTreeMap<&str, &Pad> = BTreeMap::new();
     for pad in board.pads.iter().filter(|p| !p.number.is_empty()) {
         let best = largest.entry(&pad.number).or_insert(pad);
-        if area(pad) > area(best) {
+        if pad_area(pad) > pad_area(best) {
             *best = pad;
         }
     }
