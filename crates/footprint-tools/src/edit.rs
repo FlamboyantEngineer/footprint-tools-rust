@@ -15,6 +15,7 @@ use ecad_model::geometry::{BBox, Coord, Point, Point3, mm, normalize_degrees, to
 use ecad_model::layer::LayerSpan;
 use serde::{Deserialize, Serialize};
 
+use crate::area::Area;
 use crate::footprint::Footprint;
 use crate::package::{HoleSlot, Land, LandShape};
 use crate::shape::{self, DrawingLayer, FootprintDrawing};
@@ -1111,41 +1112,34 @@ fn land(p: &Pad) -> Land {
     let center = (p.drill.as_ref()).map_or(middle, |d| [to_mm(d.offset.x), to_mm(d.offset.y)]);
     let (s, c) = p.rotation.to_radians().sin_cos();
     let aside = (0..2).any(|k| (center[k] - middle[k]).abs() > 1e-6);
+    let at = [
+        to_mm(p.position.x) + center[0] * c - center[1] * s,
+        to_mm(p.position.y) + center[0] * s + center[1] * c,
+    ];
+    let size = if aside {
+        // The largest box about the hole.
+        [0, 1].map(|k| (2.0 * (center[k] - lo[k]).min(hi[k] - center[k])).max(0.0))
+    } else {
+        [hi[0] - lo[0], hi[1] - lo[1]]
+    };
+    let shape = match p.shape {
+        _ if aside => {
+            let corners = Area { lo, hi }.ring().into_iter();
+            LandShape::Polygon(
+                corners
+                    .map(|q| [q[0] - center[0], q[1] - center[1]])
+                    .collect(),
+            )
+        }
+        PadShape::Circle => LandShape::Circle,
+        PadShape::Oval => LandShape::Oval,
+        _ => LandShape::Rect,
+    };
     Land {
-        number: p.number.clone(),
-        center: [
-            to_mm(p.position.x) + center[0] * c - center[1] * s,
-            to_mm(p.position.y) + center[0] * s + center[1] * c,
-        ],
-        size: if aside {
-            // The largest box about the hole.
-            [0, 1].map(|k| (2.0 * (center[k] - lo[k]).min(hi[k] - center[k])).max(0.0))
-        } else {
-            [hi[0] - lo[0], hi[1] - lo[1]]
-        },
         rotation: p.rotation,
-        shape: match p.shape {
-            _ if aside => LandShape::Polygon(
-                [
-                    [lo[0], lo[1]],
-                    [hi[0], lo[1]],
-                    [hi[0], hi[1]],
-                    [lo[0], hi[1]],
-                ]
-                .map(|q| [q[0] - center[0], q[1] - center[1]])
-                .to_vec(),
-            ),
-            PadShape::Circle => LandShape::Circle,
-            PadShape::Oval => LandShape::Oval,
-            _ => LandShape::Rect,
-        },
         drill: p.drill.as_ref().map(|d| to_mm(d.diameter)),
         slot: p.drill.as_ref().and_then(slot),
-        paste: None,
-        paste_margin: 0.0,
-        mask: None,
-        mask_margin: None,
-        side: None,
+        ..Land::new(&p.number, at, size, shape)
     }
 }
 

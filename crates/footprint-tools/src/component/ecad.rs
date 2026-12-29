@@ -9,6 +9,7 @@ use ecad_model::geometry::{Color, Contour, Coord, Point, Size, to_mm};
 use serde::{Deserialize, Serialize};
 
 use super::{Error, MAX_NAME, Role, Rule, Subject};
+use crate::area::bounds;
 use crate::explicit::limits::{MAX_HOLES, MAX_POSITION};
 use crate::explicit::{Contact, Envelope};
 use crate::footprint::Footprint;
@@ -506,26 +507,17 @@ fn holes(holes: &[MountingHole]) -> Result<(), Error> {
 fn footprint(pinout: &Pinout) -> Footprint {
     let lands = pinout.contacts.iter().map(|c| {
         let size = [c.size.width, c.size.height].map(|v| to_mm(v + 2 * c.tolerance));
+        let shape = match c.envelope {
+            Envelope::Rect => LandShape::Rect,
+            Envelope::Circle => LandShape::Circle,
+        };
         Land {
-            number: c.id.clone(),
-            center: [c.center.x, c.center.y].map(to_mm),
-            size,
-            rotation: 0.0,
-            shape: match c.envelope {
-                Envelope::Rect => LandShape::Rect,
-                Envelope::Circle => LandShape::Circle,
-            },
             // Wide enough for the corners of a square post.
             drill: pinout.through.contains(&c.id).then_some(match c.envelope {
                 Envelope::Rect => size[0].hypot(size[1]),
                 Envelope::Circle => size[0],
             }),
-            slot: None,
-            paste: None,
-            paste_margin: 0.0,
-            mask: None,
-            mask_margin: None,
-            side: None,
+            ..Land::new(&c.id, [c.center.x, c.center.y].map(to_mm), size, shape)
         }
     });
     Footprint {
@@ -578,20 +570,8 @@ impl Raw {
 
     /// The box around its triangles.
     fn bounds(&self) -> [P3; 2] {
-        around(self.triangles().flatten())
+        bounds(self.triangles().flatten())
     }
-}
-
-fn around(points: impl Iterator<Item = P3>) -> [P3; 2] {
-    points.fold(
-        [[f64::INFINITY; 3], [f64::NEG_INFINITY; 3]],
-        |[lo, hi], p| {
-            [
-                std::array::from_fn(|k| lo[k].min(p[k])),
-                std::array::from_fn(|k| hi[k].max(p[k])),
-            ]
-        },
-    )
 }
 
 /// What was read so far.
@@ -1127,7 +1107,7 @@ fn finish(
     notes: Vec<Diagnostic>,
 ) -> Supplied {
     let through = (pinout.contacts.iter()).all(|c| pinout.through.contains(&c.id));
-    let bounds = around(triangles.iter().flatten().copied());
+    let bounds = bounds(triangles.iter().flatten());
     let lowest = if pinout.holes.is_empty() && pinout.through.is_empty() {
         bounds[0][2]
     } else {

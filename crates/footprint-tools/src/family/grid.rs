@@ -2,11 +2,11 @@
 
 use super::forms::{bar, block};
 use super::through::{Pin, plated};
-use super::{Dims, Options, Raw, Slot, bga_row_name, hundredths};
+use super::{Dims, Options, Raw, Slot, bga_row_name, free_land, hundredths};
 use crate::Error;
 use crate::dim::{Dim, Pick};
 use crate::ipc::{Density, Ipc, LeadFamily};
-use crate::package::{Body, BodyKind, Land, LandShape, Lead, Seat};
+use crate::package::{Body, BodyKind, LandShape, Lead, Seat};
 
 /// The fields of the family.
 #[derive(Clone, Copy)]
@@ -122,32 +122,17 @@ pub(super) fn grid_array(d: &Dims, pick: Pick, o: &Options, g: Grid) -> Result<R
             } else {
                 round(bar([x, y, 0.0], [x, y, z0], bp))
             };
-            let land = match hole {
-                Some(hole) => hole.land(&id, [x, y], slots.is_empty(), o),
-                None => Land {
-                    number: id.clone(),
-                    center: [x, y],
-                    size: [size; 2],
-                    rotation: 0.0,
-                    shape: if square {
-                        super::land_shape(o)
-                    } else {
-                        LandShape::Circle
-                    },
-                    drill: None,
-                    slot: None,
-                    paste: None,
-                    paste_margin: o.paste_margin,
-                    mask: None,
-                    mask_margin: None,
-                    side: None,
-                },
+            let land = if let Some(hole) = hole {
+                hole.land(id, [x, y], slots.is_empty(), o)
+            } else {
+                let shape = if square {
+                    super::land_shape(o)
+                } else {
+                    LandShape::Circle
+                };
+                free_land(id, [x, y], [size; 2], shape, o)
             };
-            slots.push(Slot {
-                id,
-                land,
-                lead: Some(lead),
-            });
+            slots.push(Slot::new(land, lead));
         }
     }
     let plan = [bx.pick(pick), by.pick(pick)];
