@@ -102,6 +102,7 @@ These were sentences (`Vec<String>`) and are data now.
 | `LandPair::keep_heels_from(half)` | `keep_heels_from(half, clearance)`, with `LandPair::EXPOSED_CLEARANCE` as before |
 | The modules `family` and `pinmap`; `footprint::{build, DrawOptions, SilkOutline, Pin1Silk}` | Private: use `generate_with` |
 | `explicit::Mounting` of a part with surface lands and holes | `Mounting::Mixed` |
+| `Table::value_or(symbol, pick, default)` | Gone: `table.get(symbol).map_or(default, \|row\| row.pick(pick))` |
 
 Results that differ without a compiler error:
 
@@ -113,6 +114,17 @@ Results that differ without a compiler error:
 - Names in KiCad style have the class of tantalum capacitors, fuses, varistors, thermistors and beads.
 - A draft from a datasheet has no markings and no values.
 - A package without room for the usual die is made without one, with a note. It was an error.
+- `footprint.paste_margin` changes the paste of a `bga` too. It had no effect there, without a note. The paste of a
+  BGA without it is as before.
+- A staggered BGA (`BGAS`) has the body of a full one: a substrate of at most 0.36 mm, where it had 0.6 mm, and from
+  18.5 mm up a ledge around the mold cap. The bodies of `LGA`, `CGA` and `PGA` are as before.
+- Rows of a table in inches or mils that is read from a PDF are rounded to a nanometre, as those of a spec: 175 mil is
+  4.445 and not 4.444999999999999.
+- Names in STEP files keep their letters outside ASCII, which became `_`. They are written with the escapes of
+  ISO 10303-21, as `Geh\X2\00E4\X0\use`.
+- A solid that is cut or joined can have a hole on the other side of an edge that a corner of the hole is exactly on.
+- `spec::schema()` has every `body.form`, `ceramic_lid` too, and refuses a mounting hole of diameter 0, as the spec
+  itself does. `edit::schema()` says that a color can be a name.
 - Descriptions of chips from `lookup` name the kind of part, as `Chip capacitor 0402 (1005 metric)`.
 
 ### Component models, reels and edits
@@ -130,6 +142,10 @@ Results that differ without a compiler error:
 | A `carrier::Package` literal | Has `polarized`: `true` is as before |
 | Literals of `edit::ModelEdit`, `ModelDescription` and `FootprintDescription` | Have `index` and `scale`; `scale`, `hidden` and `opacity`; `analysis_models` |
 | A turn or another setting in `edit::changes` | Says from where to where; mask, paste, layers and nets are "other settings" |
+
+`component::from_generated` no longer looks for other turns that fit, which took about half of its time:
+`Diagnostics::alternatives` of such a part is empty. A part `from_ecad` has its list as before. A footprint with one
+surface land that nothing stands on gives a component with that contact in `Diagnostics::unmatched`; it was a panic.
 
 ### PDF
 

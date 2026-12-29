@@ -2,12 +2,12 @@
 //! them, in whole nanometres.
 
 use ecad_model::geometry::{Coord, Point, Size};
+use ecad_model::plane2d::ring_contains;
 
 use crate::Generated;
 use crate::area::{Area, bounds};
 use crate::explicit::{Contact, Envelope, Mounting};
 use crate::package::{Land, LandShape, Lead};
-use crate::plan::contains;
 
 /// Millimetres to nanometres, even, so that the centre of the length lies on the grid.
 pub(crate) fn even(v: f64) -> Coord {
@@ -165,7 +165,7 @@ fn copper_box(ring: &[[f64; 2]], size: [f64; 2]) -> [f64; 2] {
         .find(|s| {
             [(-0.5, -0.5), (-0.5, 0.5), (0.5, -0.5), (0.5, 0.5)]
                 .into_iter()
-                .all(|(x, y)| contains(ring, [s[0] * x, s[1] * y]))
+                .all(|(x, y)| ring_contains(ring, [s[0] * x, s[1] * y]))
         })
         .map_or([0.0; 2], |s| s.map(|v| v - 0.004))
 }

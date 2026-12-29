@@ -10,6 +10,7 @@
 use std::fmt;
 
 use ecad_model::Diagnostic;
+use ecad_model::plane2d::ring_contains;
 use ecad_model::sets::Sets;
 use i_overlay::core::fill_rule::FillRule;
 use i_overlay::core::overlay_rule::OverlayRule;
@@ -20,7 +21,7 @@ use crate::area::bounds;
 use crate::codes;
 use crate::dim::{Dim, Qualifier, Table};
 use crate::package::Side;
-use crate::plan::{self, Ring, contains};
+use crate::plan::{self, Ring};
 use crate::solid::signed_area;
 use crate::spec::{CustomPad, Family, Source, Spec, Terminal, ViaGrid};
 use crate::table::{Extracted, Page, Stroke, Word};
@@ -239,7 +240,7 @@ fn assemble(
         let land = bounds(&pad.ring);
         let center = middle(&land);
         let own = &mut spec.pins.exposed;
-        let inner = |w: &&(u32, P2)| contains(&pad.ring, w.1);
+        let inner = |w: &&(u32, P2)| ring_contains(&pad.ring, w.1);
         own.number = Some(
             lands
                 .labels
@@ -259,7 +260,7 @@ fn assemble(
         let holes: Vec<&(P2, f64)> = lands
             .holes
             .iter()
-            .filter(|h| contains(&pad.ring, h.0))
+            .filter(|h| ring_contains(&pad.ring, h.0))
             .collect();
         if let Some((_, drill)) = holes.first() {
             let drill = round(*drill);
@@ -665,7 +666,7 @@ fn boxes(ring: &[P2]) -> Vec<[f64; 4]> {
         .map(|i| {
             (0..ny)
                 .map(|j| {
-                    contains(
+                    ring_contains(
                         ring,
                         [
                             f64::midpoint(xs[i], xs[i + 1]),
@@ -792,7 +793,7 @@ fn lands(page: &Page) -> Result<Lands, String> {
             && (signed_area(ring) / (w * h) - std::f64::consts::FRAC_PI_4).abs() < 0.03;
         let within = metal
             .iter()
-            .any(|o| signed_area(o) > 2.0 * w * h && contains(o, middle(&b)));
+            .any(|o| signed_area(o) > 2.0 * w * h && ring_contains(o, middle(&b)));
         if round && within {
             holes.push((middle(&b), w));
         } else {
@@ -805,7 +806,10 @@ fn lands(page: &Page) -> Result<Lands, String> {
     for ring in rings(Ink::Mask) {
         let b = bounds(&ring);
         // An opening around metal drawn solid is that pad's own, not another pad.
-        if metal.iter().any(|m| contains(&ring, middle(&bounds(m)))) {
+        if metal
+            .iter()
+            .any(|m| ring_contains(&ring, middle(&bounds(m))))
+        {
             continue;
         }
         let around: Vec<P2> = dashes
@@ -1269,7 +1273,7 @@ fn windows(page: &Page, lands: &Lands, exposed: &Ring) -> Option<([usize; 2], P2
     let inside: Vec<[P2; 2]> = found
         .iter()
         .map(|b| b.map(|p| [p[0] - from[0] + to[0], p[1] - from[1] + to[1]]))
-        .filter(|b| contains(exposed, middle(b)))
+        .filter(|b| ring_contains(exposed, middle(b)))
         .collect();
     let first = extent(inside.first()?);
     if !inside

@@ -17,8 +17,7 @@ pub(super) struct Grid<'a> {
     pub staggered: bool,
     pub square: bool,
     pub ceramic: bool,
-    /// A full grid of balls, the family of its own: its table has `A1`, and its body the proportions
-    /// of a usual BGA.
+    /// A full grid of balls, the family of its own: its table has `A1`.
     pub plain: bool,
 }
 
@@ -147,9 +146,8 @@ pub(super) fn grid_array(d: &Dims, pick: Pick, o: &Options, g: Grid) -> Result<R
                 } else {
                     LandShape::Circle
                 };
-                let margin = if plain { 0.0 } else { o.paste_margin };
                 Land {
-                    paste_margin: margin,
+                    paste_margin: o.paste_margin,
                     ..Land::new(id, [x, y], [size; 2], shape)
                 }
             };
@@ -162,9 +160,9 @@ pub(super) fn grid_array(d: &Dims, pick: Pick, o: &Options, g: Grid) -> Result<R
     } else {
         // Large packages are molded one by one, smaller ones are sawn from a molded panel.
         let small = plan[0].min(plan[1]);
-        let molded = plain && small >= 18.5;
+        let molded = balls && small >= 18.5;
         BodyKind::Bga {
-            substrate: (0.35 * (z1 - z0)).min(if plain { 0.36 } else { 0.6 }),
+            substrate: (0.35 * (z1 - z0)).min(if balls { 0.36 } else { 0.6 }),
             ledge: if molded { 0.05 * small } else { 0.0 },
         }
     };

@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use crate::outlines;
-use footprint_tools::component::{self, Appearance, Component, Visibility};
+use footprint_tools::component::{self, Appearance, Component, Orientation, Visibility};
 use footprint_tools::explicit::{self, Mounting, Population};
 use footprint_tools::export::step::{self, StepInfo};
 use footprint_tools::ipc::Density;
@@ -258,4 +258,32 @@ fn every_ball_of_a_large_grid_has_its_own_pad() {
     for (number, pads) in balls {
         assert_eq!(pads, &[number]);
     }
+}
+
+/// FP-COMP-7.4: a generated part stands as it was made, so nothing looks for its other turns.
+#[test]
+fn a_generated_component_has_no_other_turns() {
+    for id in ["QFN-32-5x5-0.5", "0603", "TO-220-3"] {
+        let made = made(&outline(id), Pick::Nom, Density::B);
+        let Component::Supplied(part) = component::from_generated(&made).unwrap() else {
+            panic!("{id}")
+        };
+        assert_eq!(part.diagnostics.alternatives, [], "{id}");
+        assert_eq!(part.diagnostics.orientation, Orientation::Given, "{id}");
+        assert_eq!(part.check(true), Ok(()), "{id}");
+    }
+}
+
+/// FP-COMP-4.7: nothing stands on the only pad of this part.
+#[test]
+fn one_pad_that_nothing_stands_on_is_unmatched() {
+    let spec = Spec::from_toml(
+        "family = { type = 'custom' }\ndims = { A = 0.8, D = 3, E = 3 }\n\
+         [[pins.extra]]\nnumber = '1'\nat = [-1.3, 0]\nsize = [0.6, 0.4]",
+    );
+    let made = made(&spec.unwrap(), Pick::Nom, Density::B);
+    let Component::Supplied(part) = component::from_generated(&made).unwrap() else {
+        panic!("not a supplied part")
+    };
+    assert_eq!(part.diagnostics.unmatched, ["1"]);
 }

@@ -1149,6 +1149,31 @@ pub enum Form {
 }
 
 impl Form {
+    /// Every form.
+    pub(crate) const ALL: [Self; 21] = [
+        Self::DogBone,
+        Self::Cylinder,
+        Self::Glass,
+        Self::Can,
+        Self::Dome,
+        Self::FlatTop,
+        Self::SideView,
+        Self::OpenTab,
+        Self::MetalBack,
+        Self::FullPack,
+        Self::MetalCase,
+        Self::Window,
+        Self::Lens,
+        Self::Shielded,
+        Self::Tower,
+        Self::Corner,
+        Self::Base,
+        Self::Ceramic,
+        Self::RaisedCover,
+        Self::FlatCover,
+        Self::CeramicLid,
+    ];
+
     /// Whether it is a metal cover over a laminate.
     pub(crate) fn is_cover(self) -> bool {
         matches!(self, Form::RaisedCover | Form::FlatCover)

@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 
 use crate::common::{make, refused, solid};
 use footprint_tools::footprint::{Draw, Layer};
+use footprint_tools::package::BodyKind;
 use footprint_tools::solid::Solid;
 use footprint_tools::spec::Silkscreen;
 use footprint_tools::{Generated, Pick, Settings, Spec, generate, lookup};
@@ -727,6 +728,33 @@ fn a_large_bga_shows_its_substrate() {
     assert!(below - cap > 2.0, "{below} {cap}");
     let [below, cap] = wide("BGA256C100P16X16_1700X1700X170");
     assert!((below - cap).abs() < 1e-6, "{below} {cap}");
+}
+
+/// FP-FAM-2.6: a staggered grid of balls is under the body of a full one, and lands and columns are not.
+#[test]
+fn a_staggered_bga_has_the_body_of_a_full_one() {
+    let kind = |family: &str, [a, side]: [f64; 2]| {
+        let of = format!("{{ {family}, rows = 8, cols = 8 }}");
+        let rows = format!("{{ A = {a}, A1 = 0.4, b = 0.5, D = {side}, E = {side}, e = 1.0 }}");
+        make(&format!("family = {of}\ndims = {rows}"))
+            .package
+            .body
+            .kind
+    };
+    let grid =
+        |prefix: &str, size| kind(&format!("type = 'grid_array', prefix = '{prefix}'"), size);
+    for size in [[1.2, 10.0], [2.0, 10.0], [2.3, 23.0]] {
+        assert_eq!(grid("BGAS", size), kind("type = 'bga'", size), "{size:?}");
+    }
+    let BodyKind::Bga { substrate, ledge } = grid("BGAS", [2.3, 23.0]) else {
+        panic!("not the body of a BGA")
+    };
+    assert!((substrate - 0.36).abs() < 1e-9 && (ledge - 1.15).abs() < 1e-9);
+    let of_lands = BodyKind::Bga {
+        substrate: 0.6,
+        ledge: 0.0,
+    };
+    assert_eq!(grid("LGA", [2.3, 23.0]), of_lands);
 }
 
 /// FP-FAM-7.4: the longer side of an array is the one with the terminals, whichever comes first
