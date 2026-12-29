@@ -309,8 +309,8 @@ frames, and their sizes are estimates from the package around them, but for what
 
 ## 8. Threads
 
-- **FP-BODY-8.1** A thread is a smooth hole or a smooth stud of its nominal diameter. The table `inside` draws the turns,
-  with nothing else to give, and a spacer gets a note. So the model that is shown is
+- **FP-BODY-8.1** A thread is a smooth hole of its minor diameter, as drilled, or a smooth stud of its nominal one. The table
+  `inside` draws the turns, with nothing else to give, and a spacer gets a note. So the model that is shown is
   light and [the one for analysis](EXPORTS.md#4-two-models-of-one-part) has the thread. `die` and the like do not apply.
 - **FP-BODY-8.2** A drawn thread has the basic profile of ISO 68-1, right-handed and with one start: flanks at 60 degrees,
   a crest of an eighth of the pitch, and the minor diameter 1.0825 pitches under the nominal one inside,

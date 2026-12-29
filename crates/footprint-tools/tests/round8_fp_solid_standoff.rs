@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use footprint_tools::package::Lead;
+use footprint_tools::package::{Land, LandShape, Lead};
 use footprint_tools::{Generated, Pick, Spec, generate, jedec};
 
 const PICKS: [Pick; 3] = [Pick::Min, Pick::Nom, Pick::Max];
@@ -14,6 +14,13 @@ fn make(text: &str, pick: Pick) -> Generated {
         &BTreeMap::new(),
     )
     .unwrap_or_else(|e| panic!("{text}: {e}"))
+}
+
+/// The diameter of the hole in the middle of a land that is a ring.
+fn own_hole(g: &Generated) -> Option<f64> {
+    let ring = |l: &Land| matches!(l.shape, LandShape::Ring(_));
+    let hole = g.footprint.holes.first()?;
+    g.footprint.lands.iter().any(ring).then_some(hole.diameter)
 }
 
 /// Every lead stands on the board, or goes through its hole, and ends in the body, at its bottom or
@@ -39,6 +46,11 @@ fn touches(what: &str, g: &Generated) {
         assert!(
             if through {
                 lo < -0.1
+            } else if let Some(hole) = own_hole(g) {
+                // A standoff has a peg in its hole, under a body that stands on the ring.
+                let pegs = g.model.solids.iter().flat_map(|s| &s.vertices);
+                let mut pegs = pegs.filter(|v| v[2] < -1e-9);
+                lo < -0.1 && pegs.all(|v| v[0].hypot(v[1]) < hole / 2.0)
             } else if is_pad(number) {
                 (-1e-9..0.0951).contains(&lo)
             } else {

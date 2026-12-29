@@ -210,9 +210,9 @@ fn a_thread_is_drawn_for_analysis_only() {
     let [least, most] = middle.fold([f64::INFINITY, 0.0], |[a, b], r| [a.min(r), b.max(r)]);
     assert!((2.0 * least - 2.459).abs() < 0.005, "{}", 2.0 * least);
     assert!((2.0 * most - 3.0).abs() < 0.005, "{}", 2.0 * most);
-    // The ridges are metal that the smooth hole does not have.
-    let ridges = thread.volume() - smooth.volume();
-    assert!((5.0..12.0).contains(&ridges), "{ridges}");
+    // The smooth hole is the drilled one, into which the turns are cut.
+    let cut = smooth.volume() - thread.volume();
+    assert!((3.0..12.0).contains(&cut), "{cut}");
 
     // Those of a stud end at 2.387 mm, and take metal away from it.
     let smooth = outline("STANDOFF-STUD-M3-5", "");

@@ -93,8 +93,9 @@ fn check(what: &str, g: &Generated) {
 #[test]
 fn every_outline_is_sound_at_every_pick() {
     for o in jedec::outlines() {
-        // Lamps take no text.
-        let lines = if o.id.starts_with("LED") {
+        // Lamps, standoffs and spacers take no text.
+        let bare = ["LED", "STANDOFF", "SPACER"];
+        let lines = if bare.iter().any(|b| o.id.starts_with(b)) {
             ""
         } else {
             "[[markings]]\ntext = \"AB8%\"\n[[markings]]\ntext = \"1234\""

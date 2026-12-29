@@ -546,6 +546,7 @@ pub(crate) fn standing(
 
 /// A land a contact stands on.
 struct Area {
+    number: String,
     at: [f64; 2],
     bounds: [[f64; 2]; 2],
 }
@@ -553,6 +554,7 @@ struct Area {
 impl Area {
     fn of(land: &Land) -> Self {
         Self {
+            number: land.number.clone(),
             at: land.center,
             bounds: land.bounds(),
         }
@@ -805,7 +807,16 @@ fn stand(
                 pieces.retain(|p| {
                     let c = p.center();
                     let c = [c[0] + shift[0], c[1] + shift[1]];
-                    !holes.about(c).any(|i| holes.all[i].holds(c, 0.0))
+                    // The body of a standoff is about its own peg, and stands on the ring around the hole.
+                    let on_ring = |hole: &Bore| {
+                        let around = |l: &Area| {
+                            (0..2).all(|k| (l.bounds[0][k]..=l.bounds[1][k]).contains(&c[k]))
+                        };
+                        (0..2).all(|k| p.extent(k) > hole.extent(k) + JOIN)
+                            && lands.iter().any(around)
+                    };
+                    !(holes.about(c).map(|i| &holes.all[i]))
+                        .any(|hole| hole.holds(c, 0.0) && !on_ring(hole))
                 });
                 shift
             }
@@ -816,7 +827,10 @@ fn stand(
         };
         let error = match flush(&pieces, lands, shift) {
             Some(error) => Some(error),
-            None => cover(&pieces, lands, shift, work)?,
+            None => match spans(&pieces, lands, shift) {
+                Some(error) => Some(error),
+                None => cover(&pieces, lands, shift, work)?,
+            },
         };
         if let Some(error) = error {
             return Ok(Some(Match {
@@ -867,6 +881,28 @@ fn flush(pieces: &[Piece], lands: &[Area], shift: [f64; 2]) -> Option<f64> {
     };
     let off = |l: &Area| Some(on(0, l)?.hypot(on(1, l)?));
     Some(off(a)?.max(off(b)?))
+}
+
+/// The same for a block that is one contact on several lands of one number: it reaches past the middle
+/// of each of them. The distance is from its middle to that of the lands.
+fn spans(pieces: &[Piece], lands: &[Area], shift: [f64; 2]) -> Option<f64> {
+    let ([piece], [first, others @ ..]) = (pieces, lands) else {
+        return None;
+    };
+    if others.is_empty() || others.iter().any(|l| l.number != first.number) {
+        return None;
+    }
+    let on = |l: &Area| {
+        (0..2).all(|k| {
+            let [from, to] = [0, 1].map(|end| piece.0[end][k] + shift[k]);
+            from < l.at[k] && l.at[k] < to
+        })
+    };
+    let [x, y] = centred(pieces, lands)?;
+    lands
+        .iter()
+        .all(on)
+        .then(|| (x - shift[0]).hypot(y - shift[1]))
 }
 
 /// The largest distance between a land and what stands on it after the shift, with every piece
