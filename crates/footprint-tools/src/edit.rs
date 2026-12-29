@@ -17,10 +17,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::area::Area;
 use crate::footprint::Footprint;
-use crate::package::{HoleSlot, Land, LandShape};
+use crate::package::{HoleSlot, Land, LandShape, NO_RING};
 use crate::shape::{self, DrawingLayer, FootprintDrawing};
 use crate::spec::{MountingHole, SuppliedModel};
 use crate::supplied::{Fit, ModelError, ModelReason};
+use crate::validate::MIN_LENGTH;
 use crate::{Error, ecad, export};
 
 pub use changes::{Change, HoleShape, PadChange, changes, diff};
@@ -196,8 +197,6 @@ pub struct ModelEdit {
     pub remove: bool,
 }
 
-/// Smallest size and hole of a pad, 1 um, as in a spec.
-const MIN_LENGTH: f64 = 0.001;
 /// How far a mask or paste opening may reach over the pad it belongs to: a usual mask margin.
 const OPENING_MARGIN: Coord = 100_000;
 
@@ -458,7 +457,7 @@ fn change(p: &mut Pad, e: &PadEdit) -> Result<(), EditError> {
     {
         return bad(EditReason::Conflict, why);
     }
-    if (look || hole) && p.has_plated_hole() && pad_ring(p).is_some_and(|ring| ring <= 5e-7) {
+    if (look || hole) && p.has_plated_hole() && pad_ring(p).is_some_and(|ring| ring <= NO_RING) {
         return bad(
             EditReason::NoRing,
             "the hole leaves no copper around it: the pad has to be larger",
