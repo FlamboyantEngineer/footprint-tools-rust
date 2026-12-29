@@ -4,13 +4,13 @@
 //! The leads next to the ends of the body end over and under the pad, those in the middle beside it.
 
 use super::{
-    Area, DIE, Entry, Frame, GAP, LEAST_FINGER, MOST_GAP, WALL, entry, hollow, thickness, unfit,
-    wide,
+    Area, DIE, Entry, Frame, GAP, LEAST_FINGER, MOST_GAP, WALL, die_in, entry, hollow, spacing,
+    thickness, wide,
 };
 use crate::Error;
 use crate::model::colors;
 use crate::package::{Body, BodyKind, Lead, Package, Section, Shape, Side};
-use crate::solid::{Material, Solid, signed_area};
+use crate::solid::{Material, Solid};
 use crate::spec::{Family, Inside};
 
 /// Shares of the body's shorter side that the usual die covers each way, and that the pad under it is
@@ -42,20 +42,12 @@ pub(super) fn is_dip(family: &Family, pkg: &Package) -> bool {
                 });
                 own.collect::<Vec<f64>>()
             };
-            let pitch = spacing(&first(Side::Left));
+            let pitch = spacing(first(Side::Left));
             let high = pkg.body.z1 - pkg.body.z0;
             high > LEAST_HEIGHT && pitch.is_some_and(|e| PITCH[0] < e && e < PITCH[1])
         }
         _ => false,
     }
-}
-
-/// The least distance between places along a side.
-fn spacing(along: &[f64]) -> Option<f64> {
-    let mut sorted = along.to_vec();
-    sorted.sort_by(f64::total_cmp);
-    let apart = sorted.iter().zip(sorted.iter().skip(1)).map(|(a, b)| b - a);
-    apart.reduce(f64::min)
 }
 
 /// Where the metal in a side-brazed body meets a lead, which lies flat against its side.
@@ -113,12 +105,7 @@ pub(super) fn build(asked: &Inside, pkg: &Package, all: &mut [Solid]) -> Result<
         .filter_map(|(n, l)| entry(n, l, outline, b).or_else(|| brazed(n, l, b)))
         .collect();
 
-    let at = asked.die_at.unwrap_or(b.at);
-    let size = (asked.die).unwrap_or_else(|| room.usual(at, [DIE_SHARE * short; 2]));
-    let die = Area::about(at, size);
-    if !room.holds(die) || size.iter().any(|v| *v <= 0.0) {
-        return Err(unfit(DIE, die, room));
-    }
+    let die = die_in(room, asked, b.at, [DIE_SHARE * short; 2])?;
     let pad = die.grown(PAD_RIM * short).within(room);
     let mut frame = Frame {
         solids: Vec::new(),
@@ -226,12 +213,11 @@ impl Frame<'_> {
         let entries = self.entries;
         let mut row: Vec<Entry> = entries.iter().filter(|e| e.side == side).copied().collect();
         row.sort_by(|p, q| p.along.total_cmp(&q.along));
-        let places: Vec<f64> = row.iter().map(|e| e.along).collect();
         let Some(end) = row.iter().map(|e| e.end).reduce(f64::min) else {
             return;
         };
         let widest = row.iter().map(|e| e.width).fold(0.0, f64::max);
-        let pitch = spacing(&places).unwrap_or(2.0 * widest);
+        let pitch = spacing(row.iter().map(|e| e.along)).unwrap_or(2.0 * widest);
         let arm = |e: &Entry| e.width.min(ARM * pitch) / 2.0;
         let [low, high] = pad.along(side);
         let (middle, long) = (f64::midpoint(low, high), (high - low) / 2.0);
@@ -319,15 +305,8 @@ impl Frame<'_> {
         if turn.half.iter().any(|w| 2.0 * w < LEAST_FINGER / 2.0) {
             return;
         }
-        let (o, a) = (lead.side.out(), lead.side.along());
-        let at = |[s, t]: [f64; 2]| {
-            let t = middle + up * t;
-            [o[0] * s + a[0] * t, o[1] * s + a[1] * t]
-        };
-        let mut ring: Vec<[f64; 2]> = turn.ring().into_iter().map(at).collect();
-        if signed_area(&ring) < 0.0 {
-            ring.reverse();
-        }
+        let there = turn.ring().into_iter().map(|[s, t]| [s, middle + up * t]);
+        let ring = lead.side.ring(there);
         let [z0, z1] = lead.z;
         let metal = Material::Metal;
         let solid = Solid::prism(&pin(lead), colors::LEADFRAME, metal, &ring, z0, z1);

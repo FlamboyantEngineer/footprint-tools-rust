@@ -7,7 +7,7 @@ use crate::area::bounds;
 use crate::boolean::common_area;
 use crate::panel::Panel;
 use crate::plan;
-use crate::solid::{Material, Rgba, Tip, Turn};
+use crate::solid::{Material, Rgba, Tip, Turn, signed_area};
 use crate::spec::Face;
 
 /// Side of the body a lead leaves from.
@@ -39,6 +39,31 @@ impl Side {
     pub fn along(self) -> [f64; 2] {
         let o = self.out();
         [-o[1], o[0]]
+    }
+
+    /// The point `out` from the package centre and `along` this side.
+    pub(crate) fn at(self, out: f64, along: f64) -> [f64; 2] {
+        let (o, a) = (self.out(), self.along());
+        [o[0] * out + a[0] * along, o[1] * out + a[1] * along]
+    }
+
+    /// The counter-clockwise outline of points that say how far out and how far along they are.
+    pub(crate) fn ring(self, points: impl IntoIterator<Item = [f64; 2]>) -> Vec<[f64; 2]> {
+        let points = points.into_iter().map(|[out, along]| self.at(out, along));
+        let mut ring: Vec<[f64; 2]> = points.collect();
+        if signed_area(&ring) < 0.0 {
+            ring.reverse();
+        }
+        ring
+    }
+
+    /// The size in X and Y of what is `deep` out from this side and `wide` along it.
+    pub(crate) fn size(self, deep: f64, wide: f64) -> [f64; 2] {
+        if self.out()[0] == 0.0 {
+            [wide, deep]
+        } else {
+            [deep, wide]
+        }
     }
 }
 
@@ -1149,6 +1174,22 @@ impl Package {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_side_places_points_out_and_along_it() {
+        assert_eq!(Side::Right.at(2.0, 1.0), [2.0, 1.0]);
+        assert_eq!(Side::Top.at(2.0, 1.0), [-1.0, 2.0]);
+        assert_eq!(Side::Left.at(2.0, 1.0), [-2.0, -1.0]);
+        assert_eq!(Side::Bottom.at(2.0, 1.0), [1.0, -2.0]);
+        assert_eq!(Side::Right.size(3.0, 1.0), [3.0, 1.0]);
+        assert_eq!(Side::Top.size(3.0, 1.0), [1.0, 3.0]);
+        let corners = [[1.0, 0.0], [2.0, 0.0], [2.0, 1.0]];
+        for side in [Side::Left, Side::Bottom, Side::Right, Side::Top] {
+            let ring = side.ring(corners);
+            assert_eq!(signed_area(&ring), 0.5, "{side:?}");
+            assert_eq!(side.ring(corners.into_iter().rev()), ring, "{side:?}");
+        }
+    }
 
     #[test]
     fn a_turned_polygon_has_turned_bounds() {

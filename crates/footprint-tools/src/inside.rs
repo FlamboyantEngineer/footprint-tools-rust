@@ -343,9 +343,8 @@ fn terminals(pkg: &Package) -> Vec<(Side, Area)> {
             edge,
             ..
         } => {
-            let (o, a) = (side.out(), side.along());
-            let at = [0, 1].map(|k| o[k] * (edge - length / 2.0) + a[k] * along);
-            let size = [0, 1].map(|k| (o[k] * length).abs() + (a[k] * width).abs());
+            let at = side.at(edge - length / 2.0, *along);
+            let size = side.size(length.abs(), width.abs());
             Some((*side, Area::about(at, size)))
         }
         _ => None,
@@ -475,6 +474,40 @@ fn unfit(what: &str, die: Area, room: Area) -> Error {
         "the {what} of {w:.3} x {l:.3} mm at {cx:.3}, {cy:.3} does not fit into the body, which has \
          room for {x:.3} x {y:.3} mm around {mx:.3}, {my:.3}"
     ))
+}
+
+/// Checks that something fits.
+fn held(what: &str, own: Area, room: Area) -> Result<Area, Error> {
+    let real = own.size().iter().all(|v| *v > 0.0);
+    if real && room.holds(own) {
+        Ok(own)
+    } else {
+        Err(unfit(what, own, room))
+    }
+}
+
+/// The die as asked for. The usual one is at `at`, and as much of `most` as fits there.
+fn die_in(room: Area, asked: &Inside, at: [f64; 2], most: [f64; 2]) -> Result<Area, Error> {
+    let at = asked.die_at.unwrap_or(at);
+    let size = asked.die.unwrap_or_else(|| room.usual(at, most));
+    held(DIE, Area::about(at, size), room)
+}
+
+/// The least distance between places along a side.
+fn spacing(places: impl IntoIterator<Item = f64>) -> Option<f64> {
+    let mut sorted: Vec<f64> = places.into_iter().collect();
+    sorted.sort_by(f64::total_cmp);
+    let apart = sorted.iter().zip(sorted.iter().skip(1)).map(|(a, b)| b - a);
+    apart.reduce(f64::min)
+}
+
+/// Takes spaces from the solids with some names.
+fn hollow_out(all: &mut [Solid], names: &[&str], spaces: &[&Solid]) {
+    for s in all.iter_mut().filter(|s| names.contains(&s.name.as_str())) {
+        if let Some(left) = cut(s, spaces) {
+            *s = left;
+        }
+    }
 }
 
 /// Thickness of the die, where there is room for `most`.
@@ -674,10 +707,7 @@ fn build(
         let on = on.filter(|area| area.holds(middle)).unwrap_or(room);
         on.usual(at, usual)
     });
-    let die = Area::about(at, size);
-    if !room.holds(die) || size.iter().any(|v| *v <= 0.0) {
-        return Err(unfit(DIE, die, room));
-    }
+    let die = held(DIE, Area::about(at, size), room)?;
 
     let mut frame = Frame {
         solids: Vec::new(),
@@ -989,7 +1019,6 @@ impl Frame<'_> {
             .filter(|s| terminals.iter().all(|(side, _)| side != s));
         let free: Vec<Side> = free.collect();
         for side in &free {
-            let (o, a) = (side.out(), side.along());
             let [low, high] = paddle.along(*side);
             let middle = f64::midpoint(low, high);
             let half = wide.min(high - low) / 2.0;
@@ -997,9 +1026,8 @@ impl Frame<'_> {
             if to - from < LEAST_FINGER {
                 continue;
             }
-            let corner = |s: f64, t: f64| [o[0] * s + a[0] * t, o[1] * s + a[1] * t];
-            let (p, q) = (corner(from, middle - half), corner(to, middle + half));
-            self.metal(TIE_BAR, Area::between(p, q), z);
+            let ends = Area::between(side.at(from, middle - half), side.at(to, middle + half));
+            self.metal(TIE_BAR, ends, z);
         }
         if !free.is_empty() {
             return;
@@ -1113,7 +1141,6 @@ impl Frame<'_> {
         from: [f64; 2],
         to: [f64; 2],
     ) {
-        let (o, a) = (lead.side.out(), lead.side.along());
         let outer = lead.end;
         let long = outer - inner;
         let line = [
@@ -1123,8 +1150,7 @@ impl Frame<'_> {
             (outer, from),
         ];
         let at = |(s, [along, width]): (f64, [f64; 2]), edge: f64| {
-            let t = along + edge * width / 2.0;
-            [o[0] * s + a[0] * t, o[1] * s + a[1] * t]
+            lead.side.at(s, along + edge * width / 2.0)
         };
         let straight = (0..2).all(|k| (from[k] - to[k]).abs() < 1e-9);
         let line: Vec<_> = if straight {
@@ -1141,5 +1167,24 @@ impl Frame<'_> {
         let [z0, z1] = lead.z;
         let solid = Solid::prism(name, colors::LEADFRAME, Material::Metal, &ring, z0, z1);
         self.solids.push(solid);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_spacing_of_places_is_the_least_in_any_order() {
+        assert_eq!(spacing([4.0, 0.0, 1.5]), Some(1.5));
+        assert_eq!(spacing([4.0]), None);
+    }
+
+    #[test]
+    fn what_has_no_size_or_goes_over_the_room_does_not_fit() {
+        let room = Area::about([0.0; 2], [2.0; 2]);
+        let fits = |at: [f64; 2], size: [f64; 2]| held(DIE, Area::about(at, size), room).is_ok();
+        assert!(fits([0.0; 2], [2.0; 2]) && fits([0.5; 2], [1.0; 2]));
+        assert!(!fits([0.6; 2], [1.0; 2]) && !fits([0.0; 2], [1.0, 0.0]));
     }
 }

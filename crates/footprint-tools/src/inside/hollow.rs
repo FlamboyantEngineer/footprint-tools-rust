@@ -2,7 +2,7 @@
 //! ceramic, and the ceramic of a grid array, which is a board with a frame and a lid on it.
 
 use super::flange::{End, Space};
-use super::{Area, DIE, IN_BODY, INSULATOR, WALL, thickness, unfit};
+use super::{Area, DIE, IN_BODY, INSULATOR, WALL, die_in, hollow_out, spacing, thickness};
 use crate::Error;
 use crate::boolean::cut;
 use crate::cover::COVER;
@@ -40,21 +40,14 @@ pub(super) fn is_case(body: &Body) -> bool {
     metal(body).is_some()
 }
 
-/// Takes a space from the solids called `body` and, where a seal is between its halves, from that.
-fn hollow(all: &mut [Solid], space: &[&Solid]) {
-    for s in all.iter_mut() {
-        if ["body", "base", "seam", "glaze"].contains(&s.name.as_str())
-            && let Some(left) = cut(s, space)
-        {
-            *s = left;
-        }
-    }
-}
+/// The solids that a ceramic case is made of, or its halves and the seal between them.
+const CASE: [&str; 4] = ["body", "base", "seam", "glaze"];
 
 /// Makes a level space of a ceramic body hollow.
 pub(super) fn cavity(all: &mut [Solid], area: Area, z: [f64; 2]) {
     if z[0] < z[1] {
-        hollow(all, &[&area.solid("", colors::CERAMIC, Material::Body, z)]);
+        let space = area.solid("", colors::CERAMIC, Material::Body, z);
+        hollow_out(all, &CASE, &[&space]);
     }
 }
 
@@ -104,13 +97,12 @@ pub(super) fn case(asked: &Inside, pkg: &Package, all: &mut [Solid]) -> Result<V
     let gap = 0.05 * outline.size()[0];
     let mut room = inner.grown(-WALL);
     room.lo[1] = end + gap;
-    let at = asked.die_at.unwrap_or(room.center());
-    let usual = || room.usual(at, room.size().map(|v| ON_METAL * v));
-    let size = asked.die.unwrap_or_else(usual);
-    let die = Area::about(at, size);
-    if !room.holds(die) || size.iter().any(|v| *v <= 0.0) {
-        return Err(unfit(DIE, die, room));
-    }
+    let die = die_in(
+        room,
+        asked,
+        room.center(),
+        room.size().map(|v| ON_METAL * v),
+    )?;
     let thick = thickness(asked, ceiling - WALL)?;
 
     let air = ("", colors::CERAMIC, Material::Body);
@@ -121,10 +113,7 @@ pub(super) fn case(asked: &Inside, pkg: &Package, all: &mut [Solid]) -> Result<V
             .leads()
             .filter_map(|(n, lead)| Some((lead, space.end(n, lead)?)))
             .collect();
-        let mut places: Vec<f64> = leads.iter().map(|(_, e)| e.across).collect();
-        places.sort_by(f64::total_cmp);
-        let pitch = places.iter().zip(places.iter().skip(1)).map(|(a, b)| b - a);
-        let pitch = pitch.reduce(f64::min).unwrap_or(f64::INFINITY);
+        let pitch = spacing(leads.iter().map(|(_, e)| e.across)).unwrap_or(f64::INFINITY);
         for (lead, e) in &leads {
             let middle = f64::midpoint(e.depth[0], e.depth[1]);
             let most = (MOST_RING * pitch)
@@ -151,7 +140,7 @@ pub(super) fn case(asked: &Inside, pkg: &Package, all: &mut [Solid]) -> Result<V
             solids.push(shape_solid(&name, colors::LEADFRAME, metal, &more, sides));
         }
     }
-    hollow(all, &spaces.iter().collect::<Vec<_>>());
+    hollow_out(all, &CASE, &spaces.iter().collect::<Vec<_>>());
     let of = (DIE, colors::SILICON, Material::Body);
     solids.push(space.solid(of, die.ring(), &[], [0.0, thick]));
     Ok(solids)
@@ -189,13 +178,7 @@ pub(super) fn board(
     let short = body.x.min(body.y);
     let inner = cover.grown(-0.04 * short);
     let room = inner.grown(-WALL);
-    let at = asked.die_at.unwrap_or(body.at);
-    let usual = || room.usual(at, [body.x, body.y].map(|v| IN_BODY * v));
-    let size = asked.die.unwrap_or_else(usual);
-    let die = Area::about(at, size);
-    if !room.holds(die) || size.iter().any(|v| *v <= 0.0) {
-        return Err(unfit(DIE, die, room));
-    }
+    let die = die_in(room, asked, body.at, [body.x, body.y].map(|v| IN_BODY * v))?;
     let thick = thickness(asked, under - top - 0.02)?;
     let around = Area::about(body.at, [body.x, body.y]).grown(1.0);
     let part = |z| around.solid("", colors::CERAMIC, Material::Body, z);
@@ -242,22 +225,13 @@ pub(super) fn under_cover(
         ));
     };
     let room = Area::about(body.at, size).grown(-WALL);
-    let at = asked.die_at.unwrap_or(body.at);
-    let usual = || room.usual(at, [body.x, body.y].map(|v| IN_BODY * v));
-    let die = Area::about(at, asked.die.unwrap_or_else(usual));
-    if !room.holds(die) || die.size().iter().any(|v| *v <= 0.0) {
-        return Err(unfit(DIE, die, room));
-    }
+    let die = die_in(room, asked, body.at, [body.x, body.y].map(|v| IN_BODY * v))?;
     let most = ceiling - under;
     let thick = match asked.die_thickness {
         Some(_) => thickness(asked, most)?,
         None => most,
     };
-    for s in all.iter_mut().filter(|s| s.name == COVER) {
-        if let Some(left) = cut(s, &[&space]) {
-            *s = left;
-        }
-    }
+    hollow_out(all, &[COVER], &[&space]);
     let z = [under, under + thick];
     Ok(vec![die.solid(DIE, colors::SILICON, Material::Body, z)])
 }
