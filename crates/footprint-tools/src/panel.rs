@@ -1,6 +1,7 @@
 //! The places on a body that take printed markings: flat faces, and the sides of round bodies,
 //! around which the ink is wrapped.
 
+use ecad_model::plane2d::ring_contains;
 use i_overlay::core::fill_rule::FillRule;
 use i_overlay::core::overlay_rule::OverlayRule;
 use i_overlay::float::single::SingleFloatOverlay;
@@ -194,7 +195,7 @@ impl Panel {
                     .map(|(a, b)| a * b)
                     .sum::<f64>()
                     > 0.9
-                    && plan::contains(&ring, [1e-4, 1e-4])
+                    && ring_contains(&ring, [1e-4, 1e-4])
                 {
                     top = Some((high, s.color));
                 }
