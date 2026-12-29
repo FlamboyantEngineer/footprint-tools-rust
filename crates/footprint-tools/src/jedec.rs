@@ -32,7 +32,7 @@ use std::sync::OnceLock;
 
 use serde::ser::{Serialize, SerializeStruct, Serializer};
 
-use crate::dim::{Dim, Table};
+use crate::dim::{Dim, Qualifier, Table};
 use crate::spec::{CustomPad, ExposedPad, Family, Form, PadOverride, PinMap};
 
 /// A built-in outline.
@@ -234,6 +234,13 @@ fn n(a: f64, b: f64, c: f64) -> Dim {
 fn bsc(v: f64) -> Dim {
     Dim::basic(v)
 }
+/// A row that the standards give for reference.
+fn reference(v: f64) -> Dim {
+    Dim {
+        qualifier: Qualifier::Reference,
+        ..bsc(v)
+    }
+}
 fn max(v: f64) -> Dim {
     Dim::max_only(v)
 }
@@ -244,6 +251,33 @@ fn tol(v: f64, t: f64) -> Dim {
 /// A length in inches, as many of these drawings have them.
 fn inch(v: f64) -> f64 {
     (v * 25.4 * 1000.0).round() / 1000.0
+}
+/// The limits of a row in inches.
+fn inches(low: f64, high: f64) -> Dim {
+    r(inch(low), inch(high))
+}
+/// The three values of a row in inches.
+fn inches3(low: f64, nom: f64, high: f64) -> Dim {
+    n(inch(low), inch(nom), inch(high))
+}
+/// A row in inches with a tolerance.
+fn inches_tol(v: f64, t: f64) -> Dim {
+    inches3(v - t, v, v + t)
+}
+
+/// The numbers of as many positions as a package can have that leaves some out.
+const NUMBERS: [&str; 54] = [
+    "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17",
+    "18", "19", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "30", "31", "32", "33",
+    "34", "35", "36", "37", "38", "39", "40", "41", "42", "43", "44", "45", "46", "47", "48", "49",
+    "50", "51", "52", "53", "54",
+];
+
+/// The numbers of leads that keep them where others are `gone`.
+fn numbers_without(positions: usize, gone: impl Fn(usize) -> bool) -> Vec<&'static str> {
+    (NUMBERS.iter().zip(1..).take(positions))
+        .map(|(number, i)| if gone(i) { "" } else { *number })
+        .collect()
 }
 
 fn outline(
@@ -657,44 +691,9 @@ fn make() -> Vec<Outline> {
         (100, 14.0, 0.5),
         (144, 20.0, 0.5),
     ] {
-        let b = if e >= 0.8 {
-            n(0.30, 0.37, 0.45)
-        } else {
-            n(0.17, 0.22, 0.27)
-        };
-        for (kind, a, a2) in [
-            ("LQFP", max(1.60), n(1.35, 1.40, 1.45)),
-            ("TQFP", max(1.20), n(0.95, 1.00, 1.05)),
-        ] {
-            out.push(
-                outline(
-                    format!("{kind}-{pins}-{body:.0}x{body:.0}-{e}"),
-                    "JEDEC MS-026",
-                    format!("{kind}-{pins}, {body:.0} x {body:.0} mm body, {e} mm pitch"),
-                    Family::GullWingQuad {
-                        pins_x: pins / 4,
-                        pins_y: pins / 4,
-                    },
-                    vec![
-                        ("A", a),
-                        ("A1", r(0.05, 0.15)),
-                        ("A2", a2),
-                        ("b", b),
-                        ("c", r(0.09, 0.20)),
-                        ("D", bsc(body + 2.0)),
-                        ("D1", bsc(body)),
-                        ("E", bsc(body + 2.0)),
-                        ("E1", bsc(body)),
-                        ("e", bsc(e)),
-                        ("L", n(0.45, 0.60, 0.75)),
-                    ],
-                )
-                .classes(if kind == "LQFP" {
-                    &["LQFP", "QFP", "HLQFP"]
-                } else {
-                    &["TQFP", "QFP", "HTQFP"]
-                }),
-            );
+        for kind in ["LQFP", "TQFP"] {
+            let sides = [pins / 4; 2];
+            out.push(leaded::thin_quad(kind, sides, [body; 2], e, false));
         }
     }
 
@@ -708,103 +707,17 @@ fn make() -> Vec<Outline> {
         (48, 7.0, 5.15),
         (64, 9.0, 7.15),
     ] {
-        out.push(
-            outline(
-                format!("QFN-{pins}-{body:.0}x{body:.0}-0.5"),
-                "JEDEC MO-220 (exposed pad typical)",
-                format!("QFN-{pins}, {body:.0} x {body:.0} mm body, 0.5 mm pitch"),
-                Family::NoLeadQuad {
-                    pins_x: pins / 4,
-                    pins_y: pins / 4,
-                },
-                vec![
-                    ("A", n(0.80, 0.90, 1.00)),
-                    ("A1", n(0.00, 0.02, 0.05)),
-                    (
-                        "A3",
-                        Dim {
-                            qualifier: crate::dim::Qualifier::Reference,
-                            ..bsc(0.20)
-                        },
-                    ),
-                    ("b", n(0.18, 0.25, 0.30)),
-                    ("D", bsc(body)),
-                    ("E", bsc(body)),
-                    ("D2", tol(ep, 0.05)),
-                    ("E2", tol(ep, 0.05)),
-                    ("e", bsc(0.5)),
-                    ("L", n(0.30, 0.40, 0.50)),
-                ],
-            )
-            .classes(QFN)
-            .typical(&["D2", "E2"]),
-        );
+        let long = n(0.30, 0.40, 0.50);
+        out.push(leadless::quad([pins / 4; 2], [body; 2], 0.5, long, [ep; 2]));
     }
     // MO-229 DFN.
     let long = n(0.30, 0.40, 0.50);
-    for (id, pins, d, e_body, e, b, d2, e2, l) in [
-        (
-            "DFN-6-2x2-0.65",
-            6,
-            2.0,
-            2.0,
-            0.65,
-            n(0.25, 0.30, 0.35),
-            1.50,
-            0.70,
-            n(0.20, 0.30, 0.45),
-        ),
-        (
-            "DFN-8-3x3-0.65",
-            8,
-            3.0,
-            3.0,
-            0.65,
-            n(0.25, 0.30, 0.35),
-            2.40,
-            1.65,
-            long,
-        ),
-        (
-            "DFN-10-3x3-0.5",
-            10,
-            3.0,
-            3.0,
-            0.50,
-            n(0.18, 0.25, 0.30),
-            2.40,
-            1.65,
-            long,
-        ),
+    for (pins, body, e, l, pad) in [
+        (6, 2.0, 0.65, n(0.20, 0.30, 0.45), [0.70, 1.50]),
+        (8, 3.0, 0.65, long, [1.65, 2.40]),
+        (10, 3.0, 0.5, long, [1.65, 2.40]),
     ] {
-        out.push(
-            outline(
-                id,
-                "JEDEC MO-229 (exposed pad typical)",
-                format!("DFN-{pins}, {d:.0} x {e_body:.0} mm body, {e} mm pitch"),
-                Family::NoLeadDual { pins },
-                vec![
-                    ("A", n(0.70, 0.75, 0.80)),
-                    ("A1", n(0.00, 0.02, 0.05)),
-                    (
-                        "A3",
-                        Dim {
-                            qualifier: crate::dim::Qualifier::Reference,
-                            ..bsc(0.20)
-                        },
-                    ),
-                    ("b", b),
-                    ("D", bsc(d)),
-                    ("E", bsc(e_body)),
-                    ("D2", tol(d2, 0.05)),
-                    ("E2", tol(e2, 0.05)),
-                    ("e", bsc(e)),
-                    ("L", l),
-                ],
-            )
-            .classes(DFN)
-            .typical(&["D2", "E2"]),
-        );
+        out.push(leadless::dual(pins, [body; 2], e, l, pad));
     }
     out.extend(grids::all());
     out.extend(leaded::all());
