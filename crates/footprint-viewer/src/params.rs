@@ -896,6 +896,7 @@ fn form(f: Form) -> &'static str {
         Form::Ceramic => "Ceramic",
         Form::RaisedCover => "Metal cover, raised",
         Form::FlatCover => "Metal cover, flat",
+        Form::CeramicLid => "Ceramic lid",
     }
 }
 

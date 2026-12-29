@@ -115,9 +115,23 @@ fn quarter(
     })
 }
 
-/// The outline of a body with a round notch in every corner.
-pub(super) fn notched(half: [f64; 2], radius: f64) -> Vec<[f64; 2]> {
-    (0..4).flat_map(|c| quarter(half, c, radius)).collect()
+/// The outline of a body with recesses in its sides and a round notch in every corner, when the radius
+/// is not 0.
+pub(super) fn notched([hx, hy]: [f64; 2], radius: f64, bites: &[Bite]) -> Vec<[f64; 2]> {
+    let ring = outline([2.0 * hx, 2.0 * hy], bites, [0.0; 4]);
+    if radius <= 0.0 {
+        return ring;
+    }
+    let corner = |p: &[f64; 2]| {
+        let on = |c: &[f64; 2]| (c[0] * hx - p[0]).hypot(c[1] * hy - p[1]) < 1e-9;
+        CORNERS.iter().position(on)
+    };
+    (ring.into_iter())
+        .flat_map(|p| match corner(&p) {
+            Some(c) => quarter([hx, hy], c, radius).collect(),
+            None => vec![p],
+        })
+        .collect()
 }
 
 /// The metal that lines those notches, in the order of the pins: from the top left.
@@ -130,15 +144,14 @@ pub(super) fn corners(half: [f64; 2], radius: f64) -> [Vec<[f64; 2]>; 4] {
 }
 
 /// The terminal of a chip `high` high whose edge is `edge` from its middle: metal `length` long under
-/// it and, with `over`, on top of it, joined by the lining of its half hole.
+/// it and, with `over`, on top of it, joined by the lining of `bite`, the recess in the side.
 pub(super) fn terminal(
     place: Place,
     [edge, length]: [f64; 2],
-    radius: f64,
+    bite: Bite,
     high: f64,
     over: bool,
 ) -> Lead {
-    let bite = Bite::hole(place, radius);
     let half = place.width / 2.0;
     let ring = |points: Vec<[f64; 2]>| place.ring(edge, points);
     let mut plate = vec![[length, -half], [0.0, -half]];

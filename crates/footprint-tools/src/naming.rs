@@ -136,6 +136,13 @@ fn num(v: f64) -> String {
     format!("{}", (v * 1000.0).round() / 1000.0)
 }
 
+/// The name of a crystal or an oscillator: its size in tenths, its terminals and its size.
+fn timing(class: &str, pins: usize, size: [f64; 2]) -> String {
+    let [a, b] = size.map(|v| (v * 10.0).round() as i64);
+    let [x, y] = size;
+    format!("{class}_SMD_{a:02}{b:02}-{pins}Pin_{x:.1}x{y:.1}mm")
+}
+
 /// The name of a package of `pins` pins, joined ones counted singly:
 /// `QFN-32-1EP_5x5mm_P0.5mm_EP3.45x3.45mm`, `C_0603_1608Metric`.
 pub fn kicad(spec: &Spec, family: &Family, d: &Dims, pkg: &Package, pins: usize) -> String {
@@ -280,16 +287,17 @@ pub fn kicad(spec: &Spec, family: &Family, d: &Dims, pkg: &Package, pins: usize)
         Family::Dfn { prefix, .. } | Family::CornerConcave { prefix } => {
             let (x, y) = (nom("E"), nom("D"));
             match class_of(prefix) {
-                class @ ("Crystal" | "Oscillator") => {
-                    let code = |v: f64| (v * 10.0).round() as i64;
-                    let [a, b] = [code(x), code(y)];
-                    format!("{class}_SMD_{a:02}{b:02}-{pins}Pin_{x:.1}x{y:.1}mm")
-                }
+                class @ ("Crystal" | "Oscillator") => timing(class, pins, [x, y]),
                 _ => match &outline {
                     Some(id) => id.clone(),
                     None => full(prefix, x, y, None),
                 },
             }
+        }
+        Family::ChipArray { prefix, .. }
+            if matches!(class_of(prefix), "Crystal" | "Oscillator") =>
+        {
+            timing(class_of(prefix), pins, [nom("E"), nom("D")])
         }
         Family::ChipArray { prefix, .. } => {
             let form = match prefix.as_str() {

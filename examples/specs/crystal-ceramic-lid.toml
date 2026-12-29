@@ -1,0 +1,20 @@
+# Crystal of 5.0 x 3.2 mm in black ceramic, its lid sealed with glass, with the lands of its drawing.
+family = { type = "chip_array", prefix = "XTALSC", pins = 2 }
+
+[dims]
+A = [1.05, 1.20, 1.35]
+D = [3.05, 3.20, 3.35]
+E = [4.85, 5.00, 5.15]
+L = "1.30 REF"            # terminals 2.4 mm apart
+T = "0.50 REF"            # metal up the ends
+b = "2.00 REF"
+b3 = "1.00 REF"           # recesses in the ends, measured on the drawing
+
+[body]
+form = "ceramic_lid"
+
+# Two lands of 1.7 x 2.4 mm, 2.0 mm apart.
+[footprint.drawn]
+outer = 5.40
+inner = 2.00
+width = 2.40

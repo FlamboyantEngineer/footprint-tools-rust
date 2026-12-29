@@ -27,6 +27,13 @@ built-in outlines `FCBGA-…` are such packages. `Form::rows` lists the rows of 
 besides those of its family, and `Spec::form` gives the form with that of the built-in outline. `spec::Form` and
 `package::BodyKind` have new variants: a `match` over them needs these too.
 
+### Crystals with a ceramic lid
+
+`body.form = "ceramic_lid"` makes a crystal or an oscillator black ceramic with a lid of ceramic, sealed with glass. The
+built-in outlines `XTAL-5032-2`, `XTAL-6035-2` and `XTAL-8045-2` are such crystals, with two terminals. `spec::Form` has
+the new variant `CeramicLid`. In KiCad's style a crystal with concave terminals is now called `Crystal_SMD_…`, as the
+others are, not `Crystal_Array_Concave_…`.
+
 ### Feedthrough capacitors
 
 `Family::ChipFeedthrough` (`chip_feedthrough`) is a chip capacitor with a terminal at each end and one on each long

@@ -231,6 +231,11 @@ rows with a label for a form.
   it `b` wide. The terminals on the sides are `b1` wide along X, go up the side and reach `t1` over the top
   and the underside, with round corners. The metal stands 0.02 mm out from the dark ceramic. Terminals
   that meet, or a `b` over `W`, are an error.
+- **FP-FAM-7.17** With `body.form = "ceramic_lid"` an `XTAL` or `OSC` of the families `chip_array` and `dfn` is black
+  ceramic under a smaller lid of the same ceramic, sealed with a line of glass. `body.color` is the colour of
+  both. A `chip_array` then has a shallow recess in the ceramic at every terminal, `b3` wide, by default half of
+  `b`, lined with metal up to `T` over the board, and bare notches in the corners of its base. A `b3` over `b` and a `T` over the top of the base, 0.54 of the height,
+  are errors. A `dfn` keeps its corners lined with gold.
 
 ## 8. Through-hole forms
 
