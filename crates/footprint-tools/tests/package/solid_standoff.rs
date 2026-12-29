@@ -5,15 +5,31 @@ use std::collections::BTreeMap;
 use crate::common::{make, make_at};
 use crate::outlines;
 use footprint_tools::package::{Land, LandShape, Lead};
+use footprint_tools::spec::MountingHole;
 use footprint_tools::{Generated, Pick};
 
 const PICKS: [Pick; 3] = [Pick::Min, Pick::Nom, Pick::Max];
 
-/// The diameter of the hole in the middle of a land that is a ring.
-fn own_hole(g: &Generated) -> Option<f64> {
-    let ring = |l: &Land| matches!(l.shape, LandShape::Ring(_));
+/// Whether a point is in a hole that a ring or a free-form land lies around, where there is one.
+fn own_hole(g: &Generated) -> Option<impl Fn(&[f64; 3]) -> bool> {
     let hole = g.footprint.holes.first()?;
-    g.footprint.lands.iter().any(ring).then_some(hole.diameter)
+    let ring = |l: &Land| match &l.shape {
+        LandShape::Ring(_) => true,
+        LandShape::Polygon(ring) => [0, 1].into_iter().all(|k| {
+            let at = hole.at[k] - l.center[k];
+            ring.iter().any(|p| p[k] < at) && ring.iter().any(|p| p[k] > at)
+        }),
+        _ => false,
+    };
+    g.footprint
+        .lands
+        .iter()
+        .any(ring)
+        .then_some(|v: &[f64; 3]| {
+            let within =
+                |h: &MountingHole| (v[0] - h.at[0]).hypot(v[1] - h.at[1]) < h.diameter / 2.0;
+            g.footprint.holes.iter().any(within)
+        })
 }
 
 /// Every lead stands on the board, or goes through its hole, and ends in the body, at its bottom or
@@ -39,11 +55,11 @@ fn touches(what: &str, g: &Generated) {
         assert!(
             if through {
                 lo < -0.1
-            } else if let Some(hole) = own_hole(g) {
+            } else if let Some(in_hole) = own_hole(g) {
                 // A standoff has a peg in its hole, under a body that stands on the ring.
                 let pegs = g.model.solids.iter().flat_map(|s| &s.vertices);
                 let mut pegs = pegs.filter(|v| v[2] < -1e-9);
-                lo < -0.1 && pegs.all(|v| v[0].hypot(v[1]) < hole / 2.0)
+                lo < -0.1 && pegs.all(in_hole)
             } else if is_pad(number) {
                 (-1e-9..0.0951).contains(&lo)
             } else {

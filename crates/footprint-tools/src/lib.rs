@@ -1038,9 +1038,15 @@ fn palette(spec: &Spec, family: &spec::Family, own: Option<&jedec::Outline>) -> 
         }
         _ => model::colors::MOLD,
     });
+    let given = c(&spec.body.lead_color);
+    // Soldered hardware is plated with tin that stays matt.
+    let plating = matches!(family, spec::Family::Standoff { .. })
+        .then_some(solid::Plating::MATTE_TIN)
+        .filter(|_| given.is_none());
     model::Palette {
         body: c(&spec.body.color).unwrap_or(body_default),
-        lead: c(&spec.body.lead_color).unwrap_or(match family {
+        plating,
+        lead: given.or(plating.map(|p| p.color)).unwrap_or(match family {
             spec::Family::Header { .. } => model::colors::GOLD,
             spec::Family::DualInLine { prefix, .. } if prefix.starts_with("DIPC") => {
                 model::colors::GOLD

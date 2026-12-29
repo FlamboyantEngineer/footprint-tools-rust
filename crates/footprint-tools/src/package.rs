@@ -649,6 +649,8 @@ pub enum Shape {
         /// that, without ends.
         on: Option<f64>,
     },
+    /// Shapes that overlap or touch with their faces, as one solid.
+    Joined(Vec<Shape>),
     /// Another shape with a hole in it, or a screw on it.
     Bored {
         /// The shape without it, with flat faces square to the axis where it begins and comes out.
@@ -887,6 +889,11 @@ impl Shape {
                 *y = y.map(|v| v + by[1]);
             }
             Shape::Waist { at, .. } => *at = [at[0] + by[0], at[1] + by[1]],
+            Shape::Joined(shapes) => {
+                for s in shapes {
+                    s.shift(by);
+                }
+            }
             Shape::Bored { blank, bore } => {
                 blank.shift(by);
                 bore.base = [bore.base[0] + by[0], bore.base[1] + by[1], bore.base[2]];

@@ -14,7 +14,7 @@ use crate::package::{
 };
 use crate::panel::Panel;
 use crate::plan;
-use crate::solid::{Curve, CurveShape, Material, Rgba, Solid};
+use crate::solid::{Curve, CurveShape, Material, Plating, Rgba, Solid};
 use crate::spec::{Face, Marking, Pin1Mark};
 use crate::thread;
 
@@ -177,6 +177,8 @@ pub struct Palette {
     pub body: Rgba,
     /// Leads.
     pub lead: Rgba,
+    /// What formed leads are plated with, where they do not shine as the usual ones.
+    pub plating: Option<Plating>,
     /// The polarity band and, where it shows on the surface, text.
     pub mark: Rgba,
     /// Text, where the spec gives a color.
@@ -238,7 +240,11 @@ pub(crate) fn build_on(
             let (name, color) = (format!("pin_{number}"), palette.lead);
             let made = shapes
                 .iter()
-                .map(|s| shape_solid(&name, color, Material::Metal, s, b.sides.map(|s| s[0])));
+                .map(|s| shape_solid(&name, color, Material::Metal, s, b.sides.map(|s| s[0])))
+                .map(|s| Solid {
+                    plating: palette.plating,
+                    ..s
+                });
             solids.extend(made.filter(|s| !s.faces.is_empty()));
         } else {
             solids.extend(own);
@@ -633,6 +639,14 @@ pub(crate) fn shape_solid(
         } => Solid::socket(
             name, color, material, *min, *max, *front, openings, *wide, *deep,
         ),
+        Shape::Joined(shapes) => {
+            let parts: Vec<Solid> = (shapes.iter())
+                .map(|s| shape_solid(name, color, material, s, around))
+                .collect();
+            Solid::joined(&parts.iter().collect::<Vec<_>>())
+                .or_else(|| parts.into_iter().next())
+                .unwrap_or_else(|| Solid::prism(name, color, material, &[], 0.0, 0.0))
+        }
         Shape::Bored { blank, bore } => {
             let whole = shape_solid(name, color, material, blank, around);
             let sides = around.unwrap_or_else(|| sides(2.0 * bore.radius));
@@ -955,6 +969,7 @@ pub fn check(pkg: &Package) -> Result<(), Error> {
     let palette = Palette {
         body: colors::TIN,
         lead: colors::TIN,
+        plating: None,
         mark: colors::TIN,
         ink: None,
     };

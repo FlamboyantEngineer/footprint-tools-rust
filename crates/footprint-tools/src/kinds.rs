@@ -126,6 +126,7 @@ impl Family {
             }
             Family::TestPoint { .. } => "Test point",
             Family::Standoff { prefix } => match prefix.as_str() {
+                p if p.ends_with("PRA") => "Block with a level bore and two pins",
                 p if p.ends_with("RA") => "Block with a level bore",
                 "SPC" => "Spacer",
                 _ => "Threaded standoff",
@@ -609,6 +610,12 @@ const KINDS: &[Kind] = &[
         "right_angle_spacer",
         "SMT block with a level bore",
         |_| standoff("SPCRA"),
+    ),
+    kind(
+        "Standoffs and spacers",
+        "pinned_right_angle_spacer",
+        "SMT block with a level bore and two pins",
+        |_| standoff("SPCPRA"),
     ),
     kind("Others", "test_point", "Test point with one lead", |_| {
         Family::TestPoint {

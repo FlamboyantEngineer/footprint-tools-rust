@@ -619,7 +619,7 @@ pub enum Family {
     /// that bars `g` wide part.
     Standoff {
         /// IPC-style name prefix: `STDI` with a thread inside, `STDE` with a stud, `SPC` plain, and
-        /// `STDIRA` and `SPCRA` at a right angle.
+        /// `STDIRA` and `SPCRA` at a right angle, `SPCPRA` with two pins too.
         #[serde(default = "default_standoff_prefix")]
         prefix: String,
     },
@@ -669,9 +669,9 @@ impl Family {
             | Family::Axial { .. } => 2,
             Family::ChipFeedthrough { .. } | Family::CornerConcave { .. } => 4,
             Family::TestPoint { .. } => 1,
-            // A block at a right angle stands on four lands, which are one pad.
+            // A block at a right angle stands on four lands, which are one pad, or with pins on one land.
             Family::Standoff { prefix } => {
-                if prefix.ends_with("RA") {
+                if prefix.ends_with("RA") && !prefix.ends_with("PRA") {
                     4
                 } else {
                     1

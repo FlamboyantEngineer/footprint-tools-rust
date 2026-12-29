@@ -19,11 +19,13 @@ type Peg = [f64; 2];
 /// inner diameter of the paste, and the bars in it.
 type Ring = [f64; 6];
 
-/// The usual length of a peg.
+/// The usual length of a peg, and that for a thin board.
 const PEG: f64 = 1.4;
+const SHORT_PEG: f64 = 0.7;
 
 pub(super) fn all() -> Vec<Outline> {
     let mut out = upright();
+    out.extend(short());
     out.extend(blind());
     out.extend(studs());
     out.extend(reverse());
@@ -60,7 +62,11 @@ fn rows(
             ("Dh", hole),
         ]);
     }
-    rows.extend([("Zp", paste_outer), ("Gp", paste_inner), ("g", bar)]);
+    rows.push(("Zp", paste_outer));
+    if peg.is_some() {
+        rows.push(("Gp", paste_inner));
+    }
+    rows.push(("g", bar));
     rows
 }
 
@@ -108,7 +114,7 @@ fn upright() -> Vec<Outline> {
     const M2: Ring = [5.3, 3.0, 3.0, 5.12, 3.1, 0.6];
     const M2_5: Ring = [6.0, 3.7, 3.7, 5.84, 3.8, 0.65];
     const M3: Ring = [7.4, 4.4, 4.4, 7.27, 4.48, 0.8];
-    const M4: Ring = [9.4, 5.4, 5.4, 9.27, 5.48, 0.8];
+    const M4: Ring = [9.4, 5.4, 5.4, 9.3, 5.5, 0.8];
     let sizes: [Size; 9] = [
         (
             Bore::Thread(1.6),
@@ -199,6 +205,20 @@ fn upright() -> Vec<Outline> {
         })
     };
     sizes.into_iter().flat_map(of).collect()
+}
+
+/// M1.6 threads with a peg that does not come out of a thin board.
+fn short() -> Vec<Outline> {
+    const RING: Ring = [4.0, 2.1, 2.1, 3.8, 2.2, 0.4];
+    let bore = Bore::Thread(1.6);
+    let of = |high: f64| {
+        let size = [tol(3.3, 0.1), tol(high, 0.1)];
+        let rows = rows(bore, size, Some([1.9, SHORT_PEG]), RING);
+        let mut made = standing("", bore, high, "high, with a short peg", "STDI", rows);
+        made.id += "-SHORT-PEG";
+        made
+    };
+    [0.5, 1.0, 1.5, 2.0, 2.5, 3.0].map(of).into()
 }
 
 /// M1.6 threads that end in the body, which then needs no hole for the screw in the board: with a peg, with
@@ -293,5 +313,34 @@ fn right_angle() -> Vec<Outline> {
         )
         .typical(&["*"])
     };
-    [Bore::Thread(3.0), plain(3.3)].map(of).into()
+    let mut out: Vec<Outline> = [Bore::Thread(3.0), plain(3.3)].map(of).into();
+    out.push(pinned());
+    out
+}
+
+/// A block with round ends, the bore through its narrow side and two pins in the board.
+fn pinned() -> Outline {
+    outline(
+        "SPACER-RIGHT-ANGLE-3.3-PIN",
+        "Common use (typical)",
+        "SMT spacer, 3.3 mm bore, 4.33 x 7 x 7 mm, with two pins",
+        Family::Standoff {
+            prefix: "SPCPRA".into(),
+        },
+        vec![
+            ("P", tol(3.3, 0.05)),
+            ("E", tol(4.33, 0.1)),
+            ("D", tol(7.0, 0.1)),
+            ("A", tol(7.0, 0.1)),
+            ("Q", tol(3.5, 0.1)),
+            ("L3", bsc(0.5)),
+            ("A1", bsc(0.5)),
+            ("D1", tol(0.84, 0.05)),
+            ("L", tol(1.0, 0.1)),
+            ("S", tol(5.54, 0.1)),
+            ("Dh", bsc(0.97)),
+            ("g", bsc(1.0)),
+        ],
+    )
+    .typical(&["*"])
 }

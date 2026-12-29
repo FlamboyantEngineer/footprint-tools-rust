@@ -36,7 +36,12 @@ fn standoff(f: &mut Filler, prefix: &str) {
     if prefix.ends_with("RA") {
         f.spread("E", 0.1);
         f.put("E", tol(7.0, 0.1));
-        f.put("Q", tol(0.6 * high, 0.1));
+        let pins = prefix.ends_with("PRA");
+        f.put("Q", tol(if pins { 0.5 } else { 0.6 } * high, 0.1));
+        if pins {
+            f.put("D1", tol(0.84, 0.05));
+            f.put("S", tol(across - 1.46, 0.1));
+        }
         return;
     }
     if prefix == "STDE" {

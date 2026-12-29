@@ -68,6 +68,7 @@ pub fn wettable(
                     color: color(s.class()),
                 },
                 material: Some(Material::Metal),
+                plating: None,
                 mesh: flat(&s.triangles),
                 bounds: bounds(s.triangles.iter().flatten()),
             }
@@ -88,6 +89,7 @@ pub fn wettable(
                 color: solid.color,
             },
             material: Some(solid.material),
+            plating: solid.plating,
             mesh: solid.mesh(),
             bounds: bounds(&solid.vertices),
         });

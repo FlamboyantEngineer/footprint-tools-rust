@@ -29,7 +29,7 @@ every outline at every pick, and [`tests/package/density.rs`](../crates/footprin
 
 ## 2. The outlines
 
-There are 2,294. `fptool list` prints them all with their sizes. An id is the standard's variation where
+There are 2,301. `fptool list` prints them all with their sizes. An id is the standard's variation where
 that is how the package is known, and otherwise its common name.
 
 | Ids | Family | Standard |
@@ -87,7 +87,7 @@ that is how the package is known, and otherwise its common name.
 | `SOT-553`, `-563`, `-665`, `-666`, `-723`, `-963`, `SOT-89-5` | `small_outline`, prefix `SOTFL` | JEDEC MO-293, JEITA SC-105, typical |
 | `SOT-323F`, `SOT-490`, `SC-81`, `SC-105AB`, `-B`, `SC-106A` to `-D`, `SC-107A`, `-BA`, `MO-293-X1BBE`, `-X2CDF`, both also with `-1`, `MO-293-UDAD` | `small_outline`, prefix `SOTFL` | JEDEC MO-293, JEITA |
 | `LED-3528-2`, `-4`, `-6`, `LED-5050-4`, `-6`, `LED-3535-4`, `LED-2020-4`, `LED-2835`, `LED-3014`, `LED-3030`, `LED-5730` | `small_outline`, prefixes `LEDSOL`, `LEDSOFL` | typical |
-| `STANDOFF-M1.6-0.5` to `STANDOFF-M4-10` (thread, height), `STANDOFF-BLIND-M1.6-…`, also `-PIN` and `-PEG`, `STANDOFF-STUD-M3-…`, `STANDOFF-REVERSE-M3-…` (length below), `STANDOFF-RIGHT-ANGLE-M3`; `SPACER-2.25-1` to `SPACER-4.5-10` (bore, height), `SPACER-REVERSE-3.2-…`, `SPACER-RIGHT-ANGLE-3.3` | `standoff` | datasheets |
+| `STANDOFF-M1.6-0.5` to `STANDOFF-M4-10` (thread, height), `STANDOFF-M1.6-…-SHORT-PEG`, `STANDOFF-BLIND-M1.6-…`, also `-PIN` and `-PEG`, `STANDOFF-STUD-M3-…`, `STANDOFF-REVERSE-M3-…` (length below), `STANDOFF-RIGHT-ANGLE-M3`; `SPACER-2.25-1` to `SPACER-4.5-10` (bore, height), `SPACER-REVERSE-3.2-…`, `SPACER-RIGHT-ANGLE-3.3`, also `-PIN` | `standoff` | datasheets |
 
 - **FP-OUT-2.1** Chip heights are those of thick-film resistors. A capacitor or inductor gives its own
   `T` and prefix.

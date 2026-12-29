@@ -1411,6 +1411,7 @@ mod file {
                     color: part.color.unwrap_or([0.7, 0.7, 0.7, 1.0]),
                 },
                 material: (metal || contact.is_some()).then_some(Material::Metal),
+                plating: None,
                 contact,
                 mesh: crate::solid::Mesh {
                     positions: mesh.positions.clone(),

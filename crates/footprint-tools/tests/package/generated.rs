@@ -32,7 +32,7 @@ fn every_outline_is_a_valid_recommendation() {
         for density in Density::ALL {
             let made = made(&outline(&o.id), Pick::Nom, density);
             // FP-EXP-5.4: a block that stands on several lands with one number is refused.
-            if o.id.contains("-RIGHT-ANGLE-") && o.id.starts_with('S') {
+            if o.id.contains("-RIGHT-ANGLE-") && !o.id.ends_with("-PIN") && o.id.starts_with('S') {
                 let refused = explicit::from_generated(&made).unwrap_err();
                 assert_eq!(refused.rule, explicit::Rule::Topology, "{}", o.id);
                 assert_eq!(made.footprint.lands.len(), 4, "{}", o.id);

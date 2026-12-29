@@ -34,13 +34,11 @@ pub(super) fn draw(pkg: &Package, all: &mut [Solid]) -> Option<String> {
             },
         };
         if let Some(s) = all.iter_mut().find(|s| s.name == name) {
-            *s = shape_solid(
-                &name,
-                s.color,
-                s.material,
-                &shape,
-                pkg.body.sides.map(|n| n[0]),
-            );
+            let sides = pkg.body.sides.map(|n| n[0]);
+            *s = Solid {
+                plating: s.plating,
+                ..shape_solid(&name, s.color, s.material, &shape, sides)
+            };
             found = true;
         }
     }

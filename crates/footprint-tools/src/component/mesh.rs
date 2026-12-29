@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use super::{Component, Error, Marking, Primitive, Role, Rule, Shape, Subject, to_mm};
 use crate::area::joined;
 use crate::model::colors;
-use crate::solid::{Material, Mesh, P3, Rgba, Solid};
+use crate::solid::{Material, Mesh, P3, Plating, Rgba, Solid};
 
 /// How balls are faceted: around, and from pole to pole.
 const BALL: (usize, usize) = (16, 8);
@@ -122,6 +122,8 @@ pub struct NamedMesh {
     pub finish: Finish,
     /// What it is made of, when known: metal shines.
     pub material: Option<Material>,
+    /// The plating of metal that is not as shiny as the usual one.
+    pub plating: Option<Plating>,
     /// Its triangles.
     pub mesh: Mesh,
     /// Lowest and highest corner of its bounding box.
@@ -155,7 +157,9 @@ impl View {
     pub fn by_finish(&self) -> View {
         let mut meshes: Vec<NamedMesh> = Vec::new();
         for m in &self.meshes {
-            let alike = |o: &&mut NamedMesh| o.finish == m.finish && o.material == m.material;
+            let alike = |o: &&mut NamedMesh| {
+                (o.finish, o.material, o.plating) == (m.finish, m.material, m.plating)
+            };
             let Some(same) = meshes.iter_mut().find(alike) else {
                 meshes.push(NamedMesh {
                     name: format!("slot_{}", m.finish.slot),
@@ -212,6 +216,7 @@ pub fn meshes(
                     contact: s.contact.clone(),
                     finish,
                     material: Some(made_of(s.role)),
+                    plating: None,
                     mesh: solid(s, finish.color).mesh(),
                     bounds: s.shape.bounds().map(to_mm),
                 }
@@ -233,6 +238,7 @@ pub fn meshes(
                     finish,
                     // What stands on a contact and nothing else is its lead.
                     material: (p.role.map(made_of)).or(p.contact.as_ref().map(|_| Material::Metal)),
+                    plating: None,
                     mesh: p.mesh.clone(),
                     bounds: p.bounds,
                 }

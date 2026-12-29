@@ -90,6 +90,8 @@ pub fn color_model(model: &mut Model, colors: &BTreeMap<String, Color>) -> Resul
     let ids: Vec<&str> = model.solids.iter().map(|s| s.name.as_str()).collect();
     let found = resolve(colors, &ids)?;
     for (solid, color) in model.solids.iter_mut().zip(found) {
+        // Metal of another colour is not the plating.
+        solid.plating = solid.plating.filter(|_| color.is_none());
         solid.color = color.unwrap_or(solid.color);
     }
     Ok(())

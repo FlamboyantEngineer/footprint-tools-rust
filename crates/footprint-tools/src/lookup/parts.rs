@@ -117,6 +117,8 @@ fn standoff(class: &str, s: &Sizes, words: &[&str]) -> Result<Named, Error> {
     if level {
         given.push(("E", s.need('L', "length")?));
         given.push(("D", s.need('W', "width")?));
+        let pins = [("D1", "PEG"), ("L", "BELOW")];
+        given.extend((pins.into_iter()).filter_map(|(row, w)| Some((row, after(w)?))));
     } else {
         given.push(("D", s.need('D', "diameter")?));
         let more = [
@@ -131,6 +133,7 @@ fn standoff(class: &str, s: &Sizes, words: &[&str]) -> Result<Named, Error> {
         );
     }
     let prefix = match (plain, level) {
+        (true, true) if after("PEG").is_some() => "SPCPRA",
         (true, true) => "SPCRA",
         (true, false) => "SPC",
         (false, true) => "STDIRA",

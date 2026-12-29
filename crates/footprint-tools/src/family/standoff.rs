@@ -43,12 +43,15 @@ const PIN_BAR: f64 = 0.14;
 const PIN_CLEAR: f64 = 0.2;
 /// A peg up to this share of the body is such a pin.
 const PIN: f64 = 0.3;
-/// Opening in the middle of a stencil without a hole, as a share of the diameter.
-const MIDDLE: f64 = 0.15;
+/// How far a drill goes on below a thread, in pitches, and the metal that it leaves under it.
+const RUN_OUT: [f64; 2] = [0.4, 3.0];
+const FLOOR: f64 = 0.5;
 /// Chamfer at the mouth of a plain bore.
 const CHAMFER: f64 = 0.2;
 /// Least wall between a bore and the outside.
 const WALL: f64 = 0.05;
+/// Sides of the round parts of the metal, whatever their size. A drawn thread has fewer.
+const SIDES: usize = 24;
 /// Edges of a quarter of the arcs of a paste opening.
 const ARC: usize = 10;
 
@@ -63,7 +66,7 @@ enum Form {
 /// The form of a prefix, and whether its bore lies along the board.
 fn form(prefix: &str) -> (Form, bool) {
     let (own, level) = match prefix.strip_suffix("RA") {
-        Some(own) => (own, true),
+        Some(own) => (own.strip_suffix('P').unwrap_or(own), true),
         None => (prefix, false),
     };
     let form = match own {
@@ -202,8 +205,10 @@ fn upright(d: &Dims, pick: Pick, o: &Options, prefix: &str, form: Form) -> Resul
         (_, Some(depth)) => {
             fits(&hole, across)?;
             let depth = depth.nominal();
-            let beyond = hole.thread.map_or(0.0, |t| 0.4 * t.pitch);
-            let floor = (top - depth - beyond).max(0.0);
+            // As far as the tap needs, and at least a little.
+            let [least, most] =
+                RUN_OUT.map(|k| top - depth - hole.thread.map_or(0.0, |t| k * t.pitch));
+            let floor = most.max(FLOOR.min(least)).max(0.0);
             if depth.is_nan() || depth <= 0.0 || top - depth < 2.0 * WALL {
                 return invalid(format!(
                     "a thread {depth} mm deep (L2) goes through a body of {high} mm: leave L2 out"
@@ -254,6 +259,7 @@ fn upright(d: &Dims, pick: Pick, o: &Options, prefix: &str, form: Form) -> Resul
     let body = Body {
         outline: Outline::Circle,
         panels: Some(Vec::new()),
+        sides: Some([SIDES; 2]),
         ..Body::new([across; 2], 0.0, top + stud, BodyKind::Parts)
     };
     let mut stem = format!(
@@ -327,10 +333,11 @@ impl Ring {
             get("Gp").unwrap_or(match inner {
                 Some(inner) if halves => inner + PIN_CLEAR,
                 Some(inner) => inner + PASTE_HOLE,
-                None => MIDDLE * outer,
+                None => 0.0,
             }) - margin,
             get("Zp").map_or(outer - PASTE_IN, |zp| zp + grown) + margin,
         ];
+        let paste = [paste[0].max(inner.unwrap_or(0.0)), paste[1]];
         let share = if halves { PIN_BAR } else { BAR };
         let bar = get("g").unwrap_or_else(|| (share * outer * 100.0).round() / 100.0);
         let made = Self {
@@ -475,8 +482,54 @@ fn level(d: &Dims, pick: Pick, o: &Options, prefix: &str, form: Form) -> Result<
     fits(&hole, 2.0 * room)?;
     hole.base = [0.0, 0.0, axis];
     hole.axis = [1.0, 0.0, 0.0];
+    let foot = x / 2.0 - step[0];
+    let pins = (prefix.ends_with("PRA"))
+        .then(|| Pins::of(d, y, foot))
+        .transpose()?;
+    let room = pins.map_or(room, |_| room.min((y * y - x * x).max(0.0).sqrt() / 2.0));
+    fits(&hole, 2.0 * room)?;
     hole.mouths = [mouth(&hole, room); 2];
-    let (half, foot) = (x / 2.0, x / 2.0 - step[0]);
+    let half = x / 2.0;
+    let stem = format!(
+        "{prefix}{}{}X{}Y{}H{}{}{{s}}",
+        if form == Form::Plain { 'P' } else { 'M' },
+        hundredths(size.nominal()),
+        hundredths(long.nominal()),
+        hundredths(wide.nominal()),
+        hundredths(high.nominal()),
+        pins.map_or_else(String::new, |p| format!("L{}", hundredths(p.long))),
+    );
+    let body = Body {
+        panels: Some(Vec::new()),
+        sides: Some([SIDES; 2]),
+        ..Body::new([x, y], 0.0, top, BodyKind::Parts)
+    };
+    if let Some(pins) = pins {
+        let blank = pins.block([half, foot], y / 2.0, [step[1], top]);
+        let land = pins.land(d, o, long.nominal() / 2.0 - step[0], wide.nominal() / 2.0)?;
+        let lead = Lead::Formed {
+            side: None,
+            seat: Seat {
+                center: [0.0; 2],
+                size: [2.0 * foot, y],
+                round: false,
+            },
+            shapes: vec![Shape::Bored {
+                blank: Box::new(blank),
+                bore: hole,
+            }],
+        };
+        let holes = [1.0, -1.0].map(|s| MountingHole {
+            at: [0.0, s * pins.apart / 2.0],
+            diameter: pins.hole,
+            slot_length: None,
+            slot_rotation: 0.0,
+        });
+        return Ok(Raw {
+            holes: holes.into(),
+            ..Raw::new(vec![Slot::new(land, lead)], body, courtyard(o), stem)
+        });
+    }
     let ring = if step.iter().all(|v| *v > 0.0) {
         vec![
             [-foot, 0.0],
@@ -531,19 +584,182 @@ fn level(d: &Dims, pick: Pick, o: &Options, prefix: &str, form: Form) -> Result<
             shapes: std::mem::take(&mut block),
         },
     });
-    let body = Body {
-        panels: Some(Vec::new()),
-        ..Body::new([x, y], 0.0, top, BodyKind::Parts)
-    };
-    let stem = format!(
-        "{prefix}{}{}X{}Y{}H{}{{s}}",
-        if form == Form::Plain { 'P' } else { 'M' },
-        hundredths(size.nominal()),
-        hundredths(long.nominal()),
-        hundredths(wide.nominal()),
-        hundredths(high.nominal()),
-    );
     Ok(Raw::new(slots.collect(), body, courtyard(o), stem))
+}
+
+/// The two pins of a block with round ends, which are arcs about its middle.
+#[derive(Clone, Copy)]
+struct Pins {
+    across: f64,
+    long: f64,
+    apart: f64,
+    /// Their unplated holes.
+    hole: f64,
+}
+
+/// The paste under a block with pins keeps this far from a hole, along the bore and across it, so that
+/// the pins stay clear of solder.
+const PIN_KEEP: [f64; 2] = [0.515, 0.285];
+/// The gap between its two parts.
+const PIN_GAP: f64 = 1.0;
+/// Room around a pin of a block in its hole, across.
+const PIN_ROOM: f64 = 0.13;
+/// Edges of the copper around half of a hole and of the rest of an end at each side of it. A free-form
+/// land takes 64 in all.
+const AROUND_PIN: usize = 20;
+const BESIDE_PIN: usize = 4;
+
+/// The corners of `count` edges from `from` to `to` degrees on a circle. Angles count from Y to X.
+fn arc(r: f64, [from, to]: [f64; 2], count: usize) -> Vec<[f64; 2]> {
+    (0..=count)
+        .map(|k| {
+            let (sin, cos) = (from + (to - from) * k as f64 / count as f64)
+                .to_radians()
+                .sin_cos();
+            [r * sin, r * cos]
+        })
+        .collect()
+}
+
+/// A half of an outline and the same turned around.
+fn both(half: &[[f64; 2]]) -> Vec<[f64; 2]> {
+    let turned = half.iter().map(|p| [-p[0], -p[1]]);
+    half.iter().copied().chain(turned).collect()
+}
+
+impl Pins {
+    fn of(d: &Dims, wide: f64, foot: f64) -> Result<Self, Error> {
+        let [across, long, apart] =
+            [d.need("D1")?, d.need("L")?, d.need("S")?].map(|v| v.nominal());
+        if !(across > 0.0 && long > 0.0) {
+            return invalid("the pins of a block have no size (D1, L)");
+        }
+        let hole = d.get("Dh").map_or(across + PIN_ROOM, |v| v.nominal());
+        if hole <= across {
+            return invalid(format!(
+                "the hole (Dh {hole} mm) does not let the pin (D1 {across} mm) in"
+            ));
+        }
+        if 2.0 * foot >= wide - 0.1 {
+            return invalid("a block with pins has round ends, so it is wider (D) than long (E)");
+        }
+        if apart + across > wide || apart < 2.0 * hole || across > 1.8 * foot {
+            return invalid(format!(
+                "two pins of {across} mm, {apart} mm apart (S), do not stand under a block {wide} mm wide (D)"
+            ));
+        }
+        Ok(Self {
+            across,
+            long,
+            apart,
+            hole,
+        })
+    }
+
+    /// The block and its foot from the middle to their ends along the bore, with the radius of the round
+    /// ends, the height of the step and that of the top.
+    fn block(self, [half, foot]: [f64; 2], r: f64, [step, top]: [f64; 2]) -> Shape {
+        let end = |x: f64| (x / r).min(1.0).asin().to_degrees();
+        // The block has the corners of its foot, so that their sides are one.
+        let edges = 2.0 * end(foot) * SIDES as f64 / 360.0;
+        let inner = arc(r, [end(foot), -end(foot)], edges.ceil().max(1.0) as usize);
+        let mut outer = inner.clone();
+        if half > foot + 1e-6 {
+            let [x, y] = [half, r * end(half).to_radians().cos()];
+            outer.insert(0, [x, y]);
+            outer.push([-x, y]);
+        }
+        let stepped = step > 0.0 && half > foot + 1e-6;
+        let mut shapes = vec![Shape::Prism {
+            ring: both(&outer),
+            z0: if stepped { step } else { 0.0 },
+            z1: top,
+        }];
+        if stepped {
+            shapes.push(Shape::Prism {
+                ring: both(&inner),
+                z0: 0.0,
+                z1: step,
+            });
+        }
+        let pin = |side: f64| Shape::Turned {
+            base: [0.0, side * self.apart / 2.0, 0.0],
+            axis: [0.0, 0.0, 1.0],
+            from: [-self.long, 0.0],
+            outline: vec![
+                Turn::Line([-self.long, self.across / 2.0]),
+                Turn::Line([0.0, self.across / 2.0]),
+                Turn::Line([0.0, 0.0]),
+            ],
+            skin: None,
+            on: None,
+        };
+        shapes.extend([1.0, -1.0].map(pin));
+        Shape::Joined(shapes)
+    }
+
+    /// The land has the outline of the foot. It is open around the holes and from there to the ends,
+    /// where a sliver of copper would be left. The paste is in two parts beside the holes.
+    fn land(self, d: &Dims, o: &Options, foot: f64, r: f64) -> Result<Land, Error> {
+        let reach = toe(o, [0.1, 0.0, -0.05]);
+        let (half, r) = (foot + reach, r + reach);
+        let (at, hole) = (self.apart / 2.0, self.hole / 2.0);
+        let end = |x: f64, r: f64| (x / r).clamp(-1.0, 1.0).asin().to_degrees();
+        // Just clear of the hole.
+        let notch = (hole + 0.001) / (90.0 / AROUND_PIN as f64).to_radians().cos();
+        let clear = [hole + PIN_KEEP[0], at - hole - PIN_KEEP[1]];
+        let gap = d.get("g").map_or(PIN_GAP, |g| g.nominal());
+        // The ends are drawn in by a little, so that rounding leaves them on the copper.
+        let [wide, long] = [half, r - 0.001].map(|v| v + o.paste_margin);
+        if !(gap > 0.0 && gap / 2.0 < wide - 0.1 && clear[0] < wide - 0.1 && clear[1] > 0.1) {
+            return invalid(format!(
+                "a gap of {gap} mm (g) and holes of {} mm leave no paste under the block",
+                self.hole
+            ));
+        }
+        let mut ring = arc(r, [end(half, r), end(notch, r)], BESIDE_PIN);
+        let around = arc(notch, [90.0, 270.0], AROUND_PIN);
+        ring.extend(around.into_iter().map(|p| [p[0], p[1] + at]));
+        ring.extend(arc(r, [-end(notch, r), -end(half, r)], BESIDE_PIN));
+
+        // The part towards +X, from the middle out.
+        // Its end has the corners of the copper, so that it stays on it.
+        let mut ends = arc(long, [end(wide, long), end(notch, long)], BESIDE_PIN);
+        if let Some(k) = ends
+            .iter()
+            .position(|p| p[0] <= clear[0])
+            .filter(|k| *k > 0)
+        {
+            let ([x0, y0], [x1, y1]) = (ends[k - 1], ends[k]);
+            let y = y0 + (y1 - y0) * (x0 - clear[0]) / (x0 - x1);
+            ends.truncate(k);
+            ends.push([clear[0], y]);
+        }
+        let mut part = vec![[gap / 2.0, -clear[1]], [clear[0], -clear[1]]];
+        part.extend(ends.iter().rev().map(|p| [p[0], -p[1]]));
+        part.extend(&ends);
+        part.extend([[clear[0], clear[1]], [gap / 2.0, clear[1]]]);
+        let middle = f64::midpoint(gap / 2.0, wide);
+        let paste = [1.0, -1.0].map(|side| Aperture {
+            center: [side * middle, 0.0],
+            size: [0.9 * (wide - gap / 2.0), 1.8 * clear[1]],
+            shape: LandShape::Polygon(
+                (part.iter())
+                    .map(|p| [side * (p[0] - middle), side * p[1]])
+                    .collect(),
+            ),
+        });
+        Ok(Land {
+            paste: Some(paste.into()),
+            paste_margin: o.paste_margin,
+            ..Land::new(
+                "1",
+                [0.0; 2],
+                [2.0 * half, 2.0 * (at - notch)],
+                LandShape::Polygon(both(&ring)),
+            )
+        })
+    }
 }
 
 /// How much smaller than its land the paste under a block is, at each side.

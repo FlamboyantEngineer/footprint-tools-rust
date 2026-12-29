@@ -22,6 +22,10 @@ Main tests: the tests of [`src/model.rs`](../crates/footprint-tools/src/model.rs
   colours of the resistor code, `amber`, and `clear`. A colour that
   does not read, here or in `markings`, is an error: a component outside 0 to 1, or a text that is
   neither a name nor six hexadecimal digits after one `#` or none.
+- **FP-BODY-1.11** Standoffs and spacers are plated with the finish `matte-tin` of the material library
+  ([REFINE.md](https://github.com/FlamboyantEngineer/pcb-viewer-rust/blob/dev/specs/REFINE.md)), `Solid::plating`: its colour,
+  and less shine than other metal. `body.lead_color` or a colour in `model.colors` replaces the plating with
+  the usual metal of that colour.
 - **FP-BODY-1.5** `model.colors` colours single solids of a generated model by name. See
   [SUPPLIED-MODELS.md](SUPPLIED-MODELS.md#3-parts-and-colours).
 - **FP-BODY-1.8** `Model::moved` moves a model with the surfaces that its facets stand for. A marking on the top
@@ -314,11 +318,14 @@ frames, and their sizes are estimates from the package around them, but for what
   light and [the one for analysis](EXPORTS.md#4-two-models-of-one-part) has the thread. `die` and the like do not apply.
 - **FP-BODY-8.2** A drawn thread has the basic profile of ISO 68-1, right-handed and with one start: flanks at 60 degrees,
   a crest of an eighth of the pitch, and the minor diameter 1.0825 pitches under the nominal one inside,
-  1.2269 on a stud. It has 16 facets a turn, shaded round. The pieces are planar faces in STEP as well, and
+  1.2269 on a stud. It has 16 facets a turn, fewer than the other round parts, shaded round. The pieces are planar faces in STEP as well, and
   the part stays one closed solid. A chamfer leads into it, a blind hole goes on
-  below the depth of the thread, and a stud longer than six pitches has a groove at its foot.
+  below the depth of the thread by three pitches where 0.5 mm of metal stays under it, and a stud longer than six pitches has a groove at its foot.
 - **FP-BODY-8.3** The profile has no tolerance and no clearance: a screw and a standoff of the same thread touch along
   their flanks.
+
+- **FP-BODY-8.4** Every other circle of a standoff or a spacer has 24 sides, in the model that is shown as in the one for
+  analysis: the body, the peg, the pins, the smooth hole or stud and their chamfers. They are shaded round, and exact in STEP.
 
 ## Known gaps
 

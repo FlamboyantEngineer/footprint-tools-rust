@@ -31,6 +31,7 @@ pub fn glb(view: &View, name: &str) -> Vec<u8> {
         mesh: Cow::Borrowed(&m.mesh),
         color: m.finish.color.map(share),
         metal: m.material == Some(Material::Metal),
+        plating: m.plating,
         slot: Some(m.finish.slot),
     });
     encode(parts, name, true)

@@ -134,7 +134,8 @@ fn hollows(s: &Solid, shells: Vec<Vec<usize>>) -> Vec<(Vec<usize>, Vec<Vec<usize
     all.into_iter().map(|(_, f, voids)| (f, voids)).collect()
 }
 
-/// Writes the model as a STEP file.
+/// Writes the model as a STEP file. The colour of a [`Plating`](crate::solid::Plating) has its id as
+/// its name, by which `pcb-scene3d` knows it.
 pub fn write(model: &Model, info: &StepInfo) -> String {
     write_named(model, info, |_| "")
 }
@@ -221,7 +222,7 @@ pub(crate) fn write_named(
     let origin = w.add(format_args!("AXIS2_PLACEMENT_3D('',#{o},#{z},#{x})"));
 
     let mut items = vec![origin];
-    let mut styled: Vec<(usize, Rgba)> = Vec::new();
+    let mut styled: Vec<(usize, &Solid)> = Vec::new();
     // Flat marking ink: surface models, in a surface representation tied to the solids'.
     let mut surfaces = Vec::new();
     for s in &model.solids {
@@ -237,14 +238,14 @@ pub(crate) fn write_named(
                     shells.join(",")
                 ));
                 surfaces.push(model);
-                styled.push((model, s.color));
+                styled.push((model, s));
             }
             continue;
         }
         if let Some(exact) = s.exact {
             let brep = write_exact(&mut w, &s.name, exact);
             items.push(brep);
-            styled.push((brep, s.color));
+            styled.push((brep, s));
             continue;
         }
         for (outer, voids) in hollows(s, shells(s)) {
@@ -262,7 +263,7 @@ pub(crate) fn write_named(
                 w.add(format_args!("BREP_WITH_VOIDS({name},#{shell},({within}))"))
             };
             items.push(brep);
-            styled.push((brep, s.color));
+            styled.push((brep, s));
         }
     }
     let rep = w.add(format_args!(
@@ -285,17 +286,18 @@ pub(crate) fn write_named(
         ));
     }
 
-    // Colours, one style per distinct colour.
-    let mut styles: HashMap<[u32; 4], usize> = HashMap::new();
+    // Colours, one style per distinct colour and plating.
+    let mut styles: HashMap<([u32; 4], Option<&str>), usize> = HashMap::new();
     let mut styled_items = Vec::new();
-    for (brep, c) in styled {
-        let key = c.map(f32::to_bits);
+    for (brep, solid) in styled {
+        let (c, plating) = (solid.color, solid.plating.map(|p| p.id));
+        let key = (c.map(f32::to_bits), plating);
         let psa = if let Some(&p) = styles.get(&key) {
             p
         } else {
             let col = w.add(format_args!(
                 "COLOUR_RGB('{}',{},{},{})",
-                name_of(c),
+                plating.unwrap_or_else(|| name_of(c)),
                 real(f64::from(c[0])),
                 real(f64::from(c[1])),
                 real(f64::from(c[2]))

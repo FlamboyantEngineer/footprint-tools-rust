@@ -233,6 +233,7 @@ pub fn drawn(made: &Generated, faces: Faces) -> View {
                 color: s.color,
             },
             material: Some(s.material),
+            plating: s.plating,
             mesh,
             bounds: s.bounds().into(),
         });

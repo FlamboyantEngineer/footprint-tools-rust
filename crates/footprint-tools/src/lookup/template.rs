@@ -71,6 +71,7 @@ const PATTERNS: &[(&[&str], Kind, &str)] = &[
     ),
     (&["STDIRA"], Kind::Standoff, "M{M}X{E}Y{D}H{A}"),
     (&["SPCRA"], Kind::Standoff, "P{P}X{E}Y{D}H{A}"),
+    (&["SPCPRA"], Kind::Standoff, "P{P}X{E}Y{D}H{A}L{L}"),
     (&["STDI"], Kind::Standoff, "M{M}D{D}H{A}"),
     (&["STDI"], Kind::Standoff, "M{M}D{D}H{A}L{L}"),
     (&["STDI"], Kind::Standoff, "M{M}D{D}H{A}T{L2}"),

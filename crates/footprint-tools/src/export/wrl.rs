@@ -34,6 +34,7 @@ pub fn write(model: &Model) -> String {
     let mut used = HashSet::new();
     // The next suffix to try for each repeated name: thousands of leads can share a pad number.
     let mut next: HashMap<String, usize> = HashMap::new();
+    let mut platings: HashMap<&str, usize> = HashMap::new();
     for s in &visible(model) {
         let base = def_name(&s.name);
         let mut def = base.clone();
@@ -42,14 +43,25 @@ pub fn write(model: &Model) -> String {
             def = format!("{base}_{k}");
             *k += 1;
         }
-        let (spec, shin) = match s.material {
-            Material::Metal => (0.6, 0.6),
-            _ => (0.1, 0.1),
+        let (spec, shin) = match (s.plating, s.material) {
+            (Some(p), _) => (0.3, ((1.0 - p.roughness) * 100.0).round() / 100.0),
+            (None, Material::Metal) => (0.6, 0.6),
+            (None, _) => (0.1, 0.1),
         };
+        // `pcb-scene3d` knows a plating by the name of the material, with a number after the first.
+        let mut plating = String::new();
+        if let Some(p) = s.plating {
+            let count = platings.entry(p.id).or_insert(0usize);
+            *count += 1;
+            plating = match count {
+                1 => format!("DEF {} ", p.id),
+                n => format!("DEF {}_{n} ", p.id),
+            };
+        }
         let [r, g, b, a] = s.color;
         let _ = writeln!(
             out,
-            "DEF {def} Shape {{\n  appearance Appearance {{ material Material {{ diffuseColor {r:.4} {g:.4} {b:.4} specularColor {spec} {spec} {spec} shininess {shin} transparency {:.3} }} }}",
+            "DEF {def} Shape {{\n  appearance Appearance {{ material {plating}Material {{ diffuseColor {r:.4} {g:.4} {b:.4} specularColor {spec} {spec} {spec} shininess {shin} transparency {:.3} }} }}",
             1.0 - a
         );
         out.push_str("  geometry IndexedFaceSet {\n    solid TRUE\n    convex FALSE\n");

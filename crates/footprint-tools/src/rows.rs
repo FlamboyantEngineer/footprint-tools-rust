@@ -839,6 +839,24 @@ const PLAIN_BLOCK: &[Row] = &[
     PAD_GAP,
 ];
 
+const PIN: Row = need("D1", "Diameter of the pins in the board");
+const PIN_LENGTH: Row = need("L", "Length of the pins in the board");
+const PIN_SPACING: Row = need("S", "Distance between the two pins");
+const PINNED_BLOCK: &[Row] = &[
+    BORE,
+    BLOCK_LENGTH,
+    BLOCK_WIDTH,
+    need("A", "Overall height"),
+    BORE_HEIGHT,
+    PIN,
+    PIN_LENGTH,
+    PIN_SPACING,
+    STEP_LENGTH,
+    STEP_HEIGHT,
+    BOARD_HOLE,
+    PASTE_BAR,
+];
+
 const SUBSTRATE: Row = may("c", "Substrate thickness, under the metal cover");
 const COVER_X: Row = may("E4", "Metal cover along X");
 const COVER_Y: Row = may("D4", "Metal cover along Y");
@@ -916,6 +934,7 @@ pub(crate) fn of(family: &Family) -> &'static [Row] {
         Family::Standoff { prefix } => match prefix.as_str() {
             "SPC" => PLAIN_STANDOFF,
             "SPCRA" => PLAIN_BLOCK,
+            "SPCPRA" => PINNED_BLOCK,
             "STDE" => STUD,
             p if p.ends_with("RA") => BLOCK,
             _ => STANDOFF,

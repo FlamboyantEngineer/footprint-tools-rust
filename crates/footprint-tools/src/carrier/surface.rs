@@ -138,6 +138,7 @@ impl Surface {
             contact: None,
             finish,
             material: Some(Material::Body),
+            plating: None,
             bounds: bounds(self.positions.iter().map(place)),
             mesh: Mesh {
                 positions: self.positions.iter().map(|p| single(place(p))).collect(),

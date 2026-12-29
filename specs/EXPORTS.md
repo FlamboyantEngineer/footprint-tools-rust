@@ -29,7 +29,7 @@ All writers return bytes or text and cannot fail. Heights are measured from the 
   Characters outside ASCII become `_`.
 - **FP-FILE-1.4** VRML: one unit is 0.1 inch, as KiCad reads it. Every solid is a named shape. Curved
   ones carry normals.
-- **FP-FILE-1.5** glTF: one node and mesh per solid, one material per colour. Leads are metallic. The
+- **FP-FILE-1.5** glTF: one node and mesh per solid, one material per colour and plating. Leads are metallic. The
   root node turns the model to Y up.
 - **FP-FILE-1.6** STL: all solids in one mesh, without names and colours.
 - **FP-FILE-1.7** `export::safe_name` makes a name safe for files: `/ \ : * ? " < > |` and control
@@ -38,6 +38,8 @@ All writers return bytes or text and cannot fail. Heights are measured from the 
   other solids, such as the ends of leads in a body, and solids inside others. A face that is partly
   inside is cut back where that takes no more triangles. Clear solids and ink hide nothing. STEP and STL
   keep every solid closed, because programs that measure or cut a part need that.
+- **FP-FILE-1.8** The colour of a plating ([FP-BODY-1.11](MODELS.md)) in STEP, and its material in VRML, has the id of the
+  finish as its name, so that the 3D viewers show it as that. glTF has its metalness and roughness.
 
 ## 2. Footprint drawing
 

@@ -169,13 +169,16 @@ No standard has lands for these parts. The rows of the drawing are those of the 
   narrower on each side at A and C. Without a peg the land is a full circle.
 - **FP-LAND-7.2** The paste is a ring from `Gp` to `Zp`, in four quarters with bars `g` wide between them: gas
   from the flux leaves through the bars, and the part does not float. By default `Zp` is 0.13 mm less than
-  `Z`, `Gp` 0.08 mm more than `G`, and `g` 0.11 of `Z`.
+  `Z`, `Gp` 0.08 mm more than `G`, and `g` 0.11 of `Z`. Without a hole the parts reach the bars in the middle.
 - **FP-LAND-7.3** Around a pin, a peg under 0.3 of the diameter of the body, the paste is in two halves with bars
   of 0.14 `Z`, and begins 0.1 mm outside of the ring's inner edge.
 - **FP-LAND-7.4** Every part of the paste lies on the copper and clear of the hole. `footprint.paste_margin`
   widens or narrows the ring of paste, not the bars.
 - **FP-LAND-7.5** The four lands of a block reach 0.175 / 0.075 / 0.025 mm over its foot at the levels A / B / C, and
   each has one opening.
+- **FP-LAND-7.6** The one land of a block with pins has the outline of its foot, 0.1 mm wider at the level A and 0.05 mm narrower at C.
+  It is open around each hole and from there to the end of the block, where a sliver would be left. The paste is in
+  two parts `g` apart, by default 1 mm. Beside the holes they are 0.515 mm away from them along the bore and 0.285 mm across it.
 
 ## Known gaps
 

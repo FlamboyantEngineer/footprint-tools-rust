@@ -37,7 +37,7 @@ rows with a label for a form.
 | `round_can` | `prefix` (`TO`), `pins` 2 to 16 | `D` `A` `b` `e` [`D1` `A1` `L`, with two pins `E` `Q` `P` `F`]; `BR`: `E` or `D`, `A` `b` `e` [`P` `L`] |
 | `header` | `prefix` (`HDRV`), `rows` 1 to 8, `pins` | `e` `A` [`b` `e1` `D` `E` `A2` `A3` `F` `L1` `L`, on the board `A1` `S` `Lp`, with a wall `T` `N`] |
 | `test_point` | `prefix` (`TPC`) | `b` `D` `A` [`c` `L`] |
-| `standoff` | `prefix` (`STDI`) | `M`, or `P` for `SPC`, `D` `A`, and `L1` for `STDE` [`e` `D1` `L` `L2` `Z` `G` `Dh` `Zp` `Gp` `g`]; `STDIRA`, `SPCRA`: `M` or `P`, `E` `D` `A` `Q` [`e` `L3` `A1` `g`] |
+| `standoff` | `prefix` (`STDI`) | `M`, or `P` for `SPC`, `D` `A`, and `L1` for `STDE` [`e` `D1` `L` `L2` `Z` `G` `Dh` `Zp` `Gp` `g`]; `STDIRA`, `SPCRA`: `M` or `P`, `E` `D` `A` `Q` [`e` `L3` `A1` `g`]; `SPCPRA`: `P` `E` `D` `A` `Q` `D1` `L` `S` [`L3` `A1` `Dh` `g`] |
 | `custom` | `prefix` (empty) | `E` `D` [`A` `A1` `A2` `A3` `D2` `E2`] |
 
 ## 1. Positions
@@ -249,6 +249,9 @@ rows with a label for a form.
 - **FP-FAM-7.20** A bore that leaves no wall, a peg that is not thinner than the body, a hole the peg does not go
   into, a thread as deep as the body is high, a pitch that does not suit the thread and a thread without a usual
   pitch are errors.
+- **FP-FAM-7.21** `SPCPRA` is a block with a plain bore through its narrow side, `E` long, between round ends that are arcs of
+  the diameter `D` about its middle. Two pins of the diameter `D1`, `S` apart across the bore, go `L` down into unplated holes `Dh`,
+  by default 0.13 mm wider. It stands on one land.
 
 ## 8. Through-hole forms
 

@@ -417,7 +417,9 @@ pub fn kicad(spec: &Spec, family: &Family, d: &Dims, pkg: &Package, pins: usize)
             let given = |s: &str| d.get(s).map(|v| num(v.nominal()));
             if prefix.ends_with("RA") {
                 let [long, wide, high] = ["E", "D", "A"].map(|s| num(nom(s)));
-                format!("{part}_SMD_{bore}_L{long}mm_W{wide}mm_H{high}mm_Horizontal")
+                let pins = (given("D1").zip(given("L")))
+                    .map_or_else(String::new, |(d, l)| format!("_Peg{d}mm_Below{l}mm"));
+                format!("{part}_SMD_{bore}_L{long}mm_W{wide}mm_H{high}mm{pins}_Horizontal")
             } else {
                 let more = [
                     ("Peg", given("D1").filter(|_| nom("L") > 0.0)),

@@ -1,9 +1,11 @@
 //! Standoffs and spacers that are soldered to a ring (spec FP-FAM-7.18 to 7.20, FP-LAND-7, FP-BODY-8).
 
 use crate::common::{make, near, refused};
+use footprint_tools::export::step::{StepInfo, write as write_step};
 use footprint_tools::package::LandShape;
-use footprint_tools::solid::Solid;
+use footprint_tools::solid::{Plating, Solid};
 use footprint_tools::{Generated, Spec, ecad, jedec};
+use std::collections::BTreeMap;
 
 const DRAWING: &str = include_str!("../../../../examples/specs/standoff-m3.toml");
 
@@ -118,7 +120,7 @@ fn the_paste_of_every_ring_is_split_and_on_the_copper() {
             assert!(hole.diameter <= inner + 1e-9, "{}", o.id);
         }
     }
-    assert_eq!(rings, 179);
+    assert_eq!(rings, 185);
 }
 
 /// FP-LAND-7.1 and 7.5: the lands grow at the level A and shrink at C, a calculated one from the body.
@@ -173,6 +175,49 @@ fn a_block_stands_on_four_lands() {
     assert!(near(hi[0] - lo[0], 7.0) && near(hi[1] - lo[1], 5.0) && near(hi[2], 5.0));
 }
 
+/// FP-FAM-7.21 and FP-LAND-7.6: a block with pins has round ends, one land open around both holes, and paste
+/// beside them.
+#[test]
+fn a_block_with_pins_has_one_land_and_two_parts_of_paste() {
+    let g = outline("SPACER-RIGHT-ANGLE-3.3-PIN", "");
+    let [land] = g.footprint.lands.as_slice() else {
+        panic!("{:?}", g.footprint.lands.len())
+    };
+    let LandShape::Polygon(ring) = &land.shape else {
+        panic!("{:?}", land.shape)
+    };
+    let most = |k: usize| ring.iter().map(|p| p[k].abs()).fold(0.0, f64::max);
+    assert!((most(0) - 1.665).abs() < 1e-6 && (most(1) - 3.5).abs() < 0.04);
+    let [a, b] = g.footprint.holes.as_slice() else {
+        panic!("{:?}", g.footprint.holes)
+    };
+    assert!(near(a.at[1], 2.77) && near(b.at[1], -2.77) && near(a.diameter, 0.97));
+    for h in [a, b] {
+        let least = ring.iter().map(|p| (p[0] - h.at[0]).hypot(p[1] - h.at[1]));
+        let least = least.fold(f64::INFINITY, f64::min);
+        assert!((0.485..0.488).contains(&least), "{least}");
+    }
+    let parts = paste(&g);
+    assert_eq!(parts.len(), 2);
+    for part in &parts {
+        // 1 mm apart, out to the edge of the copper, and 1 mm from the line between the holes there.
+        let x = part.iter().map(|p| p[0].abs());
+        assert!(near(x.clone().fold(f64::INFINITY, f64::min), 0.5));
+        assert!(near(x.fold(0.0, f64::max), 1.665));
+        let beside = part.iter().filter(|p| p[1].abs() > 2.001);
+        assert!(beside.clone().count() > 4);
+        assert!(beside.into_iter().all(|p| p[0].abs() > 0.999));
+    }
+    let solid = metal(&g);
+    let (lo, hi) = solid.bounds();
+    for (k, size) in [4.33, 7.0, 8.0].into_iter().enumerate() {
+        assert!((hi[k] - lo[k] - size).abs() < 0.03, "{k}: {lo:?} {hi:?}");
+    }
+    // The drilled block without its round ends' corners and steps, and with its pins.
+    let volume = solid.volume();
+    assert!((140.0..170.0).contains(&volume), "{volume}");
+}
+
 /// FP-BODY-8.1 and 8.2: the thread is only in the model with an inside, has the profile of the standard
 /// and is one closed solid.
 #[test]
@@ -202,6 +247,98 @@ fn a_thread_is_drawn_for_analysis_only() {
     let screw = outline("STANDOFF-STUD-M3-5", "[inside]\n");
     let cut = metal(&smooth).volume() - metal(&screw).volume();
     assert!((3.0..12.0).contains(&cut), "{cut}");
+}
+
+/// FP-BODY-8.4: the sides of every circle, at both levels of detail. Only a drawn thread has its own.
+#[test]
+fn circles_have_24_sides() {
+    let ids = [
+        "SPACER-3.3-3",
+        "STANDOFF-M2-3",
+        "STANDOFF-M3-6",
+        "STANDOFF-STUD-M3-5",
+        "STANDOFF-M1.6-1.5-SHORT-PEG",
+    ];
+    for id in ids {
+        for more in ["", "[inside]\n"] {
+            let g = outline(id, more);
+            let solid = metal(&g);
+            let widest = solid.vertices.iter().map(|p| p[0].hypot(p[1]));
+            let widest = widest.fold(0.0, f64::max);
+            let mut circles: BTreeMap<[i64; 2], usize> = BTreeMap::new();
+            for p in &solid.vertices {
+                let key = [p[2], p[0].hypot(p[1])].map(|v| (v * 1e4).round() as i64);
+                *circles.entry(key).or_default() += 1;
+            }
+            let threaded = !more.is_empty() && !id.starts_with("SPACER");
+            // With a thread, the outside alone.
+            let outside = |r: i64| (r as f64 / 1e4 - widest).abs() < 1e-3;
+            let counted: Vec<usize> = (circles.iter())
+                .filter(|([_, r], _)| !threaded || outside(*r))
+                .map(|(_, count)| *count)
+                .collect();
+            assert!(counted.len() >= 2, "{id}: {circles:?}");
+            assert!(counted.iter().all(|n| *n == 24), "{id} {more}: {counted:?}");
+        }
+    }
+}
+
+/// FP-BODY-1.11 and FP-FILE-1.8: the metal is matte tin in what is drawn and in the files, unless the
+/// spec gives a colour.
+#[test]
+fn standoffs_and_spacers_are_matte_tin() {
+    for id in ["SPACER-3.3-3", "STANDOFF-M3-6"] {
+        for more in ["", "[inside]\n"] {
+            let g = outline(id, more);
+            assert_eq!(metal(&g).plating, Some(Plating::MATTE_TIN), "{id} {more}");
+            let step = write_step(&g.model, &StepInfo::default());
+            assert!(step.contains("COLOUR_RGB('matte-tin',"), "{id}");
+            let wrl = footprint_tools::export::wrl::write(&g.model);
+            assert!(wrl.contains("material DEF matte-tin Material"), "{id}");
+            assert!(wrl.contains("shininess 0.15"), "{id}");
+            let glb = footprint_tools::export::glb::write(&g.model, id);
+            let text = String::from_utf8_lossy(&glb);
+            assert!(text.contains("\"roughnessFactor\":0.85"), "{id}");
+        }
+    }
+    let painted = outline("STANDOFF-M3-6", "body.lead_color = '#c8a030'\n");
+    assert_eq!(metal(&painted).plating, None);
+    let painted = outline("STANDOFF-M3-6", "model.colors = { pin_1 = '#c8a030' }\n");
+    assert_eq!(metal(&painted).plating, None);
+    // Leads of other parts keep the usual shine.
+    let other = outline("SOT-23", "");
+    assert!(other.model.solids.iter().all(|s| s.plating.is_none()));
+}
+
+/// FP-BODY-1.11: the plating is the one that the library has, and the viewers read it from the files.
+#[cfg(feature = "step")]
+#[test]
+fn the_plating_is_that_of_the_material_library() {
+    use footprint_tools::component::{Faces, Look, drawn};
+    let of = Plating::MATTE_TIN;
+    let finish = pcb_scene3d::refine::finish(of.id).expect("in the library");
+    assert_eq!(
+        (finish.metallic, finish.roughness),
+        (of.metallic, of.roughness)
+    );
+    let color = [finish.color.r, finish.color.g, finish.color.b].map(|v| f32::from(v) / 255.0);
+    assert_eq!(color, [of.color[0], of.color[1], of.color[2]]);
+
+    let g = outline("STANDOFF-M3-6", "");
+    let view = drawn(&g, Faces::Seen);
+    let look = Look::of(&view.meshes[0]);
+    assert_eq!((look.metallic, look.roughness), (of.metallic, of.roughness));
+    let step = write_step(&g.model, &StepInfo::default());
+    let wrl = footprint_tools::export::wrl::write(&g.model);
+    for (name, file) in [("a.step", step), ("a.wrl", wrl)] {
+        let mut file = footprint_tools::supplied::ModelFile::new(name, file.as_bytes());
+        let spec = footprint_tools::spec::SuppliedModel::default();
+        let found = file.survey(&spec).expect("a model").colors;
+        let [color] = found.as_slice() else {
+            panic!("{name}: {found:?}")
+        };
+        assert_eq!(color.finish.map(|f| f.id), Some(of.id), "{name}");
+    }
 }
 
 /// FP-BODY-8.1: the detailed model is one for analysis of a threaded part. A spacer says that it has no

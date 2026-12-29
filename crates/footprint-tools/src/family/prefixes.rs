@@ -66,7 +66,7 @@ impl Family {
             Family::Flange { .. } | Family::RoundCan { .. } => &["TO", "BR"],
             Family::Header { .. } => HeaderKind::PREFIXES,
             Family::TestPoint { .. } => &["TPC", "TPR"],
-            Family::Standoff { .. } => &["STDI", "STDE", "SPC", "STDIRA", "SPCRA"],
+            Family::Standoff { .. } => &["STDI", "STDE", "SPC", "STDIRA", "SPCRA", "SPCPRA"],
         }
     }
 

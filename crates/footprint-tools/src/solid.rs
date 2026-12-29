@@ -39,6 +39,8 @@ pub struct Solid {
     pub color: Rgba,
     /// What the solid is, for materials (metal leads shine, the body does not).
     pub material: Material,
+    /// The plating of metal that is not as shiny as the usual one. Its colour is [`Self::color`].
+    pub plating: Option<Plating>,
     /// Shared vertices.
     pub vertices: Vec<P3>,
     /// Faces as vertex indices, counter-clockwise seen from outside.
@@ -411,6 +413,30 @@ pub enum Material {
     Substrate,
 }
 
+/// A material of the library that supplied models get theirs from (`refine::FINISHES` of
+/// `pcb-scene3d`), for metal that does not shine as the usual one.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Plating {
+    /// Its name in the library, which STEP and VRML files carry.
+    pub id: &'static str,
+    /// Colour.
+    pub color: Rgba,
+    /// How much it is a metal, from 0 to 1.
+    pub metallic: f32,
+    /// How matt it is, from 0 to 1.
+    pub roughness: f32,
+}
+
+impl Plating {
+    /// Electroplated tin that was not melted.
+    pub const MATTE_TIN: Self = Self {
+        id: "matte-tin",
+        color: [198.0 / 255.0, 197.0 / 255.0, 192.0 / 255.0, 1.0],
+        metallic: 0.7,
+        roughness: 0.85,
+    };
+}
+
 /// A triangle mesh.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Mesh {
@@ -454,6 +480,7 @@ impl Solid {
             name: name.to_owned(),
             color,
             material,
+            plating: None,
             vertices: Vec::new(),
             faces: Vec::new(),
             holes: Vec::new(),
