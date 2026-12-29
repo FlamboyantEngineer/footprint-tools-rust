@@ -6,10 +6,10 @@ use ecad_model::board::Model3d;
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
 
-use super::ecad::source;
+use super::ecad::{placed, source};
 use super::{
     Binding, Component, Conflict, EcadModel, Error, Finish, ModelData, NamedMesh, Pinout,
-    Placement, Role, View, from_ecad,
+    Placement, Role, View,
 };
 use crate::Generated;
 use crate::area::joined;
@@ -107,7 +107,7 @@ pub fn from_generated(made: &Generated) -> Result<Component, Error> {
         contacts,
         bindings,
     };
-    let mut part = from_ecad(&[model], &pinout, &Placement::Given)?;
+    let mut part = placed(&[model], &pinout, &Placement::Given, false)?;
     // A body can stand off the board without anything of it that shows where the board is, as
     // that of a SIP does. It is made in its place.
     (part.diagnostics.conflicts).retain(|c| !matches!(c, Conflict::Seating { .. }));

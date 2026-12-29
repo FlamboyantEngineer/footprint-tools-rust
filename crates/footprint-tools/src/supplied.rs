@@ -537,9 +537,10 @@ pub(crate) fn standing(
         }
         // A chip that is one solid lies on both of its lands with its middle on neither.
         if !drilled
-            && (0..2).all(&wanted)
             && out.iter().all(Option::is_none)
             && let [a, b] = footprint.lands.as_slice()
+            && a.drill.is_none()
+            && b.drill.is_none()
             && let Some(off) = flush(&pieces, &[Area::of(a), Area::of(b)], [0.0; 2])
         {
             return vec![Some(off); 2];

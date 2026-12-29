@@ -123,6 +123,10 @@ Results that differ without a compiler error:
 | Literals of `edit::ModelEdit`, `ModelDescription` and `FootprintDescription` | Have `index` and `scale`; `scale`, `hidden` and `opacity`; `analysis_models` |
 | A turn or another setting in `edit::changes` | Says from where to where; mask, paste, layers and nets are "other settings" |
 
+`component::from_generated` no longer looks for other turns that fit, which took about half of its time:
+`Diagnostics::alternatives` of such a part is empty. A part `from_ecad` has its list as before. A footprint with one
+surface land that nothing stands on gives a component with that contact in `Diagnostics::unmatched`; it was a panic.
+
 ### PDF
 
 `Document::render` takes `longest_side` as that of the whole page, up to 65,536 pixels, so a region can be drawn
