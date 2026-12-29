@@ -11,7 +11,7 @@ use ecad_model::board::{Model3d, ModelFormat, ModelSource};
 use pcb_scene3d::loaders::read_bytes;
 use pcb_scene3d::mesh::Mesh;
 
-use crate::component::ecad::srgb;
+use crate::component::ecad::shown;
 use crate::export::step::{self, StepInfo};
 use crate::model::Model;
 use crate::solid::{Material, P3, Rgba, Solid, cross, dot, scale, sub};
@@ -43,33 +43,29 @@ pub fn to_step(model: &Model3d) -> Result<(Model3d, Vec<Diagnostic>), ModelError
     let ModelSource::Embedded { name, data } = &model.source else {
         return Err(ModelError::not_embedded());
     };
+    let stem = name
+        .rsplit_once('.')
+        .map_or(name.as_str(), |(stem, _)| stem);
+    let made = |step: String| Model3d {
+        source: ModelSource::Embedded {
+            name: format!("{stem}.step"),
+            data: step.into_bytes().into(),
+        },
+        format: ModelFormat::Step,
+        ..model.clone()
+    };
     #[cfg(feature = "step")]
     if model.format == ModelFormat::Iges {
         let (step, notes) = converted(name, data).map_err(|why| {
             let detail = format!("{name} is not an IGES model: {why}");
             ModelError::new(ModelReason::Unreadable, detail)
         })?;
-        let stem = name
-            .rsplit_once('.')
-            .map_or(name.as_str(), |(stem, _)| stem);
-        let made = Model3d {
-            source: ModelSource::Embedded {
-                name: format!("{stem}.step"),
-                data: step.into_bytes().into(),
-            },
-            format: ModelFormat::Step,
-            ..model.clone()
-        };
-        return Ok((made, notes));
+        return Ok((made(step), notes));
     }
     let read = read_bytes(data, model.format).map_err(|why| {
         let detail = format!("{name} is not a VRML or STL model: {why}");
         ModelError::new(ModelReason::Unreadable, detail)
     })?;
-    let shown = |m: &pcb_scene3d::Material| -> Rgba {
-        let [r, g, b, a] = m.color;
-        [srgb(r), srgb(g), srgb(b), a]
-    };
     let solids: Vec<Solid> = (read.meshes.iter().enumerate())
         .map(|(i, mesh)| {
             let material = read.materials.get(mesh.material);
@@ -89,9 +85,6 @@ pub fn to_step(model: &Model3d) -> Result<(Model3d, Vec<Diagnostic>), ModelError
             format!("{name} has no surface"),
         ));
     }
-    let stem = name
-        .rsplit_once('.')
-        .map_or(name.as_str(), |(stem, _)| stem);
     let info = StepInfo {
         name: stem.to_owned(),
         ..StepInfo::default()
@@ -114,15 +107,7 @@ pub fn to_step(model: &Model3d) -> Result<(Model3d, Vec<Diagnostic>), ModelError
         &info,
         finish_of,
     );
-    let made = Model3d {
-        source: ModelSource::Embedded {
-            name: format!("{stem}.step"),
-            data: text.into_bytes().into(),
-        },
-        format: ModelFormat::Step,
-        ..model.clone()
-    };
-    Ok((made, Vec::new()))
+    Ok((made(text), Vec::new()))
 }
 
 /// A mesh as a surface with its flat faces whole.

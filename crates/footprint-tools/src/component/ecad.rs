@@ -872,8 +872,7 @@ fn file(index: usize, name: &str, entry: &Model3d, bytes: &[u8]) -> Result<Read,
             // An STL file has no colours.
             let color = |i: usize| {
                 let m = model.materials.get(i)?;
-                let [r, g, b, a] = m.color;
-                (format == ModelFormat::Wrl).then_some([srgb(r), srgb(g), srgb(b), a])
+                (format == ModelFormat::Wrl).then(|| shown(m))
             };
             let meshes = model.meshes.iter().filter(|m| !m.is_empty()).cloned();
             let meshes = meshes.enumerate().map(|(i, m)| {
@@ -889,10 +888,12 @@ fn file(index: usize, name: &str, entry: &Model3d, bytes: &[u8]) -> Result<Read,
     }
 }
 
-/// The display value of a linear one.
+/// The colour of a material, which is linear there, as it is shown.
 #[cfg(feature = "models")]
-pub(crate) fn srgb(v: f32) -> f32 {
-    pcb_scene3d::linear_to_srgb(v).min(1.0)
+pub(crate) fn shown(m: &pcb_scene3d::Material) -> Rgba {
+    let [r, g, b, a] = m.color;
+    let [r, g, b] = [r, g, b].map(|v| pcb_scene3d::linear_to_srgb(v).min(1.0));
+    [r, g, b, a]
 }
 
 /// Attaches the caller's bindings to the parts.

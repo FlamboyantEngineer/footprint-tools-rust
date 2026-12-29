@@ -48,32 +48,25 @@ fn land_path(l: &Land, grow: f64) -> String {
     } else {
         format!(" transform=\"rotate({} {x} {y})\"", -l.rotation)
     };
+    let rect = |radius: Option<f64>| {
+        let round = radius.map_or(String::new(), |r| format!(" rx=\"{r:.4}\""));
+        format!(
+            "<rect x=\"{:.4}\" y=\"{:.4}\" width=\"{w:.4}\" height=\"{h:.4}\"{round}{rot}/>",
+            x - w / 2.0,
+            y - h / 2.0
+        )
+    };
     match &l.shape {
         LandShape::Circle => format!(
             "<circle cx=\"{x:.4}\" cy=\"{y:.4}\" r=\"{:.4}\"{rot}/>",
             w.max(h) / 2.0
         ),
-        LandShape::Oval => {
-            let r = w.min(h) / 2.0;
-            format!(
-                "<rect x=\"{:.4}\" y=\"{:.4}\" width=\"{w:.4}\" height=\"{h:.4}\" rx=\"{r:.4}\"{rot}/>",
-                x - w / 2.0,
-                y - h / 2.0
-            )
-        }
+        LandShape::Oval => rect(Some(w.min(h) / 2.0)),
         LandShape::RoundRect(k) => {
-            let r = (crate::ecad::corner_radius(l, *k) + grow).max(0.0);
-            format!(
-                "<rect x=\"{:.4}\" y=\"{:.4}\" width=\"{w:.4}\" height=\"{h:.4}\" rx=\"{r:.4}\"{rot}/>",
-                x - w / 2.0,
-                y - h / 2.0
-            )
+            let r = crate::ecad::corner_radius(l, *k) + grow;
+            rect(Some(r.max(0.0)))
         }
-        LandShape::Rect => format!(
-            "<rect x=\"{:.4}\" y=\"{:.4}\" width=\"{w:.4}\" height=\"{h:.4}\"{rot}/>",
-            x - w / 2.0,
-            y - h / 2.0
-        ),
+        LandShape::Rect => rect(None),
         LandShape::Polygon(p) => polygon(l, &plan::grow(p, grow), &rot),
         LandShape::Chamfered {
             chamfer,
@@ -111,12 +104,17 @@ fn land_path(l: &Land, grow: f64) -> String {
 
 /// An outline about the centre of a land.
 fn polygon(l: &Land, ring: &[[f64; 2]], rot: &str) -> String {
-    let pts = ring
+    let there = ring
         .iter()
-        .map(|q| format!("{:.4},{:.4}", l.center[0] + q[0], -l.center[1] - q[1]))
-        .collect::<Vec<_>>()
-        .join(" ");
+        .map(|q| [l.center[0] + q[0], -l.center[1] - q[1]]);
+    let pts = points(there);
     format!("<polygon points=\"{pts}\"{rot}/>")
+}
+
+/// Points as SVG lists them.
+fn points(all: impl Iterator<Item = [f64; 2]>) -> String {
+    let all: Vec<String> = all.map(|[x, y]| format!("{x:.4},{y:.4}")).collect();
+    all.join(" ")
 }
 
 /// Draws the footprint: copper, paste, mask outline, silkscreen, fabrication and courtyard,
@@ -205,14 +203,10 @@ pub fn write(fp: &Footprint) -> String {
             }
             Draw::Polygon {
                 layer,
-                points,
+                points: ring,
                 width,
             } => {
-                let pts = points
-                    .iter()
-                    .map(|p| format!("{:.4},{:.4}", p[0], -p[1]))
-                    .collect::<Vec<_>>()
-                    .join(" ");
+                let pts = points(ring.iter().map(|p| [p[0], -p[1]]));
                 let _ = write!(
                     s,
                     "<polygon points=\"{pts}\" fill=\"none\" stroke=\"{}\" stroke-width=\"{width}\" stroke-linejoin=\"round\"/>",

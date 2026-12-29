@@ -4,9 +4,10 @@ use std::f64::consts::FRAC_PI_3;
 
 use ecad_model::geometry::{Coord, Point, to_mm as mm};
 
-use super::surface::{Surface, Xy, circle};
+use super::surface::{Surface, Xy};
 use super::{Colors, FILM, Feed, Film, Sample, TAPE, Tape};
 use crate::component::{Error, NamedMesh, Rule, Subject};
+use crate::plan::circle;
 use crate::solid::P3;
 
 /// Hard limits, whatever the caller allows.

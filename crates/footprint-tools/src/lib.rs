@@ -131,6 +131,7 @@ pub mod parts;
 pub mod pdf;
 mod pinmap;
 pub mod plan;
+mod plane;
 mod resistance;
 mod rows;
 mod seat;
@@ -652,7 +653,8 @@ pub fn generate_with(
         pitch: raw.pitch,
         removed_pin1: removed_pin1(&family, &raw, &pinmap),
     };
-    model::check(&package)?;
+    let palette = palette(spec, &family, built_in);
+    let leads = model::leads(&package, palette)?;
     let mut notes = notes(spec, &family, opts.form, raw.shortened, settings);
     notes.extend(raw.notes.iter().cloned());
     notes.extend(joined);
@@ -796,8 +798,6 @@ pub fn generate_with(
     for (k, v) in values {
         all_values.insert(k.clone(), v.clone());
     }
-    let built_in = spec.jedec.as_ref().and_then(|id| jedec::find(id));
-    let palette = palette(spec, &family, built_in);
     let marked = built_in.is_none_or(|o| o.pin1_mark);
     let pin1 = match &spec.pin1 {
         Some(mark) if !package.pins.is_empty() => mark.clone(),
@@ -830,7 +830,7 @@ pub fn generate_with(
     }
     let mut fields = all_values.clone();
     fields.extend(code.map(|c| ("resistance_code".into(), c)));
-    let mut model = model::build(&package, &pin1, &markings, &fields, palette);
+    let mut model = model::build_on(&package, leads, &pin1, &markings, &fields, palette);
     if let Some(asked) = &spec.inside {
         notes.extend(inside::add(asked, &family, &package, &mut model.solids)?);
     }

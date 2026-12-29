@@ -16,12 +16,6 @@ pub(super) fn polar(r: f64, angle: f64) -> Xy {
     [r * angle.cos(), r * angle.sin()]
 }
 
-/// A circle about `center`, counter-clockwise.
-pub(super) fn circle([x, y]: Xy, r: f64, segments: usize) -> Vec<Xy> {
-    let at = |i| polar(r, TAU * i as f64 / segments as f64);
-    (0..segments).map(at).map(|[u, v]| [x + u, y + v]).collect()
-}
-
 /// A surface under construction. Vertices are not shared between faces.
 #[derive(Clone, Default)]
 pub(super) struct Surface {

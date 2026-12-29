@@ -1,9 +1,8 @@
 //! Crystals and oscillators: the quartz in its hollow case and what holds it, and the chip of an
 //! oscillator.
 
-use super::{Area, DIE, INSULATOR, MOUNT, QUARTZ, WALL, thickness, unfit};
+use super::{Area, DIE, INSULATOR, MOUNT, QUARTZ, WALL, held, hollow_out, thickness, unfit};
 use crate::Error;
-use crate::boolean::cut;
 use crate::family::bar;
 use crate::model::{colors, shape_solid};
 use crate::package::{Body, Lead, Package, Part, PlateAxis, Section, Shape};
@@ -86,28 +85,8 @@ fn disc(area: Area) -> Vec<[f64; 2]> {
     (0..SIDES).map(at).collect()
 }
 
-/// Takes spaces from the solids with some names.
-fn hollow(all: &mut [Solid], names: &[&str], spaces: &[Solid]) {
-    let spaces: Vec<&Solid> = spaces.iter().collect();
-    for s in all.iter_mut().filter(|s| names.contains(&s.name.as_str())) {
-        if let Some(left) = cut(s, &spaces) {
-            *s = left;
-        }
-    }
-}
-
 fn space(area: Area, z: [f64; 2]) -> Solid {
     area.solid("", colors::CERAMIC, Material::Body, z)
-}
-
-/// Checks that something fits.
-fn held(what: &str, own: Area, room: Area) -> Result<Area, Error> {
-    let real = own.size().iter().all(|v| *v > 0.0);
-    if real && room.holds(own) {
-        Ok(own)
-    } else {
-        Err(unfit(what, own, room))
-    }
 }
 
 /// A pin of a can where it goes into the base.
@@ -199,7 +178,7 @@ pub(super) fn build(
         .collect();
     let top = high - sheet;
     let air = Solid::prism("", colors::CERAMIC, Material::Body, &ring, low, top);
-    hollow(all, &["body"], &[air]);
+    hollow_out(all, &["body"], &[&air]);
 
     // The pins go through the base in glass.
     let pins: Vec<Pin> = (pkg.leads())
@@ -212,7 +191,11 @@ pub(super) fn build(
         shape_solid(INSULATOR, colors::GLAZE, Material::Body, &shape, None)
     };
     let mut solids: Vec<Solid> = pins.iter().map(bead).collect();
-    hollow(all, &["plate", "flange"], &solids);
+    hollow_out(
+        all,
+        &["plate", "flange"],
+        &solids.iter().collect::<Vec<_>>(),
+    );
     let sides = pkg.body.sides.map(|s| s[0]);
     let rod = |p: &Pin, to: f64| {
         let [x, y] = p.at;
@@ -387,8 +370,8 @@ fn ceramic(
         ];
         solids.push(die.solid(DIE, colors::SILICON, Material::Body, [pit, pit + thick]));
     }
-    for one in spaces {
-        hollow(all, &["body", "seam"], &[one]);
+    for one in &spaces {
+        hollow_out(all, &["body", "seam"], &[one]);
     }
     let z = [over, over + thick];
     solids.push(plate.solid(QUARTZ, colors::QUARTZ, Material::Body, z));

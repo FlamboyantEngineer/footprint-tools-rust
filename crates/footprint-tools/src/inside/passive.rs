@@ -1,7 +1,7 @@
 //! The parts without a die: a resistor chip has its resistive element on the ceramic, and the others
 //! are one block between their terminals.
 
-use super::{Area, RESISTIVE, unfit};
+use super::{Area, RESISTIVE, held};
 use crate::Error;
 use crate::boolean::{cut, join};
 use crate::model::colors;
@@ -202,10 +202,7 @@ fn on_ceramic(
         };
         let size = asked.die.unwrap_or([room.size()[0], WIDE * room.size()[1]]);
         let at = [0, 1].map(|k| room.center()[k] + off[k]);
-        let element = Area::about(at, size);
-        if !room.holds(element) || size.iter().any(|v| *v <= 0.0) {
-            return Err(unfit("resistive element", element, room));
-        }
+        let element = held("resistive element", Area::about(at, size), room)?;
         let z = [high[2] - thick, high[2]];
         elements.push(element.solid(RESISTIVE, colors::RESISTOR, Material::Body, z));
     }

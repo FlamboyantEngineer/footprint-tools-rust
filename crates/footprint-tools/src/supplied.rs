@@ -1153,7 +1153,7 @@ mod file {
         Fit, Footprint, MAX_WORK, ModelError, ModelReason, Site, Triangle, Work, possible, search,
     };
     use crate::area::joined;
-    use crate::component::ecad::srgb;
+    use crate::component::ecad::shown;
     use crate::component::{Finish, NamedMesh, View};
     use crate::solid::{Material, hex};
     use crate::spec::{Color, ModelArea, SuppliedModel};
@@ -1758,10 +1758,7 @@ mod file {
             let shapes = (meshes.iter().enumerate()).map(|(i, m)| {
                 // An STL file has no colours.
                 let color = material(m).filter(|_| placed.format != ModelFormat::Stl);
-                let color = color.map(|m| {
-                    let [r, g, b, a] = m.color;
-                    [srgb(r), srgb(g), srgb(b), a]
-                });
+                let color = color.map(shown);
                 let triangles = crate::parts::where_put(placed, m);
                 ((i + 1).to_string(), m.name.clone(), color, triangles)
             });

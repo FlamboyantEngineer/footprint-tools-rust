@@ -2,12 +2,12 @@
 //! pellet of a tantalum capacitor, and the four dies of an in-line bridge rectifier.
 
 use super::flange::Space;
-use super::{Area, DIE, DIE_THICKNESS, Entry, GAP, LEAST_FINGER, PELLET, WALL, unfit};
+use super::{Area, DIE, DIE_THICKNESS, Entry, GAP, LEAST_FINGER, PELLET, WALL, held, unfit};
 use crate::Error;
 use crate::boolean::cut;
 use crate::family::bar;
 use crate::model::{colors, shape_solid};
-use crate::package::{Body, Package, PlateAxis, Shape};
+use crate::package::{Body, Package, Shape};
 use crate::solid::{Material, Solid};
 use crate::spec::Inside;
 
@@ -31,7 +31,7 @@ pub(super) fn over_die(
     side_wall: f64,
 ) -> Vec<Solid> {
     let thick = CLIP.min(MOST_CLIP * (ceiling - top));
-    let (out, along) = (lead.side.out(), lead.side.along());
+    let out = lead.side.out();
     let post = inner.max(die.reach(lead.side) + LEAST_FINGER);
     let end = (post + thick.max(lead.end - inner + 0.02)).min(side_wall);
     if thick < 0.02 || end - post < 0.02 {
@@ -47,8 +47,8 @@ pub(super) fn over_die(
     let long = [0, 1].map(|k| (out[k] * die.size()[k]).abs());
     let far = reach - 0.75 * (long[0] + long[1]);
     let area = |s: [f64; 2]| {
-        let corner = |s: f64, t: f64| [0, 1].map(|k| out[k] * s + along[k] * t);
-        Area::between(corner(s[0], at - half), corner(s[1], at + half))
+        let side = lead.side;
+        Area::between(side.at(s[0], at - half), side.at(s[1], at + half))
     };
     let name = format!("pin_{}", lead.number);
     vec![
@@ -88,10 +88,7 @@ pub(super) fn pellet(
             (0.7 * wide).min(0.95 * most[1]),
         ]
     });
-    let plan = Area::about(at, size);
-    if !room.holds(plan) || size.iter().any(|v| *v <= 0.0) {
-        return Err(unfit(PELLET, plan, room));
-    }
+    let plan = held(PELLET, Area::about(at, size), room)?;
     let top = b.z1 - wall - frame;
     let floor = b.z0 + wall;
     let thick = asked.die_thickness.unwrap_or(0.92 * (top - floor));
@@ -146,20 +143,11 @@ pub(super) fn bridge_body(body: &Body) -> bool {
 /// When the dies do not fit on the plates.
 pub(super) fn bridge(asked: &Inside, pkg: &Package) -> Result<Vec<Solid>, Error> {
     let b = &pkg.body;
-    let level = Space {
-        facing: PlateAxis::Front,
-        face: 0.0,
-        up: -1.0,
-    };
-    let mut ends: Vec<_> = (pkg.leads()).filter_map(|(n, l)| level.end(n, l)).collect();
-    ends.sort_by(|p, q| p.across.total_cmp(&q.across));
-    let [plus, one, two, minus] = ends.as_slice() else {
+    let Some((space, ends, sheet)) = Space::upright(pkg, 0.5) else {
         return Ok(Vec::new());
     };
-    let sheet = (plus.depth[1] - plus.depth[0]).min(0.5);
-    let space = Space {
-        face: -(f64::midpoint(plus.depth[0], plus.depth[1]) + sheet / 2.0),
-        ..level
+    let [plus, one, two, minus] = ends.as_slice() else {
+        return Ok(Vec::new());
     };
     let under = [-sheet, 0.0];
     let wall = 0.05 * b.x.min(b.z1 - b.z0);
