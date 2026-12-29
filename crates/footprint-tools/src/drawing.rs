@@ -10,6 +10,7 @@
 use std::fmt;
 
 use ecad_model::Diagnostic;
+use ecad_model::sets::Sets;
 use i_overlay::core::fill_rule::FillRule;
 use i_overlay::core::overlay_rule::OverlayRule;
 use i_overlay::float::single::SingleFloatOverlay;
@@ -1063,18 +1064,9 @@ fn bottom_view(page: &Page, pairs: &[Dim], lands: &Lands) -> Option<View> {
     best.filter(|b| b.0 > 0.7).map(|b| b.1)
 }
 
-/// The representative of a group in a forest of joined groups.
-fn root(group: &mut [usize], mut i: usize) -> usize {
-    while group[i] != i {
-        group[i] = group[group[i]];
-        i = group[i];
-    }
-    i
-}
-
 /// Bounds of the groups of lines that touch.
 fn connected(lines: &[Ring]) -> Vec<[P2; 2]> {
-    let mut group: Vec<usize> = (0..lines.len()).collect();
+    let mut groups = Sets::new(lines.len());
     let ends = |l: &Ring| [l[0], l[l.len() - 1]];
     for i in 0..lines.len() {
         for j in 0..i {
@@ -1084,14 +1076,13 @@ fn connected(lines: &[Ring]) -> Vec<[P2; 2]> {
                     .any(|q| (p[0] - q[0]).abs() < 0.3 && (p[1] - q[1]).abs() < 0.3)
             });
             if touch {
-                let (a, b) = (root(&mut group, i), root(&mut group, j));
-                group[a] = b;
+                groups.join(i, j);
             }
         }
     }
     let mut out: Vec<(usize, Vec<P2>)> = Vec::new();
     for (i, l) in lines.iter().enumerate() {
-        let r = root(&mut group, i);
+        let r = groups.find(i);
         match out.iter_mut().find(|(k, _)| *k == r) {
             Some((_, p)) => p.extend(l),
             None => out.push((r, l.clone())),
@@ -1164,12 +1155,17 @@ impl View {
 
     fn match_faces(&self, pads: &[Ring]) -> Vec<Vec<usize>> {
         let mut out = vec![Vec::new(); pads.len()];
+        let boxes: Vec<[P2; 2]> = pads.iter().map(bounds).collect();
         for (i, f) in self.faces.iter().enumerate() {
             let area = signed_area(f);
+            let [lo, hi] = bounds(f);
+            // Most pairs are far apart: only boxes that meet are worth the overlay.
+            let meets = |[a, b]: &[P2; 2]| (0..2).all(|k| a[k] <= hi[k] && lo[k] <= b[k]);
             // Plastic between the teeth of a terminal lies over no pad.
             let owner = pads
                 .iter()
-                .map(|p| overlap(p, f))
+                .zip(&boxes)
+                .map(|(p, b)| if meets(b) { overlap(p, f) } else { 0.0 })
                 .enumerate()
                 .max_by(|a, b| a.1.total_cmp(&b.1))
                 .filter(|(_, o)| *o > 0.5 * area);
