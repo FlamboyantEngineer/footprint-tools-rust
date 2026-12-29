@@ -7,7 +7,7 @@ use ecad_draw::font::{self, Metrics, StrokeStyle};
 use ecad_model::geometry::{HAlign, VAlign};
 
 use crate::Error;
-use crate::area::joined;
+use crate::area::{Area, joined};
 use crate::footprint::pin1_mirror;
 use crate::package::{Body, BodyKind, Lead, Outline, Package, PlateAxis, Section, Shape, Side};
 use crate::panel::Panel;
@@ -213,23 +213,32 @@ pub fn build(
     values: &BTreeMap<String, String>,
     palette: Palette,
 ) -> Model {
+    let leads = pkg.leads();
+    let leads = leads.map(|(number, lead)| own_solid(number, lead, &pkg.body, palette));
+    build_on(pkg, leads.collect(), pin1, markings, values, palette)
+}
+
+/// Builds the model with the solids that [`leads`] made.
+pub(crate) fn build_on(
+    pkg: &Package,
+    leads: Vec<Option<Solid>>,
+    pin1: &Pin1Mark,
+    markings: &[Marking],
+    values: &BTreeMap<String, String>,
+    palette: Palette,
+) -> Model {
     let b = &pkg.body;
     let mirror = pin1_mirror(pkg);
     let mut solids = body_solids(b, palette, mirror);
-    for (number, lead) in pkg.leads() {
-        let name = format!("pin_{number}");
-        let color = if matches!(lead, Lead::Ball { .. }) {
-            colors::SOLDER
-        } else {
-            palette.lead
-        };
+    for ((number, lead), own) in pkg.leads().zip(leads) {
         if let Lead::Formed { shapes, .. } = lead {
+            let (name, color) = (format!("pin_{number}"), palette.lead);
             let made = shapes
                 .iter()
                 .map(|s| shape_solid(&name, color, Material::Metal, s, b.sides.map(|s| s[0])));
             solids.extend(made.filter(|s| !s.faces.is_empty()));
-        } else if let Some(s) = lead_solid(&name, color, lead, b) {
-            solids.push(s);
+        } else {
+            solids.extend(own);
         }
     }
     // The flat that text goes on, which a terminal over the top can stand above.
@@ -536,12 +545,7 @@ pub(crate) fn circle(diameter: f64) -> Vec<[f64; 2]> {
 }
 
 fn circle_of(diameter: f64, n: usize) -> Vec<[f64; 2]> {
-    (0..n)
-        .map(|k| {
-            let (s, c) = (std::f64::consts::TAU * k as f64 / n as f64).sin_cos();
-            [c * diameter / 2.0, s * diameter / 2.0]
-        })
-        .collect()
+    plan::circle([0.0; 2], diameter / 2.0, n)
 }
 
 /// The solid of a shape, whose round parts have `around` sides or the usual count for their size.
@@ -824,27 +828,11 @@ fn body_solids(b: &Body, palette: Palette, mirror: [f64; 2]) -> Vec<Solid> {
     solids
 }
 
-fn plan_box(
-    side_out: [f64; 2],
-    along_v: [f64; 2],
-    s0: f64,
-    s1: f64,
-    along: f64,
-    width: f64,
-) -> ([f64; 2], [f64; 2]) {
-    let pts = [
-        [
-            side_out[0] * s0 + along_v[0] * (along - width / 2.0),
-            side_out[1] * s0 + along_v[1] * (along - width / 2.0),
-        ],
-        [
-            side_out[0] * s1 + along_v[0] * (along + width / 2.0),
-            side_out[1] * s1 + along_v[1] * (along + width / 2.0),
-        ],
-    ];
-    (
-        [pts[0][0].min(pts[1][0]), pts[0][1].min(pts[1][1])],
-        [pts[0][0].max(pts[1][0]), pts[0][1].max(pts[1][1])],
+/// What a part of a lead between two distances from the centre covers.
+fn plan_box(side: Side, [from, to]: [f64; 2], along: f64, width: f64) -> Area {
+    Area::between(
+        side.at(from, along - width / 2.0),
+        side.at(to, along + width / 2.0),
     )
 }
 
@@ -949,6 +937,29 @@ const LEAST_LEAD: f64 = 0.001;
 /// [`Error::Invalid`] when a gull-wing lead does not reach beyond the body, or a size of a lead
 /// or of the body is not a finite number.
 pub fn check(pkg: &Package) -> Result<(), Error> {
+    let palette = Palette {
+        body: colors::TIN,
+        lead: colors::TIN,
+        mark: colors::TIN,
+        ink: None,
+    };
+    leads(pkg, palette).map(drop)
+}
+
+/// The solid of a lead with its name and colour. `None` when it cannot be drawn, and for a lead of
+/// [shapes](Lead::Formed), which has more than one.
+fn own_solid(number: &str, lead: &Lead, body: &Body, palette: Palette) -> Option<Solid> {
+    let color = if matches!(lead, Lead::Ball { .. }) {
+        colors::SOLDER
+    } else {
+        palette.lead
+    };
+    lead_solid(&format!("pin_{number}"), color, lead, body)
+}
+
+/// The solids of the leads for [`build_on`], after what [`check`] checks.
+pub(crate) fn leads(pkg: &Package, palette: Palette) -> Result<Vec<Option<Solid>>, Error> {
+    let mut solids = Vec::new();
     for (number, lead) in pkg.leads() {
         if let Lead::GullWing {
             side, tip, edge, ..
@@ -966,15 +977,17 @@ pub fn check(pkg: &Package) -> Result<(), Error> {
                 2.0 * edge
             )));
         }
-        if let Some(s) = lead_solid("", colors::TIN, lead, &pkg.body)
+        let own = own_solid(number, lead, &pkg.body, palette);
+        if let Some(s) = &own
             && s.vertices.iter().flatten().any(|v| !v.is_finite())
         {
             return Err(Error::Invalid(format!(
                 "lead {number} has a size that is not a finite number"
             )));
         }
+        solids.push(own);
     }
-    Ok(())
+    Ok(solids)
 }
 
 /// How far from the centre a gull-wing lead starts, inside the body whose side is at `edge`.
@@ -1121,7 +1134,7 @@ fn lead_solid(name: &str, color: Rgba, lead: &Lead, body: &Body) -> Option<Solid
                 profile.extend([[back, *thickness], [s0, *thickness]]);
                 return Some(plan_sweep(name, color, *side, *along, *width, &profile));
             }
-            let (lo, hi) = plan_box(side.out(), side.along(), s0, *tip, *along, *width);
+            let Area { lo, hi } = plan_box(*side, [s0, *tip], *along, *width);
             Solid::cuboid(
                 name,
                 color,
@@ -1138,14 +1151,8 @@ fn lead_solid(name: &str, color: Rgba, lead: &Lead, body: &Body) -> Option<Solid
             thickness,
             edge,
         } => {
-            let (lo, hi) = plan_box(
-                side.out(),
-                side.along(),
-                edge - length,
-                edge + 0.005,
-                *along,
-                *width,
-            );
+            let ends = [edge - length, edge + 0.005];
+            let Area { lo, hi } = plan_box(*side, ends, *along, *width);
             let top = if *thickness > body.z0 {
                 *thickness
             } else {
