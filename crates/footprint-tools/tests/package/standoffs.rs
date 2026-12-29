@@ -4,7 +4,7 @@ use crate::common::{make, near, refused};
 use footprint_tools::export::step::{StepInfo, write as write_step};
 use footprint_tools::package::LandShape;
 use footprint_tools::solid::{Plating, Solid};
-use footprint_tools::{Generated, Spec, ecad, jedec};
+use footprint_tools::{Generated, Spec, ecad, edit, jedec};
 use std::collections::BTreeMap;
 
 const DRAWING: &str = include_str!("../../../../examples/specs/standoff-m3.toml");
@@ -166,6 +166,10 @@ fn a_block_stands_on_four_lands() {
     let lands = &g.footprint.lands;
     assert_eq!(lands.len(), 4);
     assert!(lands.iter().all(|l| l.number == "1" && l.paste.is_none()));
+    let contacts = edit::contact_count(lands.iter().map(|l| l.number.as_str()));
+    assert_eq!(contacts, 1);
+    let board = ecad::to_board(&g.footprint, Vec::new());
+    assert_eq!(edit::describe(&board).contacts(), contacts);
     // 0.25 mm apart, and 0.075 mm over the foot, which is 6 mm long and 5 mm wide.
     let right = lands.iter().map(|l| l.center[0] + l.size[0] / 2.0);
     let inside = lands.iter().map(|l| l.center[0].abs() - l.size[0] / 2.0);

@@ -83,6 +83,43 @@ fn a_part_is_drawn_with_the_generated_model() {
     );
 }
 
+/// FP-PART-1.2: matching the lands agrees with checking the library pads, openings and holes.
+#[test]
+fn split_lands_and_separate_openings_give_the_same_pin_warnings_as_the_board() {
+    let symbol: SymbolSpec = serde_json::from_value(capacitor()).unwrap();
+    let footprint: Spec = serde_json::from_value(json!({
+        "family": {"type": "custom"}, "dims": {"D": 6, "E": 6, "A": 1},
+        "pins": {"extra": [
+            {"number": "1", "boxes": [[0,0,1,1]], "metal": [[-0.1,-0.1,1.1,1.1]]},
+            {"number": "1", "at": [-2,0], "size": [1,1], "drill": 0.4},
+            {"number": "MP", "at": [0,-2], "size": [1,1]}
+        ]},
+        "footprint": {"holes": [{"at": [2,2], "diameter": 0.5}]}
+    }))
+    .unwrap();
+    let drawn = part::draw(
+        Some(&symbol),
+        Some(&footprint),
+        part::Files::default(),
+        &Settings::default(),
+    )
+    .unwrap();
+    let board = drawn.library_board().unwrap();
+    let pads = &board.pads;
+    assert!(
+        pads.iter()
+            .any(|p| p.kind == ecad_model::board::PadKind::NonPlated)
+    );
+    assert!(pads.iter().any(|p| p.copper.is_none() && p.paste[0]));
+    assert!(pads.iter().any(|p| p.copper.is_none() && p.mask[0]));
+    assert_eq!(footprint_tools::edit::describe(&board).contacts(), 2);
+
+    let map = schematic_tools::pads::pad_map(drawn.symbol.as_ref().unwrap(), &board);
+    assert_eq!(map.pins_without_pad, ["2"]);
+    assert_eq!(map.pads_without_pin, ["MP"]);
+    assert_eq!(drawn.warnings, map.diagnostics());
+}
+
 /// FP-SYM-2.1: the shapes of footprints and of symbols are one type.
 #[test]
 fn footprints_and_symbols_share_their_shapes() {
