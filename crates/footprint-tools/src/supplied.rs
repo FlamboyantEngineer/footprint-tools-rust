@@ -772,8 +772,7 @@ fn on_lands(
     holes: &Holes,
     work: &mut Work,
 ) -> Result<Option<Match>, ModelError> {
-    if !holes.all.is_empty()
-        && let Some(pegs) = follow(triangles, heights, holes, false, work)?
+    if let Some(pegs) = follow(triangles, heights, holes, false, work)?
         && let Some(m) = stand(triangles, heights, lands, Some((&pegs, holes)), work)?
     {
         return Ok(Some(m));
