@@ -1222,7 +1222,6 @@ mod tests {
         assert_eq!(app.made_notes, [""; 0]);
     }
 
-    /// A supplied model is read once while only the footprint changes.
     /// Only what a change is about is made again, and it is what a new previewer makes.
     #[test]
     fn what_stays_the_same_is_not_made_again() {
@@ -1250,6 +1249,7 @@ mod tests {
         assert_ne!(color.0, inside.0);
     }
 
+    /// A supplied model is read once while only the footprint changes.
     #[test]
     fn a_supplied_model_is_kept() {
         let mut app = ViewerApp::open(Some("MS-012-AA"));
