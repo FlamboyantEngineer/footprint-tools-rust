@@ -108,6 +108,8 @@ Results that differ without a compiler error:
   18.5 mm up a ledge around the mold cap. The bodies of `LGA`, `CGA` and `PGA` are as before.
 - Rows of a table in inches or mils that is read from a PDF are rounded to a nanometre, as those of a spec: 175 mil is
   4.445 and not 4.444999999999999.
+- Names in STEP files keep their letters outside ASCII, which became `_`. They are written with the escapes of
+  ISO 10303-21, as `Geh\X\E4use`.
 - A solid that is cut or joined can have a hole on the other side of an edge that a corner of the hole is exactly on.
 - `spec::schema()` has every `body.form`, `ceramic_lid` too, and refuses a mounting hole of diameter 0, as the spec
   itself does. `edit::schema()` says that a color can be a name.

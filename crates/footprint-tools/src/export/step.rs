@@ -53,6 +53,8 @@ fn real(v: f64) -> String {
     s
 }
 
+/// A text between quotes. A character outside ASCII is written by its number, in the shortest of the
+/// three ways that ISO 10303-21 has for it.
 fn text(s: &str) -> String {
     let mut o = String::with_capacity(s.len() + 2);
     o.push('\'');
@@ -60,8 +62,17 @@ fn text(s: &str) -> String {
         match c {
             '\'' => o.push_str("''"),
             '\\' => o.push_str("\\\\"),
-            c if c.is_ascii() && !c.is_ascii_control() => o.push(c),
-            _ => o.push('_'),
+            ' '..='~' => o.push(c),
+            '\0'..='\u{7f}' => o.push('_'),
+            '\u{80}'..='\u{ff}' => {
+                let _ = write!(o, "\\X\\{:02X}", u32::from(c));
+            }
+            '\u{100}'..='\u{ffff}' => {
+                let _ = write!(o, "\\X2\\{:04X}\\X0\\", u32::from(c));
+            }
+            _ => {
+                let _ = write!(o, "\\X4\\{:08X}\\X0\\", u32::from(c));
+            }
         }
     }
     o.push('\'');
@@ -884,6 +895,43 @@ mod tests {
         assert_eq!(real(-0.0), "0.");
         assert_eq!(real(0.125), "0.125");
     }
+
+    /// FP-FILE-1.3: names keep the letters of every language, and a reader gets them back.
+    #[cfg(feature = "step")]
+    #[test]
+    fn names_keep_letters_outside_ascii() {
+        let names = [
+            ("body", "body"),
+            ("a \\ b", "a \\\\ b"),
+            ("Gehäuse 10 µm", "Geh\\X\\E4use 10 \\X\\B5m"),
+            ("ÿĀ", "\\X\\FF\\X2\\0100\\X0\\"),
+            ("抵抗", "\\X2\\62B5\\X0\\\\X2\\6297\\X0\\"),
+            ("a😀b", "a\\X4\\0001F600\\X0\\b"),
+        ];
+        let block = |(k, (name, _)): (usize, &(&str, &str))| {
+            let x = 2.0 * k as f64;
+            let (lo, hi) = ([x, 0.0, 0.0], [x + 1.0, 1.0, 1.0]);
+            Solid::cuboid(name, [0.5; 4], Material::Body, lo, hi)
+        };
+        let model = Model {
+            solids: names.iter().enumerate().map(block).collect(),
+            markings: Vec::new(),
+        };
+        let info = StepInfo {
+            name: "Gerät\n1".into(),
+            ..StepInfo::default()
+        };
+        let file = write(&model, &info);
+        assert!(file.is_ascii());
+        assert!(file.contains("PRODUCT('Ger\\X\\E4t_1',"));
+        for (_, written) in names {
+            assert!(file.contains(&format!("BREP('{written}',")), "{written}");
+        }
+        let read = pcb_scene3d::step::parts(file.as_bytes()).unwrap();
+        let read: Vec<&str> = read.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(read, names.map(|(name, _)| name));
+    }
+
     #[test]
     fn rounded_edges_are_exact() {
         let bar = Solid::rounded_bar(
