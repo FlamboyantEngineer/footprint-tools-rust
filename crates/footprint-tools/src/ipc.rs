@@ -80,14 +80,6 @@ impl Density {
             Density::C => 'C',
         }
     }
-
-    fn idx(self) -> usize {
-        match self {
-            Density::A => 0,
-            Density::B => 1,
-            Density::C => 2,
-        }
-    }
 }
 
 /// Where the inner edges of a pair of lands are measured from.
@@ -266,7 +258,8 @@ impl LeadFamily {
                 [1.00, 0.50, 0.25],
             ],
         };
-        let i = d.idx();
+        // The columns of the table are in the order of the levels.
+        let i = d as usize;
         Goals {
             toe: toe[i],
             heel: heel[i],
@@ -337,21 +330,14 @@ impl Ipc {
     /// Parameters for a lead family under the spec's overrides.
     pub fn new(family: LeadFamily, o: &IpcOverrides) -> Self {
         let density = o.density.unwrap_or_default();
-        let mut g = family.goals(density);
-        if let Some(v) = o.toe {
-            g.toe = v;
-        }
-        if let Some(v) = o.heel {
-            g.heel = v;
-        }
-        if let Some(v) = o.side {
-            g.side = v;
-        }
-        if let Some(v) = o.courtyard {
-            g.courtyard = v;
-        }
+        let g = family.goals(density);
         Ipc {
-            goals: g,
+            goals: Goals {
+                toe: o.toe.unwrap_or(g.toe),
+                heel: o.heel.unwrap_or(g.heel),
+                side: o.side.unwrap_or(g.side),
+                courtyard: o.courtyard.unwrap_or(g.courtyard),
+            },
             f: o.fabrication.unwrap_or(0.0),
             p: o.placement.unwrap_or(0.0),
             round: o.round_off.unwrap_or(family.step()).max(1e-6),
