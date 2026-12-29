@@ -191,7 +191,7 @@ pub struct ModelEdit {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub areas: Option<Vec<crate::spec::ModelArea>>,
     /// Takes the model out.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[serde(skip_serializing_if = "crate::spec::is_default")]
     pub remove: bool,
 }
 
