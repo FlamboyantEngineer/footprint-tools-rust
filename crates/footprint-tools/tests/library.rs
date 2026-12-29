@@ -1,5 +1,4 @@
 //! The files of KiCad and Altium libraries.
-#![cfg(all(feature = "kicad", feature = "altium"))]
 
 use std::collections::BTreeMap;
 

@@ -30,19 +30,23 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::sync::Arc;
 
+use ecad_draw::Drawing;
 use ecad_draw::board::{BoardOptions, board_drawing};
 use ecad_egui::{DrawingView, Projection, Scene3dData, Scene3dView, triangles_text};
+use ecad_model::Board;
 use ecad_model::board::{Model3d, ModelFormat, ModelSource};
 use ecad_model::geometry::to_mm;
 use eframe::egui;
-use footprint_tools::component::{self, Faces};
+use footprint_tools::component::{self, Faces, View};
 use footprint_tools::elements::{self, Flanks, SurfaceClass};
 use footprint_tools::footprint::Footprint;
 use footprint_tools::ipc::Density;
+use footprint_tools::package::{Land, LandShape};
 use footprint_tools::spec::{Family, Marking, SuppliedModel};
 use footprint_tools::supplied::ModelFile;
 use footprint_tools::{Generated, Pick, Settings, Spec, generate_with};
 use list::{Asked, List};
+use pcb_scene3d::Scene;
 use pcb_scene3d::loaders::{LoadedModel, ModelError, ModelLoader, read_bytes};
 use rusty_components::{
     Banner, Button, Checkbox, DockPane, DockPaneUi, DockPanel, DockPosition, Glyph, Input,
@@ -159,6 +163,54 @@ impl ModelLoader for LastModel {
     }
 }
 
+/// What was made last, with all that it was made of.
+type Last<K, V> = Option<(K, V)>;
+
+/// What `make` makes of `from`, or the last one when that was made of the same.
+fn kept<K: PartialEq, V: Clone>(last: &mut Last<K, V>, from: K, make: impl FnOnce(&K) -> V) -> V {
+    match last {
+        Some((same, made)) if *same == from => made.clone(),
+        _ => {
+            let made = make(&from);
+            *last = Some((from, made.clone()));
+            made
+        }
+    }
+}
+
+/// The package without the sizes of its lands and what else only the footprint has, so that packages
+/// which differ in these alone are the same.
+fn landless(made: &Generated) -> Generated {
+    let mut package = made.package.clone();
+    package.courtyard_excess = 0.0;
+    package.ipc_name.clear();
+    for land in package.pins.iter_mut().flat_map(|p| &mut p.lands) {
+        let number = std::mem::take(&mut land.number);
+        *land = Land::new(number, [0.0; 2], [0.0; 2], LandShape::Rect);
+    }
+    Generated {
+        package,
+        footprint: Footprint {
+            name: String::new(),
+            description: String::new(),
+            tags: Vec::new(),
+            lands: Vec::new(),
+            holes: Vec::new(),
+            draws: Vec::new(),
+            artwork: Vec::new(),
+            fields: Vec::new(),
+            courtyard: [[0.0; 2]; 2],
+            height: 0.0,
+        },
+        model: made.model.clone(),
+        pick: made.pick,
+        values: BTreeMap::new(),
+        largest: made.largest.clone(),
+        polarized: made.polarized,
+        notes: Vec::new(),
+    }
+}
+
 /// What the last generation produced.
 struct Shown {
     name: String,
@@ -188,6 +240,10 @@ pub struct ViewerApp {
     /// How the supplied model was placed.
     placed: String,
     model: LastModel,
+    /// The generated model as it is drawn, made of a package [without its lands](landless).
+    drawn: Last<(Generated, Faces), Arc<View>>,
+    /// The board in 2D and in 3D, which are made of the board alone.
+    boards: Last<Board, (Arc<Drawing>, Arc<Scene>)>,
     view2d: Option<DrawingView>,
     view3d: Option<Scene3dView>,
     dirty: bool,
@@ -208,13 +264,12 @@ pub struct ViewerApp {
 }
 
 /// Whether a package has something in its body that is asked for to be seen.
-fn has_inside(spec: &Spec, made: &Generated) -> bool {
+fn has_inside(spec: &Spec, family: Option<&Family>, made: &Generated) -> bool {
     let core = |name: &str| ["die", "pellet", "quartz"].contains(&name);
     let contacts = || {
-        let family = spec.resolved().map(|r| r.0);
         spec.inside.as_ref().is_some_and(|i| i.leadframe)
             && family
-                .is_ok_and(|f| f.core_name() == "contact" && f.takes_inside(&made.package.body))
+                .is_some_and(|f| f.core_name() == "contact" && f.takes_inside(&made.package.body))
     };
     made.model.solids.iter().any(|s| core(&s.name)) || contacts()
 }
@@ -243,6 +298,8 @@ impl ViewerApp {
             supplied: None,
             placed: String::new(),
             model: LastModel::default(),
+            drawn: None,
+            boards: None,
             view2d: None,
             view3d: None,
             dirty: true,
@@ -344,8 +401,9 @@ impl ViewerApp {
             own.file.clone_from(name);
         }
         let mut given = self.edited.clone();
-        let resistor = (spec.resolved())
-            .is_ok_and(|(family, ..)| family.prefix().is_some_and(|p| p.starts_with("RES")));
+        let family = self.params.family().cloned();
+        let prefix = family.as_ref().and_then(Family::prefix);
+        let resistor = prefix.is_some_and(|p| p.starts_with("RES"));
         if resistor && !values.contains_key("resistance") {
             given.insert("resistance".into(), EXAMPLE_RESISTANCE.into());
         }
@@ -400,9 +458,11 @@ impl ViewerApp {
                 let surfaces = elements::wettable(&all, Some(&detailed.package), Flanks::Cut);
                 let view = component::wettable(&all, &surfaces, SurfaceClass::color);
                 self.wetting.surfaces = surfaces;
-                view
+                Arc::new(view)
             } else {
-                component::drawn(&g, faces)
+                kept(&mut self.drawn, (landless(&g), faces), |(g, faces)| {
+                    Arc::new(component::drawn(g, *faces))
+                })
             };
             // As matt as the exported VRML has them.
             self.model.generated = view.scene_model(component::Look::of);
@@ -417,7 +477,11 @@ impl ViewerApp {
             }
         });
         let board = footprint_tools::ecad::preview_board(&g.footprint, vec![model], 1.0);
-        let drawing = Arc::new(board_drawing(&board, &BoardOptions::default()));
+        let (drawing, scene) = kept(&mut self.boards, board.clone(), |board| {
+            let scene = pcb_scene3d::build_scene(board, &pcb_scene3d::SceneOptions::default());
+            let drawing = board_drawing(board, &BoardOptions::default());
+            (Arc::new(drawing), Arc::new(scene))
+        });
         if let Some(v) = &mut self.view2d {
             v.set_drawing(drawing);
         } else {
@@ -428,10 +492,9 @@ impl ViewerApp {
             v.origin = Some([0.0, 0.0]);
             self.view2d = Some(v);
         }
-        let scene = pcb_scene3d::build_scene(&board, &pcb_scene3d::SceneOptions::default());
         let whole = Scene3dData::from_scene(&scene, &board, &mut self.model);
         let through = self.pins.through;
-        let inside = drawn.is_some() && has_inside(&spec, &g);
+        let inside = drawn.is_some() && has_inside(&spec, family.as_ref(), &g);
         self.pins.follow(board, drawn, inside);
         self.pins.by_class = detailed.is_some();
         if detailed.is_some() {
@@ -485,19 +548,18 @@ impl ViewerApp {
             let pad = if l.slot.is_some() { x.min(y) } else { x.max(y) };
             Some([Some(l.drill?), l.slot.map(|s| s.length), Some(pad)])
         });
-        let family = spec.resolved().map(|r| r.0);
         self.params.core = family.as_ref().map_or("die", Family::core_name);
         let mut cores = (g.model.solids.iter()).filter(|s| s.name == self.params.core);
         // One of several, or one that is as it is drawn, has no size to set here.
-        let set = family.as_ref().is_ok_and(|f| !f.has_drawn_die());
+        let set = family.as_ref().is_some_and(|f| !f.has_drawn_die());
         self.params.die = match (cores.next(), cores.next()) {
             (Some(one), None) if set => Some(one.bounds()),
             _ => None,
         };
-        self.params.takes_inside = family.as_ref().is_ok_and(|f| f.takes_inside(b));
+        self.params.takes_inside = family.as_ref().is_some_and(|f| f.takes_inside(b));
         self.params.stands = matches!(
             family,
-            Ok(Family::Flange { lying: false, .. } | Family::SingleInLine { .. })
+            Some(Family::Flange { lying: false, .. } | Family::SingleInLine { .. })
         );
         self.params.places = self.pins_of(&spec, &g);
         self.params.faces = b.panels().iter().map(|p| p.face).collect();
@@ -1158,6 +1220,33 @@ mod tests {
         assert_eq!(app.made_notes.len(), 1);
         text(&mut app, "jedec = \"MS-012-AA\"\n");
         assert_eq!(app.made_notes, [""; 0]);
+    }
+
+    /// Only what a change is about is made again, and it is what a new previewer makes.
+    #[test]
+    fn what_stays_the_same_is_not_made_again() {
+        let made = |app: &mut ViewerApp, text: &str, density| {
+            app.load("SOIC", format!("jedec = 'MS-012-AA'\n{text}"));
+            app.settings.density = density;
+            app.regenerate();
+            let (_, (drawing, scene)) = app.boards.as_ref().expect("a board");
+            let view = app.pins.view.clone().expect("a model");
+            (view, drawing.clone(), scene.clone())
+        };
+        let red = "body.color = '#ff0000'";
+        let mut app = ViewerApp::open(None);
+        let first = made(&mut app, "", Density::B);
+        let pads = made(&mut app, "", Density::A);
+        assert!(Arc::ptr_eq(&first.0, &pads.0));
+        assert!(!Arc::ptr_eq(&first.1, &pads.1) && first.2 != pads.2);
+        let color = made(&mut app, red, Density::A);
+        assert!(Arc::ptr_eq(&pads.1, &color.1) && Arc::ptr_eq(&pads.2, &color.2));
+        assert_ne!(pads.0, color.0);
+        let new = made(&mut ViewerApp::open(None), red, Density::A);
+        assert_eq!((&new.0, &new.2), (&color.0, &color.2));
+        // The body is seen through, with all of its faces.
+        let inside = made(&mut app, "body.color = '#ff0000'\n[inside]", Density::A);
+        assert_ne!(color.0, inside.0);
     }
 
     /// A supplied model is read once while only the footprint changes.

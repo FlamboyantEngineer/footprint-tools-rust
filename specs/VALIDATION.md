@@ -1,7 +1,7 @@
 # Limits and errors
 
-Main tests: [`tests/invalid_specs.rs`](../crates/footprint-tools/tests/invalid_specs.rs) and
-[`tests/families.rs`](../crates/footprint-tools/tests/families.rs).
+Main tests: [`tests/package/invalid_specs.rs`](../crates/footprint-tools/tests/package/invalid_specs.rs) and
+[`tests/package/families.rs`](../crates/footprint-tools/tests/package/families.rs).
 
 A spec may come from a person who is still typing, or from a program. Every spec is checked before
 anything is made from it, and what is made before it is drawn. For `explicit`, see

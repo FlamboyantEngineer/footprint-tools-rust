@@ -98,6 +98,31 @@ impl Dim {
         }
     }
 
+    /// One value, two limits, or three values with the nominal between the limits; `None` for another
+    /// number of cells.
+    fn of_cells(cells: &[Option<f64>]) -> Option<Self> {
+        match *cells {
+            [nom] => Some(Self {
+                nom,
+                qualifier: Qualifier::Basic,
+                ..Self::default()
+            }),
+            [min, max] => Some(Self {
+                min,
+                max,
+                ..Self::default()
+            }),
+            // The dash of a range `a - b` reads as an empty nominal.
+            [min, nom, max] => Some(Self {
+                min,
+                nom,
+                max,
+                ..Self::default()
+            }),
+            _ => None,
+        }
+    }
+
     /// A range without a nominal.
     pub fn range(min: f64, max: f64) -> Self {
         Dim {
@@ -242,20 +267,7 @@ impl Dim {
                 min: Some(first),
                 ..Dim::default()
             },
-            ([_], ..) => Dim::basic(first),
-            ([a, b], ..) => Dim {
-                min: *a,
-                max: *b,
-                ..Dim::default()
-            },
-            // The dash of a range `a - b` reads as an empty nominal.
-            ([a, n, b], ..) => Dim {
-                min: *a,
-                nom: *n,
-                max: *b,
-                ..Dim::default()
-            },
-            _ => return None,
+            (cells, ..) => Self::of_cells(cells)?,
         };
         let dim = Dim {
             qualifier: qualifier.unwrap_or(dim.qualifier),
@@ -377,25 +389,7 @@ impl<'de> Deserialize<'de> for Dim {
                     let given = v.filter(|v| !v.is_nan());
                     cells.push(given.map(finite).transpose()?);
                 }
-                match cells.as_slice() {
-                    [n] => Ok(Dim {
-                        nom: *n,
-                        qualifier: Qualifier::Basic,
-                        ..Dim::default()
-                    }),
-                    [a, b] => Ok(Dim {
-                        min: *a,
-                        max: *b,
-                        ..Dim::default()
-                    }),
-                    [a, n, b] => Ok(Dim {
-                        min: *a,
-                        nom: *n,
-                        max: *b,
-                        ..Dim::default()
-                    }),
-                    _ => Err(de::Error::custom("expected 1 to 3 values")),
-                }
+                Dim::of_cells(&cells).ok_or_else(|| de::Error::custom("expected 1 to 3 values"))
             }
             fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Dim, A::Error> {
                 let mut dim = Dim::default();

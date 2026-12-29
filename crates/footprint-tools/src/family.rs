@@ -237,59 +237,54 @@ fn part_neighbours(raw: &mut Raw, least: f64) {
     }
 }
 
+fn even_pins(pins: usize) -> Result<(), Error> {
+    if pins == 0 || !pins.is_multiple_of(2) {
+        return Err(Error::Invalid(format!(
+            "a two-row package needs an even number of positions, not {pins}"
+        )));
+    }
+    Ok(())
+}
+
+/// The sides of a package with two rows, in pad order, and how many of its `pins` each has.
+fn two_rows(pins: usize) -> Result<[(Side, usize); 2], Error> {
+    even_pins(pins)?;
+    Ok([(Side::Left, pins / 2), (Side::Right, pins / 2)])
+}
+
+/// The sides of a package with four rows, in pad order: `x` positions at the left and right, `y` at
+/// the bottom and top.
+fn four_sides(x: usize, y: usize) -> [(Side, usize); 4] {
+    [
+        (Side::Left, x),
+        (Side::Bottom, y),
+        (Side::Right, x),
+        (Side::Top, y),
+    ]
+}
+
 fn lay_out(family: &Family, d: &Dims, pick: Pick, o: &Options) -> Result<Raw, Error> {
     match family {
         Family::Chip { prefix } => chip(d, pick, o, prefix),
         Family::MoldedFlat { prefix } => molded_flat(d, pick, o, prefix),
-        Family::GullWingDual { pins } => {
-            if *pins == 0 || pins % 2 != 0 {
-                return Err(Error::Invalid(format!(
-                    "a two-row package needs an even number of positions, not {pins}"
-                )));
-            }
-            gull_wing(
-                d,
-                pick,
-                o,
-                &[(Side::Left, pins / 2), (Side::Right, pins / 2)],
-            )
+        Family::GullWingDual { pins } => gull_wing(d, pick, o, &two_rows(*pins)?),
+        Family::GullWingQuad { pins_x, pins_y } => {
+            gull_wing(d, pick, o, &four_sides(*pins_x, *pins_y))
         }
-        Family::GullWingQuad { pins_x, pins_y } => gull_wing(
-            d,
-            pick,
-            o,
-            &[
-                (Side::Left, *pins_x),
-                (Side::Bottom, *pins_y),
-                (Side::Right, *pins_x),
-                (Side::Top, *pins_y),
-            ],
-        ),
-        Family::NoLeadDual { pins } => {
-            if *pins == 0 || pins % 2 != 0 {
-                return Err(Error::Invalid(format!(
-                    "a two-row package needs an even number of positions, not {pins}"
-                )));
-            }
-            no_lead(
-                d,
-                pick,
-                o,
-                &[(Side::Left, pins / 2), (Side::Right, pins / 2)],
-            )
+        Family::NoLeadDual { pins } => no_lead(d, pick, o, &two_rows(*pins)?),
+        Family::NoLeadQuad { pins_x, pins_y } => no_lead(d, pick, o, &four_sides(*pins_x, *pins_y)),
+        Family::Bga { rows, cols } => {
+            let grid = grid::Grid {
+                prefix: "BGA",
+                rows: *rows,
+                cols: *cols,
+                staggered: false,
+                square: false,
+                ceramic: is_ceramic_grid(family, o.form),
+                plain: true,
+            };
+            grid::grid_array(d, pick, o, grid)
         }
-        Family::NoLeadQuad { pins_x, pins_y } => no_lead(
-            d,
-            pick,
-            o,
-            &[
-                (Side::Left, *pins_x),
-                (Side::Bottom, *pins_y),
-                (Side::Right, *pins_x),
-                (Side::Top, *pins_y),
-            ],
-        ),
-        Family::Bga { rows, cols } => bga(d, pick, o, *rows, *cols),
         Family::Melf { prefix } => surface::melf(d, pick, o, prefix),
         Family::Can { prefix } if prefix.starts_with("IND") => {
             inductors::shielded(d, pick, o, prefix)
@@ -320,6 +315,7 @@ fn lay_out(family: &Family, d: &Dims, pick: Pick, o: &Options) -> Result<Raw, Er
                 staggered: family.is_staggered(),
                 square: *square,
                 ceramic: is_ceramic_grid(family, o.form),
+                plain: false,
             };
             grid::grid_array(d, pick, o, grid)
         }
@@ -644,17 +640,12 @@ fn gull_wing(d: &Dims, pick: Pick, o: &Options, sides: &[(Side, usize)]) -> Resu
         body.reach = slug::reach(metal, &body);
     }
     Ok(Raw {
-        slots,
-        body,
         exposed,
-        courtyard: pair_x.courtyard,
-        ipc_stem: stem,
         reads_down: !quad && !diode,
         pitch: (!diode).then_some(pitch),
         lead_width: Some(b.nominal()),
         shortened,
-        holes: Vec::new(),
-        notes: Vec::new(),
+        ..Raw::new(slots, body, pair_x.courtyard, stem)
     })
 }
 
@@ -797,17 +788,13 @@ fn no_lead(d: &Dims, pick: Pick, o: &Options, sides: &[(Side, usize)]) -> Result
     let exposed = exposed_pad(d, pick, o, &body, n, true)?;
     let reads_down = !quad && dy.nominal() > ex.nominal();
     Ok(Raw {
-        slots,
-        body,
         exposed,
-        courtyard: pair_x.courtyard,
-        ipc_stem: stem,
         reads_down,
         pitch: Some(pitch),
         lead_width: Some(b.nominal()),
         shortened,
-        holes: Vec::new(),
         notes,
+        ..Raw::new(slots, body, pair_x.courtyard, stem)
     })
 }
 
@@ -1079,14 +1066,12 @@ pub(crate) fn is_ceramic_grid(family: &Family, form: Option<Form>) -> bool {
     }
 }
 
-/// Whether a ball has kept its shape: it holds the body as high as it is wide.
-fn keeps_shape(ball: &Dim, stand: &Dim) -> bool {
-    stand.nominal() >= 0.95 * ball.nominal()
-}
+/// The letters of BGA rows: A … Y without I, O, Q, S, X, Z.
+const ROW_LETTERS: &[u8] = b"ABCDEFGHJKLMNPRTUVWY";
 
-/// BGA row letters: A … Y without I, O, Q, S, X, Z, then AA, AB, …
+/// The name of a BGA row, counted from 0: a letter, then AA, AB, …
 pub fn bga_row_name(mut r: usize) -> String {
-    const L: &[u8] = b"ABCDEFGHJKLMNPRTUVWY";
+    const L: &[u8] = ROW_LETTERS;
     let mut s = Vec::new();
     loop {
         s.push(L[r % L.len()]);
@@ -1101,7 +1086,7 @@ pub fn bga_row_name(mut r: usize) -> String {
 
 /// Index of a BGA row name; `None` for a name that is not one, or too long to count.
 pub fn bga_row_index(name: &str) -> Option<usize> {
-    const L: &[u8] = b"ABCDEFGHJKLMNPRTUVWY";
+    const L: &[u8] = ROW_LETTERS;
     let mut v = 0usize;
     for (i, c) in name.bytes().enumerate() {
         let k = L.iter().position(|&x| x == c.to_ascii_uppercase())?;
@@ -1114,94 +1099,16 @@ pub fn bga_row_index(name: &str) -> Option<usize> {
     (!name.is_empty()).then_some(v)
 }
 
-fn bga(d: &Dims, pick: Pick, o: &Options, rows: usize, cols: usize) -> Result<Raw, Error> {
-    if rows == 0 || cols == 0 {
-        return Err(Error::Invalid("a BGA needs rows and columns".into()));
+/// Shortens the calculated lands at the two ends of a part until they are `least` apart, and says so.
+fn keep_ends_apart(pair: &mut LandPair, least: f64, o: &Options) -> Vec<Diagnostic> {
+    let mut notes = Vec::new();
+    if o.drawn.is_none() && pair.g < least {
+        pair.g = least;
+        notes.push(shorter(format!(
+            "the lands are shorter than their fillets ask for, to keep {least} mm between them"
+        )));
     }
-    let e = d.get("e");
-    let ex = d
-        .get("eE")
-        .or(e)
-        .ok_or_else(|| Error::MissingDimension("e".into()))?;
-    let ey = d
-        .get("eD")
-        .or(e)
-        .ok_or_else(|| Error::MissingDimension("e".into()))?;
-    let ball = d.need("b")?;
-    let a = d.need("A")?;
-    let a1 = d.need("A1")?;
-    let bx = d.need("E")?;
-    let by = d.need("D")?;
-    let ipc = Ipc::new(LeadFamily::NoLead { wall: 0.0 }, o.ipc);
-    let own = IpcOverrides {
-        non_collapsible_balls: o.ipc.non_collapsible_balls || keeps_shape(&ball, &a1),
-        ..*o.ipc
-    };
-    let land_d = ipc.ball_land(&ball, &own);
-    let courtyard = o.ipc.courtyard.unwrap_or(match ipc.density {
-        crate::ipc::Density::A => 2.0,
-        crate::ipc::Density::B => 1.0,
-        crate::ipc::Density::C => 0.5,
-    });
-    let (px, py) = (ex.nominal(), ey.nominal());
-    let mut slots = Vec::new();
-    for r in 0..rows {
-        for c in 0..cols {
-            let x = (c as f64 - (cols as f64 - 1.0) / 2.0) * px;
-            let y = ((rows as f64 - 1.0) / 2.0 - r as f64) * py;
-            let id = format!("{}{}", bga_row_name(r), c + 1);
-            let land = Land::new(id, [x, y], [land_d; 2], LandShape::Circle);
-            let lead = Lead::Ball {
-                at: [x, y],
-                diameter: ball.pick(pick),
-                height: a1.pick(pick),
-            };
-            slots.push(Slot::new(land, lead));
-        }
-    }
-    let z0 = a1.pick(pick);
-    let z1 = a.pick(pick).max(z0 + 0.2);
-    let substrate = (0.35 * (z1 - z0)).min(0.36);
-    // Large packages are molded one by one, smaller ones are sawn from a molded panel.
-    let [x, y] = [bx.pick(pick), by.pick(pick)];
-    let small = x.min(y);
-    let ledge = if small < 18.5 { 0.0 } else { 0.05 * small };
-    let kind = if o.form == Some(Form::Ceramic) {
-        grid::ceramic_kind([x, y], z1 - z0)
-    } else {
-        BodyKind::Bga { substrate, ledge }
-    };
-    let covered = cover::body(d, pick, o, [x, y], [z0, z1])?;
-    let body = Body {
-        pin1_chamfer: o.body.pin1_chamfer.unwrap_or(0.0),
-        ..covered.unwrap_or_else(|| Body::new([x, y], z0, z1, kind))
-    };
-    let stem = format!(
-        "BGA{{n}}C{}P{}X{}_{}X{}X{}",
-        if (px - py).abs() < 0.005 {
-            hundredths(px)
-        } else {
-            format!("{}X{}", hundredths(px), hundredths(py))
-        },
-        cols,
-        rows,
-        hundredths(bx.nominal()),
-        hundredths(by.nominal()),
-        hundredths(a.maximum())
-    );
-    Ok(Raw {
-        slots,
-        body,
-        exposed: None,
-        courtyard,
-        ipc_stem: stem,
-        reads_down: false,
-        pitch: Some(px),
-        lead_width: None,
-        shortened: false,
-        holes: Vec::new(),
-        notes: Vec::new(),
-    })
+    notes
 }
 
 fn chip(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Raw, Error> {
@@ -1214,14 +1121,7 @@ fn chip(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Raw, Error> {
     let across = narrow.unwrap_or(w);
     let ipc = Ipc::chip(&across, &t, o.ipc);
     let mut pair = o.lands(&ipc, &l, &band, &across, false);
-    let mut notes = Vec::new();
-    let least = o.settings.least_gap();
-    if o.drawn.is_none() && pair.g < least {
-        pair.g = least;
-        notes.push(shorter(format!(
-            "the lands are shorter than their fillets ask for, to keep {least} mm between them"
-        )));
-    }
+    let notes = keep_ends_apart(&mut pair, o.settings.least_gap(), o);
     let (lp, wp, tp, bp) = (l.pick(pick), w.pick(pick), t.pick(pick), band.pick(pick));
     let lamp = prefix.starts_with("LED");
     // The ceramic between them always shows.
@@ -1282,17 +1182,8 @@ fn chip(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Raw, Error> {
         hundredths(t.maximum())
     );
     Ok(Raw {
-        slots,
-        body,
-        exposed: None,
-        courtyard: pair.courtyard,
-        ipc_stem: stem,
-        reads_down: false,
-        pitch: None,
-        lead_width: None,
-        shortened: false,
-        holes: Vec::new(),
         notes,
+        ..Raw::new(slots, body, pair.courtyard, stem)
     })
 }
 
@@ -1313,14 +1204,8 @@ fn molded_flat(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Raw, E
     };
     let ipc = Ipc::new(fam, o.ipc);
     let mut pair = o.lands(&ipc, &span, &foot, &b, false);
-    let mut notes = Vec::new();
     let least = o.settings.wide_gap();
-    if o.drawn.is_none() && pair.g < least {
-        pair.g = least;
-        notes.push(shorter(format!(
-            "the lands are shorter than their fillets ask for, to keep {least} mm between them"
-        )));
-    }
+    let notes = keep_ends_apart(&mut pair, least, o);
     let low = d.or("A1", Dim::basic(0.05)).pick(pick);
     let thick = c.pick(pick);
     let folded = fam != LeadFamily::Flat;
@@ -1436,17 +1321,8 @@ fn molded_flat(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Raw, E
         hundredths(height)
     );
     Ok(Raw {
-        slots,
-        body,
-        exposed: None,
-        courtyard: pair.courtyard,
-        ipc_stem: stem,
-        reads_down: false,
-        pitch: None,
-        lead_width: None,
-        shortened: false,
-        holes: Vec::new(),
         notes,
+        ..Raw::new(slots, body, pair.courtyard, stem)
     })
 }
 
@@ -1480,16 +1356,7 @@ fn custom(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Raw, Error>
     );
     let exposed = exposed_pad(d, pick, o, &body, 0, true)?;
     Ok(Raw {
-        slots: Vec::new(),
-        body,
         exposed,
-        courtyard: ipc.goals.courtyard,
-        ipc_stem: stem,
-        reads_down: false,
-        pitch: None,
-        lead_width: None,
-        shortened: false,
-        holes: Vec::new(),
-        notes: Vec::new(),
+        ..Raw::new(Vec::new(), body, ipc.goals.courtyard, stem)
     })
 }

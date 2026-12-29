@@ -1,6 +1,6 @@
 # Supplied 3D models
 
-Main tests: [`tests/supplied.rs`](../crates/footprint-tools/tests/supplied.rs) and the tests of
+Main tests: [`tests/package/supplied.rs`](../crates/footprint-tools/tests/package/supplied.rs) and the tests of
 [`src/parts.rs`](../crates/footprint-tools/src/parts.rs).
 
 A model that a manufacturer supplies can take the place of the generated one. `supplied::fit` works

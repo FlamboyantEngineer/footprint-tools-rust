@@ -1,9 +1,9 @@
 //! Metal cans, round ones and those with two screws: a hollow cap over a header, whose leads go through
 //! it in glass, and the die on the header.
 
-use super::{Area, DIE, INSULATOR, WALL, thickness, unfit};
+use super::{Area, DIE, INSULATOR, WALL, die_in, hollow_out, thickness};
 use crate::Error;
-use crate::boolean::{cut, join};
+use crate::boolean::join;
 use crate::family::bar;
 use crate::model::{colors, shape_solid};
 use crate::package::{Body, Lead, Package, Section, Shape};
@@ -128,13 +128,7 @@ pub(super) fn build(asked: &Inside, pkg: &Package, all: &mut [Solid]) -> Result<
     let edge = |(_, [x, y], d): &(&str, [f64; 2], f64)| x.abs().max(y.abs()) - bead(*d) / 2.0;
     let free = (leads.iter().map(edge)).fold(filling / std::f64::consts::SQRT_2, f64::min);
     let room = Area::about([0.0; 2], [2.0 * (free - 0.05); 2]);
-    let at = asked.die_at.unwrap_or([0.0; 2]);
-    let usual = || room.usual(at, room.size().map(|v| ON_HEADER * v));
-    let size = asked.die.unwrap_or_else(usual);
-    let die = Area::about(at, size);
-    if !room.holds(die) || size.iter().any(|v| *v <= 0.0) {
-        return Err(unfit(DIE, die, room));
-    }
+    let die = die_in(room, asked, [0.0; 2], room.size().map(|v| ON_HEADER * v))?;
     let thick = thickness(asked, ceiling - WALL - top)?;
 
     // The header is one piece of metal with the flange.
@@ -154,18 +148,16 @@ pub(super) fn build(asked: &Inside, pkg: &Package, all: &mut [Solid]) -> Result<
         }));
     }
     let holes: Vec<&Solid> = fill.iter().collect();
-    if let Some(flange) = all.iter_mut().find(|s| s.name == "flange") {
-        if can.filled {
-            let shape = drum([rim, top], inner);
-            let block = shape_solid("flange", flange.color, Material::Metal, &shape, None);
-            if let Some(one) = join(&[flange, &block]) {
-                *flange = one;
-            }
-        }
-        if let Some(left) = cut(flange, &holes) {
-            *flange = left;
+    if can.filled
+        && let Some(flange) = all.iter_mut().find(|s| s.name == "flange")
+    {
+        let shape = drum([rim, top], inner);
+        let block = shape_solid("flange", flange.color, Material::Metal, &shape, None);
+        if let Some(one) = join(&[flange, &block]) {
+            *flange = one;
         }
     }
+    hollow_out(all, &["flange"], &holes);
     let mut air = vec![glass(&drum([rim, ceiling], inner))];
     if let Some(open) = can.window {
         let pane = glass(&drum([ceiling, high], open));
@@ -176,11 +168,7 @@ pub(super) fn build(asked: &Inside, pkg: &Package, all: &mut [Solid]) -> Result<
         }
         air.push(pane);
     }
-    if let Some(body) = all.iter_mut().find(|s| s.name == "body")
-        && let Some(left) = cut(body, &air.iter().collect::<Vec<_>>())
-    {
-        *body = left;
-    }
+    hollow_out(all, &["body"], &air.iter().collect::<Vec<_>>());
 
     // What fills a header is one piece of glass.
     let mut solids = match join(&holes) {

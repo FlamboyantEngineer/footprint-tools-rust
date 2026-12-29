@@ -147,16 +147,16 @@ fn made_for(
     symbol: Option<&SymbolSpec>,
     settings: &Settings,
 ) -> Result<Generated, Error> {
-    let own = generate_with(spec, Pick::Nom, &spec.values, settings)?;
+    let plain = || generate_with(spec, Pick::Nom, &spec.values, settings);
     let value = symbol.map_or("", |s| s.value.trim());
     let resistor = (spec.resolved()?.0.prefix()).is_some_and(|p| p.starts_with("RES"));
     if !resistor || spec.values.contains_key("resistance") || resistance::parse(value).is_none() {
-        return Ok(own);
+        return plain();
     }
     let mut values = spec.values.clone();
     values.insert("resistance".to_owned(), value.to_owned());
     // A value that no code or band stands for leaves the part blank.
-    Ok(generate_with(spec, Pick::Nom, &values, settings).unwrap_or(own))
+    generate_with(spec, Pick::Nom, &values, settings).or_else(|_| plain())
 }
 
 /// A file on the pads, and what to say when it fits several ways. `what` it is, for an error. What of the

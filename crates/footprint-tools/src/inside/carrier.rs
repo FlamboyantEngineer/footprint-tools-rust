@@ -1,11 +1,11 @@
 //! Ceramic chip carriers and quad flat packs: a stepped hollow under the lid. The die is on the metal of
 //! its floor, and on the shelf around that each lead has the finger that a bond wire would go to.
 
-use super::{Area, DIE, PADDLE, WALL, entry, hollow, thickness, unfit};
+use super::{Area, DIE, PADDLE, WALL, die_in, entry, hollow, spacing, thickness};
 use crate::Error;
 use crate::model::{colors, shape_solid};
 use crate::package::{Body, Lead, Package, Shape, Side};
-use crate::solid::{Material, Solid, signed_area};
+use crate::solid::{Material, Solid};
 use crate::spec::Inside;
 
 /// How far the lid lies on the ceramic around the opening, as a share of the shorter side of the body.
@@ -111,15 +111,7 @@ fn finger(s: &Start, shelf: [f64; 2], scale: f64, width: f64) -> Vec<[f64; 2]> {
         [inner, middle - half],
         [outer, middle - half],
     ]);
-    let ([ox, oy], [ax, ay]) = (s.side.out(), s.side.along());
-    let mut ring: Vec<[f64; 2]> = line
-        .iter()
-        .map(|[out, v]| [out * ox + v * ax, out * oy + v * ay])
-        .collect();
-    if signed_area(&ring) < 0.0 {
-        ring.reverse();
-    }
-    ring
+    s.side.ring(line)
 }
 
 /// Builds the inside, and makes the ceramic hollow under the lid.
@@ -156,13 +148,8 @@ pub(super) fn build(asked: &Inside, pkg: &Package, all: &mut [Solid]) -> Result<
     let floor = level - (DROP * (level - body.z0)).min(MOST_DROP);
 
     let room = floor_area.grown(-WALL.min(0.02 * short));
-    let at = asked.die_at.unwrap_or(body.at);
-    let usual = || room.usual(at, floor_area.size().map(|v| ON_FLOOR * v));
-    let size = asked.die.unwrap_or_else(usual);
-    let die = Area::about(at, size);
-    if !room.holds(die) || size.iter().any(|v| *v <= 0.0) {
-        return Err(unfit(DIE, die, room));
-    }
+    let most = floor_area.size().map(|v| ON_FLOOR * v);
+    let die = die_in(room, asked, body.at, most)?;
     let base = if asked.leadframe {
         floor + SHEET
     } else {
@@ -178,10 +165,7 @@ pub(super) fn build(asked: &Inside, pkg: &Package, all: &mut [Solid]) -> Result<
         solids.push(floor_area.solid(PADDLE, colors::GOLD, Material::Metal, z));
         for side in [Side::Left, Side::Bottom, Side::Right, Side::Top] {
             let own: Vec<&Start> = starts.iter().filter(|s| s.side == side).collect();
-            let mut places: Vec<f64> = own.iter().map(|s| s.along).collect();
-            places.sort_by(f64::total_cmp);
-            let pitch = places.iter().zip(places.iter().skip(1)).map(|(a, b)| b - a);
-            let pitch = pitch.reduce(f64::min).unwrap_or(f64::INFINITY);
+            let pitch = spacing(own.iter().map(|s| s.along)).unwrap_or(f64::INFINITY);
             let [low, high] = floor_area.along(side);
             // As far along the side as the floor goes, so that those of two sides stay apart.
             let most = 0.96 * high.min(-low);

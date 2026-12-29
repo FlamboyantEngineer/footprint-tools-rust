@@ -1,7 +1,7 @@
 //! A recommendation from a generated footprint.
 
 use ecad_model::board::{Drill, Hole, PadShape};
-use ecad_model::geometry::{Contour, Coord, Point, Polygon, Size, normalize_degrees};
+use ecad_model::geometry::{BBox, Contour, Coord, Point, Polygon, Size, normalize_degrees};
 
 use super::limits::MIN_COURTYARD;
 use super::{Artwork, Error, Land, Paste, Revision, Rule, Spec, Subject, Window};
@@ -139,11 +139,7 @@ pub fn from_generated(made: &Generated) -> Result<Spec, Error> {
         });
         spec.contacts.push(s.contact);
     }
-    spec.first_contact = (spec.contacts.iter())
-        .find(|c| ["1", "A1"].contains(&c.id.as_str()))
-        .or(spec.contacts.first())
-        .map(|c| c.id.clone())
-        .unwrap_or_default();
+    spec.first_contact = seat::first_of(&spec.contacts);
     spec.holes = (fp.holes.iter())
         .map(|h| Hole {
             position: place(h.at),
@@ -192,16 +188,14 @@ fn plain(shape: &LandShape, size: Size) -> PadShape {
         LandShape::Circle if size.width == size.height => PadShape::Circle,
         LandShape::Oval | LandShape::Circle | LandShape::Ring(_) => PadShape::Oval,
         LandShape::Chamfered {
-            chamfer,
-            corners,
-            radius,
-        } => chamfered(size, nm(*chamfer), *corners, *radius),
+            chamfer, corners, ..
+        } => chamfered(size, nm(*chamfer), *corners),
         LandShape::Rect | LandShape::RoundRect(_) | LandShape::Polygon(_) => PadShape::Rect,
     }
 }
 
 /// A chamfered rectangle as one polygon about its centre. Its other corners stay sharp.
-fn chamfered(size: Size, cut: Coord, corners: [bool; 4], _radius: f64) -> PadShape {
+fn chamfered(size: Size, cut: Coord, corners: [bool; 4]) -> PadShape {
     let (x, y) = (size.width / 2, size.height / 2);
     let [top_left, top_right, bottom_left, bottom_right] = corners;
     let mut points = Vec::new();
@@ -229,12 +223,11 @@ fn polygon(ring: &[[f64; 2]], center: Point) -> (PadShape, Point, Size) {
         .iter()
         .map(|p| Point::new(nm(p[0]), nm(p[1])))
         .collect();
-    let mut lo = points.first().copied().unwrap_or_default();
-    let mut hi = lo;
-    for p in &points {
-        lo = Point::new(lo.x.min(p.x), lo.y.min(p.y));
-        hi = Point::new(hi.x.max(p.x), hi.y.max(p.y));
-    }
+    let BBox { min: lo, max: hi } = if points.is_empty() {
+        BBox::from_iter([Point::ZERO])
+    } else {
+        points.iter().copied().collect()
+    };
     // An odd length would put the middle off the grid: its last nanometre goes.
     let hi = Point::new(hi.x - (hi.x - lo.x) % 2, hi.y - (hi.y - lo.y) % 2);
     let mid = Point::new(Coord::midpoint(lo.x, hi.x), Coord::midpoint(lo.y, hi.y));

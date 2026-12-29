@@ -7,7 +7,9 @@ use ecad_model::Diagnostic;
 use crate::area;
 use crate::dim::Pick;
 use crate::family::{Raw, Slot, bga_row_index, corners, shape_of};
-use crate::package::{APART, Aperture, Body, HoleSlot, Land, LandShape, Lead, Package, Pin, Side};
+use crate::package::{
+    APART, Aperture, Body, HoleSlot, Land, LandShape, Lead, NO_RING, Package, Pin, Side,
+};
 use crate::plan;
 use crate::spec::{
     Corners, CustomPad, Family, LeadJoin, PadJoin, PinMap, Settings, Terminal, ViaGrid, Vias,
@@ -532,7 +534,7 @@ fn custom_pin(
     }
     land.shape = land.shape.round_as(land.size);
     if let Some(d) = land.drill
-        && land.ring().is_some_and(|ring| ring <= 5e-7)
+        && land.ring().is_some_and(|ring| ring <= NO_RING)
     {
         let [x, y] = land.ring_size();
         return Err(Error::Invalid(match c.slot_length {

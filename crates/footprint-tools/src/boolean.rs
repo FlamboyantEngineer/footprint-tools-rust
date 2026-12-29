@@ -11,12 +11,8 @@ use i_overlay::core::overlay_rule::OverlayRule;
 use i_overlay::float::single::SingleFloatOverlay;
 
 use crate::area::bounds;
+use crate::plane::{Edge, P2, Plane, Rings, Shapes, crossing, outlines};
 use crate::solid::{Curve, P3, Solid, add, cross, dot, plane_axes, scale, signed_area, sub};
-
-type P2 = [f64; 2];
-type Rings = Vec<Vec<P2>>;
-/// Outlines with their holes.
-type Shapes = Vec<Rings>;
 
 /// Points this close, mm, are one, and one this close to a plane or an edge is on it.
 const SAME: f64 = 2e-6;
@@ -127,7 +123,7 @@ pub(crate) fn uncovered(solid: &Solid, others: &[&Solid]) -> Solid {
                 let first = sheet.vertices.len() as u32;
                 sheet
                     .vertices
-                    .extend(ring.into_iter().map(|p| face.lift(p)));
+                    .extend(ring.into_iter().map(|p| face.plane.lift(p)));
                 (first..sheet.vertices.len() as u32).collect::<Vec<u32>>()
             });
             if let Some(outline) = rings.next() {
@@ -182,8 +178,8 @@ pub(crate) fn reaches_into(a: &Solid, b: &Solid) -> bool {
 }
 
 /// Whether two boxes touch.
-pub(crate) fn meet((a0, a1): (P3, P3), (b0, b1): (P3, P3)) -> bool {
-    (0..3).all(|k| a0[k] <= b1[k] + SAME && b0[k] <= a1[k] + SAME)
+pub(crate) fn meet(a: (P3, P3), b: (P3, P3)) -> bool {
+    crate::plane::meet(a, b, SAME)
 }
 
 fn overlay(a: &Shapes, b: &Rings, rule: OverlayRule) -> Shapes {
@@ -205,11 +201,7 @@ enum Beside {
 
 /// A face in its plane, counter-clockwise.
 struct Face {
-    u: P3,
-    v: P3,
-    normal: P3,
-    /// Distance of the plane from the origin along the normal.
-    at: f64,
+    plane: Plane,
     rings: Rings,
     bounds: (P3, P3),
     /// It stands for a part of a curved surface, or blends into one.
@@ -218,34 +210,14 @@ struct Face {
 
 impl Face {
     fn of(s: &Solid, i: usize) -> Self {
-        let outline = s.faces.get(i).map_or(&[][..], Vec::as_slice);
-        let normal = s.face_normal(outline);
-        let (u, v) = plane_axes(normal);
-        let point = |k: &u32| s.vertices[*k as usize];
-        let sum: f64 = outline.iter().map(|k| dot(point(k), normal)).sum();
-        let flat = |ring: &[u32]| -> Vec<P2> {
-            let points = ring.iter().map(point);
-            points.map(|p| [dot(p, u), dot(p, v)]).collect()
-        };
-        let holes = s.face_holes(i).iter().map(|h| flat(h));
+        let outline = &s.faces[i];
+        let plane = Plane::of(s, outline);
         Self {
-            u,
-            v,
-            normal,
-            at: sum / outline.len().max(1) as f64,
-            rings: std::iter::once(flat(outline)).chain(holes).collect(),
-            bounds: bounds(outline.iter().map(point)).into(),
-            curved: s.face_curve(i).is_some() || s.is_blended(i),
+            plane,
+            rings: plane.rings(s, i),
+            bounds: bounds(outline.iter().map(|k| s.vertices[*k as usize])).into(),
+            curved: s.is_curved(i, plane.normal),
         }
-    }
-
-    fn flat(&self, p: P3) -> P2 {
-        [dot(p, self.u), dot(p, self.v)]
-    }
-
-    fn lift(&self, [a, b]: P2) -> P3 {
-        let across = add(scale(self.u, a), scale(self.v, b));
-        add(across, scale(self.normal, self.at))
     }
 
     /// What is left of it outside of some outlines.
@@ -260,11 +232,13 @@ impl Face {
     /// The outlines of a closed solid on one side of the plane, as close to it as can be:
     /// counter-clockwise, and clockwise around what is hollow.
     fn section(&self, (s, around): &Boxed, side: Beside) -> Rings {
-        if !meet(self.bounds, *around) {
+        let plane = &self.plane;
+        // With a distance that is more than that of what counts as on the plane.
+        if !meet(self.bounds, *around) || plane.passes(*around, 2.0 * SAME) {
             return Vec::new();
         }
         // What is on the plane is on the other side of the cut.
-        let height = s.vertices.iter().map(|p| dot(*p, self.normal) - self.at);
+        let height = s.vertices.iter().map(|p| dot(*p, plane.normal) - plane.at);
         let (height, over): (Vec<f64>, Vec<bool>) = height
             .map(|h| {
                 let on = h.abs() <= SAME;
@@ -275,7 +249,7 @@ impl Face {
         if over.iter().all(|o| *o) || !over.iter().any(|o| *o) {
             return Vec::new();
         }
-        let cut = |(a, b): (u32, u32)| {
+        let cut = |(a, b): Edge| {
             let (h, k) = (height[a as usize], height[b as usize]);
             let [p, q] = [a, b].map(|i| s.vertices[i as usize]);
             // How far it moves for each millimetre that the plane does.
@@ -285,39 +259,24 @@ impl Face {
         let step = if side == Beside::Over { SAME } else { -SAME };
         // Each edge through the plane is that of two faces: the way over one of them ends in it and
         // the way over the other starts there.
-        let mut next: BTreeMap<(u32, u32), (u32, u32)> = BTreeMap::new();
+        let mut next: BTreeMap<Edge, Edge> = BTreeMap::new();
         for (i, face) in s.faces.iter().enumerate() {
-            let mut through: Vec<(f64, (u32, u32))> = Vec::new();
-            // With the solid on the left.
-            let way = cross(self.normal, s.face_normal(face));
-            for ring in std::iter::once(face).chain(s.face_holes(i)) {
-                for (k, &a) in ring.iter().enumerate() {
-                    let b = ring[(k + 1) % ring.len()];
-                    if over[a as usize] != over[b as usize] {
-                        let edge = (a.min(b), a.max(b));
-                        let (p, slope) = cut(edge);
-                        // Edges that meet on the plane are in the order that they have beside it.
-                        through.push((dot(way, p) + step * dot(way, slope), edge));
-                    }
-                }
+            let edges = crossing(s, i, |k| over[k as usize]);
+            if edges.is_empty() {
+                continue;
             }
+            // With the solid on the left.
+            let way = cross(plane.normal, s.face_normal(face));
+            // Edges that meet on the plane are in the order that they have beside it.
+            let place = |edge: Edge| {
+                let (p, slope) = cut(edge);
+                (dot(way, p) + step * dot(way, slope), edge)
+            };
+            let mut through: Vec<(f64, Edge)> = edges.into_iter().map(place).collect();
             through.sort_by(|a, b| a.0.total_cmp(&b.0));
             next.extend(through.as_chunks::<2>().0.iter().map(|[a, b]| (a.1, b.1)));
         }
-        let mut rings = Vec::new();
-        while let Some(&start) = next.keys().next() {
-            let mut ring = Vec::new();
-            let mut now = start;
-            while let Some(then) = next.remove(&now) {
-                ring.push(self.flat(cut(now).0));
-                now = then;
-            }
-            // A way that does not come back is no outline.
-            if now == start && ring.len() > 2 {
-                rings.push(ring);
-            }
-        }
-        rings
+        outlines(next, |edge| plane.flat(cut(edge).0))
     }
 }
 
@@ -325,7 +284,7 @@ impl Face {
 #[derive(Default)]
 struct Patches {
     /// By their plane, so that those that go on in each other become one.
-    planes: Vec<Plane>,
+    planes: Vec<Level>,
     /// Indices of the planes by their distance from the origin.
     by_distance: BTreeMap<i64, Vec<usize>>,
     points: Points,
@@ -333,8 +292,10 @@ struct Patches {
     faces: Vec<(Vec<Vec<u32>>, P3)>,
 }
 
-struct Plane {
-    face: Face,
+/// The parts of faces in one plane.
+struct Level {
+    plane: Plane,
+    curved: bool,
     shapes: Vec<Shapes>,
 }
 
@@ -357,7 +318,7 @@ impl Patches {
         let points = &mut self.points;
         let lifted = shapes.into_iter().map(|shape| {
             let lift = |ring: Vec<P2>| -> Vec<P3> {
-                let points = ring.into_iter().map(|p| points.place(face.lift(p)));
+                let points = ring.into_iter().map(|p| points.place(face.plane.lift(p)));
                 if turned {
                     points.rev().collect()
                 } else {
@@ -367,19 +328,17 @@ impl Patches {
             shape.into_iter().map(lift).collect::<Vec<_>>()
         });
         let lifted: Vec<Vec<Vec<P3>>> = lifted.collect();
-        let normal = scale(face.normal, if turned { -1.0 } else { 1.0 });
-        let at = if turned { -face.at } else { face.at };
-        let same = |p: &Plane| {
-            let off = sub(p.face.normal, normal);
-            p.face.curved == face.curved
-                && (p.face.at - at).abs() < SAME / 2.0
-                && dot(off, off) < 1e-14
+        let way = if turned { -1.0 } else { 1.0 };
+        let (normal, at) = (scale(face.plane.normal, way), face.plane.at * way);
+        let same = |p: &Level| {
+            let off = sub(p.plane.normal, normal);
+            p.curved == face.curved && (p.plane.at - at).abs() < SAME / 2.0 && dot(off, off) < 1e-14
         };
-        let flat = |face: &Face| -> Shapes {
+        let flat = |plane: &Plane| -> Shapes {
             let shapes = lifted.iter().map(|shape| {
                 let rings = shape
                     .iter()
-                    .map(|r| r.iter().map(|p| face.flat(*p)).collect());
+                    .map(|r| r.iter().map(|p| plane.flat(*p)).collect());
                 rings.collect()
             });
             shapes.collect()
@@ -391,27 +350,20 @@ impl Patches {
             .flatten()
             .copied()
             .find(|i| self.planes.get(*i).is_some_and(same));
-        if let Some(plane) = known.and_then(|i| self.planes.get_mut(i)) {
-            let shapes = flat(&plane.face);
-            plane.shapes.push(shapes);
+        if let Some(level) = known.and_then(|i| self.planes.get_mut(i)) {
+            level.shapes.push(flat(&level.plane));
             return;
         }
-        let (u, v) = plane_axes(normal);
-        let face = Face {
-            u,
-            v,
-            normal,
-            at,
-            rings: Vec::new(),
-            bounds: face.bounds,
-            curved: face.curved,
-        };
-        let shapes = vec![flat(&face)];
+        let plane = Plane::new(normal, at);
         self.by_distance
             .entry(cell)
             .or_default()
             .push(self.planes.len());
-        self.planes.push(Plane { face, shapes });
+        self.planes.push(Level {
+            plane,
+            curved: face.curved,
+            shapes: vec![flat(&plane)],
+        });
     }
 
     fn push(&mut self, shape: Vec<Vec<P3>>, normal: P3) {
@@ -429,8 +381,8 @@ impl Patches {
         others: impl Iterator<Item = &'a Solid>,
         hollow: bool,
     ) -> Option<Solid> {
-        for plane in std::mem::take(&mut self.planes) {
-            let mut shapes = plane.shapes;
+        for level in std::mem::take(&mut self.planes) {
+            let (plane, mut shapes) = (level.plane, level.shapes);
             let all = if shapes.len() == 1 {
                 shapes.pop().unwrap_or_default()
             } else {
@@ -438,8 +390,8 @@ impl Patches {
                 rings.overlay(&Rings::new(), OverlayRule::Subject, FillRule::NonZero)
             };
             for shape in all {
-                let lift = |r: Vec<P2>| r.into_iter().map(|p| plane.face.lift(p)).collect();
-                self.push(shape.into_iter().map(lift).collect(), plane.face.normal);
+                let lift = |r: Vec<P2>| r.into_iter().map(|p| plane.lift(p)).collect();
+                self.push(shape.into_iter().map(lift).collect(), plane.normal);
             }
         }
         let mut made = Solid {

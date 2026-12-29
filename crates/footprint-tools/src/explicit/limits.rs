@@ -357,7 +357,7 @@ fn custom(polygon: &Polygon, subject: &Subject) -> Result<(), Error> {
     if polygon.holes.len() > MAX_VOIDS {
         return fail(Rule::Count, "at most 8 voids");
     }
-    for ring in std::iter::once(&polygon.outline).chain(&polygon.holes) {
+    for ring in polygon.rings() {
         if !RING_SEGMENTS.contains(&ring.segments.len()) {
             return fail(Rule::Count, "a ring has 3 to 64 segments");
         }

@@ -810,71 +810,36 @@ impl Family {
     }
 }
 
-fn default_chip_prefix() -> String {
-    "RESC".into()
+/// Functions for the prefixes of the families, as the defaults of `serde` have to be functions.
+macro_rules! prefixes {
+    ($($name:ident $prefix:literal,)*) => {
+        $(fn $name() -> String {
+            $prefix.into()
+        })*
+    };
 }
 
-fn default_melf_prefix() -> String {
-    "RESMELF".into()
-}
-
-fn default_can_prefix() -> String {
-    "CAPAE".into()
-}
-
-fn default_dfn_prefix() -> String {
-    "DIODFN".into()
-}
-
-fn default_feedthrough_prefix() -> String {
-    "CAPFT".into()
-}
-fn default_corner_prefix() -> String {
-    "OSCCC".into()
-}
-
-fn default_carrier_prefix() -> String {
-    "PLCC".into()
-}
-
-fn default_transistor_prefix() -> String {
-    "TO".into()
-}
-
-fn default_axial_prefix() -> String {
-    "RESAD".into()
+prefixes! {
+    default_chip_prefix "RESC",
+    default_melf_prefix "RESMELF",
+    default_can_prefix "CAPAE",
+    default_dfn_prefix "DIODFN",
+    default_feedthrough_prefix "CAPFT",
+    default_corner_prefix "OSCCC",
+    default_carrier_prefix "PLCC",
+    default_transistor_prefix "TO",
+    default_axial_prefix "RESAD",
+    default_radial_prefix "CAPRD",
+    default_dip_prefix "DIP",
+    default_sip_prefix "SIP",
+    default_header_prefix "HDRV",
+    default_test_point_prefix "TPC",
+    default_standoff_prefix "STDI",
+    default_molded_prefix "SODFL",
 }
 
 fn two() -> usize {
     2
-}
-
-fn default_radial_prefix() -> String {
-    "CAPRD".into()
-}
-
-fn default_dip_prefix() -> String {
-    "DIP".into()
-}
-
-fn default_sip_prefix() -> String {
-    "SIP".into()
-}
-
-fn default_header_prefix() -> String {
-    "HDRV".into()
-}
-
-fn default_test_point_prefix() -> String {
-    "TPC".into()
-}
-
-fn default_standoff_prefix() -> String {
-    "STDI".into()
-}
-
-fn default_molded_prefix() -> String {
-    "SODFL".into()
 }
 
 /// How pins map onto the family's lead positions.

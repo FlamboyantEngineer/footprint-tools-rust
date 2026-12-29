@@ -1,7 +1,7 @@
 # Conventions and generation
 
-Main tests: [`tests/settings.rs`](../crates/footprint-tools/tests/settings.rs),
-[`tests/rules.rs`](../crates/footprint-tools/tests/rules.rs), and the tests of
+Main tests: [`tests/package/settings.rs`](../crates/footprint-tools/tests/package/settings.rs),
+[`tests/package/rules.rs`](../crates/footprint-tools/tests/package/rules.rs), and the tests of
 [`src/jedec.rs`](../crates/footprint-tools/src/jedec.rs).
 
 This file covers everything except [`explicit`](EXPLICIT.md), which has its own integer

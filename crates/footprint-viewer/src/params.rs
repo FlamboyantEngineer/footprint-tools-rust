@@ -17,8 +17,7 @@ use crate::fields::{choice, color, count, length, number};
 /// The parameters of a spec that reads.
 #[derive(Default)]
 pub(crate) struct Params {
-    /// The spec, with its family and its table after the built-in outline.
-    now: Option<(Spec, Family, Table)>,
+    now: Option<Now>,
     /// The table of the outline alone, to go back to.
     usual: Option<Table>,
     /// Texts being typed, by field, until they are left.
@@ -43,6 +42,15 @@ pub(crate) struct Params {
     pub core: &'static str,
     /// The corners of the die, or of that part, when there is one whose size can be set.
     pub die: Option<([f64; 3], [f64; 3])>,
+}
+
+/// A spec, with its family and its table after the built-in outline.
+struct Now {
+    spec: Spec,
+    family: Family,
+    table: Table,
+    /// The kinds of packages that the family makes from the same dimensions, by prefix.
+    alike: Vec<(String, &'static str)>,
 }
 
 /// The fields of a dimension: what is in an empty one, and what it is.
@@ -99,31 +107,34 @@ fn mounting(
     }
 }
 
-/// A choice of the kinds of packages that the family makes from the same dimensions, where there are
-/// several; the prefix of another one that was picked.
-fn kind(ui: &mut egui::Ui, family: &Family) -> Option<String> {
-    let own = family.prefix()?;
-    let alike: Vec<(String, &str)> = (kinds::all().iter())
+/// The kinds of packages that the family makes from the same dimensions, by prefix.
+fn alike(family: &Family) -> Vec<(String, &'static str)> {
+    (kinds::all().iter())
         .filter_map(|k| {
             let other = k.family(Positions::default());
             let same =
                 discriminant(&other) == discriminant(family) && other.rows() == family.rows();
             Some((other.prefix().filter(|_| same)?.to_owned(), k.name))
         })
-        .collect();
-    if alike.len() < 2 {
+        .collect()
+}
+
+/// A choice of those kinds, where there are several; the prefix of another one that was picked.
+fn kind(ui: &mut egui::Ui, now: &Now) -> Option<String> {
+    let own = now.family.prefix()?;
+    if now.alike.len() < 2 {
         return None;
     }
-    let mut now = own.to_owned();
+    let mut picked = own.to_owned();
     PropertyRow::new("Kind").show(ui, |ui| {
-        let select = Select::new(&mut now, alike)
+        let select = Select::new(&mut picked, now.alike.clone())
             .label("Kind")
             .placeholder("Another")
             .size(Size::Sm)
             .width(ui.available_width());
         ui.add(select);
     });
-    (now != own).then_some(now)
+    (picked != own).then_some(picked)
 }
 
 /// The spec of the same package, mounted like this.
@@ -167,7 +178,12 @@ impl Params {
     pub fn follow(&mut self, spec: Option<&Spec>, package: bool) {
         self.now = spec.and_then(|s| {
             let (family, table, _) = s.resolved().ok()?;
-            Some((s.clone(), family, table))
+            Some(Now {
+                alike: alike(&family),
+                spec: s.clone(),
+                family,
+                table,
+            })
         });
         self.usual = spec.filter(|s| s.jedec.is_some()).and_then(|s| {
             let mut own = s.clone();
@@ -179,21 +195,42 @@ impl Params {
         }
     }
 
+    /// The family of the spec, when it has one.
+    pub fn family(&self) -> Option<&Family> {
+        self.now.as_ref().map(|now| &now.family)
+    }
+
     /// Shows the sections of the package; the changed spec, when something was changed.
     pub fn show(&mut self, ui: &mut egui::Ui) -> Option<Spec> {
-        let (spec, family, table) = self.now.clone()?;
+        let now = self.now.take()?;
+        let changed = self.sections(ui, &now);
+        self.now = Some(now);
+        // The next key counts from here, though the footprint waits for a pause.
+        if changed.is_some() {
+            self.follow(changed.as_ref(), false);
+        }
+        changed
+    }
+
+    fn sections(&mut self, ui: &mut egui::Ui, now: &Now) -> Option<Spec> {
+        let Now {
+            spec,
+            family,
+            table,
+            ..
+        } = now;
         let mut changed = None;
         PropertySection::new("Markings").show(ui, |ui| {
-            self.markings(ui, &spec, &mut changed);
+            self.markings(ui, spec, &mut changed);
         });
         if matches!(family, Family::Header { .. }) {
             let count = family.positions();
             PropertySection::new("Pins")
                 .count(count - spec.pins.missing.len().min(count))
                 .description("Click a pin to remove it with its pad, or to put it back. The hole of a socket is closed.")
-                .show(ui, |ui| pins_kept(ui, &spec, &self.places, &mut changed));
+                .show(ui, |ui| pins_kept(ui, spec, &self.places, &mut changed));
         }
-        if let Family::Header { prefix, .. } = &family
+        if let Family::Header { prefix, .. } = family
             && ["HDRV", "HDRSV"].contains(&prefix.as_str())
         {
             PropertySection::new("Spacers")
@@ -212,28 +249,24 @@ impl Params {
             PropertySection::new("Holes")
                 .meta("mm")
                 .description("An emptied field has the size for the pin again.")
-                .show(ui, |ui| self.holes(ui, &spec, made, &mut changed));
+                .show(ui, |ui| self.holes(ui, spec, made, &mut changed));
         }
         if self.takes_inside {
             PropertySection::new("Inside")
                 .meta("mm")
                 .description("An estimate: outline drawings do not show it.")
-                .show(ui, |ui| self.inside(ui, &spec, &mut changed));
+                .show(ui, |ui| self.inside(ui, spec, &mut changed));
         }
         PropertySection::new("Dimensions")
             .meta("mm")
             .description("Least, nominal and greatest. An emptied row has its usual values again.")
             .show(ui, |ui| {
-                self.dimensions(ui, &spec, &family, &table, &mut changed);
+                self.dimensions(ui, spec, family, table, &mut changed);
             });
-        self.family(ui, &spec, &family, &mut changed);
+        self.family_rows(ui, now, &mut changed);
         PropertySection::new("Look").show(ui, |ui| {
-            self.look(ui, &spec, &family, &mut changed);
+            self.look(ui, spec, family, &mut changed);
         });
-        // The next key counts from here, though the footprint waits for a pause.
-        if changed.is_some() {
-            self.follow(changed.as_ref(), false);
-        }
         changed
     }
 
@@ -465,13 +498,8 @@ impl Params {
 
     /// The kind of package, among those with the same dimensions, and the counts, switches and prefix of
     /// the family, whichever it has.
-    fn family(
-        &mut self,
-        ui: &mut egui::Ui,
-        spec: &Spec,
-        family: &Family,
-        changed: &mut Option<Spec>,
-    ) {
+    fn family_rows(&mut self, ui: &mut egui::Ui, now: &Now, changed: &mut Option<Spec>) {
+        let Now { spec, family, .. } = now;
         let Ok(serde_json::Value::Object(mut fields)) = serde_json::to_value(family) else {
             return;
         };
@@ -479,7 +507,7 @@ impl Params {
         let mut next = fields.clone();
         let section = PropertySection::new("Type").meta(family.label());
         section.show(ui, |ui| {
-            if let Some(prefix) = kind(ui, family) {
+            if let Some(prefix) = kind(ui, now) {
                 next.insert("prefix".to_owned(), prefix.into());
             }
             if let Family::Flange {

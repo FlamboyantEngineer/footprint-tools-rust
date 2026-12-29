@@ -17,6 +17,18 @@ pub fn rect(b: [f64; 4]) -> Ring {
     Area::between([b[0], b[1]], [b[2], b[3]]).ring()
 }
 
+/// The corners of a polygon with `n` sides in a circle, counter-clockwise, the first one along X.
+pub(crate) fn circle(center: [f64; 2], radius: f64, n: usize) -> Ring {
+    let at = |i| {
+        let turn = std::f64::consts::TAU * i as f64 / n as f64;
+        [
+            center[0] + radius * turn.cos(),
+            center[1] + radius * turn.sin(),
+        ]
+    };
+    (0..n).map(at).collect()
+}
+
 /// A ring with its coordinates multiplied by `signs`, 1 or -1 each, that runs the way it did.
 pub(crate) fn mirrored(mut ring: Ring, signs: [f64; 2]) -> Ring {
     for p in &mut ring {
@@ -223,6 +235,13 @@ pub(crate) fn contains(ring: &[[f64; 2]], p: [f64; 2]) -> bool {
 mod tests {
     use super::*;
     use crate::solid::signed_area;
+
+    #[test]
+    fn a_circle_starts_along_x_and_is_counter_clockwise() {
+        let ring = circle([1.0, 2.0], 0.5, 4);
+        assert_eq!((ring.len(), ring[0]), (4, [1.5, 2.0]));
+        assert!((signed_area(&ring) - 0.5).abs() < 1e-12);
+    }
 
     #[test]
     fn a_mirrored_ring_runs_the_same_way() {

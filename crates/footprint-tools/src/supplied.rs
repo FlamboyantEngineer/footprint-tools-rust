@@ -15,11 +15,13 @@ use std::fmt;
 
 use ecad_model::board::{Board, Drill, PadKind};
 use ecad_model::geometry::{Point, to_mm};
+use ecad_model::sets::Sets;
 use serde::{Deserialize, Serialize};
 
 use crate::area::{bounds, joined};
 use crate::footprint::Footprint;
 use crate::package::{HoleSlot, Land};
+use crate::validate::MAX_VALUE;
 
 /// A triangle of a model, millimetres.
 pub type Triangle = [[f64; 3]; 3];
@@ -116,8 +118,6 @@ const CLEARANCE: f64 = 0.25;
 const LEVEL: f64 = 1e-3;
 /// Points of a cut closer than this belong together.
 pub(crate) const JOIN: f64 = 0.01;
-/// Largest angle in degrees and offset in mm of a placement, as for every number of a spec.
-const MAX_PLACEMENT: f64 = 1000.0;
 /// Farthest vertex of a model from its origin, mm: 1 km, far beyond any part in any unit, and
 /// still exact to a nanometre.
 const MAX_REACH: f64 = 1e6;
@@ -242,14 +242,23 @@ fn search(
         .collect();
     let through = holes.needed > 0;
     let mut found = Vec::new();
+    let (mut tipped, mut levels) = (None, Vec::new());
     for rotation in rotation.map_or_else(quarter_turns, |r| vec![r]) {
         // Turning, and sorting by height.
         work.spend(20 * triangles.len())?;
-        let turned: Vec<Triangle> = triangles.iter().map(|t| turn(t, rotation)).collect();
+        let turn = Turn::new(rotation);
+        let turned: Vec<Triangle> = (triangles.iter())
+            .map(|t| t.map(|p| turn.apply(p)))
+            .collect();
+        // The turn about Z, the last one, leaves the heights as they are.
+        let tip = [rotation[0], rotation[1]];
+        if tipped != Some(tip) {
+            (tipped, levels) = (Some(tip), heights(&turned));
+        }
         let place = if through {
-            in_holes(&turned, &lands, &holes, work)?
+            in_holes(&turned, &levels, &lands, &holes, work)?
         } else {
-            on_lands(&turned, &lands, &holes, work)?
+            on_lands(&turned, &levels, &lands, &holes, work)?
         };
         found.extend(place.map(|m| Fit {
             rotation,
@@ -299,12 +308,12 @@ fn equal(all: &[Fit]) -> Option<(Fit, Vec<Fit>)> {
 /// Refuses a rotation or an offset that is not a number or out of reach.
 fn possible(what: &str, v: [f64; 3]) -> Result<(), ModelError> {
     // Also refuses NaN.
-    if v.iter().all(|v| v.abs() <= MAX_PLACEMENT) {
+    if v.iter().all(|v| v.abs() <= MAX_VALUE) {
         return Ok(());
     }
     Err(ModelError::new(
         ModelReason::Placement,
-        format!("the 3D model's {what} is {v:?}: finite numbers of at most {MAX_PLACEMENT}"),
+        format!("the 3D model's {what} is {v:?}: finite numbers of at most {MAX_VALUE}"),
     ))
 }
 
@@ -451,11 +460,6 @@ pub(crate) fn quarter_turns() -> Vec<[f64; 3]> {
     .collect()
 }
 
-fn turn(t: &Triangle, rotation: [f64; 3]) -> Triangle {
-    let turn = Turn::new(rotation);
-    t.map(|p| turn.apply(p))
-}
-
 /// A turn about X, then Y, then Z.
 #[derive(Clone, Copy)]
 pub(crate) struct Turn([(f64, f64); 3]);
@@ -490,7 +494,7 @@ impl Turn {
 /// plane at height 0 for drilled lands, and within the coplanarity above `lowest` for the others.
 /// Each is cut by itself, as the terminals of a chip meet its body in every cut.
 pub(crate) fn standing(
-    parts: &[Vec<Triangle>],
+    parts: &[&[Triangle]],
     footprint: &Footprint,
     lowest: f64,
 ) -> Vec<Option<f64>> {
@@ -507,7 +511,7 @@ pub(crate) fn standing(
             continue;
         }
         // Four cuts at most, so without a limit.
-        let cuts = (parts.iter()).filter_map(|part| cut(part, z, &mut Work(u64::MAX)).ok());
+        let cuts = (parts.iter()).filter_map(|part| cut(*part, z, &mut Work(u64::MAX)).ok());
         let pieces: Vec<Piece> = cuts.flatten().collect();
         for (i, land) in footprint.lands.iter().enumerate() {
             if !wanted(i) || out[i].is_some() {
@@ -675,11 +679,11 @@ impl Piece {
 /// `beside` the holes for contacts of their own.
 fn follow(
     triangles: &[Triangle],
+    heights: &[f64],
     holes: &Holes,
     beside: bool,
     work: &mut Work,
 ) -> Result<Option<Match>, ModelError> {
-    let heights = heights(triangles);
     // Triangles from the lowest, and those that the cut at hand goes through.
     let mut rising: Vec<(f64, f64, &Triangle)> = (triangles.iter())
         .map(|t| {
@@ -745,15 +749,17 @@ fn follow(
 /// tell which way around a shell with the same tabs on both sides goes.
 fn in_holes(
     triangles: &[Triangle],
+    heights: &[f64],
     lands: &[Area],
     holes: &Holes,
     work: &mut Work,
 ) -> Result<Option<Match>, ModelError> {
     let beside = !lands.is_empty();
-    let pins = follow(triangles, holes, beside, work)?.filter(|m| m.filled == holes.needed);
+    let pins =
+        follow(triangles, heights, holes, beside, work)?.filter(|m| m.filled == holes.needed);
     match pins {
         Some(pins) if beside => {
-            let standing = stand(triangles, lands, Some((&pins, holes)), work)?;
+            let standing = stand(triangles, heights, lands, Some((&pins, holes)), work)?;
             Ok(Some(standing.unwrap_or(pins)))
         }
         pins => Ok(pins),
@@ -764,16 +770,17 @@ fn in_holes(
 /// centred as a whole.
 fn on_lands(
     triangles: &[Triangle],
+    heights: &[f64],
     lands: &[Area],
     holes: &Holes,
     work: &mut Work,
 ) -> Result<Option<Match>, ModelError> {
-    if let Some(pegs) = follow(triangles, holes, false, work)?
-        && let Some(m) = stand(triangles, lands, Some((&pegs, holes)), work)?
+    if let Some(pegs) = follow(triangles, heights, holes, false, work)?
+        && let Some(m) = stand(triangles, heights, lands, Some((&pegs, holes)), work)?
     {
         return Ok(Some(m));
     }
-    stand(triangles, lands, None, work)
+    stand(triangles, heights, lands, None, work)
 }
 
 /// Sets the contacts of a surface part on the lands: those at the seat of its pegs, where those
@@ -781,11 +788,11 @@ fn on_lands(
 /// within the coplanarity that has one on every land counts.
 fn stand(
     triangles: &[Triangle],
+    heights: &[f64],
     lands: &[Area],
     pegs: Option<(&Match, &Holes)>,
     work: &mut Work,
 ) -> Result<Option<Match>, ModelError> {
-    let heights = heights(triangles);
     let Some(&lowest) = heights.first() else {
         return Ok(None);
     };
@@ -1052,18 +1059,9 @@ fn align_from(
 /// The distinct heights of the vertices, from the lowest.
 fn heights(triangles: &[Triangle]) -> Vec<f64> {
     let mut z: Vec<f64> = triangles.iter().flatten().map(|p| p[2]).collect();
-    z.sort_by(f64::total_cmp);
+    z.sort_unstable_by(f64::total_cmp);
     z.dedup_by(|a, b| *a - *b < LEVEL);
     z
-}
-
-/// The segment that stands for the group of segment `i`.
-fn root(group: &mut [usize], mut i: usize) -> usize {
-    while group[i] != i {
-        group[i] = group[group[i]];
-        i = group[i];
-    }
-    i
 }
 
 /// The pieces of the model cut at height `z`.
@@ -1094,29 +1092,9 @@ fn cut<'a>(
     work.spend(looked + 18 * segments.len())?;
     // Join segments that share an end, then pieces whose boxes meet: a pin of several solids,
     // or what stands in a hollow, is one.
-    let mut group: Vec<usize> = (0..segments.len()).collect();
-    let mut cells: HashMap<(i64, i64), usize> = HashMap::new();
-    for (i, s) in segments.iter().enumerate() {
-        for p in s {
-            let (x, y) = ((p[0] / JOIN).round() as i64, (p[1] / JOIN).round() as i64);
-            for (dx, dy) in (-1..=1).flat_map(|x| (-1..=1).map(move |y| (x, y))) {
-                if let Some(&j) = cells.get(&(x + dx, y + dy)) {
-                    let (a, b) = (root(&mut group, i), root(&mut group, j));
-                    group[a] = b;
-                }
-            }
-            cells.insert((x, y), i);
-        }
-    }
-    let mut pieces: HashMap<usize, Piece> = HashMap::new();
-    for (i, [a, b]) in segments.iter().enumerate() {
-        let own = Piece(bounds([a, b]));
-        pieces
-            .entry(root(&mut group, i))
-            .and_modify(|p| p.join(&own))
-            .or_insert(own);
-    }
-    let mut out = merged(pieces.into_values().collect(), work)?;
+    let mut groups = sharing_ends(&segments);
+    let own = segments.iter().map(|ends| Piece(bounds(ends)));
+    let mut out = merged(together(own, &mut groups), work)?;
     // In reading order, so that the result does not depend on the grouping.
     out.sort_by(|a, b| {
         a.0[0][1]
@@ -1126,12 +1104,63 @@ fn cut<'a>(
     Ok(out)
 }
 
+/// Groups of the segments with ends in one square of a grid of [`JOIN`], or in two that touch.
+fn sharing_ends(segments: &[[[f64; 2]; 2]]) -> Sets {
+    let mut groups = Sets::new(segments.len());
+    let mut squares: Vec<([i64; 2], usize)> = (segments.iter().enumerate())
+        .flat_map(|(i, ends)| ends.map(|p| (p.map(|v| (v / JOIN).round() as i64), i)))
+        .collect();
+    squares.sort_unstable();
+    // One segment stands for all in a square.
+    squares.dedup_by(|(b, j), (a, i)| {
+        let same = a == b;
+        if same {
+            groups.join(*i, *j);
+        }
+        same
+    });
+    // Each square joins the one above it and the three beside those in the next column.
+    let mut beside = 0;
+    for (n, &([x, y], i)) in squares.iter().enumerate() {
+        if let Some((_, j)) = squares.get(n + 1).filter(|(s, _)| *s == [x, y + 1]) {
+            groups.join(i, *j);
+        }
+        while squares
+            .get(beside)
+            .is_some_and(|(s, _)| *s < [x + 1, y - 1])
+        {
+            beside += 1;
+        }
+        for (_, j) in (squares.iter().skip(beside)).take_while(|(s, _)| *s <= [x + 1, y + 1]) {
+            groups.join(i, *j);
+        }
+    }
+    groups
+}
+
+/// One piece for each group, in the order of their first members.
+fn together(pieces: impl IntoIterator<Item = Piece>, groups: &mut Sets) -> Vec<Piece> {
+    let mut place = Vec::new();
+    let mut out: Vec<Piece> = Vec::new();
+    for (i, p) in pieces.into_iter().enumerate() {
+        let first = groups.find(i);
+        if first == i {
+            place.push(out.len());
+            out.push(p);
+        } else {
+            place.push(place[first]);
+            out[place[first]].join(&p);
+        }
+    }
+    out
+}
+
 /// The pieces with those joined whose boxes meet, until none do.
 fn merged(mut pieces: Vec<Piece>, work: &mut Work) -> Result<Vec<Piece>, ModelError> {
     loop {
         // From left to right, against those that reach as far.
         pieces.sort_by(|a, b| a.0[0][0].total_cmp(&b.0[0][0]));
-        let mut group: Vec<usize> = (0..pieces.len()).collect();
+        let mut groups = Sets::new(pieces.len());
         let mut open: Vec<usize> = Vec::new();
         let mut joined = false;
         for (i, p) in pieces.iter().enumerate() {
@@ -1139,9 +1168,7 @@ fn merged(mut pieces: Vec<Piece>, work: &mut Work) -> Result<Vec<Piece>, ModelEr
             work.spend(open.len() + 1)?;
             for &j in &open {
                 if pieces[j].meets(p) {
-                    let (a, b) = (root(&mut group, i), root(&mut group, j));
-                    // The lower one leads, so that it comes first below.
-                    group[a.max(b)] = a.min(b);
+                    groups.join(i, j);
                     joined = true;
                 }
             }
@@ -1150,18 +1177,7 @@ fn merged(mut pieces: Vec<Piece>, work: &mut Work) -> Result<Vec<Piece>, ModelEr
         if !joined {
             return Ok(pieces);
         }
-        let mut place = vec![0; pieces.len()];
-        let mut out: Vec<Piece> = Vec::new();
-        for (i, p) in pieces.iter().enumerate() {
-            let r = root(&mut group, i);
-            if r == i {
-                place[i] = out.len();
-                out.push(*p);
-            } else {
-                out[place[r]].join(p);
-            }
-        }
-        pieces = out;
+        pieces = together(pieces, &mut groups);
     }
 }
 
@@ -1190,7 +1206,7 @@ mod file {
         Fit, Footprint, MAX_WORK, ModelError, ModelReason, Site, Triangle, Work, possible, search,
     };
     use crate::area::joined;
-    use crate::component::ecad::srgb;
+    use crate::component::ecad::shown;
     use crate::component::{Finish, NamedMesh, View};
     use crate::solid::{Material, hex};
     use crate::spec::{Color, ModelArea, SuppliedModel};
@@ -1654,6 +1670,15 @@ mod file {
         /// # Errors
         /// When the file does not read, or lacks the parts the spec colours.
         pub fn survey(&mut self, spec: &SuppliedModel) -> Result<Survey, ModelError> {
+            self.ask(spec, refine::survey)
+        }
+
+        /// What `read` finds in the file with the spec's `colors` in it.
+        fn ask<T>(
+            &mut self,
+            spec: &SuppliedModel,
+            read: impl FnOnce(&[u8], ModelFormat) -> Result<T, RefineError>,
+        ) -> Result<T, ModelError> {
             #[cfg(not(feature = "step"))]
             if needs_step(self.format) {
                 return Err(no_step(&self.name));
@@ -1663,7 +1688,7 @@ mod file {
             {
                 self.reads += 1;
             }
-            refine::survey(&data, format).map_err(|e| self.refused(&e, &data))
+            read(&data, format).map_err(|e| self.refused(&e, &data))
         }
 
         /// The file as the finishes, areas and removals of `spec` find it: with its `colors` alone.
@@ -1684,16 +1709,7 @@ mod file {
         /// # Errors
         /// As [`Self::survey`].
         pub fn pieces(&mut self, spec: &SuppliedModel) -> Result<Pieces, ModelError> {
-            #[cfg(not(feature = "step"))]
-            if needs_step(self.format) {
-                return Err(no_step(&self.name));
-            }
-            let (data, format) = self.source(spec)?;
-            #[cfg(test)]
-            {
-                self.reads += 1;
-            }
-            refine::pieces(&data, format).map_err(|e| self.refused(&e, &data))
+            self.ask(spec, refine::pieces)
         }
 
         #[cfg(not(feature = "step"))]
@@ -1795,10 +1811,7 @@ mod file {
             let shapes = (meshes.iter().enumerate()).map(|(i, m)| {
                 // An STL file has no colours.
                 let color = material(m).filter(|_| placed.format != ModelFormat::Stl);
-                let color = color.map(|m| {
-                    let [r, g, b, a] = m.color;
-                    [srgb(r), srgb(g), srgb(b), a]
-                });
+                let color = color.map(shown);
                 let triangles = crate::parts::where_put(placed, m);
                 ((i + 1).to_string(), m.name.clone(), color, triangles)
             });
@@ -1876,18 +1889,13 @@ mod file {
                 self.colored.insert(colored).data.clone()
             };
             let model = Model3d {
-                format: self.format,
                 rotation,
                 offset: Point3 {
                     x: mm(offset[0]),
                     y: mm(offset[1]),
                     z: mm(offset[2]),
                 },
-                source: ModelSource::Embedded {
-                    name: self.name.clone(),
-                    data,
-                },
-                ..Model3d::from_path(&self.name)
+                ..Model3d::embedded(&self.name, self.format, data)
             };
             Ok((model, found))
         }
@@ -2010,10 +2018,24 @@ mod tests {
             })
         };
         let mut work = Work(MAX_WORK);
-        let m = follow(&t, &holes, false, &mut work).expect("few steps");
+        let m = follow(&t, &heights(&t), &holes, false, &mut work).expect("few steps");
         let m = m.expect("fits");
         assert_eq!((m.count, m.seat), (n * n, 0.0));
         MAX_WORK - work.0
+    }
+
+    #[test]
+    fn segments_with_ends_in_squares_that_touch_are_together() {
+        // The middle of a square, `x` and `y` squares from the origin.
+        let at = |x: i32, y: i32| [f64::from(x) * JOIN, f64::from(y) * JOIN];
+        let far = |i: i32| at(1000 * (i + 1), 0);
+        for (x, y) in (-2..=2).flat_map(|x| (-2..=2).map(move |y| (x, y))) {
+            let segments = [[far(0), at(0, 0)], [far(1), far(2)], [at(x, y), far(3)]];
+            let mut groups = sharing_ends(&segments);
+            let together = x.abs() < 2 && y.abs() < 2;
+            assert_eq!(groups.find(2), if together { 0 } else { 2 }, "{x} {y}");
+            assert_eq!(groups.find(1), 1);
+        }
     }
 
     /// Every pin against every hole and every other hole would be 1e9 steps for 1024 pins, and

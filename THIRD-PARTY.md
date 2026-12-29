@@ -8,7 +8,7 @@ The code, examples and pictures of this repository are its own and under the lic
 | What | Where | Origin | License |
 | --- | --- | --- | --- |
 | A subset of DejaVu Sans, embedded in a test PDF | `crates/footprint-tools/tests/data/soic8-microchip-style.pdf`, page 2 | [DejaVu fonts](https://dejavu-fonts.github.io/), based on Bitstream Vera | Bitstream Vera license, [below](#dejavu-sans) |
-| Synthetic land pattern drawings and the boards built from them | `crates/footprint-tools/tests/explicit/footprint-parity.json` | Drawings `TL-SYN-03-*`, as each entry of the file states | CC0 1.0 |
+| Synthetic land pattern drawings and the boards built from them | `crates/footprint-tools/tests/package/explicit/footprint-parity.json` | Drawings `TL-SYN-03-*`, as each entry of the file states | CC0 1.0 |
 
 The two test PDFs show made-up drawings and tables. `make_pdfs.py` beside them writes them.
 

@@ -1,7 +1,7 @@
 # Pin map, extra pads and the exposed pad
 
-Main tests: [`tests/rules.rs`](../crates/footprint-tools/tests/rules.rs),
-[`tests/settings.rs`](../crates/footprint-tools/tests/settings.rs), and the tests of
+Main tests: [`tests/package/rules.rs`](../crates/footprint-tools/tests/package/rules.rs),
+[`tests/package/settings.rs`](../crates/footprint-tools/tests/package/settings.rs), and the tests of
 [`src/pinmap.rs`](../crates/footprint-tools/src/pinmap.rs).
 
 ## 1. Positions

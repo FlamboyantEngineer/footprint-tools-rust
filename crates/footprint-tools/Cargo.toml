@@ -59,14 +59,15 @@ ecad-model = { workspace = true, features = ["serde"] }
 [lints]
 workspace = true
 
+# `tests/package` has the tests that every build runs. These need a feature.
 [[test]]
-name = "explicit"
-path = "tests/explicit/main.rs"
+name = "library"
+required-features = ["kicad", "altium"]
 
 [[test]]
-name = "component"
-path = "tests/component/main.rs"
+name = "pdf"
+required-features = ["pdf"]
 
 [[test]]
-name = "carrier"
-path = "tests/carrier/main.rs"
+name = "symbols"
+required-features = ["symbols"]

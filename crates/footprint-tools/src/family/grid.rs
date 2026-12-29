@@ -1,12 +1,12 @@
-//! Contacts on a grid other than plain balls: staggered balls, columns, pillars, lands and pins.
+//! Contacts on a grid: balls, columns, pillars, lands and pins.
 
 use super::forms::{bar, block};
-use super::through::{Pin, plated};
-use super::{Dims, Options, Raw, Slot, bga_row_name, free_land, hundredths};
+use super::through::{Pin, courtyard, plated};
+use super::{Dims, Options, Raw, Slot, bga_row_name, hundredths};
 use crate::Error;
 use crate::dim::{Dim, Pick};
 use crate::ipc::{Density, Ipc, LeadFamily};
-use crate::package::{Body, BodyKind, LandShape, Lead, Seat};
+use crate::package::{Body, BodyKind, Land, LandShape, Lead, Seat};
 
 /// The fields of the family.
 #[derive(Clone, Copy)]
@@ -17,6 +17,14 @@ pub(super) struct Grid<'a> {
     pub staggered: bool,
     pub square: bool,
     pub ceramic: bool,
+    /// A full grid of balls, the family of its own: its table has `A1`, and its body the proportions
+    /// of a usual BGA.
+    pub plain: bool,
+}
+
+/// Whether a ball has kept its shape: it holds the body as high as it is wide.
+fn keeps_shape(ball: &Dim, stand: &Dim) -> bool {
+    stand.nominal() >= 0.95 * ball.nominal()
 }
 
 /// The body of a ceramic grid array: its lid is a fifth of the height and leaves a fifth of the
@@ -36,14 +44,22 @@ pub(super) fn grid_array(d: &Dims, pick: Pick, o: &Options, g: Grid) -> Result<R
         staggered,
         square,
         ceramic,
+        plain,
     } = g;
     if rows == 0 || cols == 0 {
-        return Err(Error::Invalid("a grid array needs rows and columns".into()));
+        let what = if plain { "BGA" } else { "grid array" };
+        return Err(Error::Invalid(format!("a {what} needs rows and columns")));
     }
     let e = d.get("e");
     let missing = || Error::MissingDimension("e".into());
     let px = d.get("eE").or(e).ok_or_else(missing)?.nominal();
     let py = d.get("eD").or(e).ok_or_else(missing)?.nominal();
+    if plain {
+        // The first of these that is missing is the one to name.
+        for row in ["b", "A", "A1"] {
+            d.need(row)?;
+        }
+    }
     let (b, bx, by) = (d.need("b")?, d.need("E")?, d.need("D")?);
     let a = d.need("A")?;
     let pins = prefix.starts_with("PGA");
@@ -58,7 +74,8 @@ pub(super) fn grid_array(d: &Dims, pick: Pick, o: &Options, g: Grid) -> Result<R
             Dim::basic(1.0)
         },
     );
-    let z0 = a1.pick(pick).max(0.02);
+    let stand = a1.pick(pick);
+    let z0 = if plain { stand } else { stand.max(0.02) };
     let z1 = a.pick(pick).max(z0 + 0.2);
     let below = d.or("L", Dim::basic(3.0)).pick(pick);
     let ball = Ipc::new(LeadFamily::NoLead { wall: 0.0 }, o.ipc);
@@ -67,18 +84,18 @@ pub(super) fn grid_array(d: &Dims, pick: Pick, o: &Options, g: Grid) -> Result<R
         (ipc.around(b.maximum()), ipc.goals.courtyard)
     } else {
         let own = crate::ipc::IpcOverrides {
-            non_collapsible_balls: !balls
-                || o.ipc.non_collapsible_balls
-                || super::keeps_shape(&b, &a1),
+            non_collapsible_balls: !balls || o.ipc.non_collapsible_balls || keeps_shape(&b, &a1),
             ..*o.ipc
         };
-        let courtyard = o.ipc.courtyard.unwrap_or(match (ball.density, pins) {
-            (Density::A, false) => 2.0,
-            (Density::B, false) => 1.0,
-            (Density::A, true) | (Density::C, false) => 0.5,
-            (Density::B, true) => 0.25,
-            (Density::C, true) => 0.1,
-        });
+        let courtyard = if pins {
+            courtyard(o)
+        } else {
+            o.ipc.courtyard.unwrap_or(match ball.density {
+                Density::A => 2.0,
+                Density::B => 1.0,
+                Density::C => 0.5,
+            })
+        };
         (ball.ball_land(&b, &own), courtyard)
     };
     // Neighbours of a staggered grid stand diagonally.
@@ -130,7 +147,11 @@ pub(super) fn grid_array(d: &Dims, pick: Pick, o: &Options, g: Grid) -> Result<R
                 } else {
                     LandShape::Circle
                 };
-                free_land(id, [x, y], [size; 2], shape, o)
+                let margin = if plain { 0.0 } else { o.paste_margin };
+                Land {
+                    paste_margin: margin,
+                    ..Land::new(id, [x, y], [size; 2], shape)
+                }
             };
             slots.push(Slot::new(land, lead));
         }
@@ -139,9 +160,12 @@ pub(super) fn grid_array(d: &Dims, pick: Pick, o: &Options, g: Grid) -> Result<R
     let kind = if ceramic {
         ceramic_kind(plan, z1 - z0)
     } else {
+        // Large packages are molded one by one, smaller ones are sawn from a molded panel.
+        let small = plan[0].min(plan[1]);
+        let molded = plain && small >= 18.5;
         BodyKind::Bga {
-            substrate: (0.35 * (z1 - z0)).min(0.6),
-            ledge: 0.0,
+            substrate: (0.35 * (z1 - z0)).min(if plain { 0.36 } else { 0.6 }),
+            ledge: if molded { 0.05 * small } else { 0.0 },
         }
     };
     let covered = super::cover::body(d, pick, o, plan, [z0, z1])?;

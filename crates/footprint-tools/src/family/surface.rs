@@ -1,13 +1,13 @@
 //! Surface-mount families other than chips, gull wings, no-lead packages and balls.
 
 use super::castellated::{self, Bite};
-use super::forms::{PARTS, Place, bar, block, part};
+use super::forms::{PARTS, Place, bar, block, part, two_ends};
 use super::lamps;
 use super::rounds::{self, Axis};
 use super::through::GLASS_BELOW;
 use super::{
-    Dims, Options, Raw, Slot, along_positions, clear_corners, free_land, hundredths, land_shape,
-    molded_body, shorter,
+    Dims, Options, Raw, Slot, along_positions, clear_corners, even_pins, four_sides, free_land,
+    hundredths, land_shape, molded_body, shorter, two_rows,
 };
 use crate::Error;
 use crate::dim::{Dim, Pick};
@@ -30,15 +30,6 @@ fn dual(pins: usize, pitch: f64) -> Vec<(Side, f64)> {
         .into_iter()
         .flat_map(|side| along_positions(pins / 2, pitch).map(move |along| (side, along)))
         .collect()
-}
-
-fn even_pins(pins: usize) -> Result<(), Error> {
-    if pins == 0 || !pins.is_multiple_of(2) {
-        return Err(Error::Invalid(format!(
-            "a two-row package needs an even number of positions, not {pins}"
-        )));
-    }
-    Ok(())
 }
 
 /// Two terminals of the length `each` at the ends of `whole` leave something between them.
@@ -64,28 +55,15 @@ pub(super) fn melf(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Ra
     let pair = o.lands(&ipc, &l, &t, &dia, false);
     let (lp, dp, tp) = (l.pick(pick), dia.pick(pick), t.pick(pick));
     let axis = dp / 2.0;
-    let slots = [Side::Left, Side::Right]
-        .into_iter()
-        .enumerate()
-        .map(|(i, side)| {
-            let id = (i + 1).to_string();
-            let place = Place {
-                side,
-                along: 0.0,
-                width: dp,
-            };
-            let s = side.out()[0];
-            let cap = bar(
-                [s * (lp / 2.0 - tp), 0.0, axis],
-                [s * lp / 2.0, 0.0, axis],
-                dp,
-            );
-            Slot::new(
-                place.land(id, pair, o),
-                place.lead(lp / 2.0 - tp, lp / 2.0, vec![cap]),
-            )
-        })
-        .collect();
+    let slots = two_ends(dp, pair, o, |place| {
+        let s = place.side.out()[0];
+        let cap = bar(
+            [s * (lp / 2.0 - tp), 0.0, axis],
+            [s * lp / 2.0, 0.0, axis],
+            dp,
+        );
+        place.lead(lp / 2.0 - tp, lp / 2.0, vec![cap])
+    });
     let long = lp - 2.0 * tp;
     let on = Axis::lying(long, axis);
     let polar = prefix.starts_with("DIO");
@@ -134,22 +112,12 @@ pub(super) fn can(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Raw
     let crystal = prefix.starts_with("XTAL");
     let c = d.or("c", Dim::range(0.1, 0.2)).pick(pick);
     let z0 = d.or("A1", Dim::basic(0.0)).pick(pick).max(c / 2.0);
-    let slots = [Side::Left, Side::Right]
-        .into_iter()
-        .enumerate()
-        .map(|(i, side)| {
-            let id = (i + 1).to_string();
-            let place = Place {
-                side,
-                along: 0.0,
-                width: b.pick(pick),
-            };
-            let tip = l.pick(pick) / 2.0;
-            let inner = tip - foot.pick(pick);
-            let strip = place.strip(&[[inner, c / 2.0], [tip, c / 2.0]], c);
-            Slot::new(place.land(id, pair, o), place.lead(inner, tip, vec![strip]))
-        })
-        .collect();
+    let slots = two_ends(b.pick(pick), pair, o, |place| {
+        let tip = l.pick(pick) / 2.0;
+        let inner = tip - foot.pick(pick);
+        let strip = place.strip(&[[inner, c / 2.0], [tip, c / 2.0]], c);
+        place.lead(inner, tip, vec![strip])
+    });
     let base = z0 + (0.12 * (top - z0)).clamp(0.1, 1.0).min(0.5 * (top - z0));
     let (hx, hy) = (x / 2.0, y / 2.0);
     let mut parts = Vec::new();
@@ -633,10 +601,7 @@ pub(super) fn dfn(
                 // Metal on the end of the body, joined to the terminal by a neck as wide.
                 let (half, out) = (wide.min(2.0 * hy) / 2.0, at[0].signum());
                 let slab = |from: f64, to: f64, z: f64| {
-                    block(
-                        [from.min(to), at[1] - half, 0.0],
-                        [from.max(to), at[1] + half, z],
-                    )
+                    block([from, at[1] - half, 0.0], [to, at[1] + half, z])
                 };
                 let mut shapes = vec![
                     block(min, max),
@@ -1054,9 +1019,8 @@ pub(super) fn corner_concave(
             let id = (i + 1).to_string();
             let (ex, ey) = (body.x / 2.0 + 0.005, body.y / 2.0 + 0.005);
             let box_of = |deep: [f64; 2], z: f64| {
-                let (x0, x1) = (x * (ex - deep[0]), x * ex);
-                let (y0, y1) = (y * (ey - deep[1]), y * ey);
-                block([x0.min(x1), y0.min(y1), 0.0], [x0.max(x1), y0.max(y1), z])
+                let inner = [x * (ex - deep[0]), y * (ey - deep[1]), 0.0];
+                block(inner, [x * ex, y * ey, z])
             };
             let up = if lid { 0.6 } else { 0.8 } * body.z1;
             let shapes = vec![box_of([lp, bp], 0.03), box_of([0.4 * lp.min(bp); 2], up)];
@@ -1169,15 +1133,10 @@ pub(super) fn small_outline(
     prefix: &str,
     pins: usize,
 ) -> Result<Raw, Error> {
-    even_pins(pins)?;
+    let sides = two_rows(pins)?;
     let kind = prefix;
     if kind.starts_with("CFP") {
-        let mut raw = super::gull_wing(
-            d,
-            pick,
-            o,
-            &[(Side::Left, pins / 2), (Side::Right, pins / 2)],
-        )?;
+        let mut raw = super::gull_wing(d, pick, o, &sides)?;
         let from = raw.ipc_stem.find(|c: char| c.is_ascii_digit()).unwrap_or(0);
         raw.ipc_stem = format!("{prefix}{}", &raw.ipc_stem[from..]);
         return Ok(raw);
@@ -1369,11 +1328,9 @@ fn sealed(body: &mut Body, o: &Options) {
 /// The leads of a four-sided carrier in order: around from the top left, or from the middle of
 /// the top side.
 fn around(pins_x: usize, pins_y: usize, pitch: f64, from_top: bool) -> Vec<(Side, f64)> {
-    let row = |side: Side, n: usize| along_positions(n, pitch).map(move |along| (side, along));
-    let mut all: Vec<(Side, f64)> = row(Side::Left, pins_x)
-        .chain(row(Side::Bottom, pins_y))
-        .chain(row(Side::Right, pins_x))
-        .chain(row(Side::Top, pins_y))
+    let row = |(side, n)| along_positions(n, pitch).map(move |along| (side, along));
+    let mut all: Vec<(Side, f64)> = (four_sides(pins_x, pins_y).into_iter())
+        .flat_map(row)
         .collect();
     if from_top {
         // The top row runs from right to left. Its middle, or what is left of it, comes first.
@@ -1397,13 +1354,7 @@ pub(super) fn chip_carrier(
     }
     let leadless = prefix.starts_with("LCC");
     if !leadless && !prefix.starts_with("PLCC") {
-        let sides = [
-            (Side::Left, pins_x),
-            (Side::Bottom, pins_y),
-            (Side::Right, pins_x),
-            (Side::Top, pins_y),
-        ];
-        let mut raw = super::gull_wing(d, pick, o, &sides)?;
+        let mut raw = super::gull_wing(d, pick, o, &four_sides(pins_x, pins_y))?;
         raw.ipc_stem = raw.ipc_stem.replacen("QFP", prefix, 1);
         if prefix.starts_with('C') {
             sealed(&mut raw.body, o);

@@ -7,7 +7,7 @@ mod numbers;
 use crate::Error;
 use crate::dim::{Dim, Pick, Table};
 use crate::family::{Dims, Slot};
-use crate::package::{Body, BodyKind, LandShape, Pin};
+use crate::package::{Body, BodyKind, LandShape, NO_RING, Pin};
 use crate::spec::{Family, Pin1Mark, PinMap, Settings, Spec};
 
 /// Most lead positions of a leaded or no-lead package: many times the largest one made.
@@ -21,7 +21,7 @@ pub(crate) const MAX_PER_PAD: usize = 1024;
 pub(crate) const MAX_VALUE: f64 = 1000.0;
 /// Smallest length that has to be there, 1 um: thinner than any metal in a package, and still a
 /// thousand steps of the nanometre grid.
-const MIN_LENGTH: f64 = 0.001;
+pub(crate) const MIN_LENGTH: f64 = 0.001;
 
 /// Family symbols of lengths that no package has at zero.
 const POSITIVE: [&str; 41] = [
@@ -63,24 +63,19 @@ pub(crate) fn spec(
         table,
         aliases: &spec.aliases,
     };
-    for symbol in POSITIVE {
+    let rows = (POSITIVE.map(|symbol| (symbol, MIN_LENGTH)).into_iter())
+        .chain(NOT_NEGATIVE.map(|symbol| (symbol, 0.0)));
+    for (symbol, least) in rows {
         // Only a BGA stands on its `A1`; other bodies may touch the board.
         let least = if symbol == "A1" && !matches!(family, Family::Bga { .. }) {
             0.0
         } else {
-            MIN_LENGTH
+            least
         };
         if let Some(d) = dims.get(symbol) {
             let name = spec.aliases.get(symbol).map_or(symbol, String::as_str);
             let at = format!("dims.{name}");
             row(&at, &at, &d, least)?;
-        }
-    }
-    for symbol in NOT_NEGATIVE {
-        if let Some(d) = dims.get(symbol) {
-            let name = spec.aliases.get(symbol).map_or(symbol, String::as_str);
-            let at = format!("dims.{name}");
-            row(&at, &at, &d, 0.0)?;
         }
     }
     let named = |at: &str, name: &str, v: Option<f64>, least: f64| match v {
@@ -517,7 +512,7 @@ pub(crate) fn made(body: &Body, pins: &[Pin]) -> Result<(), Error> {
                     land.number, slot.length
                 ));
             }
-            if land.ring().is_some_and(|ring| ring <= 5e-7) {
+            if land.ring().is_some_and(|ring| ring <= NO_RING) {
                 return invalid(format!(
                     "the slot of {width} x {} mm of pad {} leaves no ring in a land of {:.3} x \
                      {:.3} mm",

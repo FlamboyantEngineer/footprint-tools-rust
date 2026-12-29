@@ -1,16 +1,16 @@
 //! Surface-mount power inductors: a wound core with a magnetic shield, or molded in metal powder.
 
-use super::forms::{PARTS, Place, bent, part, rod};
+use super::forms::{PARTS, Place, bent, part, rod, two_ends};
 use super::rounds;
 use super::surface::on_two_feet;
-use super::{Dims, Ipc, LeadFamily, Options, Raw, Slot, hundredths};
+use super::{Dims, Ipc, LeadFamily, Options, Raw, hundredths};
 use crate::Error;
 use crate::dim::{Dim, Pick};
 use crate::model::{self, colors};
-use crate::package::{Body, BodyKind, Lead, Outline, Part, Section, Shape, Side};
+use crate::package::{Body, BodyKind, Lead, Outline, Part, Section, Shape};
 use crate::panel::Panel;
 use crate::plan;
-use crate::solid::{Material, signed_area};
+use crate::solid::{Material, counter_clockwise, signed_area};
 use crate::spec::{Face, Form};
 
 /// How far the ends of a tower's flanges reach across, as a part of its width.
@@ -79,22 +79,9 @@ pub(super) fn shielded(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Resul
         _ => square(&s),
     };
     let tip = l.pick(pick) / 2.0;
-    let slots = [Side::Left, Side::Right]
-        .into_iter()
-        .enumerate()
-        .map(|(i, side)| {
-            let id = (i + 1).to_string();
-            let place = Place {
-                side,
-                along: 0.0,
-                width: s.width,
-            };
-            Slot::new(
-                place.land(id, pair, o),
-                terminal(form, &s, place, tip, foot.pick(pick)),
-            )
-        })
-        .collect();
+    let slots = two_ends(s.width, pair, o, |place| {
+        terminal(form, &s, place, tip, foot.pick(pick))
+    });
     let flat = if form == Form::Tower {
         0.8 * small
     } else {
@@ -342,10 +329,8 @@ fn recess(s: &Sizes) -> f64 {
 }
 
 /// The upper part of a shield, with the hole for the core.
-fn shield(ring: Vec<[f64; 2]>, mut hole: Vec<[f64; 2]>, z: [f64; 2]) -> Part {
-    if signed_area(&hole) < 0.0 {
-        hole.reverse();
-    }
+fn shield(ring: Vec<[f64; 2]>, hole: Vec<[f64; 2]>, z: [f64; 2]) -> Part {
+    let hole = counter_clockwise(hole);
     ferrite("shield", Shape::Frame { ring, hole, z })
 }
 

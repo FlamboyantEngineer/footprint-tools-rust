@@ -3,8 +3,8 @@
 Main tests: the tests of [`src/model.rs`](../crates/footprint-tools/src/model.rs),
 [`src/solid.rs`](../crates/footprint-tools/src/solid.rs) and
 [`src/resistance.rs`](../crates/footprint-tools/src/resistance.rs),
-[`tests/settings.rs`](../crates/footprint-tools/tests/settings.rs) and
-[`tests/coincident.rs`](../crates/footprint-tools/tests/coincident.rs).
+[`tests/package/settings.rs`](../crates/footprint-tools/tests/package/settings.rs) and
+[`tests/package/coincident.rs`](../crates/footprint-tools/tests/package/coincident.rs).
 
 ## 1. Solids
 

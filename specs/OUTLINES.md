@@ -1,7 +1,7 @@
 # Built-in outlines
 
 Main tests: the tests of [`src/jedec.rs`](../crates/footprint-tools/src/jedec.rs), which generate
-every outline at every pick, and [`tests/density.rs`](../crates/footprint-tools/tests/density.rs).
+every outline at every pick, and [`tests/package/density.rs`](../crates/footprint-tools/tests/package/density.rs).
 
 ## 1. Use
 

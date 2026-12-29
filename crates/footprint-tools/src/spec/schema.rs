@@ -6,48 +6,24 @@ use serde_json::{Map, Value, json};
 
 use super::{Family, Form};
 use crate::kinds::{Positions, all};
+use crate::schema::{area, list, number, object, said, several, text};
 use crate::shape::drawings_schema;
 use crate::validate::MAX_VALUE;
 
-fn object(props: &Value, required: &[&str]) -> Value {
-    json!({ "type": "object", "properties": props, "required": required, "additionalProperties": false })
-}
-
-fn said(mut of: Value, text: &str) -> Value {
-    of["description"] = json!(text);
-    of
-}
-
 fn one_of(values: &[&str]) -> Value {
     json!({ "type": "string", "enum": values })
-}
-
-fn list(of: &Value) -> Value {
-    json!({ "type": "array", "items": of })
-}
-
-fn several(of: &Value, n: usize) -> Value {
-    json!({ "type": "array", "items": of, "minItems": n, "maxItems": n })
 }
 
 fn by_name(of: &Value) -> Value {
     json!({ "type": "object", "additionalProperties": of })
 }
 
-fn number() -> Value {
-    json!({ "type": "number", "minimum": -MAX_VALUE, "maximum": MAX_VALUE })
+fn yes() -> Value {
+    json!({ "type": "boolean" })
 }
 
 fn size() -> Value {
     json!({ "type": "number", "minimum": 0, "maximum": MAX_VALUE })
-}
-
-fn text() -> Value {
-    json!({ "type": "string" })
-}
-
-fn yes() -> Value {
-    json!({ "type": "boolean" })
 }
 
 fn point() -> Value {
@@ -373,14 +349,6 @@ fn marking() -> Value {
 }
 
 fn model(what: &str) -> Value {
-    let area = object(
-        &json!({
-            "name": said(text(), "What it is, such as Contacts."),
-            "pieces": said(list(&text()), "1 for a body, 1.2 for a volume on it, 1.* for all of those, f12 for a face, f12-f40 for faces in a row."),
-            "finish": said(text(), "The metal or plastic, such as metal, gold or plastic-jet-black.")
-        }),
-        &["pieces", "finish"],
-    );
     let of = object(
         &json!({
             "file": said(text(), "Path from the spec. The generated model when left out."),
@@ -389,7 +357,7 @@ fn model(what: &str) -> Value {
             "colors": said(by_name(&color()), "Colors by part id; an id ending in * is for every part that starts so."),
             "finishes": said(by_name(&text()), "The metal or plastic that each color of a file becomes, by the color as #rrggbb."),
             "remove_marks": said(list(&text()), "Ids of writing and signs to take off."),
-            "areas": said(list(&area), "Metals and plastics for bodies, volumes and faces.")
+            "areas": said(list(&area()), "Metals and plastics for bodies, volumes and faces.")
         }),
         &[],
     );

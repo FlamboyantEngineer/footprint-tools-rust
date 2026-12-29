@@ -1,8 +1,8 @@
 # Package families
 
-Main tests: [`tests/families.rs`](../crates/footprint-tools/tests/families.rs),
-[`tests/density.rs`](../crates/footprint-tools/tests/density.rs),
-[`tests/rules.rs`](../crates/footprint-tools/tests/rules.rs), and the tests of
+Main tests: [`tests/package/families.rs`](../crates/footprint-tools/tests/package/families.rs),
+[`tests/package/density.rs`](../crates/footprint-tools/tests/package/density.rs),
+[`tests/package/rules.rs`](../crates/footprint-tools/tests/package/rules.rs), and the tests of
 [`src/jedec.rs`](../crates/footprint-tools/src/jedec.rs).
 
 `family.type` names one. A missing row that has no default is `Error::MissingDimension`. A row in

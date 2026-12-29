@@ -113,7 +113,7 @@ impl Collector {
     pub(super) fn page(self, number: u32) -> Page {
         Page {
             number,
-            words: words(self.chars, Turn::Upright),
+            words: words(&self.chars, Turn::Upright),
             strokes: self.strokes,
         }
     }
@@ -123,7 +123,7 @@ impl Collector {
         let turns = [Turn::Upright, Turn::Up, Turn::Down, Turn::UpsideDown];
         let text = turns.map(|turn| {
             let page = Page {
-                words: words(self.chars.clone(), turn),
+                words: words(&self.chars, turn),
                 ..Page::default()
             };
             page.text()
@@ -314,10 +314,10 @@ fn advance(c: &str) -> f64 {
 }
 
 /// The words of the text that runs in one direction.
-fn words(mut chars: Vec<Char>, turn: Turn) -> Vec<Word> {
-    chars.retain(|c| c.turn == turn);
+fn words(chars: &[Char], turn: Turn) -> Vec<Word> {
+    let mut chars: Vec<&Char> = chars.iter().filter(|c| c.turn == turn).collect();
     chars.sort_by(|a, b| a.y.total_cmp(&b.y).then(a.x.total_cmp(&b.x)));
-    let mut lines: Vec<Vec<Char>> = Vec::new();
+    let mut lines: Vec<Vec<&Char>> = Vec::new();
     for ch in chars {
         match lines.last_mut() {
             Some(line) if (line[0].y - ch.y).abs() <= 0.3 * line[0].size.min(ch.size) => {
@@ -330,11 +330,11 @@ fn words(mut chars: Vec<Char>, turn: Turn) -> Vec<Word> {
     for mut line in lines {
         line.sort_by(|a, b| a.x.total_cmp(&b.x));
         let mut current: Option<Word> = None;
-        let mut last: Option<Char> = None;
+        let mut last: Option<&Char> = None;
         for ch in line {
             let space = ch.c.trim().is_empty();
-            let joins = (last.as_ref())
-                .is_some_and(|p| ch.x - p.end <= GAP * p.size && ch.x - p.x >= -0.2 * p.size);
+            let joins =
+                last.is_some_and(|p| ch.x - p.end <= GAP * p.size && ch.x - p.x >= -0.2 * p.size);
             if (space || !joins)
                 && let Some(w) = current.take()
             {

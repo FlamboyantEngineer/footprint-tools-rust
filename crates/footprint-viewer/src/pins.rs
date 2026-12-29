@@ -1,6 +1,7 @@
 //! The pins of the package under the pointer and those selected, in both views.
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use ecad_egui::{Highlight, Scene3dEvents, Scene3dView, ViewEvents};
 use ecad_model::{Board, Owner};
@@ -21,7 +22,7 @@ pub(crate) struct Pins {
     /// The board with the footprint, whose pads have the numbers.
     pub board: Board,
     /// The generated model as it is drawn, mesh by mesh; none for a supplied one.
-    pub view: Option<View>,
+    pub view: Option<Arc<View>>,
     /// The numbers of the selected pins.
     pub selected: BTreeSet<String>,
     /// The pin under the pointer in the last frame, and the one in this frame so far.
@@ -44,7 +45,7 @@ pub(crate) struct Pins {
 impl Pins {
     /// Takes another footprint. Its pins keep their selection by number. `inside` says that there is something
     /// in the body to see.
-    pub(crate) fn follow(&mut self, board: Board, view: Option<View>, inside: bool) {
+    pub(crate) fn follow(&mut self, board: Board, view: Option<Arc<View>>, inside: bool) {
         self.selected
             .retain(|n| board.pads.iter().any(|p| p.number == *n));
         // It is asked for to be seen.

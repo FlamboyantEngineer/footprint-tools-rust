@@ -87,11 +87,9 @@ jobs:
           clippy --locked -p footprint-tools --all-targets --features symbols -- -D warnings :::
           clippy --locked -p footprint-tools --no-default-features --features symbols -- -D warnings :::
           clippy --locked -p footprint-tools --all-targets --features symbols,models -- -D warnings :::
-          clippy --locked -p footprint-tools --all-targets --features kicad -- -D warnings :::
-          clippy --locked -p footprint-tools --all-targets --features altium -- -D warnings :::
           clippy --locked --workspace --all-features --all-targets -- -D warnings :::
           test --locked --workspace --all-features :::
-          test --locked -p footprint-tools --features models --test supplied :::
+          test --locked -p footprint-tools --features models --test package supplied:: :::
           test --locked -p footprint-tools --features symbols --test symbols :::
           doc --locked --workspace --all-features --no-deps :::
           clippy --locked --target wasm32-unknown-unknown -p footprint-viewer --lib -- -D warnings

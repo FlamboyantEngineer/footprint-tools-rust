@@ -42,7 +42,7 @@ RUSTDOCFLAGS="-D warnings" python ../pcb-dev.py footprint doc --locked --workspa
 
 - Follow the [code quality rules](https://github.com/FlamboyantEngineer/pcb-viewer-rust/blob/dev/docs/code-quality.md): finished work, comments that give reasons, no hidden
   failures, no copied blocks. Run `python3 scripts/check-slop.py` before every commit; CI runs it too.
-- Never weaken a lint or skip a test. The reference boards in `crates/footprint-tools/tests/explicit`
+- Never weaken a lint or skip a test. The reference boards in `crates/footprint-tools/tests/package/explicit`
   match exactly; change them only when the output is meant to change, and say so in the commit.
 - Every number of a spec comes from a person, a model or a PDF: check it in
   `crates/footprint-tools/src/validate.rs` and refuse it with `Error::Invalid`; nothing panics on it.

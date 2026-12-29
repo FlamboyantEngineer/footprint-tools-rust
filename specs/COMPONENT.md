@@ -1,6 +1,6 @@
 # Component models
 
-Main tests: [`tests/component/`](../crates/footprint-tools/tests/component/main.rs). Examples:
+Main tests: [`tests/package/component/`](../crates/footprint-tools/tests/package/component/mod.rs). Examples:
 [`component_drawing.rs`](../crates/footprint-tools/examples/component_drawing.rs) and
 [`component_ecad.rs`](../crates/footprint-tools/examples/component_ecad.rs).
 

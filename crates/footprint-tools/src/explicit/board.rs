@@ -9,11 +9,6 @@ use ecad_model::layer::{Layer, LayerSpan, Side};
 use super::fit::Pattern;
 use super::{Artwork, Error, Land, Paste, Population, Rule, Spec, Subject};
 
-const TOP: LayerSpan = LayerSpan {
-    from: Layer::TOP_COPPER,
-    to: Layer::TOP_COPPER,
-};
-
 /// Builds the board. The spec has passed [`super::limits::check`].
 pub(super) fn build(spec: &Spec, population: Population) -> Result<Board, Error> {
     let contacts: BTreeMap<&str, _> = spec.contacts.iter().map(|c| (c.id.as_str(), c)).collect();
@@ -65,7 +60,11 @@ fn pad(l: &Land) -> Pad {
         rotation: l.rotation.into(),
         shape: l.shape.clone(),
         size: l.size,
-        copper: Some(if through { LayerSpan::THROUGH } else { TOP }),
+        copper: Some(if through {
+            LayerSpan::THROUGH
+        } else {
+            LayerSpan::on(Layer::TOP_COPPER)
+        }),
         mask: l.mask,
         mask_margin: Some(l.mask_margin),
         paste: [inset.is_some(), false],
@@ -98,19 +97,15 @@ fn openings(l: &Land, pad: &Pad) -> Vec<Pad> {
 }
 
 fn draw(spec: &Spec, board: &mut Board) {
-    let graphic = |layer, shape, width| Graphic {
-        id: None,
-        layer,
-        shape,
-        stroke: Stroke {
+    let graphic = |layer, shape, width| {
+        let stroke = Stroke {
             width,
             ..Stroke::default()
-        },
-        filled: false,
-        component: Some(0),
-        net: None,
-        clear: false,
-        keepout: None,
+        };
+        Graphic {
+            component: Some(0),
+            ..Graphic::new(layer, shape, stroke)
+        }
     };
     let rect = |min, max| Shape::Rect {
         min,
@@ -124,25 +119,15 @@ fn draw(spec: &Spec, board: &mut Board) {
         Artwork::FABRICATION_STROKE,
     ));
     board.zones.extend(spec.keepouts.iter().map(|k| Zone {
-        settings: None,
-        id: None,
-        layer: Layer::KeepOut,
-        net: None,
-        outline: k.outline.clone(),
         holes: k.holes.clone(),
-        fill: Vec::new(),
-        priority: 0,
         keepout: Some(KeepOut::ALL),
         component: Some(0),
-        name: None,
+        ..Zone::new(Layer::KeepOut, k.outline.clone())
     }));
 
     let mut extent = board.bbox();
-    for p in board.pads.iter().filter(|p| p.mask_open(Side::Top)) {
-        let margin = p.mask_margin.unwrap_or_default();
-        for opening in p.placed_polygons(&p.mask_geometry(Side::Top), margin) {
-            extent.union(&opening.outline.bbox());
-        }
+    for opening in (board.pads.iter()).flat_map(|p| p.mask_polygons(Side::Top)) {
+        extent.union(&opening.outline.bbox());
     }
     let gap = spec.minima.copper_clearance + Artwork::SILK_STROKE;
     let (min, max) = (
@@ -218,10 +203,7 @@ fn place(board: &mut Board, component: Component) {
         }
         if let PadShape::Custom { polygons } = &mut p.shape {
             for polygon in polygons {
-                polygon.outline = polygon.outline.mapped(flip, true);
-                for hole in &mut polygon.holes {
-                    *hole = hole.mapped(flip, true);
-                }
+                *polygon = polygon.mapped(flip, true);
             }
         }
     }
