@@ -6,7 +6,7 @@ use serde_json::{Map, Value, json};
 
 use super::{Family, Form};
 use crate::kinds::{Positions, all};
-use crate::schema::{area, list, number, object, said, several, text};
+use crate::schema::{area, color, list, number, object, said, several, text};
 use crate::shape::drawings_schema;
 use crate::validate::MAX_VALUE;
 
@@ -47,13 +47,6 @@ fn dim() -> Value {
             "description": "[min, max] or [min, nom, max]; null for one that is not given."
         },
         object(&parts, &[])
-    ] })
-}
-
-fn color() -> Value {
-    json!({ "anyOf": [
-        said(text(), "#rrggbb, or a name such as black, red, amber or clear."),
-        { "type": "array", "items": { "type": "number", "minimum": 0, "maximum": 1 }, "minItems": 3, "maxItems": 4 }
     ] })
 }
 
@@ -241,11 +234,7 @@ fn body() -> Value {
         &json!({
             "at": said(point(), "Middle of the body from the origin, for the family custom only."),
             "color": color(),
-            "form": one_of(&[
-                "dog_bone", "cylinder", "glass", "can", "dome", "flat_top", "side_view", "open_tab",
-                "metal_back", "full_pack", "metal_case", "window", "lens", "shielded", "tower",
-                "corner", "base", "ceramic", "raised_cover", "flat_cover"
-            ]),
+            "form": { "type": "string", "enum": Form::ALL },
             "finish": said(one_of(&["clear", "diffused", "opaque"]), "Of the lens of a lamp."),
             "bands": { "type": "array", "items": color(), "maxItems": 6, "description": "Color bands of a resistor instead of those of its resistance." },
             "lead_color": color(),
@@ -293,7 +282,7 @@ fn footprint() -> Value {
     let hole = object(
         &json!({
             "at": said(point(), "Center."),
-            "diameter": said(size(), "Diameter; the width of a slot."),
+            "diameter": { "type": "number", "exclusiveMinimum": 0, "maximum": MAX_VALUE, "description": "Diameter; the width of a slot." },
             "slot_length": said(size(), "Length of a slot from end to end, more than its width."),
             "slot_rotation": said(number(), "Direction of a slot, degrees counter-clockwise from the x axis.")
         }),
@@ -430,7 +419,7 @@ mod tests {
 
     use super::{FAMILIES, schema};
     use crate::Spec;
-    use crate::spec::{Family, GUIDE};
+    use crate::spec::{Family, Form, GUIDE};
 
     /// Whether a value fits a schema of the few forms that are used here.
     fn fits(value: &Value, schema: &Value, at: &str) -> Result<(), String> {
@@ -582,6 +571,46 @@ mod tests {
         for typo in [json!({ "dim": {} }), json!({ "units": "cm" })] {
             assert!(fits(&typo, &schema, "spec").is_err(), "{typo}");
         }
+    }
+
+    /// FP-SPEC-1.6: `serde` names every form of the enum when it does not know one.
+    #[test]
+    fn the_schema_has_every_form_of_a_body() {
+        let error = serde_json::from_value::<Form>(json!("none")).unwrap_err();
+        let error = error.to_string();
+        let known: Vec<&str> = error.split('`').skip(3).step_by(2).collect();
+        assert!(known.contains(&"ceramic_lid"), "{error}");
+        let schema = schema();
+        assert_eq!(
+            schema["properties"]["body"]["properties"]["form"]["enum"],
+            json!(known)
+        );
+    }
+
+    /// FP-SPEC-1.6, FP-EDIT-1.4: a spec and an edit take the same colors, and no hole without a size.
+    #[test]
+    fn the_schemas_of_a_spec_and_of_an_edit_say_the_same_of_colors_and_holes() {
+        let (spec, edit) = (schema(), crate::edit::schema());
+        let of_spec = &spec["properties"]["body"]["properties"]["color"];
+        let model = &edit["properties"]["model"]["properties"];
+        assert_eq!(of_spec, &model["colors"]["additionalProperties"]);
+        let said = of_spec["anyOf"][0]["description"].as_str().unwrap();
+        assert!(
+            said.contains("#rrggbb") && said.contains("name such as black"),
+            "{said}"
+        );
+
+        let holes = &spec["properties"]["footprint"]["properties"]["holes"];
+        let diameter = &holes["items"]["properties"]["diameter"];
+        assert_eq!(
+            (&diameter["exclusiveMinimum"], diameter.get("minimum")),
+            (&json!(0), None)
+        );
+        let holes = &edit["properties"]["add_holes"]["items"]["properties"];
+        assert_eq!(
+            holes["diameter"]["minimum"],
+            json!(crate::validate::MIN_LENGTH)
+        );
     }
 
     /// FP-SPEC-1.6

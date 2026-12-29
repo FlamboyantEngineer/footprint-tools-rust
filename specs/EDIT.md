@@ -15,7 +15,7 @@ Main tests: the tests of [`src/edit.rs`](../crates/footprint-tools/src/edit.rs).
 - **FP-EDIT-1.3** Everything that cannot be done is an `EditError` with a sentence, and nothing is
   changed then. An edit that changes nothing is an error too.
 - **FP-EDIT-1.4** `edit::schema()` is the JSON Schema of an edit, with the limits of its numbers and the
-  names of the shapes, for a model that writes one.
+  names of the shapes, for a model that writes one. It says of colours what that of a spec does.
 - **FP-EDIT-1.5** An `EditError` has the kind of its reason, and the key of the edit and the item of its list
   when one of them is wrong. It can be written as data.
 

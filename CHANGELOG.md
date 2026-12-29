@@ -105,6 +105,8 @@ Results that differ without a compiler error:
 - Rows of a table in inches or mils that is read from a PDF are rounded to a nanometre, as those of a spec: 175 mil is
   4.445 and not 4.444999999999999.
 - A solid that is cut or joined can have a hole on the other side of an edge that a corner of the hole is exactly on.
+- `spec::schema()` has every `body.form`, `ceramic_lid` too, and refuses a mounting hole of diameter 0, as the spec
+  itself does. `edit::schema()` says that a color can be a name.
 - Descriptions of chips from `lookup` name the kind of part, as `Chip capacitor 0402 (1005 metric)`.
 
 ### Component models, reels and edits
