@@ -165,21 +165,14 @@ fn on_ceramic(
     ceramic: &Solid,
     metal: &[Solid],
 ) -> Result<Vec<Solid>, Error> {
-    let plan = |s: &Solid| {
-        let (lo, hi) = s.bounds();
-        Area {
-            lo: [lo[0], lo[1]],
-            hi: [hi[0], hi[1]],
-        }
-    };
     let (low, high) = ceramic.bounds();
-    let (body, middle) = (plan(ceramic), pkg.body.at);
+    let (body, middle) = (Area::of(ceramic), pkg.body.at);
     // One terminal can be made of several solids.
     let mut terminals: Vec<(&str, Area)> = Vec::new();
     for s in metal {
         match terminals.iter_mut().find(|(name, _)| *name == s.name) {
-            Some((_, area)) => *area = area.with(plan(s)),
-            None => terminals.push((&s.name, plan(s))),
+            Some((_, area)) => *area = area.with(Area::of(s)),
+            None => terminals.push((&s.name, Area::of(s))),
         }
     }
     let (left, right): (Vec<Area>, Vec<Area>) = (terminals.into_iter())

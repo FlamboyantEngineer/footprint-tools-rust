@@ -1774,15 +1774,7 @@ impl Solid {
 
     /// Bounding box.
     pub fn bounds(&self) -> (P3, P3) {
-        let mut lo = [f64::INFINITY; 3];
-        let mut hi = [f64::NEG_INFINITY; 3];
-        for v in &self.vertices {
-            for k in 0..3 {
-                lo[k] = lo[k].min(v[k]);
-                hi[k] = hi[k].max(v[k]);
-            }
-        }
-        (lo, hi)
+        crate::area::bounds(&self.vertices).into()
     }
 
     /// Enclosed volume (divergence theorem), positive for an outward-oriented shell.

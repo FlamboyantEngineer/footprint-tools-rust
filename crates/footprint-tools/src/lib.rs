@@ -95,6 +95,7 @@
     )
 )]
 
+mod area;
 mod boolean;
 pub mod carrier;
 pub mod codes;

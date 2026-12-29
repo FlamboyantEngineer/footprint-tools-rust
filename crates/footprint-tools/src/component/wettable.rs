@@ -109,6 +109,8 @@ fn flat(triangles: &[[P3; 3]]) -> Mesh {
     mesh
 }
 
+/// As [`crate::area::bounds`], but the two can differ in which of 0 and -0 they give, which is part of what
+/// a view holds.
 fn bounds<'a>(points: impl IntoIterator<Item = &'a P3>) -> [P3; 2] {
     let none = [[f64::INFINITY; 3], [f64::NEG_INFINITY; 3]];
     points.into_iter().fold(none, |[lo, hi], p| {

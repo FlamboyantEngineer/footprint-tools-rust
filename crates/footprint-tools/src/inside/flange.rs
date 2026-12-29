@@ -276,8 +276,7 @@ pub(super) fn build(
     ends.sort_by(|a, b| a.across.total_cmp(&b.across));
     let under = ends.iter().map(|e| e.depth[0]).reduce(f64::min);
 
-    let corners = ring.iter().map(|p| Area { lo: *p, hi: *p });
-    let metal = corners.reduce(Area::with).unwrap_or(plastic);
+    let metal = Area::around(ring).unwrap_or(plastic);
     // Where only the back of the metal shows, the rest of it is in the plastic.
     let shown = to - from;
     let least = under.unwrap_or(whole) - UNDER_LEADS;

@@ -9,6 +9,7 @@ use i_overlay::float::single::SingleFloatOverlay;
 use i_overlay::mesh::float::outline::offset::OutlineOffset;
 use i_overlay::mesh::float::style::OutlineStyle;
 
+use crate::area::bounds;
 use crate::inside::{INSULATOR, is_core};
 use crate::model::Model;
 use crate::solid::{Material, Solid, add, cross, dot, plane_axes, scale, signed_area};
@@ -72,7 +73,7 @@ pub(crate) fn without_walls(model: &Model) -> Vec<Solid> {
         out.faces.clear();
         out.holes.clear();
         for (f, face) in s.faces.iter().enumerate() {
-            let around = bounds(face.iter().map(|&k| s.vertices[k as usize]));
+            let around = bounds(face.iter().map(|&k| s.vertices[k as usize])).into();
             let near: Vec<_> = (others.iter())
                 .filter(|(_, own)| touch(around, *own))
                 .collect();
@@ -109,7 +110,7 @@ fn uncovered(s: &Solid, others: &[&Solid]) -> Solid {
     let mut changed = false;
     for (i, face) in s.faces.iter().enumerate() {
         let plane = Plane::of(s, face);
-        let around = bounds(face.iter().map(|&k| s.vertices[k as usize]));
+        let around = bounds(face.iter().map(|&k| s.vertices[k as usize])).into();
         let mut near = Vec::new();
         for (o, own) in others.iter().zip(&boxes) {
             if touch(around, *own) {
@@ -158,18 +159,6 @@ fn push(s: &mut Solid, outline: Vec<u32>, holes: Vec<Vec<u32>>) {
         s.holes.push(holes);
     }
     s.faces.push(outline);
-}
-
-fn bounds(points: impl Iterator<Item = P3>) -> (P3, P3) {
-    points.fold(
-        ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]),
-        |(lo, hi), p| {
-            (
-                [0, 1, 2].map(|k| lo[k].min(p[k])),
-                [0, 1, 2].map(|k| hi[k].max(p[k])),
-            )
-        },
-    )
 }
 
 /// The plane of a face, with axes in it such that the face is counter-clockwise.

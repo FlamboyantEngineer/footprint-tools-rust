@@ -740,12 +740,8 @@ pub(super) fn lead_frame(
         } else {
             crate::plan::rect([at - w, low, at + w, high])
         };
-        let mut ring: Vec<[f64; 2]> = ring.iter().map(|p| [side * p[0], p[1]]).collect();
-        if side < 0.0 {
-            ring.reverse();
-        }
         let shape = Shape::Plate {
-            ring,
+            ring: crate::plan::mirrored(ring, [side, 1.0]),
             holes: Vec::new(),
             from: -w,
             to: w,

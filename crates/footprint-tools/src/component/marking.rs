@@ -4,6 +4,7 @@
 use ecad_model::geometry::{Coord, to_mm as mm};
 
 use super::{Error, Finish, Geometry, NamedMesh, Nm3, Role, Rule, Subject};
+use crate::area::bounds;
 use crate::model::{PlacedMarking, marking_outline};
 use crate::solid::{Material, Solid};
 use crate::spec::Face;
@@ -110,7 +111,7 @@ pub fn text(
             return Err(Error::new(Rule::Range, Subject::Marking, detail));
         }
         None => {
-            let [from, to] = around(&ink(1.0));
+            let [from, to] = bounds(ink(1.0).iter().flatten().flatten());
             let room = [0, 1].map(|k| FILL * mm(high[k] - low[k]) / (to[k] - from[k]));
             room[0].min(room[1]).min(TEXT)
         }
@@ -151,17 +152,6 @@ pub fn print(
 
 fn nothing() -> Error {
     Error::new(Rule::Empty, Subject::Marking, "there is nothing to print")
-}
-
-fn around(ink: &[Vec<Vec<[f64; 2]>>]) -> [[f64; 2]; 2] {
-    let mut b = [[f64::INFINITY; 2], [f64::NEG_INFINITY; 2]];
-    for p in ink.iter().flatten().flatten() {
-        for k in 0..2 {
-            b[0][k] = b[0][k].min(p[k]);
-            b[1][k] = b[1][k].max(p[k]);
-        }
-    }
-    b
 }
 
 /// The solid named body, and its bounds.
@@ -280,7 +270,7 @@ fn inked(
 ) -> Marking {
     let z = mm(high[2]) + LIFT;
     let sheet = Solid::region_face("marking", finish.color, Material::Marking, ink, z);
-    let [from, to] = around(ink);
+    let [from, to] = bounds(ink.iter().flatten().flatten());
     Marking {
         surface: body.name.clone(),
         anchor: [

@@ -7,9 +7,11 @@ use ecad_draw::font::{self, Metrics, StrokeStyle};
 use ecad_model::geometry::{HAlign, VAlign};
 
 use crate::Error;
+use crate::area::joined;
 use crate::footprint::pin1_mirror;
 use crate::package::{Body, BodyKind, Lead, Outline, Package, PlateAxis, Section, Shape, Side};
 use crate::panel::Panel;
+use crate::plan;
 use crate::solid::{Curve, CurveShape, Material, Rgba, Solid};
 use crate::spec::{Face, Marking, Pin1Mark};
 
@@ -148,16 +150,7 @@ pub struct Model {
 impl Model {
     /// Bounds of every solid.
     pub fn bounds(&self) -> ([f64; 3], [f64; 3]) {
-        let mut lo = [f64::INFINITY; 3];
-        let mut hi = [f64::NEG_INFINITY; 3];
-        for s in &self.solids {
-            let (a, b) = s.bounds();
-            for k in 0..3 {
-                lo[k] = lo[k].min(a[k]);
-                hi[k] = hi[k].max(b[k]);
-            }
-        }
-        (lo, hi)
+        joined(self.solids.iter().map(|s| s.bounds().into())).into()
     }
 
     /// The model moved by this much, with its markings.
@@ -573,12 +566,7 @@ pub(crate) fn shape_solid(
                     (circle_of(*d, n), Some(d / 2.0))
                 }
                 Section::Flat { width, thickness } => (
-                    crate::plan::rect([
-                        -width / 2.0,
-                        -thickness / 2.0,
-                        width / 2.0,
-                        thickness / 2.0,
-                    ]),
+                    plan::rect([-width / 2.0, -thickness / 2.0, width / 2.0, thickness / 2.0]),
                     None,
                 ),
             };
@@ -697,18 +685,6 @@ fn inset(x: f64, y: f64, chamfer: f64, draft: f64) -> Vec<[f64; 2]> {
     ring
 }
 
-/// The ring of [`rect_ring`] with its cut corner where pin 1 is, `mirror` times the top left one.
-fn turned(mut ring: Vec<[f64; 2]>, mirror: [f64; 2]) -> Vec<[f64; 2]> {
-    for p in &mut ring {
-        *p = [p[0] * mirror[0], p[1] * mirror[1]];
-    }
-    // One reflection turns the ring around.
-    if mirror[0] * mirror[1] < 0.0 {
-        ring.reverse();
-    }
-    ring
-}
-
 /// A ring about the origin with a notch in the middle of each end along Y, `half` as wide as that
 /// from the middle and down to `floor` from it.
 fn notched(ring: &[[f64; 2]], half: f64, floor: f64) -> Vec<[f64; 2]> {
@@ -735,7 +711,7 @@ fn body_solids(b: &Body, palette: Palette, mirror: [f64; 2]) -> Vec<Solid> {
     };
     let mirror = if chamfer > 0.0 { mirror } else { [1.0; 2] };
     let placed = |ring: Vec<[f64; 2]>| -> Vec<[f64; 2]> {
-        (turned(ring, mirror).into_iter())
+        (plan::mirrored(ring, mirror).into_iter())
             .map(|p| [p[0] + b.at[0], p[1] + b.at[1]])
             .collect()
     };
@@ -826,7 +802,7 @@ fn body_solids(b: &Body, palette: Palette, mirror: [f64; 2]) -> Vec<Solid> {
         BodyKind::Ceramic { lid, rim } => {
             let edge = b.z1 - lid;
             let [x, y] = [b.x / 2.0 - rim, b.y / 2.0 - rim];
-            let cover = placed(crate::plan::rect([-x, -y, x, y]));
+            let cover = placed(plan::rect([-x, -y, x, y]));
             vec![
                 Solid::prism("body", color, Material::Body, &ring, b.z0, edge),
                 Solid::prism("lid", colors::CAN, Material::Metal, &cover, edge, b.z1),
@@ -1286,7 +1262,7 @@ mod tests {
         let lead = thicken(&line, 0.1);
         let mut ring = lead;
         ring.reverse();
-        let arcs = crate::plan::arcs(&ring);
+        let arcs = plan::arcs(&ring);
         assert_eq!(arcs.len(), 4, "{arcs:?}");
         assert_eq!(arcs.iter().filter(|a| a.concave).count(), 2);
         // No room for a bend: plain corners.
@@ -1376,7 +1352,7 @@ mod tests {
     fn inset_square() {
         // The same as moving the sides in, where the cut is long enough for that.
         for (chamfer, draft) in [(0.0, 0.1), (0.3, 0.1), (0.3, 0.0), (0.2, 0.3), (1.0, 0.2)] {
-            let grown = crate::plan::grow(&rect_ring(2.0, 3.0, chamfer), -draft);
+            let grown = plan::grow(&rect_ring(2.0, 3.0, chamfer), -draft);
             let r = inset(2.0, 3.0, chamfer, draft);
             assert_eq!(r.len(), grown.len());
             for (p, q) in r.iter().zip(&grown) {

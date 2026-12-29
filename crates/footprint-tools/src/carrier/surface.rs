@@ -3,8 +3,9 @@
 use std::f64::consts::TAU;
 
 use super::Finish;
+use crate::area::bounds;
 use crate::component::NamedMesh;
-use crate::solid::{Material, Mesh, P3, cross, normalize, sub};
+use crate::solid::{Material, Mesh, P3, cross, normalize, signed_area, sub};
 
 pub(super) type Xy = [f64; 2];
 
@@ -19,27 +20,6 @@ pub(super) fn polar(r: f64, angle: f64) -> Xy {
 pub(super) fn circle([x, y]: Xy, r: f64, segments: usize) -> Vec<Xy> {
     let at = |i| polar(r, TAU * i as f64 / segments as f64);
     (0..segments).map(at).map(|[u, v]| [x + u, y + v]).collect()
-}
-
-fn area(ring: &[Xy]) -> f64 {
-    (0..ring.len())
-        .map(|i| {
-            let (a, b) = (ring[i], ring[(i + 1) % ring.len()]);
-            a[0] * b[1] - a[1] * b[0]
-        })
-        .sum()
-}
-
-pub(super) fn bounds(points: impl Iterator<Item = P3>) -> [P3; 2] {
-    points.fold(
-        [[f64::INFINITY; 3], [f64::NEG_INFINITY; 3]],
-        |[lo, hi], p| {
-            [
-                [0, 1, 2].map(|k| lo[k].min(p[k])),
-                [0, 1, 2].map(|k| hi[k].max(p[k])),
-            ]
-        },
-    )
 }
 
 /// A surface under construction. Vertices are not shared between faces.
@@ -83,7 +63,7 @@ impl Surface {
         self.normals.extend(points.iter().map(|_| normal));
         for t in triangles.as_chunks::<3>().0 {
             let [a, b, c] = t.map(|i| points[i as usize]);
-            let left = area(&[a, b, c]) > 0.0;
+            let left = signed_area(&[a, b, c]) > 0.0;
             let [i, j, k] = t.map(|i| base + i);
             self.indices
                 .extend(if left == up { [i, j, k] } else { [i, k, j] });
@@ -95,7 +75,7 @@ impl Surface {
     pub(super) fn wall(&mut self, ring: &[Xy], z0: f64, z1: f64, outward: bool, round: bool) {
         let n = ring.len();
         let mut ring = ring.to_vec();
-        if (area(&ring) > 0.0) != outward {
+        if (signed_area(&ring) > 0.0) != outward {
             ring.reverse();
         }
         // The solid is on the left, so every side faces right.
