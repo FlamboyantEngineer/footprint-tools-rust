@@ -192,7 +192,7 @@ rows with a label for a form.
   columns, `PCGA` square pillars, `LGA` flat lands and `PGA` pins through the board. `staggered` leaves
   out every other position, and those of `BGAS` are always staggered: a full grid of balls is a `bga`. Positions are named as those of a BGA.
   Columns and pillars have the ceramic body of 2.6, the others with `body.form = "ceramic"`, and
-  otherwise a laminate with a mold cap: `BGAS` that of 2.6, `LGA` and `PGA` with a substrate of at most
+  otherwise a laminate with a mold cap: `BGAS` and the prefix `BGA` that of 2.6, `LGA` and `PGA` with a substrate of at most
   0.6 mm and a cap as large as it. `A` is measured from the board, for `PGA` too: a table that
   measures it from the underside of the body, as those of pin grid arrays do, needs the standoff
   (`Q` there, `A1` here) added to it. `L` is the length of the pins below the board's surface.

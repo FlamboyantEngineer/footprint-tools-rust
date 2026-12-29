@@ -115,9 +115,9 @@ Results that differ without a compiler error:
 - A draft from a datasheet has no markings and no values.
 - A package without room for the usual die is made without one, with a note. It was an error.
 - `footprint.paste_margin` changes the paste of a `bga` too. It had no effect there, without a note. The paste of a
-  BGA without it is as before.
-- A staggered BGA (`BGAS`) has the body of a full one: a substrate of at most 0.36 mm, where it had 0.6 mm, and from
-  18.5 mm up a ledge around the mold cap. The bodies of `LGA`, `CGA` and `PGA` are as before.
+  BGA without it is as before. One that leaves no paste on the lands is an error, as for the other families.
+- A staggered BGA (`BGAS`), or a `grid_array` with the prefix `BGA`, has the body of a full one: a substrate of at most
+  0.36 mm, where it had 0.6 mm, and from 18.5 mm up a ledge around the mold cap. The bodies of `LGA`, `CGA` and `PGA` are as before.
 - Rows of a table in inches or mils that is read from a PDF are rounded to a nanometre, as those of a spec: 175 mil is
   4.445 and not 4.444999999999999.
 - Names in STEP files keep their letters outside ASCII, which became `_`. They are written with the escapes of
