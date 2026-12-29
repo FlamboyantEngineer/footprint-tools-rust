@@ -161,6 +161,13 @@ pub struct HoleSlot {
 }
 
 impl HoleSlot {
+    /// A slot must still be longer than its drill after both round to board units.
+    pub(crate) fn is_drillable(self, width: f64) -> bool {
+        use ecad_model::geometry::mm;
+
+        self.length.is_finite() && self.rotation.is_finite() && mm(self.length) > mm(width)
+    }
+
     /// From the middle of a slot `width` wide to the centre of one of its round ends.
     #[must_use]
     pub fn arm(self, width: f64) -> [f64; 2] {

@@ -53,10 +53,12 @@ Main tests: the tests of [`src/edit.rs`](../crates/footprint-tools/src/edit.rs).
 - **FP-EDIT-2.6** A custom, chamfered or trapezoid pad takes a new size or corner only together with a
   new shape. A pad with another shape on some layers (a pad stack) takes no new size, shape or corner.
 - **FP-EDIT-2.7** `drill` changes the hole of a pad that has one. The straight part of a slot keeps its
-  length. `slot_length` makes the hole a slot, longer than wide, or changes the slot, and 0 makes it
+  length. `slot_length` makes the hole a slot, longer than wide after rounding to nanometres,
+  or changes the slot. Only an explicit 0 makes it
   round. `slot_rotation` turns a slot from the X axis of the pad. Sizes and holes are at least 0.001 mm,
   and after a new size, shape, corner or hole a plated pad has copper all around its hole. Checks
-  against rounded edges include the hole offset and both ends of a slot.
+  against rounded edges include the hole offset and both ends of a slot. In a pad stack the same
+  check applies to each rectangular, rounded, oval or circular land at its own offset.
 - **FP-EDIT-2.8** Pads of one number but of different kinds, such as an exposed pad and its vias, are not
   given one size, shape, corner or hole, whichever other pads the edit names. `at` chooses among them.
 - **FP-EDIT-2.9** A new pad copies everything else from the largest pad with the number `like`, as it was
