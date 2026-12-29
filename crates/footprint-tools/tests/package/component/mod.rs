@@ -12,3 +12,5 @@ mod reel;
 mod stored;
 mod style;
 mod view;
+
+pub use exchange::Step;

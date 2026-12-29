@@ -8,6 +8,12 @@ Errors and notes are data that a host can act on: a wrong field has its path, a 
 part fits its body, or the spec is refused. Folders of KiCad and Altium libraries come from the library, not only
 from `fptool`.
 
+### Smaller STEP files
+
+Generated packages share the geometry of repeated pins. Each pin keeps its name on its assembly
+occurrence. For a separate solid definition per pin, use `export::step::write_flat`. The STEP
+files of component drawings and simulation elements still give each solid its own definition.
+
 ### Files in a PDF
 
 `pdf::Document::files` lists the files attached to a PDF, and `file_bytes` reads one.

@@ -528,6 +528,41 @@ fn a_generated_model_takes_colors_by_solid() {
 
 #[cfg(feature = "step")]
 #[test]
+fn shared_pins_take_one_color_and_can_be_picked_separately() {
+    use footprint_tools::export::step;
+    use footprint_tools::spec::{Color, SuppliedModel};
+    use footprint_tools::supplied::ModelFile;
+
+    for id in ["SOT-23", "BGA-64-5x5-0.5"] {
+        let made = crate::common::outline(id);
+        let step = step::write(&made.model, &step::StepInfo::default());
+        let mut file = ModelFile::new("part.step", step.as_bytes());
+        let mut spec = SuppliedModel::default();
+        let footprint = &made.footprint;
+        let (plain, _) = file.place(&spec, footprint).expect("placed");
+        let parts = file.parts(&plain, footprint).expect("parts");
+        let pins = parts
+            .iter()
+            .find(|p| p.name.starts_with("pin_"))
+            .expect("pins");
+        assert_eq!(pins.pads.len(), footprint.lands.len(), "{id}");
+        spec.colors
+            .insert(pins.id.clone(), Color::Hex("#ff0000".into()));
+        let (red, _) = file.place(&spec, footprint).expect("coloured");
+        let view = file.view(&red, footprint).expect("view");
+        for pad in &pins.pads {
+            let mesh = view.meshes.iter().find(|m| m.contact.as_ref() == Some(pad));
+            assert_eq!(
+                mesh.map(|m| m.finish.color),
+                Some([1.0, 0.0, 0.0, 1.0]),
+                "{id} {pad}"
+            );
+        }
+    }
+}
+
+#[cfg(feature = "step")]
+#[test]
 fn a_supplied_step_file_takes_colors_by_part() {
     use ecad_model::board::ModelSource;
     use footprint_tools::spec::{Color, SuppliedModel};
@@ -535,7 +570,7 @@ fn a_supplied_step_file_takes_colors_by_part() {
 
     let g = make("jedec = \"SOT-23\"");
     let info = export::step::StepInfo::default();
-    let step = export::step::write(&g.model, &info).into_bytes();
+    let step = export::step::write_flat(&g.model, &info).into_bytes();
     let mut spec = SuppliedModel {
         file: "sot23.step".into(),
         rotation: Some([0.0; 3]),
@@ -585,7 +620,7 @@ fn a_step_file_in_latin_1_takes_colors() {
         name: "GehXuse".into(),
         ..export::step::StepInfo::default()
     };
-    let mut step = export::step::write(&g.model, &info).into_bytes();
+    let mut step = export::step::write_flat(&g.model, &info).into_bytes();
     let count = |bytes: &[u8]| bytes.windows(7).filter(|w| w == b"Geh\xe4use").count();
     let names: Vec<usize> = (0..step.len())
         .filter(|i| step[*i..].starts_with(b"GehXuse"))

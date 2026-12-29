@@ -79,7 +79,8 @@ on triangles and needs no feature. Reading files needs `models`, and STEP and IG
   and the numbers of its pads.
 - **FP-SUP-3.2** The id in a generated model is the solid's name. In a STEP file it is a number, `1`,
   and `1.1`, `1.2` for what stands on the faces of solid 1, such as pins and pegs. The same file always
-  gives the same ids.
+  gives the same ids. All placements of a shared STEP solid have one id and take the same colour.
+  To edit the colour of one generated pin, set it before export or write with `export::step::write_flat`.
 - **FP-SUP-3.3** A part belongs to a drilled pad when it reaches more than 0.1 mm below the board inside
   its hole, or lies within the land seen from above. The land of a surface pad belongs to the smallest
   part that comes within 0.1 mm of it.
