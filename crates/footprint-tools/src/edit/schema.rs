@@ -2,7 +2,7 @@
 
 use serde_json::{Value, json};
 
-use crate::schema::{area, number, object, said, several, text};
+use crate::schema::{area, color, number, object, said, several, text};
 use crate::shape::{DrawingLayer, drawings_schema};
 use crate::validate::{MAX_VALUE, MIN_LENGTH};
 
@@ -27,10 +27,6 @@ pub fn schema() -> Value {
         number.clone(),
         "Direction of a slot, degrees counter-clockwise from the x axis of the pad.",
     );
-    let color = json!({"anyOf":[
-        {"type":"string","description":"#rrggbb"},
-        {"type":"array","items":{"type":"number","minimum":0,"maximum":1},"minItems":3,"maxItems":4}
-    ]});
     let pad = object(
         &json!({
             "numbers":{"type":"array","items":text,"minItems":1,"description":"The numbers they have now, or * for every numbered pad."},
@@ -78,7 +74,7 @@ pub fn schema() -> Value {
             "rotation":said(several(&number, 3), "Degrees about X, then Y, then Z. For a new file, found when left out."),
             "offset":said(several(&number, 3), "Offset after the turn."),
             "scale":said(several(&number, 3), "Size against that of the file along X, Y and Z, before the turn; 1 for its own. A new file with it needs rotation and offset."),
-            "colors":{"type":"object","additionalProperties":color,"description":"Colors by part id; an id ending in * is for every part that starts so."},
+            "colors":{"type":"object","additionalProperties":color(),"description":"Colors by part id; an id ending in * is for every part that starts so."},
             "finishes":{"type":"object","additionalProperties":{"type":"string"},"description":"The metal or plastic, such as metal, gold or plastic-jet-black, that each color of a STEP or VRML model becomes, by the color as #rrggbb."},
             "remove_marks":{"type":"array","items":text,"description":"Ids of writing and signs to take off a STEP or VRML model."},
             "areas":{"type":"array","items":area(),"description":"Metals and plastics for bodies, volumes and faces of a STEP or VRML model, whatever their color. A later one goes over an earlier one."},

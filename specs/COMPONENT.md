@@ -164,6 +164,8 @@ A manufacturer's model for a generated footprint is [another thing](SUPPLIED-MOD
   the walls of the body that metal or the die lies against, whose own surface is there. `Faces::Seen`
   leaves out all that another solid covers, for a body that stays opaque. What is inside a package, and metal
   beside its body such as the flange of a TO-220, has no contact and no role.
+- **FP-COMP-7.4** `from_generated` looks for no other turns: the package stands as it was made. Its
+  `Diagnostics::alternatives` is empty, also when the package is symmetric. `from_ecad` lists them.
 
 ## 8. Styles of pins
 

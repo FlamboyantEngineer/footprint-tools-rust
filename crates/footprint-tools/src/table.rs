@@ -748,7 +748,7 @@ fn choose(page: &Page, groups: &[Group], raw: Vec<RawRow>) -> Extracted {
         }
         out.rows.push(Row {
             symbol: r.symbol,
-            dim: dim.scaled(unit.to_mm()),
+            dim: dim.to_mm(unit),
             text: r.text,
         });
     }
@@ -1234,5 +1234,33 @@ SOIC 8 LEADS             INCHES
         assert!((t.get("D").unwrap().minimum() - 4.8006).abs() < 1e-9);
         let (spec, _) = draft_spec(&found, "x");
         assert_eq!(spec.family, Some(Family::GullWingDual { pins: 8 }));
+    }
+    /// FP-DIM-3.2: a row of a table is what a spec with the same numbers in that unit has.
+    #[test]
+    fn rows_in_mils_are_rounded_as_those_of_a_spec() {
+        let text = "\
+SOIC 8 LEADS             MILS
+ DIM    MIN    MAX
+  A     53     69
+  b     13     20
+  D     175    197
+  E     228    244
+  E1    150    157
+  e     50 BSC
+  L     16     50
+";
+        let found = extract(&[Page::from_text(1, text)]).unwrap();
+        assert_eq!(found.unit, Unit::Mil);
+        assert_eq!(found.table().get("D").unwrap().min, Some(4.445));
+        let mils = Table::from_rows([
+            ("A", Dim::range(53.0, 69.0)),
+            ("b", Dim::range(13.0, 20.0)),
+            ("D", Dim::range(175.0, 197.0)),
+            ("E", Dim::range(228.0, 244.0)),
+            ("E1", Dim::range(150.0, 157.0)),
+            ("e", Dim::basic(50.0)),
+            ("L", Dim::range(16.0, 50.0)),
+        ]);
+        assert_eq!(found.table(), mils.to_mm(Unit::Mil));
     }
 }

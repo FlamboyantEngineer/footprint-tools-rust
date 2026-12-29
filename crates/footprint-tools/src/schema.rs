@@ -32,6 +32,14 @@ pub(crate) fn text() -> Value {
     json!({ "type": "string" })
 }
 
+/// A [`Color`](crate::spec::Color).
+pub(crate) fn color() -> Value {
+    json!({ "anyOf": [
+        said(text(), "#rrggbb, or a name such as black, red, amber or clear."),
+        { "type": "array", "items": { "type": "number", "minimum": 0, "maximum": 1 }, "minItems": 3, "maxItems": 4 }
+    ] })
+}
+
 /// A [`ModelArea`](crate::spec::ModelArea).
 pub(crate) fn area() -> Value {
     object(

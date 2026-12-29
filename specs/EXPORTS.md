@@ -26,7 +26,9 @@ All writers return bytes or text and cannot fail. Heights are measured from the 
   their transparency when it is not zero.
 - **FP-FILE-1.3** STEP: `StepInfo` gives the product name, the description and the time stamp. An empty
   name becomes `package` and an empty time stamp 2000-01-01, so that output is reproducible.
-  Characters outside ASCII become `_`.
+  Letters outside ASCII are written with the control directives of ISO 10303-21, in the product and in
+  the solids: `\X2\00E4\X0\` for one of the basic plane and `\X4\0001F600\X0\` for one above it.
+  Control characters become `_`.
 - **FP-FILE-1.4** VRML: one unit is 0.1 inch, as KiCad reads it. Every solid is a named shape. Curved
   ones carry normals.
 - **FP-FILE-1.5** glTF: one node and mesh per solid, one material per colour and plating. Leads are metallic. The

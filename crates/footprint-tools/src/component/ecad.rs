@@ -260,7 +260,8 @@ pub struct Diagnostics {
     pub orientation: Orientation,
     /// What was added after the entries' own transforms: nothing for [`Placement::Given`].
     pub pose: Pose,
-    /// Other ways to turn and move the placed models that fit as well.
+    /// Other ways to turn and move the placed models that fit as well. Empty for
+    /// [`from_generated`](super::from_generated), which knows how the package stands.
     pub alternatives: Vec<Pose>,
     /// The contacts that something stands on, in contact order.
     pub matches: Vec<Match>,
@@ -391,6 +392,17 @@ pub fn from_ecad(
     pinout: &Pinout,
     placement: &Placement,
 ) -> Result<Supplied, Error> {
+    placed(models, pinout, placement, true)
+}
+
+/// [`from_ecad`]. `turns` says whether to look for the other turns of models that keep their place,
+/// which takes half of the time.
+pub(super) fn placed(
+    models: &[EcadModel],
+    pinout: &Pinout,
+    placement: &Placement,
+    turns: bool,
+) -> Result<Supplied, Error> {
     super::drawing::contacts(
         &pinout.contacts,
         &pinout.first_contact,
@@ -433,7 +445,11 @@ pub fn from_ecad(
         Placement::Given => (
             Pose::default(),
             Orientation::Given,
-            other_turns(&triangles, &footprint),
+            if turns {
+                other_turns(&triangles, &footprint)
+            } else {
+                Vec::new()
+            },
         ),
         Placement::Inferred { turn, polarized } => {
             if turn.is_some_and(|t| t.iter().any(|v| !v.is_finite())) {

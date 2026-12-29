@@ -117,7 +117,7 @@ Main tests: [`tests/package/rules.rs`](../crates/footprint-tools/tests/package/r
 - **FP-PIN-6.1** The setting `paste` chooses rounded or square paste openings for rectangular lands,
   apart from the corners of their copper. Drawn shapes other than rectangles keep their own.
 - **FP-PIN-6.2** `footprint.paste_margin` grows (or, negative, shrinks) the paste of the family's lead
-  lands on every edge. One that leaves no paste on a land is an error.
+  lands on every edge, those of balls too. One that leaves no paste on a land is an error.
 
 ## Known gaps
 

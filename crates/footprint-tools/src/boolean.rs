@@ -6,6 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use ecad_model::plane2d::ring_contains;
 use i_overlay::core::fill_rule::FillRule;
 use i_overlay::core::overlay_rule::OverlayRule;
 use i_overlay::float::single::SingleFloatOverlay;
@@ -632,16 +633,9 @@ impl Points {
         }
         for hole in holes {
             let within = |outline: &[u32]| {
-                hole.iter().filter(|i| !outline.contains(i)).any(|i| {
-                    let p = flat(*i);
-                    let next = outline.iter().cycle().skip(1);
-                    let crossed = outline.iter().zip(next).filter(|(a, b)| {
-                        let (a, b) = (flat(**a), flat(**b));
-                        (a[1] > p[1]) != (b[1] > p[1])
-                            && p[0] < a[0] + (p[1] - a[1]) / (b[1] - a[1]) * (b[0] - a[0])
-                    });
-                    crossed.count() % 2 == 1
-                })
+                let ring: Vec<P2> = outline.iter().map(|i| flat(*i)).collect();
+                let mut apart = hole.iter().filter(|i| !outline.contains(i));
+                apart.any(|i| ring_contains(&ring, flat(*i)))
             };
             if let Some((_, own)) = outlines.iter_mut().find(|(o, _)| within(o)) {
                 own.push(hole);
@@ -740,5 +734,32 @@ mod tests {
         let die = block([1.0 + 2e-9, 1.0, 1.0], [2.0, 3.0, 2.0]);
         let made = cut(&body, &[&pad, &die]).expect("closed");
         assert!(near(made.volume(), 64.0 - 8.0), "{}", made.volume());
+    }
+    #[test]
+    fn a_hole_that_touches_an_island_within_it_is_not_the_islands() {
+        // The hole has a corner on the right side of the island, within rounding of it.
+        let island = [[0.1, -1.0], [0.8, 1.1], [-1.0, 0.0]];
+        let hole = [
+            [0.6, 0.5],
+            [3.0, -3.0],
+            [-3.0, -3.0],
+            [-3.0, 3.0],
+            [3.0, 3.0],
+        ];
+        let around = [[-5.0, -5.0], [5.0, -5.0], [5.0, 5.0], [-5.0, 5.0]];
+        let up = [0.0, 0.0, 1.0];
+        let (u, v) = plane_axes(up);
+        let points = [&island[..], &around, &hole, &[[7.0, 0.0], [8.0, 0.0]]];
+        let points = points.concat().into_iter();
+        let points = Points {
+            all: points.map(|[x, y]| add(scale(u, x), scale(v, y))).collect(),
+            ..Points::default()
+        };
+        // The last ring goes there and back, so that the rings are put together anew.
+        let [island, around, hole, thin] =
+            [0..3, 3..7, 7..12, 12..14].map(Iterator::collect::<Vec<u32>>);
+        let rings = vec![island.clone(), around.clone(), hole.clone(), thin];
+        let made = points.parted(rings, up);
+        assert_eq!(made, [(island, vec![]), (around, vec![hole])]);
     }
 }

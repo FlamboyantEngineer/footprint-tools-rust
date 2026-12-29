@@ -205,6 +205,22 @@ impl Dim {
         }
     }
 
+    /// The row converted to millimetres from `unit`, on a nanometre grid. One in millimetres stays as
+    /// it is.
+    pub(crate) fn to_mm(self, unit: Unit) -> Dim {
+        if unit == Unit::Mm {
+            return self;
+        }
+        let k = unit.to_mm();
+        let mm = |v: f64| (v * k * 1e6).round() / 1e6;
+        Dim {
+            min: self.min.map(mm),
+            nom: self.nom.map(mm),
+            max: self.max.map(mm),
+            ..self
+        }
+    }
+
     /// Parses the text of a table row's value cells: `0.80 0.90 1.00`, `0.80 - 1.00`,
     /// `0.50 BSC`, `0.20 REF`, `1.75 MAX`, `0.10 MIN`, `0.90 ±0.10`, `-- 0.90 1.00` (a dash
     /// or `-` stands for an empty cell when there are three cells). `None` for values out of
@@ -475,27 +491,12 @@ impl Table {
             .ok_or_else(|| crate::Error::MissingDimension(symbol.to_owned()))
     }
 
-    /// The picked value of a symbol, or `default` when the row is missing.
-    pub fn value_or(&self, symbol: &str, pick: Pick, default: f64) -> f64 {
-        self.get(symbol).map_or(default, |d| d.pick(pick))
-    }
-
     /// The table converted to millimetres from `unit`, on a nanometre grid: 175 mil and 4.445 mm
     /// are then the same number, and round to the same name.
     #[must_use]
     pub fn to_mm(&self, unit: Unit) -> Table {
-        if unit == Unit::Mm {
-            return self.clone();
-        }
-        let k = unit.to_mm();
-        let mm = |v: f64| (v * k * 1e6).round() / 1e6;
-        let row = |d: &Dim| Dim {
-            min: d.min.map(mm),
-            nom: d.nom.map(mm),
-            max: d.max.map(mm),
-            ..*d
-        };
-        Table(self.0.iter().map(|(s, d)| (s.clone(), row(d))).collect())
+        let rows = self.0.iter().map(|(s, d)| (s.clone(), d.to_mm(unit)));
+        Table(rows.collect())
     }
 
     /// Fills rows missing here, or without any value, from `defaults` (a JEDEC outline under a
