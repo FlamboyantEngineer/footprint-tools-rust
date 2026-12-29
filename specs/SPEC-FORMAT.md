@@ -1,6 +1,6 @@
 # Package spec file
 
-Main tests: [`tests/invalid_specs.rs`](../crates/footprint-tools/tests/invalid_specs.rs), the tests
+Main tests: [`tests/package/invalid_specs.rs`](../crates/footprint-tools/tests/package/invalid_specs.rs), the tests
 of [`src/spec.rs`](../crates/footprint-tools/src/spec.rs), and every file in
 [`examples/specs/`](../examples/specs), which the tests generate from.
 

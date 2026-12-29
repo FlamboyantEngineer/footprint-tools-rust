@@ -2,7 +2,7 @@
 
 The main tests are in [`src/export/step.rs`](../crates/footprint-tools/src/export/step.rs),
 [`src/export/wrl.rs`](../crates/footprint-tools/src/export/wrl.rs),
-[`tests/settings.rs`](../crates/footprint-tools/tests/settings.rs) and
+[`tests/package/settings.rs`](../crates/footprint-tools/tests/package/settings.rs) and
 [`src/ecad.rs`](../crates/footprint-tools/src/ecad.rs).
 
 All writers return bytes or text and cannot fail. Heights are measured from the board's surface.

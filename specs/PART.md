@@ -1,6 +1,6 @@
 # Drawing a part
 
-Main tests: [tests/part.rs](../crates/footprint-tools/tests/part.rs).
+Main tests: [tests/symbols/part.rs](../crates/footprint-tools/tests/symbols/part.rs).
 
 `part::draw(symbol, footprint, files, settings)` makes what a proposal for a new part describes. It needs the
 feature `symbols`, and `models` to place a manufacturer's 3D model.

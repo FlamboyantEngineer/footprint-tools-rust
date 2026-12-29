@@ -1,7 +1,7 @@
 # Reading datasheets
 
-Main tests: [`tests/pdf_document.rs`](../crates/footprint-tools/tests/pdf_document.rs),
-[`tests/pdf_tables.rs`](../crates/footprint-tools/tests/pdf_tables.rs), and the tests of
+Main tests: [`tests/pdf/document.rs`](../crates/footprint-tools/tests/pdf/document.rs),
+[`tests/pdf/tables.rs`](../crates/footprint-tools/tests/pdf/tables.rs), and the tests of
 [`src/table.rs`](../crates/footprint-tools/src/table.rs) and
 [`src/drawing.rs`](../crates/footprint-tools/src/drawing.rs).
 

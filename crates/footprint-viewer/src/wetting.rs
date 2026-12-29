@@ -5,7 +5,8 @@ use std::collections::BTreeSet;
 use eframe::egui;
 use egui::{Color32, RichText};
 use footprint_tools::elements::{Surface, SurfaceClass};
-use rusty_components::Theme;
+
+use crate::legend::framed;
 
 /// The wettable surfaces of the package shown.
 #[derive(Default)]
@@ -41,46 +42,28 @@ impl Wetting {
             (Some(pin), 1) => format!("Pin {pin}"),
             (Some(_), n) => format!("{n} pins"),
         };
-        let theme = Theme::of(ui);
-        egui::Area::new(ui.scope_id().with("wettable-legend"))
-            .order(egui::Order::Middle)
-            .movable(false)
-            .interactable(false)
-            .constrain_to(view)
-            .pivot(egui::Align2::RIGHT_BOTTOM)
-            .fixed_pos(egui::Align2::RIGHT_BOTTOM.pos_in_rect(&view.shrink(10.0)))
-            .show(ui.ctx(), |ui| {
-                egui::Frame::new()
-                    .fill(theme.surface())
-                    .stroke(egui::Stroke::new(1.0, theme.border()))
-                    .corner_radius(4)
-                    .inner_margin(8)
-                    .show(ui, |ui| {
-                        let text = |t: String| {
-                            egui::Label::new(RichText::new(t).size(12.0)).selectable(false)
-                        };
-                        egui::Grid::new("wettable-classes")
-                            .num_columns(3)
-                            .spacing([8.0, 4.0])
-                            .show(ui, |ui| {
-                                ui.label("");
-                                ui.add(text(whose));
-                                ui.add(text("mm²".to_owned()));
-                                ui.end_row();
-                                for (class, area) in rows {
-                                    let [r, g, b, _] =
-                                        class.color().map(|v| (v * 255.0).round() as u8);
-                                    let size = egui::Vec2::splat(12.0);
-                                    let (swatch, _) =
-                                        ui.allocate_exact_size(size, egui::Sense::hover());
-                                    let color = Color32::from_rgb(r, g, b);
-                                    ui.painter().rect_filled(swatch, 2.0, color);
-                                    ui.add(text(class.label().to_owned()));
-                                    ui.add(text(format!("{area:.3}")));
-                                    ui.end_row();
-                                }
-                            });
-                    });
-            });
+        let area = egui::Area::new(ui.scope_id().with("wettable-legend")).interactable(false);
+        framed(ui, view, egui::Align2::RIGHT_BOTTOM, area, 8, |ui| {
+            let text = |t: String| egui::Label::new(RichText::new(t).size(12.0)).selectable(false);
+            egui::Grid::new("wettable-classes")
+                .num_columns(3)
+                .spacing([8.0, 4.0])
+                .show(ui, |ui| {
+                    ui.label("");
+                    ui.add(text(whose));
+                    ui.add(text("mm²".to_owned()));
+                    ui.end_row();
+                    for (class, area) in rows {
+                        let [r, g, b, _] = class.color().map(|v| (v * 255.0).round() as u8);
+                        let size = egui::Vec2::splat(12.0);
+                        let (swatch, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+                        let color = Color32::from_rgb(r, g, b);
+                        ui.painter().rect_filled(swatch, 2.0, color);
+                        ui.add(text(class.label().to_owned()));
+                        ui.add(text(format!("{area:.3}")));
+                        ui.end_row();
+                    }
+                });
+        });
     }
 }

@@ -24,29 +24,41 @@ pub(crate) fn beside(view: egui::Rect) -> egui::Rect {
     )
 }
 
-/// Draws a list over `view`. `list` is given how high its rows can be.
-fn over(ui: &egui::Ui, view: egui::Rect, id: &str, list: impl FnOnce(&mut egui::Ui, f32)) {
+/// Shows `add` in a frame that `area` holds in a corner of `view`.
+pub(crate) fn framed(
+    ui: &egui::Ui,
+    view: egui::Rect,
+    corner: egui::Align2,
+    area: egui::Area,
+    margin: i8,
+    add: impl FnOnce(&mut egui::Ui),
+) {
     let theme = Theme::of(ui);
-    egui::Area::new(ui.scope_id().with(id))
-        .order(egui::Order::Middle)
+    area.order(egui::Order::Middle)
         .movable(false)
         .constrain_to(view)
-        .pivot(egui::Align2::RIGHT_TOP)
-        .fixed_pos(egui::Align2::RIGHT_TOP.pos_in_rect(&view.shrink(10.0)))
+        .pivot(corner)
+        .fixed_pos(corner.pos_in_rect(&view.shrink(10.0)))
         .show(ui.ctx(), |ui| {
             egui::Frame::new()
                 .fill(theme.surface())
                 .stroke(egui::Stroke::new(1.0, theme.border()))
                 .corner_radius(4)
-                .inner_margin(2)
-                .show(ui, |ui| {
-                    ui.set_width(width(view));
-                    Disclosure::new("Layers", "Layers")
-                        .indicator_position(IndicatorPosition::End)
-                        .default_expanded(true)
-                        .show(ui, |ui| list(ui, (view.height() - 100.0).max(32.0)));
-                });
+                .inner_margin(margin)
+                .show(ui, add);
         });
+}
+
+/// Draws a list over `view`. `list` is given how high its rows can be.
+fn over(ui: &egui::Ui, view: egui::Rect, id: &str, list: impl FnOnce(&mut egui::Ui, f32)) {
+    let area = egui::Area::new(ui.scope_id().with(id));
+    framed(ui, view, egui::Align2::RIGHT_TOP, area, 2, |ui| {
+        ui.set_width(width(view));
+        Disclosure::new("Layers", "Layers")
+            .indicator_position(IndicatorPosition::End)
+            .default_expanded(true)
+            .show(ui, |ui| list(ui, (view.height() - 100.0).max(32.0)));
+    });
 }
 
 /// Shows the courtyard of a new view, and not what only the makers of the board need.
