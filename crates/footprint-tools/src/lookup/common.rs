@@ -1,5 +1,8 @@
 //! Names as datasheets, distributors and the KiCad libraries write them.
 
+use std::collections::{BTreeSet, HashMap};
+use std::sync::OnceLock;
+
 use super::ipc::share;
 use super::{Candidate, Named, Note, complete, standard, unknown};
 use crate::Error;
@@ -173,6 +176,22 @@ pub(super) fn plain(o: &Outline) -> Candidate {
     standard(o, &n)
 }
 
+/// The outlines by the keys of their ids and other names, in the order they have.
+fn by_key() -> &'static HashMap<String, Vec<&'static Outline>> {
+    static KEYS: OnceLock<HashMap<String, Vec<&'static Outline>>> = OnceLock::new();
+    KEYS.get_or_init(|| {
+        let mut keys: HashMap<String, Vec<&Outline>> = HashMap::new();
+        for o in jedec::outlines() {
+            // Its id and another name can have the same key.
+            let own: BTreeSet<String> = o.aliases().chain([o.id.as_str()]).map(key).collect();
+            for k in own {
+                keys.entry(k).or_default().push(o);
+            }
+        }
+        keys
+    })
+}
+
 /// What a KiCad name says about the kind of part before its package, as in `D_DO-35` and
 /// `R_Axial_DIN0207`.
 const LEADING: &[&str] = &[
@@ -187,7 +206,6 @@ pub(super) fn outlines(text: &str) -> Result<Vec<Candidate>, Error> {
     let sized = text
         .split('_')
         .any(|w| w.starts_with('W') || sizes(w).is_some_and(|v| v.len() > 1));
-    let all = jedec::outlines();
     let mut from = text;
     loop {
         let mut head = from;
@@ -198,12 +216,11 @@ pub(super) fn outlines(text: &str) -> Result<Vec<Candidate>, Error> {
                 .trim_end_matches('M')
                 .bytes()
                 .all(|c| c.is_ascii_digit());
-            let found: Vec<&Outline> = all
-                .iter()
+            let found: Vec<&Outline> = (by_key().get(&want).into_iter().flatten())
+                .copied()
                 .filter(|_| !chip)
                 // A size behind the name of a kind says which of its packages it is.
                 .filter(|o| head == from || !sized || o.kinds().is_empty())
-                .filter(|o| key(&o.id) == want || o.aliases().any(|a| key(a) == want))
                 .collect();
             if !found.is_empty() {
                 return with(&found, from.strip_prefix(head).unwrap_or_default());

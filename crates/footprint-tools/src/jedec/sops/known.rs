@@ -2,8 +2,8 @@
 //! for the board to cool, thinner bodies and more sizes.
 
 use super::super::leaded::TSSOP;
-use super::super::{Outline, Rows, THIN_EXIT, bsc, max, n, r, tol};
-use super::{Group, Size, inches3, without};
+use super::super::{Outline, Rows, THIN_EXIT, bsc, inches3, max, n, r, tol};
+use super::{Group, Size, without};
 
 /// The standards give the least size of a pad, or leave a wide range.
 const PAD: &[&str] = &["D2", "E2"];
@@ -34,7 +34,6 @@ fn low(high: f64, standoff: f64, least: f64) -> Rows {
 fn soic() -> Vec<Outline> {
     let b = r(0.31, 0.51);
     let g = Group {
-        id: "MS-012",
         standard: "JEDEC MS-012",
         kinds: &["SOIC", "SO", "SOP", "SOIC-N", "SOICN"],
         rows: vec![
@@ -81,7 +80,6 @@ fn soic() -> Vec<Outline> {
         ),
     ]));
     let g = Group {
-        id: "MS-013",
         standard: "JEDEC MS-013",
         kinds: &["SOIC", "SO", "SOP", "SOIC-W", "SOICW"],
         rows: vec![
@@ -125,7 +123,6 @@ fn soic() -> Vec<Outline> {
 /// MO-137 with metal below.
 fn ssop() -> Vec<Outline> {
     let g = Group {
-        id: "MO-137",
         standard: "JEDEC MO-137",
         kinds: &["QSOP", "SSOP", "HSSOP"],
         rows: vec![
@@ -157,7 +154,6 @@ fn ssop() -> Vec<Outline> {
 /// MO-187.
 fn msop() -> Vec<Outline> {
     let g = Group {
-        id: "MO-187",
         standard: "JEDEC MO-187",
         kinds: &["MSOP", "HMSOP", "VSSOP", "HVSSOP", "TSSOP"],
         rows: vec![
@@ -209,7 +205,6 @@ fn msop() -> Vec<Outline> {
 /// MS-024: the bodies with leads left out, and the longer ones.
 fn tsop() -> Vec<Outline> {
     let g = Group {
-        id: "MS-024",
         standard: "JEDEC MS-024",
         kinds: &["TSOP-II", "TSOP"],
         rows: vec![
@@ -245,7 +240,6 @@ fn tsop() -> Vec<Outline> {
 /// MO-153 with metal below, and its narrow body.
 fn tssop() -> Vec<Outline> {
     let group = |width: f64, a1| Group {
-        id: "MO-153",
         standard: "JEDEC MO-153",
         kinds: &["HTSSOP", "TSSOP"],
         rows: vec![

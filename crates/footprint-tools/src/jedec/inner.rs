@@ -1,7 +1,7 @@
 //! Outlines with terminals that a family does not place: a second row inside the first, corners,
 //! and large terminals of a shape of their own.
 
-use super::{Outline, bsc, inch, n, outline, r, tol};
+use super::{Outline, bsc, inch, inches_tol, n, outline, r, tol};
 use crate::dim::Dim;
 use crate::package::Side;
 use crate::spec::{CustomPad, Family, Terminal};
@@ -320,7 +320,6 @@ fn joined() -> Vec<Outline> {
 
 /// Ceramic bodies with three metal plates under them by TO-276.
 fn ceramic() -> Vec<Outline> {
-    let within = |v: f64, t: f64| Dim::new(inch(v - t), inch(v), inch(v + t));
     // All in inches: height, body along X and Y, the large plate, the small ones and their
     // distance from the middle.
     [
@@ -368,7 +367,7 @@ fn ceramic() -> Vec<Outline> {
                 terminals: vec![terminal(
                     edge,
                     inch(at),
-                    within(wide, 0.005),
+                    inches_tol(wide, 0.005),
                     tol(margin + inch(long), 0.127),
                     margin,
                 )],
@@ -387,11 +386,11 @@ fn ceramic() -> Vec<Outline> {
                 prefix: "TRXLCC".into(),
             },
             vec![
-                ("A", within(a, 0.006)),
-                ("A1", within(0.015, 0.005)),
+                ("A", inches_tol(a, 0.006)),
+                ("A1", inches_tol(0.015, 0.005)),
                 ("A3", bsc(0.55)),
-                ("D", within(x, 0.005)),
-                ("E", within(y, 0.005)),
+                ("D", inches_tol(x, 0.005)),
+                ("E", inches_tol(y, 0.005)),
             ],
         )
         .names(match v {

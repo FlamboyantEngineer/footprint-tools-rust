@@ -2,11 +2,11 @@
 
 mod patterns;
 
-use super::{BGA, Outline, bsc, max, n, outline, r, tol};
+use super::{BGA, Outline, bsc, inches, max, n, outline, tol};
 use crate::dim::Dim;
 use crate::family::bga_row_name;
 use crate::spec::{Family, Form};
-use patterns::{PATTERNS, Pattern};
+use patterns::{PATTERNS, Registration};
 
 pub(super) fn all() -> Vec<Outline> {
     let mut out = usual();
@@ -18,10 +18,13 @@ pub(super) fn all() -> Vec<Outline> {
         }
         out.push(o);
     };
-    for p in PATTERNS {
-        let missing = || p.missing.split_whitespace().map(str::to_owned).collect();
-        for body in p.bodies {
-            add(balls(p, *body, missing()), p.grid);
+    for registration in PATTERNS {
+        for (grid, bodies, missing) in registration.patterns {
+            let one = registration.pattern(*grid);
+            for body in *bodies {
+                let missing = missing.split_whitespace().map(str::to_owned).collect();
+                add(balls(&one, *body, missing), one.grid);
+            }
         }
     }
     for p in SQUARE {
@@ -74,6 +77,31 @@ fn stand(b: f64) -> Dim {
     tol(nominal, if b < 0.25 { 0.03 } else { 0.05 })
 }
 
+/// A pattern of balls.
+struct Pattern {
+    standard: &'static str,
+    /// Columns and rows.
+    grid: [usize; 2],
+    /// Pitch between columns and between rows.
+    pitch: [f64; 2],
+    /// Diameter of a ball and its tolerance.
+    ball: [f64; 2],
+    /// Greatest height.
+    high: f64,
+}
+
+impl Registration {
+    fn pattern(&self, grid: [usize; 2]) -> Pattern {
+        Pattern {
+            standard: self.standard,
+            grid,
+            pitch: self.pitch,
+            ball: self.ball,
+            high: self.high,
+        }
+    }
+}
+
 /// A ball grid of a registration.
 fn balls(p: &Pattern, [x, y]: [f64; 2], missing: Vec<String>) -> Outline {
     let [cols, rows] = p.grid;
@@ -90,14 +118,14 @@ fn balls(p: &Pattern, [x, y]: [f64; 2], missing: Vec<String>) -> Outline {
         format!("{ex:?}")
     } else {
         dims.extend([("eE", bsc(ex)), ("eD", bsc(ey))]);
-        format!("{}x{}", mm(ex), mm(ey))
+        format!("{ex}x{ey}")
     };
     let mut o = outline("", p.standard, "", Family::Bga { rows, cols }, dims)
         .classes(BGA)
         .typical(&["A", "A1"])
         .missing(missing);
-    let count = o.pin_count();
-    o.id = format!("BGA-{count}-{}x{}-{pitch}", mm(x), mm(y));
+    let count = o.count_leads();
+    o.id = format!("BGA-{count}-{x}x{y}-{pitch}");
     let sizes = format!("{x} x {y} mm body, {} mm pitch", pitch.replace('x', " x "));
     o.description = if count == rows * cols {
         format!("BGA, {cols} x {rows} balls, {sizes}")
@@ -124,8 +152,6 @@ impl Series {
             pitch: [self.pitch; 2],
             ball: self.ball,
             high: self.high,
-            bodies: &[],
-            missing: "",
         }
     }
 }
@@ -399,7 +425,7 @@ const fn of(standard: &'static str, grid: [usize; 2], body: [f64; 2], pitch: f64
 impl Ceramic {
     fn name(&self, kind: &str) -> (String, String) {
         let ([cols, rows], [x, y], e) = (self.grid, self.body, self.pitch);
-        let id = format!("{kind}-{}-{}x{}-{e:?}", cols * rows, mm(x), mm(y));
+        let id = format!("{kind}-{}-{x}x{y}-{e:?}", cols * rows);
         (id, format!("{x} x {y} mm body, {e} mm pitch"))
     }
 }
@@ -538,12 +564,6 @@ fn columns() -> impl Iterator<Item = Outline> {
     })
 }
 
-/// Inches in millimetres.
-fn inches(from: f64, to: f64) -> Dim {
-    let mm = |v: f64| (v * 25.4 * 1000.0).round() / 1000.0;
-    r(mm(from), mm(to))
-}
-
 /// Ceramic pin grid arrays on standoffs, 2.54 mm between pins, which stand in rings around the
 /// cavity.
 fn pins() -> impl Iterator<Item = Outline> {
@@ -584,15 +604,10 @@ fn pins() -> impl Iterator<Item = Outline> {
         .missing(vec![inside([m, m], rings)]);
         o.description = format!(
             "PGA-{}, {m} x {m} grid, 2.54 mm pitch, ceramic",
-            o.pin_count()
+            o.count_leads()
         );
         o
     })
-}
-
-/// A length as an id has it: whole numbers without decimals.
-fn mm(v: f64) -> String {
-    format!("{v}")
 }
 
 /// The usual ball of a pitch, and how high it holds the body.
@@ -645,7 +660,7 @@ fn usual() -> Vec<Outline> {
     .map(|(cols, rows, bx, by, ball, a, standard)| {
         let Ball { e, b, a1 } = *ball;
         outline(
-            format!("BGA-{}-{}x{}-{e:?}", rows * cols, mm(bx), mm(by)),
+            format!("BGA-{}-{bx}x{by}-{e:?}", rows * cols),
             standard,
             format!("BGA, {cols} x {rows} balls, {bx} x {by} mm body, {e} mm pitch"),
             Family::Bga { rows, cols },
