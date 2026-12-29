@@ -56,14 +56,8 @@ impl Lead {
     /// Where the lead stands on the board, or goes through it.
     fn seat(&self) -> Foot {
         let row = |side: crate::package::Side, along: f64, width: f64, from: f64, to: f64| {
-            let (o, a) = (side.out(), side.along());
-            let mid = f64::midpoint(from, to);
-            let size = if o[0] == 0.0 {
-                [width, to - from]
-            } else {
-                [to - from, width]
-            };
-            let center = [o[0] * mid + a[0] * along, o[1] * mid + a[1] * along];
+            let center = side.at(f64::midpoint(from, to), along);
+            let size = side.size(to - from, width);
             Foot::about(center, size, false)
         };
         match self {

@@ -71,16 +71,12 @@ pub(super) fn outline([x, y]: [f64; 2], bites: &[Bite], cuts: [f64; 4]) -> Vec<[
         [cuts[2], cuts[3]],
         [cuts[3], cuts[0]],
     ]) {
-        let (out, up) = (side.out(), side.along());
-        let (edge, half) = if out[0] == 0.0 {
+        let (edge, half) = if side.out()[0] == 0.0 {
             (y / 2.0, x / 2.0)
         } else {
             (x / 2.0, y / 2.0)
         };
-        let at = |deep: f64, v: f64| {
-            let s = edge - deep;
-            [out[0] * s + up[0] * v, out[1] * s + up[1] * v]
-        };
+        let at = |deep: f64, v: f64| side.at(edge - deep, v);
         let mut own: Vec<&Bite> = bites.iter().filter(|b| b.side == side).collect();
         own.sort_by(|a, b| a.along.total_cmp(&b.along));
         ring.push(at(0.0, first - half));
@@ -188,8 +184,7 @@ pub(super) fn plated_end(side: Side, [edge, length]: [f64; 2], wide: [f64; 2], h
     let out = side.out()[0];
     let [flat, all] = wide.map(|w| w / 2.0);
     let slab = |from: f64, half: f64, z: [f64; 2]| {
-        let (a, b) = (out * from, out * edge);
-        block([a.min(b), -half, z[0]], [a.max(b), half, z[1]])
+        block([out * from, -half, z[0]], [out * edge, half, z[1]])
     };
     let shapes = vec![
         slab(edge - length, flat, [0.0, METAL]),

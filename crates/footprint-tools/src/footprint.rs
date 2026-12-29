@@ -593,9 +593,7 @@ fn silk_outline(
     };
     if let (SilkOutline::Under(_), Outline::Rect) = (opt.silk, &body.outline) {
         // The middle of a body can move with its size: only where both are.
-        let edge = |b: &Body, k: usize, to: f64| b.at[k] + to * [b.x, b.y][k] / 2.0;
-        let low = [0, 1].map(|k| edge(body, k, -1.0).max(edge(largest, k, -1.0)));
-        let high = [0, 1].map(|k| edge(body, k, 1.0).min(edge(largest, k, 1.0)));
+        let [low, high] = body.overlap(largest);
         return Outlined {
             middle: [0, 1].map(|k| f64::midpoint(low[k], high[k])),
             half: [0, 1].map(|k| ((high[k] - low[k]) / 2.0 - pen).max(0.0)),
