@@ -9,6 +9,8 @@
 use std::collections::{HashMap, HashSet};
 use std::fmt::{self, Write as _};
 
+use ecad_model::sets::Sets;
+
 use crate::area;
 use crate::model::Model;
 use crate::solid::{
@@ -68,19 +70,8 @@ fn text(s: &str) -> String {
 
 /// Splits a solid's faces into connected shells.
 fn shells(s: &Solid) -> Vec<Vec<usize>> {
-    fn find(p: &mut [usize], mut x: usize) -> usize {
-        while p[x] != x {
-            p[x] = p[p[x]];
-            x = p[x];
-        }
-        x
-    }
-    let n = s.vertices.len();
-    let mut parent: Vec<usize> = (0..n).collect();
-    let mut join = |a: u32, b: u32| {
-        let (a, b) = (find(&mut parent, a as usize), find(&mut parent, b as usize));
-        parent[a] = b;
-    };
+    let mut joined = Sets::new(s.vertices.len());
+    let mut join = |a: u32, b: u32| joined.join(a as usize, b as usize);
     for (i, f) in s.faces.iter().enumerate() {
         for w in f.windows(2) {
             join(w[0], w[1]);
@@ -95,26 +86,21 @@ fn shells(s: &Solid) -> Vec<Vec<usize>> {
             }
         }
     }
-    let mut groups: HashMap<usize, Vec<usize>> = HashMap::new();
-    let mut order = Vec::new();
+    let mut shells: Vec<Vec<usize>> = Vec::new();
+    let mut places: HashMap<usize, usize> = HashMap::new();
     for (i, f) in s.faces.iter().enumerate() {
         // A face without corners has nothing to write.
         if f.is_empty() {
             continue;
         }
-        let r = find(&mut parent, f[0] as usize);
-        groups
-            .entry(r)
-            .or_insert_with(|| {
-                order.push(r);
-                Vec::new()
-            })
-            .push(i);
+        let next = shells.len();
+        let place = *places.entry(joined.find(f[0] as usize)).or_insert(next);
+        if place == next {
+            shells.push(Vec::new());
+        }
+        shells[place].push(i);
     }
-    order
-        .into_iter()
-        .filter_map(|r| groups.remove(&r))
-        .collect()
+    shells
 }
 
 /// The outlines of some faces, then their holes.

@@ -132,21 +132,21 @@ fn resolve(
 }
 
 /// Boxes of the parts, and the pads they belong to.
-pub(crate) fn describe(
-    parts: Vec<(String, String, Option<Rgba>, Vec<Triangle>)>,
+pub(crate) fn describe<T: AsRef<[Triangle]>>(
+    parts: Vec<(String, String, Option<Rgba>, T)>,
     footprint: &Footprint,
 ) -> Vec<Part> {
     describe_at(parts, &Site::of(footprint))
 }
 
-pub(crate) fn describe_at(
-    parts: Vec<(String, String, Option<Rgba>, Vec<Triangle>)>,
+pub(crate) fn describe_at<T: AsRef<[Triangle]>>(
+    parts: Vec<(String, String, Option<Rgba>, T)>,
     site: &Site,
 ) -> Vec<Part> {
     let mut out = Vec::with_capacity(parts.len());
     let mut shapes = Vec::with_capacity(parts.len());
     for (id, name, color, triangles) in parts {
-        let [min, max] = bounds(triangles.iter().flatten());
+        let [min, max] = bounds(triangles.as_ref().iter().flatten());
         out.push(Part {
             id,
             name,
@@ -163,7 +163,8 @@ pub(crate) fn describe_at(
         // The triangles are looked at only where the box of the part says that they can matter: a grid
         // has thousands of balls, and each land one of them.
         let owners: Vec<usize> = if let Some(bore) = bore {
-            let goes_through = |i: usize| out[i].min[2] < -CONTACT && in_bore(&shapes[i], bore);
+            let goes_through =
+                |i: usize| out[i].min[2] < -CONTACT && in_bore(shapes[i].as_ref(), bore);
             (0..shapes.len())
                 .filter(|&i| within(&out[i], on) || goes_through(i))
                 .collect()
@@ -176,7 +177,7 @@ pub(crate) fn describe_at(
             };
             (0..shapes.len())
                 .filter(|&i| out[i].min[2] <= CONTACT && over(&out[i], on))
-                .filter(|&i| touches(&shapes[i], on))
+                .filter(|&i| touches(shapes[i].as_ref(), on))
                 .min_by(|&a, &b| volume(a).total_cmp(&volume(b)))
                 .into_iter()
                 .collect()

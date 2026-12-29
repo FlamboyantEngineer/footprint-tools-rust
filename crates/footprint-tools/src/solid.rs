@@ -1426,10 +1426,7 @@ impl Solid {
         z0: f64,
         z1: f64,
     ) -> Self {
-        let mut r = ring.to_vec();
-        if signed_area(&r) < 0.0 {
-            r.reverse();
-        }
+        let r = counter_clockwise(ring.to_vec());
         let mut s = Self::loft(name, color, material, &[(&r, z0), (&r, z1)]);
         s.curves = upright_arcs(&r, z0).collect();
         s
@@ -1939,6 +1936,14 @@ pub fn signed_area(ring: &[[f64; 2]]) -> f64 {
     a / 2.0
 }
 
+/// A ring that runs counter-clockwise, whichever way it did.
+pub(crate) fn counter_clockwise(mut ring: Vec<[f64; 2]>) -> Vec<[f64; 2]> {
+    if signed_area(&ring) < 0.0 {
+        ring.reverse();
+    }
+    ring
+}
+
 /// The walls that the arcs of an outline are between two heights, from `z0` up.
 fn upright_arcs(ring: &[[f64; 2]], z0: f64) -> impl Iterator<Item = Curve> {
     arcs(ring).into_iter().map(move |a| Curve {
@@ -2010,6 +2015,14 @@ pub fn normalize(a: P3) -> P3 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_ring_is_counter_clockwise_whichever_way_it_came() {
+        let ring = vec![[0.0, 0.0], [2.0, 0.0], [0.0, 1.0]];
+        assert_eq!(counter_clockwise(ring.clone()), ring);
+        let turned = ring.iter().rev().copied().collect();
+        assert_eq!(counter_clockwise(turned), ring);
+    }
 
     const C: Rgba = [0.5, 0.5, 0.5, 1.0];
 

@@ -7,7 +7,7 @@ use ecad_model::geometry::{Coord, Point, to_mm as mm};
 use super::surface::{Surface, Xy};
 use super::{Colors, FILM, Feed, Film, Sample, TAPE, Tape};
 use crate::component::{Error, NamedMesh, Rule, Subject};
-use crate::plan::circle;
+use crate::plan::{circle, rect};
 use crate::solid::P3;
 
 /// Hard limits, whatever the caller allows.
@@ -66,10 +66,6 @@ pub(super) fn layout(tape: &Tape, sample: &Sample) -> Result<Layout, Error> {
     })
 }
 
-fn rect(x: [f64; 2], y: [f64; 2]) -> Vec<Xy> {
-    vec![[x[0], y[0]], [x[1], y[0]], [x[1], y[1]], [x[0], y[1]]]
-}
-
 /// The strip and the bend. `fill` is the radius of the roll and `axle` its axis.
 pub(super) fn tape(
     t: &Tape,
@@ -102,7 +98,7 @@ pub(super) fn tape(
     let mut holes = Surface::default();
     let mut inside = Surface::default();
     let mut outside = Surface::default();
-    let mut top = vec![rect([start, end], [0.0, width])];
+    let mut top = vec![rect([start, 0.0, end, width])];
     web.wall(&top[0], -gauge, 0.0, true, false);
     for x in &layout.holes {
         let ring = circle([mm(*x), row], r, HOLE);
@@ -114,7 +110,7 @@ pub(super) fn tape(
         let x = mm(center.x);
         let cavity = |grow: f64| {
             let (u, v) = (a / 2.0 + grow, b / 2.0 + grow);
-            rect([x - u, x + u], [y - v, y + v])
+            rect([x - u, y - v, x + u, y + v])
         };
         let (inner, outer) = (cavity(0.0), cavity(wall));
         inside.wall(&inner, -depth, 0.0, false, false);
@@ -163,10 +159,7 @@ fn bend(t: &Tape, fill: f64) -> Surface {
 /// The cover film on top of the strip.
 pub(super) fn film(t: &Tape, film: Film, layout: &Layout, colors: Colors) -> Vec<NamedMesh> {
     let (y, half) = (mm(t.first_pocket.y), mm(film.width) / 2.0);
-    let ring = [rect(
-        [mm(layout.start), mm(layout.end)],
-        [y - half, y + half],
-    )];
+    let ring = [rect([mm(layout.start), y - half, mm(layout.end), y + half])];
     let mut s = Surface::default();
     let top = mm(film.thickness);
     s.wall(&ring[0], 0.0, top, true, false);

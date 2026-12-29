@@ -4,18 +4,19 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use ecad_model::board::{
-    Board, BoardText, Component, Drill, Graphic, Hole, Model3d, ModelFormat, Pad, PadCopper,
-    PadKind, PadShape, TextRole,
+    Board, BoardText, Component, Drill, Graphic, Hole, Model3d, ModelFormat, Pad, PadKind,
+    PadShape, TextRole,
 };
 use ecad_model::geometry::{
-    BBox, Contour, HAlign, Point, Polygon, Shape, Size, Stroke, Text, TextStyle, VAlign, mm,
+    BBox, Contour, Coord, HAlign, Point, Polygon, Shape, Size, Stroke, Text, TextStyle, VAlign, mm,
 };
 use ecad_model::layer::{Layer, LayerSpan, Side};
 
 use crate::footprint::{self, Draw, FieldRole, Footprint};
 use crate::inside;
+use crate::model::Model;
 use crate::package::{Aperture, HoleSlot, Land, LandShape};
-use crate::solid::Material;
+use crate::solid::{Material, Solid};
 use crate::spec::MountingHole;
 
 fn pt(p: [f64; 2]) -> Point {
@@ -69,11 +70,6 @@ fn pad_shape(l: &Land) -> PadShape {
 /// The designator of a part that is not on a board yet.
 const DESIGNATOR: &str = "REF**";
 
-const TOP: LayerSpan = LayerSpan {
-    from: Layer::TOP_COPPER,
-    to: Layer::TOP_COPPER,
-};
-
 /// The pads of a land: the land itself and a pad without copper for every mask or paste
 /// opening of its own shape.
 pub fn pads(l: &Land) -> Vec<Pad> {
@@ -91,7 +87,11 @@ pub fn pads(l: &Land) -> Vec<Pad> {
         rotation: l.rotation,
         shape: pad_shape(l),
         size: size(l.size),
-        copper: Some(if through { LayerSpan::THROUGH } else { TOP }),
+        copper: Some(if through {
+            LayerSpan::THROUGH
+        } else {
+            LayerSpan::on(Layer::TOP_COPPER)
+        }),
         mask: match (through, &l.mask) {
             (true, _) => [true, true],
             (false, mask) => [mask.is_none(), false],
@@ -208,7 +208,7 @@ fn contour(points: &[[f64; 2]]) -> Contour {
 /// # Ok::<(), footprint_tools::Error>(())
 /// ```
 pub fn library_board(g: &crate::Generated) -> Board {
-    to_board(&g.footprint, vec![step_model(g, "")])
+    to_board(&g.footprint, vec![step_model(&g.model, &g.footprint, "")])
 }
 
 /// The model of a package with something inside, for [`Component::analysis_models`]: a STEP file
@@ -231,21 +231,23 @@ pub fn analysis_model(g: &crate::Generated) -> Option<Model3d> {
     if !inside::is_drawn(&g.package, &g.model.solids) {
         return None;
     }
-    let mut plain = g.clone();
-    plain.model.markings.clear();
-    (plain.model.solids).retain(|s| !s.sheet && s.material != Material::Marking);
-    Some(step_model(&plain, ".analysis"))
+    let kept = |s: &&Solid| !s.sheet && s.material != Material::Marking;
+    let plain = Model {
+        solids: g.model.solids.iter().filter(kept).cloned().collect(),
+        markings: Vec::new(),
+    };
+    Some(step_model(&plain, &g.footprint, ".analysis"))
 }
 
-/// The STEP file of a generated model, with `mark` in its name.
-fn step_model(g: &crate::Generated, mark: &str) -> Model3d {
+/// The STEP file of the model of a footprint, with `mark` in its name.
+fn step_model(model: &Model, fp: &Footprint, mark: &str) -> Model3d {
     let info = crate::export::step::StepInfo {
-        name: g.footprint.name.clone(),
-        description: g.footprint.description.clone(),
+        name: fp.name.clone(),
+        description: fp.description.clone(),
         timestamp: String::new(),
     };
-    let step = crate::export::step::write(&g.model, &info);
-    let name = crate::export::safe_name(&g.footprint.name);
+    let step = crate::export::step::write(model, &info);
+    let name = crate::export::safe_name(&fp.name);
     let name = format!("{name}{mark}.step");
     Model3d::embedded(name, ModelFormat::Step, step.into_bytes().into())
 }
@@ -323,19 +325,14 @@ pub fn to_board(fp: &Footprint, models: Vec<Model3d>) -> Board {
                 false,
             ),
         };
+        let stroke = Stroke {
+            width: mm(width),
+            ..Stroke::default()
+        };
         board.graphics.push(Graphic {
-            id: None,
-            layer: layer(l),
-            shape,
-            stroke: Stroke {
-                width: mm(width),
-                ..Stroke::default()
-            },
             filled,
             component: Some(0),
-            net: None,
-            clear: false,
-            keepout: None,
+            ..Graphic::new(layer(l), shape, stroke)
         });
     }
     board.graphics.extend(fp.artwork.iter().cloned());
@@ -345,50 +342,40 @@ pub fn to_board(fp: &Footprint, models: Vec<Model3d>) -> Board {
             FieldRole::Value => TextRole::Value,
             FieldRole::FabReference => TextRole::Plain,
         };
+        // The variable is a form of the file: a board holds what it stands for, as the
+        // KiCad reader gives it, and the KiCad writer writes the variable again.
+        let text = match f.role {
+            FieldRole::FabReference => DESIGNATOR,
+            FieldRole::Reference | FieldRole::Value => &f.text,
+        };
+        let text = centered(text, pt(f.at), mm(f.height), mm(f.line));
         board.texts.push(BoardText {
-            id: None,
-            layer: layer(f.layer),
-            text: Text {
-                // The variable is a form of the file: a board holds what it stands for, as the
-                // KiCad reader gives it, and the KiCad writer writes the variable again.
-                text: match f.role {
-                    FieldRole::FabReference => DESIGNATOR.to_owned(),
-                    FieldRole::Reference | FieldRole::Value => f.text.clone(),
-                },
-                position: pt(f.at),
-                rotation: 0.0,
-                style: TextStyle {
-                    height: mm(f.height),
-                    width: mm(f.height),
-                    thickness: mm(f.line),
-                    h_align: HAlign::Center,
-                    v_align: VAlign::Middle,
-                    ..TextStyle::default()
-                },
-                visible: true,
-            },
             role,
             component: Some(0),
-            knockout: false,
-            frame: None,
+            ..BoardText::new(layer(f.layer), text)
         });
     }
     board
 }
 
+/// A text with its middle at a place.
+fn centered(text: &str, at: Point, height: Coord, line: Coord) -> Text {
+    Text {
+        style: TextStyle {
+            height,
+            width: height,
+            thickness: line,
+            h_align: HAlign::Center,
+            v_align: VAlign::Middle,
+            ..TextStyle::default()
+        },
+        ..Text::new(text, at)
+    }
+}
+
 /// The box around a pad as it lies on the board: its copper or opening on every layer, its hole.
 pub(crate) fn pad_bounds(p: &Pad) -> BBox {
-    let mut b = BBox::EMPTY;
-    let base = PadCopper {
-        shape: p.shape.clone(),
-        size: p.size,
-        offset: Point::ZERO,
-    };
-    for copper in std::iter::once(&base).chain(p.layer_overrides.iter().map(|(_, c)| c)) {
-        for polygon in p.placed_polygons(copper, 0) {
-            b.union(&polygon.outline.bbox());
-        }
-    }
+    let mut b = p.copper_bbox();
     if let Some(drill) = &p.drill {
         b.union(&drill.contour(p.position, p.rotation).bbox());
     }
@@ -409,27 +396,10 @@ pub fn number_pads(board: &mut Board) {
     }
     let texts = largest.into_values().map(|pad| {
         let height = (pad.size.width.min(pad.size.height) * 7 / 10).clamp(mm(0.15), mm(0.8));
+        let text = centered(&pad.number, pad.position, height, height / 7);
         BoardText {
-            id: None,
-            layer: Layer::Silkscreen(Side::Top),
-            text: Text {
-                text: pad.number.clone(),
-                position: pad.position,
-                rotation: 0.0,
-                style: TextStyle {
-                    height,
-                    width: height,
-                    thickness: height / 7,
-                    h_align: HAlign::Center,
-                    v_align: VAlign::Middle,
-                    ..TextStyle::default()
-                },
-                visible: true,
-            },
             role: TextRole::Plain,
-            component: None,
-            knockout: false,
-            frame: None,
+            ..BoardText::new(Layer::Silkscreen(Side::Top), text)
         }
     });
     board.texts = texts.collect();
@@ -473,13 +443,8 @@ pub fn mounted(mut board: Board, margin_mm: f64) -> Board {
     }
     for pad in &board.pads {
         for side in [Side::Top, Side::Bottom] {
-            if pad.mask_open(side) {
-                let margin = pad.mask_margin.unwrap_or_default();
-                for p in pad.placed_polygons(&pad.mask_geometry(side), margin) {
-                    bbox.union(&p.outline.bbox());
-                }
-            }
-            for p in pad.paste_polygons(side) {
+            let openings = pad.mask_polygons(side).into_iter();
+            for p in openings.chain(pad.paste_polygons(side)) {
                 bbox.union(&p.outline.bbox());
             }
         }
