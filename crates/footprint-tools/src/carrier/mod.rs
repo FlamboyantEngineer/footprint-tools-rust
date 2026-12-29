@@ -576,6 +576,7 @@ fn place(m: &NamedMesh, pocket: u32, turn: &Turn, offset: P3) -> NamedMesh {
         contact: m.contact.clone(),
         finish: m.finish,
         material: m.material,
+        plating: m.plating,
         mesh,
         bounds,
     }

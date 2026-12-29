@@ -150,7 +150,7 @@ A manufacturer's model for a generated footprint is [another thing](SUPPLIED-MOD
 
 - **FP-COMP-7.1** `from_generated` gives the model that `generate` made of any family as a supplied part:
   every solid bound to its contact, rounded leads included, in the colours of the spec. Markings belong
-  to the body.
+  to the body. The lands of one lead with one number are one contact, as large as all of them.
 - **FP-COMP-7.2** Its bounds are those of the picked dimensions. Its origin is `Generated::body_origin`, the
   middle of the largest body with what sticks out of it. A tab or a row of pins at one side leaves that off the
   origin of the footprint. Its STEP file, about the same origin, comes from `export::step` of

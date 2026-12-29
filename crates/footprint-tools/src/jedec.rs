@@ -24,6 +24,7 @@ mod signal;
 mod slugs;
 mod small;
 mod sops;
+mod standoffs;
 mod thin;
 mod through;
 mod transistors;
@@ -746,6 +747,7 @@ fn make() -> Vec<Outline> {
     out.extend(inductors::all());
     out.extend(quads::all());
     out.extend(sops::all());
+    out.extend(standoffs::all());
     for o in &mut out {
         o.leads = o.count_leads();
     }

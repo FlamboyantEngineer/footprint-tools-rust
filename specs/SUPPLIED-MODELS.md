@@ -51,7 +51,8 @@ on triangles and needs no feature. Reading files needs `models`, and STEP and IG
 - **FP-SUP-2.6** On a footprint without plated holes, and for a model without pegs in 2.9, the contacts within 0.1 mm of the lowest point
   are centred on the lands as a whole. Every contact must lie on a land and every land must have one,
   except the vias of 2.4. A chip whose body and terminals
-  lie in one plane is one piece on both of its two lands, and takes most of their width. A contact where lands overlap is on all of them.
+  lie in one plane is one piece on both of its two lands, and takes most of their width. A contact where lands overlap is on all of them. One contact may stand on several
+  lands when all of the footprint's have one number.
 - **FP-SUP-2.7** The best fit has the most contacts, then the smallest error, but a model that fits
   upright is not tipped over for a smaller one: metal on its top can look like terminals.
   `alternatives` counts the other turns that fit as well, within 0.01 mm, or better: check pin 1 when
@@ -60,7 +61,8 @@ on triangles and needs no feature. Reading files needs `models`, and STEP and IG
 - **FP-SUP-2.9** Pegs need `footprint.holes`, or nothing fits. On a footprint without plated holes, the
   pegs of a surface part are followed up from their tips as in 2.4 and give the position, at most
   0.25 mm from the centres of their holes. Where something that stands in no hole begins, every other
-  contact within 0.1 mm must lie on a land and every land must have one. A hole may stay empty.
+  contact within 0.1 mm must lie on a land and every land must have one. A hole may stay empty. A body wider than the
+  hole of its own peg, as that of a standoff, stands on the land around that hole.
 - **FP-SUP-2.10** `fit_board`, `place_on_board` and `parts::of_supplied_on_board` take the board of a
   library footprint instead of a `Footprint`, and go by the holes its pads really have: slots with
   their length and direction, and holes beside the middle of their copper.

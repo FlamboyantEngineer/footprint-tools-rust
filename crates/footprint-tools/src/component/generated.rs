@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 
 use ecad_model::board::Model3d;
+use ecad_model::geometry::{Coord, Point, Size};
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
 
@@ -14,7 +15,9 @@ use super::{
 use crate::Generated;
 use crate::area::joined;
 use crate::cover::COVER;
+use crate::explicit::Contact;
 use crate::inside;
+use crate::package::Lead;
 use crate::seat;
 use crate::solid::{Material, Solid};
 use crate::spec::MountingHole;
@@ -44,13 +47,13 @@ use crate::visible::{visible, without_walls};
 /// ```
 ///
 /// # Errors
-/// When two pads share a number, or there are more or fewer contacts than a component has.
+/// When two leads share a number, or there are more or fewer contacts than a component has.
 pub fn from_generated(made: &Generated) -> Result<Component, Error> {
     let seated = seat::contacts(made);
     let through = (seated.iter().filter(|s| s.land.drill.is_some()))
         .map(|s| s.contact.id.clone())
         .collect();
-    let contacts: Vec<_> = seated.into_iter().map(|s| s.contact).collect();
+    let contacts = by_lead(made, seated.into_iter().map(|s| s.contact).collect());
     let origin = seat::origin(made);
     let (ep, balls) = (exposed(made), made.balls());
     let known: BTreeSet<&str> = contacts.iter().map(|c| c.id.as_str()).collect();
@@ -118,6 +121,40 @@ pub fn from_generated(made: &Generated) -> Result<Component, Error> {
         }
     }
     Ok(Component::Supplied(part))
+}
+
+/// The contacts with one for each lead: one that stands on several lands of the same number, as a
+/// block does, touches the board on all that lies between them.
+fn by_lead(made: &Generated, contacts: Vec<Contact>) -> Vec<Contact> {
+    let one_lead = |id: &str| {
+        let mut own = (made.package.pins.iter())
+            .filter(|p| p.lands.first().is_some_and(|land| land.number == id));
+        own.next().is_some_and(|pin| {
+            // Only the first foot of a block has its shape.
+            let empty = |l: &&Lead| matches!(l, Lead::Formed { shapes, .. } if shapes.is_empty());
+            pin.leads.iter().filter(|l| !empty(l)).count() == 1
+        }) && own.next().is_none()
+    };
+    let mut out: Vec<Contact> = Vec::new();
+    for c in contacts {
+        match out.last_mut() {
+            Some(last) if last.id == c.id && one_lead(&c.id) => {
+                let ends = |[a, b]: [(Coord, Coord); 2]| {
+                    let low = (a.0 - a.1 / 2).min(b.0 - b.1 / 2);
+                    let high = (a.0 + a.1 / 2).max(b.0 + b.1 / 2);
+                    (low + (high - low) / 2, high - low)
+                };
+                let across = |c: &Contact| (c.center.x, c.size.width);
+                let along = |c: &Contact| (c.center.y, c.size.height);
+                let (x, width) = ends([across(last), across(&c)]);
+                let (y, height) = ends([along(last), along(&c)]);
+                last.center = Point::new(x, y);
+                last.size = Size::new(width, height);
+            }
+            _ => out.push(c),
+        }
+    }
+    out
 }
 
 /// The number of the exposed pad.
@@ -196,6 +233,7 @@ pub fn drawn(made: &Generated, faces: Faces) -> View {
                 color: s.color,
             },
             material: Some(s.material),
+            plating: s.plating,
             mesh,
             bounds: s.bounds().into(),
         });

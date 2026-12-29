@@ -109,7 +109,7 @@ fn covered(seat: Foot, l: &Land) -> Foot {
         LandShape::Polygon(ring) => (Area::about(l.center, copper_box(ring, l.size)), 0.0),
         LandShape::Rect => (whole, 0.0),
         LandShape::RoundRect(k) => (whole, k * short),
-        LandShape::Oval | LandShape::Circle => (whole, short / 2.0),
+        LandShape::Oval | LandShape::Circle | LandShape::Ring(_) => (whole, short / 2.0),
         LandShape::Chamfered {
             chamfer, radius, ..
         } => (whole, radius.max(*chamfer * 2.0)),
@@ -203,7 +203,7 @@ pub(crate) fn contacts(made: &Generated) -> Vec<Seated<'_>> {
             let [lo, hi] = land.bounds();
             let own = Foot {
                 area: Area { lo, hi },
-                round: land.shape == LandShape::Circle,
+                round: matches!(land.shape, LandShape::Circle | LandShape::Ring(_)),
             };
             // Lands that stay apart have a lead each, in the same order.
             let seat = if pin.lands.len() > 1 && pin.leads.len() == pin.lands.len() {

@@ -91,15 +91,40 @@ pub enum LandShape {
     /// A free-form outline, counter-clockwise, relative to the land centre. The centre lies
     /// on the copper, and `size` is a box about it that is all copper.
     Polygon(Vec<[f64; 2]>),
+    /// A circle with a round opening of this diameter in its middle, around a hole that is not plated.
+    /// The centre is not on the copper.
+    Ring(f64),
 }
 
 /// Largest corner radius of a rounded land whose spec states none, mm (IPC-7351C).
 const USUAL_RADIUS: f64 = 0.25;
 
+/// Sides of the polygons that a ring is written as.
+pub(crate) const RING_SIDES: usize = 64;
+
 /// Two lands that are nearer than this, mm, are not apart on a board.
 pub(crate) const APART: f64 = 1e-4;
 
 impl LandShape {
+    /// The outline and the opening of a [`LandShape::Ring`] about its middle, both counter-clockwise. The
+    /// opening is just clear of a hole of its own diameter.
+    pub(crate) fn ring_outlines(outer: f64, inner: f64) -> [Vec<[f64; 2]>; 2] {
+        let around = |r: f64| -> Vec<[f64; 2]> {
+            (0..RING_SIDES)
+                .map(|k| {
+                    let turn = std::f64::consts::TAU * k as f64 / RING_SIDES as f64;
+                    let (sin, cos) = turn.sin_cos();
+                    [r * cos, r * sin]
+                })
+                .collect()
+        };
+        let half = std::f64::consts::PI / RING_SIDES as f64;
+        [
+            around(outer / 2.0),
+            around((inner / 2.0 + 0.001) / half.cos()),
+        ]
+    }
+
     /// The shape for a land of `size` whose spec states no radius: that of a rounded rectangle
     /// is at most `USUAL_RADIUS`.
     #[must_use]
@@ -288,7 +313,9 @@ impl Land {
     pub fn ring(&self) -> Option<f64> {
         let width = self.drill?;
         let radius = match self.shape {
-            LandShape::Oval | LandShape::Circle => self.size[0].min(self.size[1]) / 2.0,
+            LandShape::Oval | LandShape::Circle | LandShape::Ring(_) => {
+                self.size[0].min(self.size[1]) / 2.0
+            }
             LandShape::RoundRect(k) => crate::ecad::corner_radius(self, k),
             LandShape::Rect | LandShape::Chamfered { .. } | LandShape::Polygon(_) => 0.0,
         };
@@ -309,7 +336,9 @@ impl Land {
             LandShape::Polygon(ring) => ring.clone(),
             LandShape::Rect | LandShape::Chamfered { .. } => rect(),
             LandShape::RoundRect(k) => plan::round(&rect(), &[2.0 * k * short; 4]),
-            LandShape::Oval | LandShape::Circle => plan::round(&rect(), &[short; 4]),
+            LandShape::Oval | LandShape::Circle | LandShape::Ring(_) => {
+                plan::round(&rect(), &[short; 4])
+            }
         };
         let (s, c) = self.rotation.to_radians().sin_cos();
         let place = |[x, y]: [f64; 2]| {
@@ -620,6 +649,50 @@ pub enum Shape {
         /// that, without ends.
         on: Option<f64>,
     },
+    /// Shapes that overlap or touch with their faces, as one solid.
+    Joined(Vec<Shape>),
+    /// Another shape with a hole in it, or a screw on it.
+    Bored {
+        /// The shape without it, with flat faces square to the axis where it begins and comes out.
+        blank: Box<Shape>,
+        /// The hole or the screw.
+        bore: Bore,
+    },
+}
+
+/// A round hole or a screw in a [`Shape::Bored`], with or without a thread.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize))]
+pub struct Bore {
+    /// A point of its axis, where heights along it start.
+    pub base: [f64; 3],
+    /// Unit vector along its axis.
+    pub axis: [f64; 3],
+    /// A hole rather than a screw.
+    pub internal: bool,
+    /// Radius of a plain one, or the major radius of a thread.
+    pub radius: f64,
+    /// Its thread.
+    pub thread: Option<Thread>,
+    /// Heights where it begins and ends. A hole that does not come out of the blank ends flat.
+    pub ends: [f64; 2],
+    /// Radius at each end, where it has a chamfer of 45 degrees.
+    pub mouths: [Option<f64>; 2],
+    /// Radius and length of the groove at the beginning of a screw.
+    pub relief: Option<[f64; 2]>,
+    /// Whether the turns of the thread are drawn. Otherwise it is smooth, at the diameter that is left free
+    /// for the mating part: the minor one of a hole and the major one of a screw.
+    pub drawn: bool,
+}
+
+/// The thread of a [`Bore`], a right-hand one with the ISO metric profile.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize))]
+pub struct Thread {
+    /// How far it advances in a turn.
+    pub pitch: f64,
+    /// How deep it goes into a hole from its far end, where that is drilled deeper.
+    pub depth: Option<f64>,
 }
 
 /// The pins that go into a [`Shape::Socket`].
@@ -816,6 +889,15 @@ impl Shape {
                 *y = y.map(|v| v + by[1]);
             }
             Shape::Waist { at, .. } => *at = [at[0] + by[0], at[1] + by[1]],
+            Shape::Joined(shapes) => {
+                for s in shapes {
+                    s.shift(by);
+                }
+            }
+            Shape::Bored { blank, bore } => {
+                blank.shift(by);
+                bore.base = [bore.base[0] + by[0], bore.base[1] + by[1], bore.base[2]];
+            }
             Shape::Turned { base, .. } => {
                 *base = [base[0] + by[0], base[1] + by[1], base[2]];
             }

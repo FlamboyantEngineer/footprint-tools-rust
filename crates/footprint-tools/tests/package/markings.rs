@@ -45,7 +45,7 @@ fn extents(g: &Generated) -> [[[f64; 3]; 2]; 2] {
 }
 
 /// FP-BODY-4.8, 4.9 and 4.12: every outline takes text on each side it offers, and on no other.
-/// The text stays on the part. Only lamps take none.
+/// The text stays on the part. Only lamps and standoffs take none.
 #[test]
 fn every_outline_can_be_marked() {
     outlines::each_outline(|outline| {
@@ -56,7 +56,11 @@ fn every_outline_can_be_marked() {
             .map(|p| p.face)
             .collect();
         if faces.is_empty() {
-            assert!(name.starts_with("LED"), "{name} takes no text");
+            let bare = ["LED", "STANDOFF", "SPACER"];
+            assert!(
+                bare.iter().any(|b| name.starts_with(b)),
+                "{name} takes no text"
+            );
             let refused = make(&marked(spec, &[None])).expect_err(name);
             assert!(refused.to_string().contains("no surface"), "{refused}");
             return;

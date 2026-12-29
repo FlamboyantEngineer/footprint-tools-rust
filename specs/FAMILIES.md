@@ -37,6 +37,7 @@ rows with a label for a form.
 | `round_can` | `prefix` (`TO`), `pins` 2 to 16 | `D` `A` `b` `e` [`D1` `A1` `L`, with two pins `E` `Q` `P` `F`]; `BR`: `E` or `D`, `A` `b` `e` [`P` `L`] |
 | `header` | `prefix` (`HDRV`), `rows` 1 to 8, `pins` | `e` `A` [`b` `e1` `D` `E` `A2` `A3` `F` `L1` `L`, on the board `A1` `S` `Lp`, with a wall `T` `N`] |
 | `test_point` | `prefix` (`TPC`) | `b` `D` `A` [`c` `L`] |
+| `standoff` | `prefix` (`STDI`) | `M`, or `P` for `SPC`, `D` `A`, and `L1` for `STDE` [`e` `D1` `L` `L2` `Z` `G` `Dh` `Zp` `Gp` `g`]; `STDIRA`, `SPCRA`: `M` or `P`, `E` `D` `A` `Q` [`e` `L3` `A1` `g`]; `SPCPRA`: `P` `E` `D` `A` `Q` `D1` `L` `S` [`L3` `A1` `Dh` `g`] |
 | `custom` | `prefix` (empty) | `E` `D` [`A` `A1` `A2` `A3` `D2` `E2`] |
 
 ## 1. Positions
@@ -236,6 +237,21 @@ rows with a label for a form.
   both. A `chip_array` then has a shallow recess in the ceramic at every terminal, `b3` wide, by default half of
   `b`, lined with metal up to `T` over the board, and bare notches in the corners of its base. A `b3` over `b` and a `T` over the top of the base, 0.54 of the height,
   are errors. A `dfn` keeps its corners lined with gold.
+- **FP-FAM-7.18** `standoff` is a round piece of metal that is soldered to a ring, with the prefix `STDI` for a thread
+  inside, `STDE` for a stud `L1` long on top and `SPC` for a spacer with a plain bore of the diameter `P`. `D` is its
+  diameter and `A` its height over the board. A peg of the diameter `D1` goes `L` down into an unplated hole `Dh`,
+  by default 0.2 mm wider. It may be longer than the board is thick: then the part hangs from its flange, `A` high.
+  `M` is the thread, and `e` its pitch, by default the coarse one of ISO 261 up to M6. A thread goes through unless
+  `L2` is its depth. The whole part is the lead of pad 1. It has no pin 1 mark and takes no text.
+- **FP-FAM-7.19** `STDIRA` and `SPCRA` are blocks with the bore along X, `Q` above the board: `E` long, `D` wide and
+  `A` high. Steps `L3` long and `A1` high under both ends keep solder away from the bore. A block stands on four lands
+  `g` apart, all with the number 1. A stud at a right angle is refused.
+- **FP-FAM-7.20** A bore that leaves no wall, a peg that is not thinner than the body, a hole the peg does not go
+  into, a thread as deep as the body is high, a pitch that does not suit the thread and a thread without a usual
+  pitch are errors.
+- **FP-FAM-7.21** `SPCPRA` is a block with a plain bore through its narrow side, `E` long, between round ends that are arcs of
+  the diameter `D` about its middle. Two pins of the diameter `D1`, `S` apart across the bore, go `L` down into unplated holes `Dh`,
+  by default 0.13 mm wider. It stands on one land.
 
 ## 8. Through-hole forms
 

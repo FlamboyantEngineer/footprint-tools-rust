@@ -134,7 +134,8 @@ fn hollows(s: &Solid, shells: Vec<Vec<usize>>) -> Vec<(Vec<usize>, Vec<Vec<usize
     all.into_iter().map(|(_, f, voids)| (f, voids)).collect()
 }
 
-/// Writes the model as a STEP file.
+/// Writes the model as a STEP file. The colour of a [`Plating`](crate::solid::Plating) has its id as
+/// its name, by which `pcb-scene3d` knows it.
 pub fn write(model: &Model, info: &StepInfo) -> String {
     write_named(model, info, |_| "")
 }
@@ -221,7 +222,7 @@ pub(crate) fn write_named(
     let origin = w.add(format_args!("AXIS2_PLACEMENT_3D('',#{o},#{z},#{x})"));
 
     let mut items = vec![origin];
-    let mut styled: Vec<(usize, Rgba)> = Vec::new();
+    let mut styled: Vec<(usize, &Solid)> = Vec::new();
     // Flat marking ink: surface models, in a surface representation tied to the solids'.
     let mut surfaces = Vec::new();
     for s in &model.solids {
@@ -237,14 +238,14 @@ pub(crate) fn write_named(
                     shells.join(",")
                 ));
                 surfaces.push(model);
-                styled.push((model, s.color));
+                styled.push((model, s));
             }
             continue;
         }
         if let Some(exact) = s.exact {
             let brep = write_exact(&mut w, &s.name, exact);
             items.push(brep);
-            styled.push((brep, s.color));
+            styled.push((brep, s));
             continue;
         }
         for (outer, voids) in hollows(s, shells(s)) {
@@ -262,7 +263,7 @@ pub(crate) fn write_named(
                 w.add(format_args!("BREP_WITH_VOIDS({name},#{shell},({within}))"))
             };
             items.push(brep);
-            styled.push((brep, s.color));
+            styled.push((brep, s));
         }
     }
     let rep = w.add(format_args!(
@@ -285,17 +286,18 @@ pub(crate) fn write_named(
         ));
     }
 
-    // Colours, one style per distinct colour.
-    let mut styles: HashMap<[u32; 4], usize> = HashMap::new();
+    // Colours, one style per distinct colour and plating.
+    let mut styles: HashMap<([u32; 4], Option<&str>), usize> = HashMap::new();
     let mut styled_items = Vec::new();
-    for (brep, c) in styled {
-        let key = c.map(f32::to_bits);
+    for (brep, solid) in styled {
+        let (c, plating) = (solid.color, solid.plating.map(|p| p.id));
+        let key = (c.map(f32::to_bits), plating);
         let psa = if let Some(&p) = styles.get(&key) {
             p
         } else {
             let col = w.add(format_args!(
                 "COLOUR_RGB('{}',{},{},{})",
-                name_of(c),
+                plating.unwrap_or_else(|| name_of(c)),
                 real(f64::from(c[0])),
                 real(f64::from(c[1])),
                 real(f64::from(c[2]))
@@ -506,9 +508,11 @@ fn patches(s: &Solid, faces: &[usize]) -> (Vec<Patch>, HashMap<(u32, u32), usize
     let sides = |l: &[u32]| -> Vec<(u32, u32)> {
         (0..l.len()).map(|k| (l[k], l[(k + 1) % l.len()])).collect()
     };
+    // The facets of a thread stay: its surface has no exact form in STEP.
+    let exact = |c: &usize| !matches!(s.curves[*c].shape, CurveShape::Thread { .. });
     let curves: HashMap<usize, usize> = faces
         .iter()
-        .filter_map(|&f| Some((f, s.face_curve(f)?)))
+        .filter_map(|&f| Some((f, s.face_curve(f).filter(exact)?)))
         .collect();
     let owner: HashMap<(u32, u32), usize> = curves
         .keys()
@@ -596,11 +600,13 @@ fn around(mut next: HashMap<u32, u32>) -> Option<Vec<u32>> {
 /// of its facets and an outline.
 fn halves(s: &Solid, group: &[usize], c: Curve) -> Option<[(usize, Vec<u32>); 2]> {
     let axis = match c.shape {
-        CurveShape::Cylinder(axis) | CurveShape::Torus { axis, .. } => axis,
+        CurveShape::Cylinder(axis)
+        | CurveShape::Torus { axis, .. }
+        | CurveShape::Thread { axis, .. } => axis,
         // Part of a solid of revolution, whose other surfaces know the axis.
         CurveShape::Sphere => s.curves.iter().find_map(|c| match c.shape {
             CurveShape::Cylinder(axis) | CurveShape::Torus { axis, .. } => Some(axis),
-            CurveShape::Sphere => None,
+            CurveShape::Sphere | CurveShape::Thread { .. } => None,
         })?,
     };
     // A whole ball has no border to write.
@@ -736,7 +742,8 @@ fn edge_geometry(w: &mut Writer, run: &[[f64; 3]], curves: impl Iterator<Item = 
 fn surface(w: &mut Writer, s: &Solid, p: &Patch) -> (usize, bool) {
     let f = &s.faces[p.face];
     let p0 = s.vertices[f[0] as usize];
-    let Some(c) = p.curve else {
+    let exact = |c: &Curve| !matches!(c.shape, CurveShape::Thread { .. });
+    let Some(c) = p.curve.filter(exact) else {
         let along = normalize(sub(s.vertices[f[1] as usize], p0));
         let ax = frame(w, p0, s.face_normal(f), along);
         return (w.add(format_args!("PLANE('',#{ax})")), true);
@@ -756,7 +763,9 @@ fn surface(w: &mut Writer, s: &Solid, p: &Patch) -> (usize, bool) {
     });
     let back = scale(normalize(mean), -1.0);
     let (axis, kind) = match c.shape {
-        CurveShape::Cylinder(axis) => (axis, "CYLINDRICAL_SURFACE"),
+        CurveShape::Cylinder(axis) | CurveShape::Thread { axis, .. } => {
+            (axis, "CYLINDRICAL_SURFACE")
+        }
         CurveShape::Torus { axis, major } => {
             let ax = frame(w, c.center, axis, back);
             let (major, minor) = (real(major), real(c.radius));

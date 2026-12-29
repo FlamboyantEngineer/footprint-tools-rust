@@ -1,0 +1,19 @@
+# A 3 mm high M3 standoff that a reel holds, with the lands and the stencil of its drawing.
+name = "Standoff_M3_3mm"
+description = "SMT standoff, M3, 3 mm high, with a peg 1.4 mm long"
+family = { type = "standoff", prefix = "STDI" }
+
+[dims]
+M = 3.0
+D = [5.9, 6.0, 6.1]
+A = [2.9, 3.0, 3.1]
+D1 = [4.15, 4.2, 4.25]
+L = [1.3, 1.4, 1.5]
+# The ring, and the hole in the board.
+Z = 7.4
+G = 4.4
+Dh = 4.4
+# The stencil is open in four quarters.
+Zp = 7.27
+Gp = 4.48
+g = 0.8

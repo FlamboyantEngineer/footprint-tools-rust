@@ -64,6 +64,15 @@ fn pad_shape(l: &Land) -> PadShape {
         LandShape::Polygon(p) => PadShape::Custom {
             polygons: vec![Polygon::simple(contour(p))],
         },
+        LandShape::Ring(inner) => {
+            let [outline, hole] = LandShape::ring_outlines(l.size[0], *inner);
+            PadShape::Custom {
+                polygons: vec![Polygon {
+                    outline: contour(&outline),
+                    holes: vec![contour(&hole)],
+                }],
+            }
+        }
     }
 }
 

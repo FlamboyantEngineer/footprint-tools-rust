@@ -50,6 +50,7 @@ mod solid_shapes;
 mod solid_standoff;
 #[cfg(feature = "step")]
 mod solid_step;
+mod standoffs;
 mod supplied;
 mod two_leads;
 mod wettable;

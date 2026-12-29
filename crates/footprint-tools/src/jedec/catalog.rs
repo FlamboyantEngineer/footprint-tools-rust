@@ -946,6 +946,51 @@ const KINDS: &[(&str, &[Row])] = &[
         ],
     ),
     (
+        "Standoffs and spacers",
+        &[
+            (
+                "Standoff",
+                "threaded spacer nut internal thread SMT screw mounting",
+                Outlines(&["STANDOFF-M*"]),
+            ),
+            (
+                "Standoff, closed",
+                "threaded spacer nut blind internal thread SMT screw mounting",
+                Outlines(&["STANDOFF-BLIND-*"]),
+            ),
+            (
+                "Standoff, stud",
+                "threaded spacer external thread bolt SMT screw mounting",
+                Outlines(&["STANDOFF-STUD-*"]),
+            ),
+            (
+                "Standoff, reverse",
+                "threaded spacer nut internal thread through board SMT screw mounting",
+                Outlines(&["STANDOFF-REVERSE-*"]),
+            ),
+            (
+                "Standoff, right angle",
+                "threaded block nut horizontal SMT screw mounting",
+                Outlines(&["STANDOFF-RIGHT-ANGLE-*"]),
+            ),
+            (
+                "Spacer",
+                "unthreaded standoff plain bore SMT screw mounting",
+                Outlines(&["SPACER-*"]),
+            ),
+            (
+                "Spacer, reverse",
+                "unthreaded standoff plain bore through board SMT screw mounting",
+                Outlines(&["SPACER-REVERSE-*"]),
+            ),
+            (
+                "Spacer, right angle",
+                "unthreaded block plain bore horizontal SMT screw mounting",
+                Outlines(&["SPACER-RIGHT-ANGLE-*"]),
+            ),
+        ],
+    ),
+    (
         "Test points",
         &[(
             "Test point",
@@ -1142,7 +1187,7 @@ fn title(o: &Outline) -> String {
         } else {
             own.to_owned()
         }
-    } else if after(&["INDUCTOR-", "XTAL-", "OSC-"]).is_some() {
+    } else if after(&["INDUCTOR-", "XTAL-", "OSC-", "STANDOFF-", "SPACER-"]).is_some() {
         rest.to_owned()
     } else if let Some(size) = after(&["CAPAE-", "CAP-RADIAL-", "CAP-FILM-"]) {
         let (size, leads) = match size.strip_suffix("-4") {

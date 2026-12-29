@@ -728,6 +728,8 @@ fn describe(family: &Family, pins: usize) -> String {
         Family::Axial { .. } => return "Axial part, lying".into(),
         Family::Radial { .. } => return "Radial part with two leads".into(),
         Family::TestPoint { .. } => return "Test point".into(),
+        Family::Standoff { prefix } if prefix.starts_with("SPC") => return "SMT spacer".into(),
+        Family::Standoff { .. } => return "SMT standoff".into(),
         Family::Dfn { .. } => "terminals under a small body",
         Family::ChipArray { .. } => "terminals on two sides of a ceramic body",
         Family::ChipFeedthrough { .. } => return "Three-terminal feedthrough chip".into(),

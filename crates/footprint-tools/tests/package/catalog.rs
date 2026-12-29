@@ -61,12 +61,15 @@ fn every_kind_is_listed() {
     let same = [
         "BEADC", "THRMC", "THRMRB", "DIOC", "DIONC", "DIONM", "CAPPC",
     ];
+    let lettered = ["TP", "STD", "SPC"];
     for group in lookup::prefixes() {
         let listed = |p: &&str| {
-            // The sizes follow the prefix, those of test points with a letter.
+            // The sizes follow the prefix, those of test points and standoffs with a letter.
             let own = |n: &String| {
                 let rest = n.strip_prefix(*p);
-                rest.is_some_and(|r| !r.starts_with(char::is_alphabetic) || p.starts_with("TP"))
+                rest.is_some_and(|r| {
+                    !r.starts_with(char::is_alphabetic) || lettered.iter().any(|l| p.starts_with(l))
+                })
             };
             same.contains(p) || names.iter().any(own)
         };

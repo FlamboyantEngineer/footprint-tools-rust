@@ -18,6 +18,7 @@ mod lamps;
 mod prefixes;
 mod rounds;
 mod slug;
+mod standoff;
 mod surface;
 mod through;
 
@@ -342,6 +343,7 @@ fn lay_out(family: &Family, d: &Dims, pick: Pick, o: &Options) -> Result<Raw, Er
             headers::header(d, pick, o, prefix, [*rows, *pins])
         }
         Family::TestPoint { prefix } => through::test_point(d, pick, o, prefix),
+        Family::Standoff { prefix } => standoff::standoff(d, pick, o, prefix),
         Family::Custom { prefix } => custom(d, pick, o, prefix),
     }
 }

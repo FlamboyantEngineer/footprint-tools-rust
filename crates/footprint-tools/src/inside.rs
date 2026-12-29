@@ -25,6 +25,7 @@ mod dual;
 mod flange;
 mod hollow;
 mod passive;
+mod threads;
 
 /// The solids of [`build`] that belong to no pin.
 pub(crate) const NAMES: [&str; 8] = [
@@ -45,6 +46,9 @@ const MOUNT: &str = "mount";
 
 /// What a socket has inside. Its solids have the names of their pins.
 const CONTACT: &str = "contact";
+
+/// What a standoff has drawn in detail. Its solid has the name of its pin.
+const THREAD: &str = "thread";
 
 /// The block of a tantalum capacitor.
 pub(crate) const PELLET: &str = "pellet";
@@ -73,9 +77,10 @@ const MOST_GAP: f64 = 1.0;
 /// Shortest finger that is drawn, mm.
 const LEAST_FINGER: f64 = 0.05;
 
-/// Whether a model has more than its outside: a [core](is_core), or the contacts of a socket.
+/// Whether a model has more than its outside: a [core](is_core), the contacts of a socket, or the turns of
+/// a thread.
 pub(crate) fn is_drawn(pkg: &Package, all: &[Solid]) -> bool {
-    all.iter().any(is_core) || contacts::drawn(pkg, all)
+    all.iter().any(is_core) || contacts::drawn(pkg, all) || threads::drawn(pkg, all)
 }
 
 /// Whether a body is plastic with its die on the metal that it shows.
@@ -86,7 +91,8 @@ pub(crate) fn on_flange(body: &Body) -> bool {
 impl Family {
     /// The name of the solids in a model of this family that its body is hollow for: `die`, or
     /// `resistive` for the element of a chip resistor, `pellet` for that of a tantalum capacitor, or
-    /// `quartz` for that of a crystal. A socket for a pin header has none, and gives `contact`.
+    /// `quartz` for that of a crystal. A socket for a pin header has none, and gives `contact`, and so has a
+    /// standoff, which gives `thread`.
     pub fn core_name(&self) -> &'static str {
         if self.resistive() {
             RESISTIVE
@@ -96,6 +102,8 @@ impl Family {
             QUARTZ
         } else if matches!(self, Family::Header { .. }) {
             CONTACT
+        } else if matches!(self, Family::Standoff { .. }) {
+            THREAD
         } else {
             DIE
         }
@@ -120,6 +128,7 @@ impl Family {
             Family::SingleInLine { .. } => return !self.passive(),
             Family::RoundCan { .. } => return can::is_can(body),
             Family::Header { .. } => return contacts::is_socket(body),
+            Family::Standoff { prefix } => return !prefix.starts_with("SPC"),
             Family::ChipCarrier { .. } if carrier::is_lidded(body) => return true,
             Family::Bga { .. } | Family::GridArray { .. }
                 if matches!(
@@ -567,6 +576,9 @@ fn parts(
     pkg: &Package,
     all: &mut Vec<Solid>,
 ) -> Result<Vec<String>, Error> {
+    if matches!(family, Family::Standoff { .. }) {
+        return Ok(threads::draw(pkg, all).into_iter().collect());
+    }
     if family.passive() && !family.has_pellet() {
         return Ok(passive::fit(asked, family, pkg, all)?.into_iter().collect());
     }

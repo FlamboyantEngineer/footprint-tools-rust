@@ -286,6 +286,7 @@ fn inked(
             contact: None,
             finish,
             material: Some(Material::Marking),
+            plating: None,
             mesh: sheet.mesh(),
             bounds: [[from[0], from[1], z], [to[0], to[1], z]],
         },

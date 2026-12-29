@@ -62,7 +62,7 @@ fn land_shape() -> Value {
 }
 
 /// The types of a family with the counts each needs and may have.
-const FAMILIES: [(&str, &[&str], &[&str]); 26] = [
+const FAMILIES: [(&str, &[&str], &[&str]); 27] = [
     ("chip", &[], &["prefix"]),
     ("molded_flat", &[], &["prefix"]),
     ("gull_wing_dual", &["pins"], &[]),
@@ -92,6 +92,7 @@ const FAMILIES: [(&str, &[&str], &[&str]); 26] = [
     ("round_can", &["pins"], &["prefix"]),
     ("header", &["rows", "pins"], &["prefix"]),
     ("test_point", &[], &["prefix"]),
+    ("standoff", &[], &["prefix"]),
     ("custom", &[], &["prefix"]),
 ];
 

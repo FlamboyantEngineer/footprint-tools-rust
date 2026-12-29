@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use serde_json::{Value, json};
 
 use crate::model::Model;
-use crate::solid::{Material, Mesh, Rgba};
+use crate::solid::{Material, Mesh, Plating, Rgba};
 use crate::visible::visible;
 
 fn srgb_to_linear(v: f32) -> f32 {
@@ -24,9 +24,13 @@ pub(crate) struct Part<'a> {
     pub(crate) mesh: Cow<'a, Mesh>,
     pub(crate) color: Rgba,
     pub(crate) metal: bool,
+    pub(crate) plating: Option<Plating>,
     /// The caller's number for the material; one material per slot, or per colour without any.
     pub(crate) slot: Option<usize>,
 }
+
+/// What a material is told apart by: its colour, whether it is metal, its plating and its slot.
+type Look<'a> = ([u32; 4], bool, Option<&'a str>, Option<usize>);
 
 /// Writes the model as GLB, in metres as glTF asks, without the faces that nothing outside can
 /// see.
@@ -37,6 +41,7 @@ pub fn write(model: &Model, name: &str) -> Vec<u8> {
         mesh: Cow::Owned(s.mesh()),
         color: s.color,
         metal: s.material == Material::Metal,
+        plating: s.plating,
         slot: None,
     });
     encode(parts, name, false)
@@ -56,7 +61,7 @@ pub(crate) fn encode<'a>(
     let mut meshes = Vec::new();
     let mut nodes = Vec::new();
     let mut materials: Vec<Value> = Vec::new();
-    let mut by_color: HashMap<([u32; 4], bool, Option<usize>), usize> = HashMap::new();
+    let mut by_look: HashMap<Look<'a>, usize> = HashMap::new();
     let mut push_view = |bin: &mut Vec<u8>, bytes: &[u8], target: u32| {
         while !bin.len().is_multiple_of(4) {
             bin.push(0);
@@ -74,9 +79,19 @@ pub(crate) fn encode<'a>(
             continue;
         }
         let metal = s.metal;
-        let key = (s.color.map(f32::to_bits), metal, s.slot);
-        let mat = *by_color.entry(key).or_insert_with(|| {
+        let key = (
+            s.color.map(f32::to_bits),
+            metal,
+            s.plating.map(|p| p.id),
+            s.slot,
+        );
+        let mat = *by_look.entry(key).or_insert_with(|| {
             let [r, g, b, a] = s.color;
+            let (metallic, roughness) = match s.plating {
+                Some(p) => (p.metallic, p.roughness),
+                None if metal => (0.9, 0.35),
+                None => (0.0, 0.6),
+            };
             materials.push(json!({
                 "name": match s.slot {
                     Some(slot) => format!("slot_{slot}"),
@@ -84,8 +99,8 @@ pub(crate) fn encode<'a>(
                 },
                 "pbrMetallicRoughness": {
                     "baseColorFactor": [srgb_to_linear(r), srgb_to_linear(g), srgb_to_linear(b), a],
-                    "metallicFactor": if metal { 0.9 } else { 0.0 },
-                    "roughnessFactor": if metal { 0.35 } else { 0.6 },
+                    "metallicFactor": metallic,
+                    "roughnessFactor": roughness,
                 },
                 "alphaMode": if a < 1.0 { "BLEND" } else { "OPAQUE" },
             }));

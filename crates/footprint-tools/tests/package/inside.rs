@@ -120,6 +120,8 @@ fn checked(id: &str) -> bool {
                 .solids
                 .iter()
                 .any(|s| ["resistive", "pellet", "quartz"].contains(&s.name.as_str()));
+            // A standoff has its thread drawn, and nothing else inside.
+            let film = film || id.starts_with("STANDOFF");
             assert!(said != film, "{id}: {:?}", with.notes);
             if film
                 || with

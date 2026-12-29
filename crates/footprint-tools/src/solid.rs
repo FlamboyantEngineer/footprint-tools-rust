@@ -39,6 +39,8 @@ pub struct Solid {
     pub color: Rgba,
     /// What the solid is, for materials (metal leads shine, the body does not).
     pub material: Material,
+    /// The plating of metal that is not as shiny as the usual one. Its colour is [`Self::color`].
+    pub plating: Option<Plating>,
     /// Shared vertices.
     pub vertices: Vec<P3>,
     /// Faces as vertex indices, counter-clockwise seen from outside.
@@ -85,6 +87,21 @@ pub enum CurveShape {
         axis: P3,
         /// From the axis to the middle of the circle.
         major: f64,
+    },
+    /// A strip that winds around an axis through the curve's centre, to the right as a screw does: a
+    /// flank, a crest or a root of a thread. The curve's radius is that at the middle of the strip. No
+    /// exporter has an exact form for it.
+    Thread {
+        /// Unit axis.
+        axis: P3,
+        /// Unit vector square to the axis, that angles count from.
+        zero: P3,
+        /// How far the strip rises in a turn.
+        pitch: f64,
+        /// Height of the middle of the strip along the axis, at the angle 0.
+        height: f64,
+        /// By how much the radius grows along the axis.
+        slope: f64,
     },
 }
 
@@ -135,11 +152,14 @@ const SPHERE_FACET: f64 = 0.8;
 /// The same for a facet of a [`Solid::blends`] surface, 45 degrees: these bend more in a facet.
 const BLENDED: f64 = 0.7;
 
+/// How far the facets of a thread are inside of its surface, as a share of its radius.
+const CHORD: f64 = 0.03;
+
 /// How finely [`Solid::turned`] divides an arc of its outline.
 const ARC_STEP: f64 = std::f64::consts::PI / 9.0;
 
 /// Two unit vectors square to `axis` and to each other, that turn to the left about it.
-fn around_axis(axis: P3) -> [P3; 2] {
+pub(crate) fn around_axis(axis: P3) -> [P3; 2] {
     let u = if axis[2].abs() > 0.9 {
         [1.0, 0.0, 0.0]
     } else {
@@ -288,7 +308,8 @@ fn moved(from: [f64; 2], outline: &[Turn], by: f64) -> ([f64; 2], Vec<Turn>) {
 }
 
 impl Curve {
-    /// From the axis or centre to `p`; on a torus from the middle of its circle.
+    /// From the axis or centre to `p`; on a torus from the middle of its circle. On a thread it is square
+    /// to the surface, and as long as the radius where `p` is on it.
     pub fn radial(&self, p: P3) -> P3 {
         let d = sub(p, self.center);
         match self.shape {
@@ -298,6 +319,26 @@ impl Curve {
             }
             CurveShape::Cylinder(axis) => sub(d, scale(axis, dot(d, axis))),
             CurveShape::Sphere => d,
+            CurveShape::Thread {
+                axis,
+                zero,
+                pitch,
+                height,
+                slope,
+            } => {
+                let up = dot(d, axis);
+                let out = sub(d, scale(axis, up));
+                let (away, ahead) = (dot(out, out).sqrt(), normalize(cross(axis, out)));
+                let turn =
+                    dot(out, cross(axis, zero)).atan2(dot(out, zero)) / std::f64::consts::TAU;
+                // How far it is above the middle of the strip nearest to it.
+                let over = (up - height) / pitch - turn;
+                let over = (over - over.round()) * pitch;
+                let off = away - self.radius - slope * over;
+                let ahead = scale(ahead, slope * pitch / (std::f64::consts::TAU * away));
+                let square = add(sub(normalize(out), scale(axis, slope)), ahead);
+                scale(normalize(square), self.radius + off)
+            }
         }
     }
 
@@ -372,6 +413,30 @@ pub enum Material {
     Substrate,
 }
 
+/// A material of the library that supplied models get theirs from (`refine::FINISHES` of
+/// `pcb-scene3d`), for metal that does not shine as the usual one.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Plating {
+    /// Its name in the library, which STEP and VRML files carry.
+    pub id: &'static str,
+    /// Colour.
+    pub color: Rgba,
+    /// How much it is a metal, from 0 to 1.
+    pub metallic: f32,
+    /// How matt it is, from 0 to 1.
+    pub roughness: f32,
+}
+
+impl Plating {
+    /// Electroplated tin that was not melted.
+    pub const MATTE_TIN: Self = Self {
+        id: "matte-tin",
+        color: [198.0 / 255.0, 197.0 / 255.0, 192.0 / 255.0, 1.0],
+        metallic: 0.7,
+        roughness: 0.85,
+    };
+}
+
 /// A triangle mesh.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Mesh {
@@ -415,6 +480,7 @@ impl Solid {
             name: name.to_owned(),
             color,
             material,
+            plating: None,
             vertices: Vec::new(),
             faces: Vec::new(),
             holes: Vec::new(),
@@ -1516,6 +1582,9 @@ impl Solid {
             c.center = turn(c.center);
             match &mut c.shape {
                 CurveShape::Cylinder(axis) | CurveShape::Torus { axis, .. } => *axis = turn(*axis),
+                CurveShape::Thread { axis, zero, .. } => {
+                    (*axis, *zero) = (turn(*axis), turn(*zero));
+                }
                 CurveShape::Sphere => {}
             }
         }
@@ -1707,10 +1776,16 @@ impl Solid {
             } else {
                 FACET
             };
+            // A thread that a cone cuts has points on the facets, not on the surface.
+            let off = if matches!(c.shape, CurveShape::Thread { .. }) {
+                CHORD * c.radius
+            } else {
+                1e-6
+            };
             f.iter().all(|&k| {
                 let p = self.vertices[k as usize];
                 let d = c.radial(p);
-                (dot(d, d).sqrt() - c.radius).abs() < 1e-6 && dot(c.normal(p), n) > least
+                (dot(d, d).sqrt() - c.radius).abs() < off && dot(c.normal(p), n) > least
             })
         })
     }

@@ -755,6 +755,108 @@ const TEST_POINT: &[Row] = &[
     PINS,
 ];
 
+const DIAMETER: Row = need("D", "Diameter of the body");
+const HEIGHT: Row = need("A", "Height of the body above the board");
+const PEG: Row = may("D1", "Diameter of the part in the board");
+const PEG_LENGTH: Row = may("L", "Length of the part in the board");
+const SCREW: Row = need("M", "Thread diameter");
+const SCREW_PITCH: Row = may("e", "Thread pitch, if it is not the coarse one");
+const BORE: Row = need("P", "Diameter of the bore");
+const RING_OUTER: Row = may("Z", "Outer diameter of the pad");
+const RING_INNER: Row = may("G", "Inner diameter of the pad");
+const BOARD_HOLE: Row = may("Dh", "Hole in the board");
+const PASTE_OUTER: Row = may("Zp", "Outer diameter of the paste");
+const PASTE_INNER: Row = may("Gp", "Inner diameter of the paste");
+const PASTE_BAR: Row = may("g", "Gap between the parts of the paste");
+const STANDOFF: &[Row] = &[
+    SCREW,
+    DIAMETER,
+    HEIGHT,
+    PEG,
+    PEG_LENGTH,
+    SCREW_PITCH,
+    may("L2", "Thread depth, if it does not go through"),
+    RING_OUTER,
+    RING_INNER,
+    BOARD_HOLE,
+    PASTE_OUTER,
+    PASTE_INNER,
+    PASTE_BAR,
+];
+const STUD: &[Row] = &[
+    SCREW,
+    DIAMETER,
+    HEIGHT,
+    need("L1", "Length of the stud"),
+    PEG,
+    PEG_LENGTH,
+    SCREW_PITCH,
+    RING_OUTER,
+    RING_INNER,
+    BOARD_HOLE,
+    PASTE_OUTER,
+    PASTE_INNER,
+    PASTE_BAR,
+];
+const PLAIN_STANDOFF: &[Row] = &[
+    BORE,
+    DIAMETER,
+    HEIGHT,
+    PEG,
+    PEG_LENGTH,
+    RING_OUTER,
+    RING_INNER,
+    BOARD_HOLE,
+    PASTE_OUTER,
+    PASTE_INNER,
+    PASTE_BAR,
+];
+const BLOCK_LENGTH: Row = need("E", "Length along the bore");
+const BLOCK_WIDTH: Row = need("D", "Width across the bore");
+const BORE_HEIGHT: Row = need("Q", "Height of the bore's axis above the board");
+const STEP_LENGTH: Row = may("L3", "Length of the steps under the ends");
+const STEP_HEIGHT: Row = may("A1", "Height of the steps under the ends");
+const PAD_GAP: Row = may("g", "Gap between the pads");
+const BLOCK: &[Row] = &[
+    SCREW,
+    BLOCK_LENGTH,
+    BLOCK_WIDTH,
+    need("A", "Overall height"),
+    BORE_HEIGHT,
+    SCREW_PITCH,
+    STEP_LENGTH,
+    STEP_HEIGHT,
+    PAD_GAP,
+];
+const PLAIN_BLOCK: &[Row] = &[
+    BORE,
+    BLOCK_LENGTH,
+    BLOCK_WIDTH,
+    need("A", "Overall height"),
+    BORE_HEIGHT,
+    STEP_LENGTH,
+    STEP_HEIGHT,
+    PAD_GAP,
+];
+
+const PIN: Row = need("D1", "Diameter of the pins in the board");
+const PIN_LENGTH: Row = need("L", "Length of the pins in the board");
+const PIN_SPACING: Row = need("S", "Distance between the two pins");
+const PINNED_BLOCK: &[Row] = &[
+    BORE,
+    BLOCK_LENGTH,
+    BLOCK_WIDTH,
+    need("A", "Overall height"),
+    BORE_HEIGHT,
+    PIN,
+    PIN_LENGTH,
+    PIN_SPACING,
+    STEP_LENGTH,
+    STEP_HEIGHT,
+    BOARD_HOLE,
+    PASTE_BAR,
+];
+
 const SUBSTRATE: Row = may("c", "Substrate thickness, under the metal cover");
 const COVER_X: Row = may("E4", "Metal cover along X");
 const COVER_Y: Row = may("D4", "Metal cover along Y");
@@ -829,5 +931,13 @@ pub(crate) fn of(family: &Family) -> &'static [Row] {
         Family::RoundCan { .. } => ROUND_CAN,
         Family::Header { prefix, .. } => header(HeaderKind::of(prefix)),
         Family::TestPoint { .. } => TEST_POINT,
+        Family::Standoff { prefix } => match prefix.as_str() {
+            "SPC" => PLAIN_STANDOFF,
+            "SPCRA" => PLAIN_BLOCK,
+            "SPCPRA" => PINNED_BLOCK,
+            "STDE" => STUD,
+            p if p.ends_with("RA") => BLOCK,
+            _ => STANDOFF,
+        },
     }
 }

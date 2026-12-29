@@ -125,6 +125,12 @@ impl Family {
                 }
             }
             Family::TestPoint { .. } => "Test point",
+            Family::Standoff { prefix } => match prefix.as_str() {
+                p if p.ends_with("PRA") => "Block with a level bore and two pins",
+                p if p.ends_with("RA") => "Block with a level bore",
+                "SPC" => "Spacer",
+                _ => "Threaded standoff",
+            },
             Family::Custom { .. } => "Own arrangement",
         }
     }
@@ -575,6 +581,42 @@ const KINDS: &[Kind] = &[
         "Surface-mount pin header in an open box",
         |at| header("SMHDRBV", at),
     ),
+    kind(
+        "Standoffs and spacers",
+        "standoff",
+        "SMT standoff with a thread inside",
+        |_| standoff("STDI"),
+    ),
+    kind(
+        "Standoffs and spacers",
+        "stud_standoff",
+        "SMT standoff with a threaded stud",
+        |_| standoff("STDE"),
+    ),
+    kind(
+        "Standoffs and spacers",
+        "spacer",
+        "SMT spacer without a thread",
+        |_| standoff("SPC"),
+    ),
+    kind(
+        "Standoffs and spacers",
+        "right_angle_standoff",
+        "SMT block with a level thread",
+        |_| standoff("STDIRA"),
+    ),
+    kind(
+        "Standoffs and spacers",
+        "right_angle_spacer",
+        "SMT block with a level bore",
+        |_| standoff("SPCRA"),
+    ),
+    kind(
+        "Standoffs and spacers",
+        "pinned_right_angle_spacer",
+        "SMT block with a level bore and two pins",
+        |_| standoff("SPCPRA"),
+    ),
     kind("Others", "test_point", "Test point with one lead", |_| {
         Family::TestPoint {
             prefix: "TPC".into(),
@@ -632,6 +674,12 @@ fn grid(prefix: &str, staggered: bool, at: Positions) -> Family {
         cols: at.columns,
         staggered,
         square: false,
+    }
+}
+
+fn standoff(prefix: &str) -> Family {
+    Family::Standoff {
+        prefix: prefix.into(),
     }
 }
 

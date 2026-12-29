@@ -130,6 +130,7 @@ fn sheet(name: String, color: Rgba, mesh: &Mesh) -> Solid {
         name,
         color,
         material: Material::Body,
+        plating: None,
         vertices,
         faces,
         holes,

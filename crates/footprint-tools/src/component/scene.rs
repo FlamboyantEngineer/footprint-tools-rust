@@ -20,9 +20,14 @@ pub struct Look {
 }
 
 impl Look {
-    /// The usual look: metal shines, and all else is as matt as in an exported VRML file.
+    /// The usual look: metal shines unless its plating is matt, and all else is as matt as in an exported VRML file.
     pub fn of(mesh: &NamedMesh) -> Self {
-        if mesh.material == Some(Material::Metal) {
+        if let Some(plating) = mesh.plating {
+            Self {
+                metallic: plating.metallic,
+                roughness: plating.roughness,
+            }
+        } else if mesh.material == Some(Material::Metal) {
             Self {
                 metallic: 0.9,
                 roughness: 0.4,

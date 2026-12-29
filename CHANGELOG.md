@@ -34,6 +34,18 @@ built-in outlines `XTAL-5032-2`, `XTAL-6035-2` and `XTAL-8045-2` are such crysta
 the new variant `CeramicLid`. In KiCad's style a crystal with concave terminals is now called `Crystal_SMD_…`, as the
 others are, not `Crystal_Array_Concave_…`.
 
+### Standoffs and spacers
+
+`Family::Standoff` (`standoff`) is a threaded standoff or a plain spacer that is soldered on, with the built-in outlines
+`STANDOFF-…` and `SPACER-…`: M1.6 to M4, with a stud, hanging below the board or at a right angle. The land is a ring
+and its paste is split. The thread is drawn with `inside`, so in the model for analysis. A `match` over these needs new
+variants: `LandShape::Ring`, `package::Shape::Bored`, `package::Shape::Joined` and `solid::CurveShape::Thread`. A component joins the lands
+that one lead has under one number, where it refused them.
+
+These parts have the finish `matte-tin` of the material library, in `solid::Solid::plating` and
+`component::NamedMesh::plating`, new fields that a program giving every field needs, as is `model::Palette::plating`.
+`component::Look::of` and the exports follow it.
+
 ### Feedthrough capacitors
 
 `Family::ChipFeedthrough` (`chip_feedthrough`) is a chip capacitor with a terminal at each end and one on each long
