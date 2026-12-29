@@ -140,6 +140,7 @@ pub mod supplied;
 #[cfg(feature = "symbols")]
 pub mod symbol;
 pub mod table;
+mod thread;
 mod validate;
 mod visible;
 
@@ -352,7 +353,17 @@ impl Spec {
                 family = Some(o.family());
             }
         }
-        Ok((family.ok_or(Error::NoFamily)?, table, pins))
+        let family = family.ok_or(Error::NoFamily)?;
+        // The four lands of a block at a right angle are one piece of metal.
+        let block = matches!(&family, spec::Family::Standoff { .. }) && family.positions() > 1;
+        if block && pins.merge.is_empty() && pins.numbers.is_empty() && pins.rename.is_empty() {
+            pins.merge.push(spec::Merge {
+                pins: (1..=family.positions()).map(|i| i.to_string()).collect(),
+                pad: spec::PadJoin::Separate,
+                ..spec::Merge::default()
+            });
+        }
+        Ok((family, table, pins))
     }
 }
 

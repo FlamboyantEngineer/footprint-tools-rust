@@ -51,8 +51,37 @@ pub(super) fn fill(n: &Named, family: &Family, t: &mut Table) {
         Family::SmallOutline { prefix, pins } => small_outline(&mut f, prefix, *pins),
         Family::ChipCarrier { prefix, .. } => carrier(&mut f, prefix),
         Family::Tab { pins, .. } => tab(&mut f, *pins),
+        Family::Standoff { prefix } => standoff(&mut f, prefix),
         Family::GridArray { prefix, .. } => grid(&mut f, prefix),
         _ => through(&mut f, family),
+    }
+}
+
+/// The names of standoffs have all but the peg and the height of a level bore.
+fn standoff(f: &mut Filler, prefix: &str) {
+    let across = f.get("D").unwrap_or(6.0);
+    let screw = f.get("M").or(f.get("P")).unwrap_or(3.0);
+    f.spread("D", 0.1);
+    let high = f.get("A").unwrap_or(5.0);
+    if prefix.ends_with("RA") {
+        f.spread("E", 0.1);
+        f.put("E", tol(7.0, 0.1));
+        f.put("Q", tol(0.6 * high, 0.1));
+        return;
+    }
+    if prefix == "STDE" {
+        f.put("L1", tol(2.0 * screw, 0.1));
+    }
+    let long = f.get("L").unwrap_or(0.0);
+    if long > 0.0 {
+        // A stud, or a thread that ends in the body, has a pin to place it.
+        let solid = prefix == "STDE" || f.get("L2").is_some() && long < 1.0;
+        let peg = if solid {
+            0.8
+        } else {
+            f64::midpoint(screw, across) - 0.3
+        };
+        f.put("D1", tol(peg, 0.05));
     }
 }
 

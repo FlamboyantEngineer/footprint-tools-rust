@@ -83,8 +83,11 @@ impl Pattern {
                 return fail(Rule::ContactFit, "the mask opening does not hold the drill");
             }
         } else {
+            // A part that goes through a free hole in its land stands on the ring around it.
+            let filled =
+                |area: &Region| area.filled(|void| spec.holes.iter().any(|h| void(h.position)));
             for (area, what) in [(&copper, "copper"), (&mask, "mask opening")] {
-                if !area.contains(&body, 0) {
+                if !filled(area).contains(&body, 0) {
                     let detail = format!("the {what} does not hold the contact with its tolerance");
                     return fail(Rule::ContactFit, &detail);
                 }
@@ -144,8 +147,12 @@ impl Pattern {
                 (&self.mask, "hole and mask opening"),
                 (&holes, "holes"),
             ] {
-                let gap = m.copper_clearance;
-                clear(&subject, &area, others, gap, Rule::HoleClearance, what)?;
+                // The ring of a part around its own hole may come up to it: a drawing asks for that.
+                let (around, others): (Features, Features) =
+                    (others.iter().cloned()).partition(|(_, land)| land.has_void_at(h.position));
+                for (others, gap) in [(&around, 0), (&others, m.copper_clearance)] {
+                    clear(&subject, &area, others, gap, Rule::HoleClearance, what)?;
+                }
             }
             holes.push((subject, area));
         }

@@ -111,7 +111,7 @@ impl Pinout {
                 let [lo, hi] = l.bounds();
                 let center = at(f64::midpoint(lo[0], hi[0]), f64::midpoint(lo[1], hi[1]));
                 let size = Size::new(even(hi[0] - lo[0]), even(hi[1] - lo[1]));
-                if l.shape == LandShape::Circle {
+                if matches!(l.shape, LandShape::Circle | LandShape::Ring(_)) {
                     Contact::round(&l.number, center, size.width, 0)
                 } else {
                     Contact::rect(&l.number, center, size, 0)

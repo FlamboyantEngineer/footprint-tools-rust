@@ -281,6 +281,7 @@ impl Params {
             "chip",
             "contact",
             "fork",
+            "thread",
         ]);
         let (core, choices): (_, &[_]) = match self.core {
             "resistive" => (
@@ -295,6 +296,7 @@ impl Params {
                     (Some((true, Contact::Simplified)), "Simplified"),
                 ],
             ),
+            "thread" => ("Thread", &[(None, "Nothing"), (FRAME, "Thread")]),
             "quartz" => (
                 "Quartz",
                 &[

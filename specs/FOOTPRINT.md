@@ -108,6 +108,8 @@ Main tests: [`tests/settings.rs`](../crates/footprint-tools/tests/settings.rs),
   | Header, socket | prefix, count, `W`, `P` pitch, `_` rows `X` pins `_` length `X` width `X` height | `HDRV10W64P254_2X5_1270X508X838B` |
   | Transistors on wires | `TO`, pitch or pin circle, `P`, body sizes, height, `-` pins | `TO508P910X660-3B` |
   | Wire jumper, test point | `JUMP` spacing `W`; `TPC` or `TPR` `W` `D` or `L` `H` | `TPCW60D250H500B` |
+  | Standoff, spacer | prefix, `M` thread or `P` bore, `D`, `H`, `L` peg, `T` depth or `S` stud | `STDIM300D600H300L140N` |
+  | Block with a level bore | prefix, `M` or `P`, `X` `E`, `Y` `D`, `H` | `STDIRAM300X700Y500H500N` |
   | Custom | prefix or `PKG`, `E`, `D`, height | `TO252655X610X239-3N` |
 
 - **FP-ART-2.3** A two-row gull-wing package is `SOT` when its body is under 2.0 mm wide, or when it has

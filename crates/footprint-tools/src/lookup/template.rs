@@ -69,6 +69,16 @@ const PATTERNS: &[(&[&str], Kind, &str)] = &[
         Kind::Grid,
         "{n}{s}{e}P{c}X{r}_{E}X{D}X{A}",
     ),
+    (&["STDIRA"], Kind::Standoff, "M{M}X{E}Y{D}H{A}"),
+    (&["SPCRA"], Kind::Standoff, "P{P}X{E}Y{D}H{A}"),
+    (&["STDI"], Kind::Standoff, "M{M}D{D}H{A}"),
+    (&["STDI"], Kind::Standoff, "M{M}D{D}H{A}L{L}"),
+    (&["STDI"], Kind::Standoff, "M{M}D{D}H{A}T{L2}"),
+    (&["STDI"], Kind::Standoff, "M{M}D{D}H{A}L{L}T{L2}"),
+    (&["STDE"], Kind::Standoff, "M{M}D{D}H{A}S{L1}"),
+    (&["STDE"], Kind::Standoff, "M{M}D{D}H{A}L{L}S{L1}"),
+    (&["SPC"], Kind::Standoff, "P{P}D{D}H{A}"),
+    (&["SPC"], Kind::Standoff, "P{P}D{D}H{A}L{L}"),
     // Through the board.
     (&["PGA"], Kind::Grid, "{n}P{e}C{c}R{r}L{E}X{D}H{A}"),
     (&["JUMP"], Kind::Axial, "{e}W{b}"),
@@ -160,6 +170,7 @@ enum Kind {
     Sip,
     Header,
     Test,
+    Standoff,
 }
 
 impl Kind {
@@ -199,7 +210,9 @@ struct Read {
 }
 
 /// Dimension symbols by their field.
-const SYMBOLS: [&str; 10] = ["e", "eA", "b", "L", "D", "W", "T", "E", "E1", "A"];
+const SYMBOLS: [&str; 14] = [
+    "e", "eA", "b", "L", "D", "W", "T", "E", "E1", "A", "M", "P", "L1", "L2",
+];
 
 impl Read {
     /// The next field, or a message that says what is missing.
@@ -271,7 +284,7 @@ pub(super) fn read(text: &str) -> Option<Result<Vec<Named>, Error>> {
                 continue;
             };
             // `DIP8` and `PLCC44` are not IPC names: those have more behind the first number.
-            let start = usize::from(pattern.starts_with('W'));
+            let start = usize::from(pattern.starts_with(['W', 'M', 'P']));
             let digits = rest
                 .bytes()
                 .skip(start)
@@ -468,6 +481,7 @@ fn family(kind: Kind, prefix: &str, read: &Read) -> Result<Named, Error> {
             }
         }
         Kind::Test => Family::TestPoint { prefix: own },
+        Kind::Standoff => Family::Standoff { prefix: own },
     };
     let mut n = Named::new(family);
     n.given = (read.given.iter())

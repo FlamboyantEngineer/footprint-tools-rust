@@ -511,9 +511,11 @@ fn patches(s: &Solid, faces: &[usize]) -> (Vec<Patch>, HashMap<(u32, u32), usize
     let sides = |l: &[u32]| -> Vec<(u32, u32)> {
         (0..l.len()).map(|k| (l[k], l[(k + 1) % l.len()])).collect()
     };
+    // The facets of a thread stay: its surface has no exact form in STEP.
+    let exact = |c: &usize| !matches!(s.curves[*c].shape, CurveShape::Thread { .. });
     let curves: HashMap<usize, usize> = faces
         .iter()
-        .filter_map(|&f| Some((f, s.face_curve(f)?)))
+        .filter_map(|&f| Some((f, s.face_curve(f).filter(exact)?)))
         .collect();
     let owner: HashMap<(u32, u32), usize> = curves
         .keys()
@@ -601,11 +603,13 @@ fn around(mut next: HashMap<u32, u32>) -> Option<Vec<u32>> {
 /// of its facets and an outline.
 fn halves(s: &Solid, group: &[usize], c: Curve) -> Option<[(usize, Vec<u32>); 2]> {
     let axis = match c.shape {
-        CurveShape::Cylinder(axis) | CurveShape::Torus { axis, .. } => axis,
+        CurveShape::Cylinder(axis)
+        | CurveShape::Torus { axis, .. }
+        | CurveShape::Thread { axis, .. } => axis,
         // Part of a solid of revolution, whose other surfaces know the axis.
         CurveShape::Sphere => s.curves.iter().find_map(|c| match c.shape {
             CurveShape::Cylinder(axis) | CurveShape::Torus { axis, .. } => Some(axis),
-            CurveShape::Sphere => None,
+            CurveShape::Sphere | CurveShape::Thread { .. } => None,
         })?,
     };
     // A whole ball has no border to write.
@@ -738,7 +742,8 @@ fn edge_geometry(w: &mut Writer, run: &[[f64; 3]], curves: impl Iterator<Item = 
 fn surface(w: &mut Writer, s: &Solid, p: &Patch) -> (usize, bool) {
     let f = &s.faces[p.face];
     let p0 = s.vertices[f[0] as usize];
-    let Some(c) = p.curve else {
+    let exact = |c: &Curve| !matches!(c.shape, CurveShape::Thread { .. });
+    let Some(c) = p.curve.filter(exact) else {
         let along = normalize(sub(s.vertices[f[1] as usize], p0));
         let ax = frame(w, p0, s.face_normal(f), along);
         return (w.add(&format!("PLANE('',#{ax})")), true);
@@ -758,7 +763,9 @@ fn surface(w: &mut Writer, s: &Solid, p: &Patch) -> (usize, bool) {
     });
     let back = scale(normalize(mean), -1.0);
     let (axis, kind) = match c.shape {
-        CurveShape::Cylinder(axis) => (axis, "CYLINDRICAL_SURFACE"),
+        CurveShape::Cylinder(axis) | CurveShape::Thread { axis, .. } => {
+            (axis, "CYLINDRICAL_SURFACE")
+        }
         CurveShape::Torus { axis, major } => {
             let ax = frame(w, c.center, axis, back);
             let (major, minor) = (real(major), real(c.radius));

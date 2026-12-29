@@ -421,6 +421,7 @@ pub(crate) fn contacts_on_body<'a>(
         | Family::RoundCan { .. }
         | Family::Header { .. }
         | Family::TestPoint { .. }
+        | Family::Standoff { .. }
         | Family::Custom { .. } => return Ok(()),
     };
     let half = [body.x / 2.0, body.y / 2.0];

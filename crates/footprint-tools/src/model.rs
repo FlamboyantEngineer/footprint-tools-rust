@@ -8,10 +8,13 @@ use ecad_model::geometry::{HAlign, VAlign};
 
 use crate::Error;
 use crate::footprint::pin1_mirror;
-use crate::package::{Body, BodyKind, Lead, Outline, Package, PlateAxis, Section, Shape, Side};
+use crate::package::{
+    Body, BodyKind, Bore, Lead, Outline, Package, PlateAxis, Section, Shape, Side,
+};
 use crate::panel::Panel;
 use crate::solid::{Curve, CurveShape, Material, Rgba, Solid};
 use crate::spec::{Face, Marking, Pin1Mark};
+use crate::thread;
 
 /// Default colours.
 pub mod colors {
@@ -638,6 +641,18 @@ pub(crate) fn shape_solid(
         } => Solid::socket(
             name, color, material, *min, *max, *front, openings, *wide, *deep,
         ),
+        Shape::Bored { blank, bore } => {
+            let whole = shape_solid(name, color, material, blank, around);
+            let sides = around.unwrap_or_else(|| sides(2.0 * bore.radius));
+            let plain = Bore {
+                drawn: false,
+                ..*bore
+            };
+            // A thread that does not close, which none of the usual ones do, gives way to a smooth hole.
+            (thread::cut(&whole, bore, sides))
+                .or_else(|| thread::cut(&whole, &plain, sides))
+                .unwrap_or(whole)
+        }
         Shape::Turned {
             base,
             axis,

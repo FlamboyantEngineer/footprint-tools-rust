@@ -34,8 +34,8 @@ use crate::seat::{self, even, nm};
 /// ```
 ///
 /// # Errors
-/// When the footprint has something a recommendation cannot hold: thermal vias, or a mask
-/// opening of another shape than its land. Whether the rest keeps every rule is for
+/// When the footprint has something a recommendation cannot hold: thermal vias, several
+/// lands with one number, or a mask opening of another shape than its land. Whether the rest keeps every rule is for
 /// [`super::build`] to say.
 pub fn from_generated(made: &Generated) -> Result<Spec, Error> {
     let fp = &made.footprint;
@@ -64,6 +64,14 @@ pub fn from_generated(made: &Generated) -> Result<Spec, Error> {
                 "a recommendation holds no thermal vias",
             ));
         }
+        let mut on_top = pin.lands.iter().filter(|l| l.drill.is_none());
+        if let (Some(a), Some(_)) = (on_top.next(), on_top.find(|l| l.number == pin.id)) {
+            return Err(Error::new(
+                Rule::Topology,
+                Subject::Land(a.number.clone()),
+                "a recommendation holds one land for each contact",
+            ));
+        }
     }
     for s in seat::contacts(made) {
         let l = s.land;
@@ -90,6 +98,22 @@ pub fn from_generated(made: &Generated) -> Result<Spec, Error> {
                 let (shape, c, s) = polygon(ring, center);
                 (center, size) = (c, s);
                 shape
+            }
+            LandShape::Ring(inner) => {
+                let [outline, hole] = LandShape::ring_outlines(l.size[0], *inner);
+                let [outline, hole] = [outline, hole].map(|ring| {
+                    let points: Vec<Point> = ring
+                        .iter()
+                        .map(|p| Point::new(nm(p[0]), nm(p[1])))
+                        .collect();
+                    Contour::from_points(&points)
+                });
+                PadShape::Custom {
+                    polygons: vec![Polygon {
+                        outline,
+                        holes: vec![hole],
+                    }],
+                }
             }
             other => plain(other, size),
         };
@@ -141,6 +165,15 @@ fn drill(diameter: f64, slot: Option<HoleSlot>) -> Drill {
 }
 
 fn window(a: &Aperture) -> Window {
+    if let LandShape::Polygon(ring) = &a.shape {
+        let middle = Point::new(nm(a.center[0]), nm(a.center[1]));
+        let (shape, offset, size) = polygon(ring, middle);
+        return Window {
+            offset,
+            size,
+            shape,
+        };
+    }
     let size = Size::new(even(a.size[0]), even(a.size[1]));
     Window {
         offset: Point::new(nm(a.center[0]), nm(a.center[1])),
@@ -157,7 +190,7 @@ fn plain(shape: &LandShape, size: Size) -> PadShape {
             corner_radius: ((k * short as f64).round() as Coord).clamp(1, short / 2),
         },
         LandShape::Circle if size.width == size.height => PadShape::Circle,
-        LandShape::Oval | LandShape::Circle => PadShape::Oval,
+        LandShape::Oval | LandShape::Circle | LandShape::Ring(_) => PadShape::Oval,
         LandShape::Chamfered {
             chamfer,
             corners,

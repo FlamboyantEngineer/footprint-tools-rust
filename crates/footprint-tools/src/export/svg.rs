@@ -53,6 +53,21 @@ fn land_path(l: &Land, grow: f64) -> String {
             "<circle cx=\"{x:.4}\" cy=\"{y:.4}\" r=\"{:.4}\"{rot}/>",
             w.max(h) / 2.0
         ),
+        LandShape::Ring(inner) => {
+            let circle = |r: f64| {
+                format!(
+                    "M{:.4},{y:.4}a{r:.4},{r:.4} 0 1 0 {:.4},0a{r:.4},{r:.4} 0 1 0 {:.4},0z",
+                    x - r,
+                    2.0 * r,
+                    -2.0 * r
+                )
+            };
+            format!(
+                "<path fill-rule=\"evenodd\" d=\"{}{}\"/>",
+                circle(w.max(h) / 2.0),
+                circle((inner / 2.0 - grow).max(0.0))
+            )
+        }
         LandShape::Oval => {
             let r = w.min(h) / 2.0;
             format!(

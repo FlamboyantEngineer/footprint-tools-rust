@@ -406,6 +406,35 @@ pub fn kicad(spec: &Spec, family: &Family, d: &Dims, pkg: &Package, pins: usize)
                 }
             )
         }
+        Family::Standoff { prefix } => {
+            let plain = prefix.starts_with("SPC");
+            let part = if plain { "Spacer" } else { "Standoff" };
+            let bore = if plain {
+                format!("Hole{}mm", num(nom("P")))
+            } else {
+                format!("M{}", num(nom("M")))
+            };
+            let given = |s: &str| d.get(s).map(|v| num(v.nominal()));
+            if prefix.ends_with("RA") {
+                let [long, wide, high] = ["E", "D", "A"].map(|s| num(nom(s)));
+                format!("{part}_SMD_{bore}_L{long}mm_W{wide}mm_H{high}mm_Horizontal")
+            } else {
+                let more = [
+                    ("Peg", given("D1").filter(|_| nom("L") > 0.0)),
+                    ("Below", given("L").filter(|_| nom("L") > 0.0)),
+                    ("ThreadDepth", given("L2")),
+                    ("Stud", given("L1")),
+                ];
+                let more = more
+                    .into_iter()
+                    .filter_map(|(what, v)| Some(format!("_{what}{}mm", v?)));
+                let (across, high) = (num(nom("D")), num(nom("A")));
+                format!(
+                    "{part}_SMD_{bore}_D{across}mm_H{high}mm{}",
+                    more.collect::<String>()
+                )
+            }
+        }
         Family::TestPoint { .. } => format!("TestPoint_THTPad_D{}mm", num(nom("D"))),
         Family::Custom { prefix } => {
             // An IPC prefix may carry the pitch: `QFN50P`.

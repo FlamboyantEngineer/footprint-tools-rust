@@ -57,6 +57,7 @@ pub(super) fn read(text: &str) -> Option<Result<Vec<Candidate>, Error>> {
         ("PINSOCKET", Some(count)) => header("S", count, &given, rest),
         ("IDC-HEADER" | "BOXHEADER", Some(count)) => header("B", count, &given, rest),
         ("TESTPOINT", _) => test_point(&given),
+        ("STANDOFF" | "SPACER", Some("SMD")) => standoff(first, &given, rest),
         ("R" | "C" | "L", Some("ARRAY")) => array(kind(first)?, rest.get(1..).unwrap_or_default()),
         ("CRYSTAL" | "OSCILLATOR", Some("SMD")) => oscillator(first, rest),
         ("CP", Some("ELEC")) => can(rest.get(1).copied().unwrap_or_default()),
@@ -97,6 +98,49 @@ pub(super) fn read(text: &str) -> Option<Result<Vec<Candidate>, Error>> {
 fn square(words: &[&str]) -> Option<[f64; 2]> {
     let both = (words.iter()).find_map(|w| w.strip_prefix('P').and_then(sizes))?;
     both.try_into().ok()
+}
+
+/// A standoff or a spacer: `Standoff_SMD_M3_D6mm_H3mm_Peg4.35mm_Below1.4mm`.
+fn standoff(class: &str, s: &Sizes, words: &[&str]) -> Result<Named, Error> {
+    let after = |start: &str| {
+        let size = |w: &&str| w.strip_prefix(start).and_then(sizes);
+        words.iter().find_map(size).and_then(|v| v.first().copied())
+    };
+    let plain = class == "SPACER";
+    let bore = if plain {
+        after("HOLE").map_or_else(|| unknown("it needs the hole, such as Hole3.3mm"), Ok)?
+    } else {
+        s.need('M', "thread")?
+    };
+    let mut given = vec![(if plain { "P" } else { "M" }, bore)];
+    let level = words.contains(&"HORIZONTAL");
+    if level {
+        given.push(("E", s.need('L', "length")?));
+        given.push(("D", s.need('W', "width")?));
+    } else {
+        given.push(("D", s.need('D', "diameter")?));
+        let more = [
+            ("D1", "PEG"),
+            ("L", "BELOW"),
+            ("L2", "THREADDEPTH"),
+            ("L1", "STUD"),
+        ];
+        given.extend(
+            more.into_iter()
+                .filter_map(|(row, w)| Some((row, after(w)?))),
+        );
+    }
+    let prefix = match (plain, level) {
+        (true, true) => "SPCRA",
+        (true, false) => "SPC",
+        (false, true) => "STDIRA",
+        (false, false) if after("STUD").is_some() => "STDE",
+        (false, false) => "STDI",
+    };
+    let family = Family::Standoff {
+        prefix: prefix.to_owned(),
+    };
+    Ok(named(family, given, Some(s.need('H', "height")?)))
 }
 
 fn named(family: Family, given: Vec<(&'static str, f64)>, height: Option<f64>) -> Named {

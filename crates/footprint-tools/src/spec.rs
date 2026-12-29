@@ -620,6 +620,23 @@ pub enum Family {
         #[serde(default = "default_test_point_prefix")]
         prefix: String,
     },
+    /// Standoff or spacer that is soldered on, with one pad. It has a thread or a plain bore, and may go
+    /// into or through an unplated hole.
+    ///
+    /// Symbols: `D` body diameter, `A` its height above the board, `D1` and `L` diameter and length
+    /// of what goes down into the board, `M` thread diameter, `e` thread pitch, the coarse one of ISO
+    /// 261 when absent, `P` plain bore. `L2` is the depth of a thread that does not go through, and
+    /// `L1` the length of a stud on top. A block with a level bore has its size `E` along the bore,
+    /// `D` and `A`, the height `Q` of the bore and steps `L3` long and `A1` high under its ends.
+    ///
+    /// The land is a ring from `G` to `Z` around a hole of `Dh`, and the paste one from `Gp` to `Zp`
+    /// that bars `g` wide part.
+    Standoff {
+        /// IPC-style name prefix: `STDI` with a thread inside, `STDE` with a stud, `SPC` plain, and
+        /// `STDIRA` and `SPCRA` at a right angle.
+        #[serde(default = "default_standoff_prefix")]
+        prefix: String,
+    },
     /// Fully custom: pads listed in `pins.extra`, body from `D`, `E`, `A`, `A1`, leads drawn as
     /// boxes where pads are.
     Custom {
@@ -666,6 +683,14 @@ impl Family {
             | Family::Axial { .. } => 2,
             Family::ChipFeedthrough { .. } | Family::CornerConcave { .. } => 4,
             Family::TestPoint { .. } => 1,
+            // A block at a right angle stands on four lands, which are one pad.
+            Family::Standoff { prefix } => {
+                if prefix.ends_with("RA") {
+                    4
+                } else {
+                    1
+                }
+            }
             Family::Tab { pins, .. } => pins.saturating_add(1),
             Family::Header { rows, pins, .. } => rows.saturating_mul(*pins),
             Family::GridArray { rows, cols, .. } => {
@@ -761,6 +786,7 @@ impl Family {
             | Family::RoundCan { prefix, .. }
             | Family::Header { prefix, .. }
             | Family::TestPoint { prefix }
+            | Family::Standoff { prefix }
             | Family::Custom { prefix } => Some(prefix),
         }
     }
@@ -768,13 +794,13 @@ impl Family {
     /// Whether the part has a polarity or a pin 1. Only two-terminal resistors, ferrite beads,
     /// thermistors, varistors, inductors, fuses, crystals, capacitors and non-polarized diodes
     /// have none, by their IPC prefix (`RES…`, `BEAD…`, `THRM…`, `VAR…`, `IND…`, `FUS…`, `XTAL…`,
-    /// `CAP…`, `DION…`), and wire jumpers, feedthrough chips and test points. A polarized capacitor has a second `P`,
+    /// `CAP…`, `DION…`), and wire jumpers, feedthrough chips, standoffs and test points. A polarized capacitor has a second `P`,
     /// `CAPPC`, `CAPPM` or `CAPMP`, or is an electrolytic one, `CAPAE`.
     pub fn polarized(&self) -> bool {
         // A feedthrough chip is the same from both ends.
         if matches!(
             self,
-            Family::TestPoint { .. } | Family::ChipFeedthrough { .. }
+            Family::TestPoint { .. } | Family::ChipFeedthrough { .. } | Family::Standoff { .. }
         ) {
             return false;
         }
@@ -855,6 +881,10 @@ fn default_header_prefix() -> String {
 
 fn default_test_point_prefix() -> String {
     "TPC".into()
+}
+
+fn default_standoff_prefix() -> String {
+    "STDI".into()
 }
 
 fn default_molded_prefix() -> String {

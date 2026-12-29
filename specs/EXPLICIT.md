@@ -64,6 +64,8 @@ The limits are constants of `explicit::limits`:
 - **FP-EXP-3.6** The first failure is returned: its `rule`, the `subject`, the `other` feature if there
   is one, and a sentence.
 - **FP-EXP-3.7** The nominal pattern is checked for both populations, paste included.
+- **FP-EXP-3.8** A void of the copper around a free hole is part of what a contact stands on, as a peg goes
+  through it, and that ring may come up to its own hole. Every other land keeps `copper_clearance` from it.
 
 ## 4. The board
 
@@ -88,13 +90,15 @@ The limits are constants of `explicit::limits`:
 
 - **FP-EXP-5.1** `from_generated` gives the recommendation of a package that `generate` made: its
   contacts, lands, mask, paste, unplated holes, body with the end caps of a chip, and height, in whole nanometres. `build` and
-  `verify` accept that of every [built-in outline](OUTLINES.md) at every density level.
+  `verify` accept that of every [built-in outline](OUTLINES.md) at every density level, but for blocks at a
+  right angle (5.4).
 - **FP-EXP-5.2** A contact is the seated part of the lead at the picked dimensions, as far as the land
   covers it, so a ball's is as large as its land. Its tolerance is 0, as the calculated lands already
   allow for the package's. The first contact is `1` or `A1`, and is marked when the part has a polarity.
 - **FP-EXP-5.3** The mask opening is as large as the land where the spec gives no margin. Turned, free-form
   and mask-defined pads are kept. Angled corners become a polygon.
 - **FP-EXP-5.4** Thermal vias and mask openings of another shape than their land are refused. So is
-  everything else that breaks a limit of this profile, by `build`.
+  a pad on several lands, as that of a block at a right angle, and everything else that breaks a limit of this
+  profile, by `build`.
 - **FP-EXP-5.5** The origin is that of the [component](COMPONENT.md#7-from-a-generated-package) of the package and of
   its STEP file, `Generated::body_origin`.

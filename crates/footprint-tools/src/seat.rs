@@ -152,7 +152,7 @@ fn covered(seat: Area, l: &Land) -> Area {
             },
             k * short,
         ),
-        LandShape::Oval | LandShape::Circle => (
+        LandShape::Oval | LandShape::Circle | LandShape::Ring(_) => (
             Area {
                 lo,
                 hi,
@@ -280,7 +280,7 @@ pub(crate) fn contacts(made: &Generated) -> Vec<Seated<'_>> {
             let own = Area {
                 lo,
                 hi,
-                round: land.shape == LandShape::Circle,
+                round: matches!(land.shape, LandShape::Circle | LandShape::Ring(_)),
             };
             // Lands that stay apart have a lead each, in the same order.
             let seat = if pin.lands.len() > 1 && pin.leads.len() == pin.lands.len() {

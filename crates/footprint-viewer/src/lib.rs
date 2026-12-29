@@ -1452,6 +1452,25 @@ mod tests {
         assert_eq!(triangles(&h), before);
     }
 
+    /// FP-VIEW-2.13: the thread of a standoff is switched on, and there is no die to size.
+    #[test]
+    fn the_thread_of_a_standoff_is_shown() {
+        let mut h = window([1500.0, 2600.0], "STANDOFF-M3-6");
+        let triangles = |h: &Harness<'_, ViewerApp>| {
+            let view = h.state().view3d.as_ref().expect("a 3D view");
+            let all = view.data().meshes.iter().map(|m| m.indices.len() / 3);
+            all.sum::<usize>()
+        };
+        let before = triangles(&h);
+        click(&mut h, "Thread");
+        h.run_steps(20);
+        assert!(triangles(&h) > before + 500);
+        assert!(h.query_by_label("Increase Die, along X").is_none());
+        click(&mut h, "Nothing");
+        h.run_steps(20);
+        assert_eq!(triangles(&h), before);
+    }
+
     /// FP-VIEW-2.13 and 3.9: the lead frame and the die are switched on, are seen through the body,
     /// and the die is resized.
     #[test]

@@ -11,7 +11,7 @@ const CHORD: f64 = 500.0;
 const CURVE_ALLOWANCE: Coord = 501;
 
 /// A connected region with voids.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(super) struct Region {
     /// The outline, then the voids.
     rings: Vec<Vec<Point>>,
@@ -69,6 +69,27 @@ impl Region {
                 0
             },
         })
+    }
+
+    /// The region without the voids that `closed` picks, by whether each holds a point.
+    pub(super) fn filled(&self, closed: impl Fn(&dyn Fn(Point) -> bool) -> bool) -> Self {
+        let (outline, voids) = self.rings.split_at(1);
+        let left = voids.iter().filter(|void| {
+            let holds = |p: Point| locate(&[void.as_slice()], double(p)) == Place::Inside;
+            !closed(&holds)
+        });
+        Self {
+            rings: outline.iter().chain(left).cloned().collect(),
+            ..self.clone()
+        }
+    }
+
+    /// Whether a point lies in one of its voids.
+    pub(super) fn has_void_at(&self, p: Point) -> bool {
+        let voids = self.rings.iter().skip(1);
+        voids
+            .map(|void| locate(&[void.as_slice()], double(p)))
+            .any(|place| place == Place::Inside)
     }
 
     fn edges(&self) -> impl Iterator<Item = (Point, Point)> {

@@ -532,6 +532,7 @@ pub(crate) fn standing(
         }
         // A chip that is one solid lies on both of its lands with its middle on neither.
         if !drilled
+            && out.len() == 2
             && (0..2).all(&wanted)
             && out.iter().all(Option::is_none)
             && let [a, b] = footprint.lands.as_slice()

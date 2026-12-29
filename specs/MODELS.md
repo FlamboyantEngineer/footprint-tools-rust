@@ -209,7 +209,8 @@ frames, and their sizes are estimates from the package around them, but for what
   and a `grid_array` with a substrate, which the die is on; and for a `custom` one named as a QFN, SON or
   DFN. Passive parts, lamps and round diodes are in 7.10 to 7.15, ceramic DIPs in 7.18, metal cases with a
   flange in 7.19, ceramic grid arrays in 7.20, crystals and oscillators in 7.21, metal cans in 7.22,
-  ceramic chip carriers and flat packs in 7.23, and sockets for pin headers in 7.24.
+  ceramic chip carriers and flat packs in 7.23, sockets for pin headers in 7.24, and
+  threads in 8.1.
   Any other package gets a note and no inside. The footprint and the outside of the model stay as they
   are.
 - **FP-BODY-7.2** `die` is its size and `die_at` its middle, X and Y from the footprint's origin. On a
@@ -305,6 +306,19 @@ frames, and their sizes are estimates from the package around them, but for what
   other package gets a note.
 - **FP-BODY-7.27** A package that has no room for the usual die, or for what a passive part has instead, is drawn
   without an inside, with a note. It is an error when the spec gives `die`, `die_at` or `die_thickness`.
+
+## 8. Threads
+
+- **FP-BODY-8.1** A thread is a smooth hole or a smooth stud of its nominal diameter. The table `inside` draws the turns,
+  with nothing else to give, and a spacer gets a note. So the model that is shown is
+  light and [the one for analysis](EXPORTS.md#4-two-models-of-one-part) has the thread. `die` and the like do not apply.
+- **FP-BODY-8.2** A drawn thread has the basic profile of ISO 68-1, right-handed and with one start: flanks at 60 degrees,
+  a crest of an eighth of the pitch, and the minor diameter 1.0825 pitches under the nominal one inside,
+  1.2269 on a stud. It has 16 facets a turn, shaded round. The pieces are planar faces in STEP as well, and
+  the part stays one closed solid. A chamfer leads into it, a blind hole goes on
+  below the depth of the thread, and a stud longer than six pitches has a groove at its foot.
+- **FP-BODY-8.3** The profile has no tolerance and no clearance: a screw and a standoff of the same thread touch along
+  their flanks.
 
 ## Known gaps
 
