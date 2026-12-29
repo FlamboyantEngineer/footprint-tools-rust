@@ -934,7 +934,7 @@ fn stands(part: &[Triangle], land: &Land) -> bool {
     if land.drill.is_some() {
         parts::in_hole(part, land)
     } else {
-        parts::touches(part, land)
+        parts::touches(part, land.bounds())
     }
 }
 
