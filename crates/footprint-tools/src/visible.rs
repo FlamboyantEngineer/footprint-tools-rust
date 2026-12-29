@@ -12,12 +12,8 @@ use i_overlay::mesh::float::style::OutlineStyle;
 use crate::area::bounds;
 use crate::inside::{INSULATOR, is_core};
 use crate::model::Model;
-use crate::solid::{Material, Solid, add, cross, dot, plane_axes, scale, signed_area};
-
-type P2 = [f64; 2];
-type P3 = [f64; 3];
-/// Outlines with their holes.
-type Shapes = Vec<Vec<Vec<P2>>>;
+use crate::plane::{Edge, P2, Plane, Rings, Shapes, crossing, meet, outlines};
+use crate::solid::{Material, P3, Solid, cross, dot, signed_area};
 
 /// How far over a face something must be to cover it: a face against another solid is covered.
 const OVER: f64 = 1.3e-4;
@@ -39,7 +35,7 @@ pub(crate) fn visible(model: &Model) -> Vec<Solid> {
     let mut all = Vec::with_capacity(model.solids.len());
     for (i, s) in model.solids.iter().enumerate() {
         let near: Vec<&Solid> = (0..model.solids.len())
-            .filter(|&k| k != i && covers[k] && touch(boxes[i], boxes[k]))
+            .filter(|&k| k != i && covers[k] && meet(boxes[i], boxes[k], OVER))
             .map(|k| &model.solids[k])
             .collect();
         let s = if near.is_empty() {
@@ -75,7 +71,7 @@ pub(crate) fn without_walls(model: &Model) -> Vec<Solid> {
         for (f, face) in s.faces.iter().enumerate() {
             let around = bounds(face.iter().map(|&k| s.vertices[k as usize])).into();
             let near: Vec<_> = (others.iter())
-                .filter(|(_, own)| touch(around, *own))
+                .filter(|(_, own)| meet(around, *own, OVER))
                 .collect();
             let plane = Plane::of(s, face);
             // The balls under a substrate do not cover it, and with a thousand of them the exact
@@ -97,10 +93,6 @@ pub(crate) fn without_walls(model: &Model) -> Vec<Solid> {
     bodies.filter(|s| !s.faces.is_empty()).collect()
 }
 
-fn touch((a0, a1): (P3, P3), (b0, b1): (P3, P3)) -> bool {
-    (0..3).all(|k| a0[k] <= b1[k] + OVER && b0[k] <= a1[k] + OVER)
-}
-
 /// A solid without what the others cover of it.
 fn uncovered(s: &Solid, others: &[&Solid]) -> Solid {
     let boxes: Vec<(P3, P3)> = others.iter().map(|o| o.bounds()).collect();
@@ -113,11 +105,11 @@ fn uncovered(s: &Solid, others: &[&Solid]) -> Solid {
         let around = bounds(face.iter().map(|&k| s.vertices[k as usize])).into();
         let mut near = Vec::new();
         for (o, own) in others.iter().zip(&boxes) {
-            if touch(around, *own) {
+            if meet(around, *own, OVER) {
                 near.push(*o);
             }
         }
-        let covered: Vec<Vec<Vec<P2>>> = if near.len() > MOST {
+        let covered: Vec<Rings> = if near.len() > MOST {
             Vec::new()
         } else {
             let sections = near.iter().map(|o| plane.section(o));
@@ -161,30 +153,14 @@ fn push(s: &mut Solid, outline: Vec<u32>, holes: Vec<Vec<u32>>) {
     s.faces.push(outline);
 }
 
-/// The plane of a face, with axes in it such that the face is counter-clockwise.
-struct Plane {
-    u: P3,
-    v: P3,
-    normal: P3,
-    /// Its distance from the origin along the normal.
-    at: f64,
+/// `left` without what some outlines cover of it.
+fn without(left: &Shapes, rings: &Rings) -> Shapes {
+    let mut left = left.overlay(rings, OverlayRule::Difference, FillRule::NonZero);
+    left.retain(|shape| shape.iter().map(|r| signed_area(r)).sum::<f64>() > SLIVER);
+    left
 }
 
 impl Plane {
-    fn of(s: &Solid, face: &[u32]) -> Self {
-        let normal = s.face_normal(face);
-        let (u, v) = plane_axes(normal);
-        let sum: f64 = (face.iter())
-            .map(|&k| dot(s.vertices[k as usize], normal))
-            .sum();
-        Plane {
-            u,
-            v,
-            normal,
-            at: sum / face.len() as f64,
-        }
-    }
-
     /// The area of a box seen along the normal: no solid in it covers more of the plane.
     fn shadow(&self, (lo, hi): (P3, P3)) -> f64 {
         let size = [0, 1, 2].map(|k| hi[k] - lo[k]);
@@ -193,20 +169,9 @@ impl Plane {
             .sum()
     }
 
-    fn flat(&self, p: P3) -> P2 {
-        [dot(p, self.u), dot(p, self.v)]
-    }
-
-    fn lift(&self, [a, b]: P2) -> P3 {
-        add(
-            add(scale(self.u, a), scale(self.v, b)),
-            scale(self.normal, self.at),
-        )
-    }
-
     /// The outlines of a closed solid just over the plane, counter-clockwise, and clockwise around
     /// what is hollow.
-    fn section(&self, s: &Solid) -> Vec<Vec<P2>> {
+    fn section(&self, s: &Solid) -> Rings {
         let level = self.at + OVER;
         let height: Vec<f64> = (s.vertices.iter())
             .map(|p| dot(*p, self.normal) - level)
@@ -216,64 +181,37 @@ impl Plane {
         }
         // Each edge through the plane is that of two faces: the way over one of them ends in it and
         // the way over the other starts there.
-        let mut next: BTreeMap<(u32, u32), (u32, u32)> = BTreeMap::new();
-        let point = |(a, b): (u32, u32)| {
+        let mut next: BTreeMap<Edge, Edge> = BTreeMap::new();
+        let point = |(a, b): Edge| {
             let (h, k) = (height[a as usize], height[b as usize]);
             let share = h / (h - k);
             let [p, q] = [a, b].map(|i| s.vertices[i as usize]);
             self.flat([0, 1, 2].map(|k| p[k] + share * (q[k] - p[k])))
         };
         for (i, face) in s.faces.iter().enumerate() {
-            let mut through: Vec<(u32, u32)> = Vec::new();
-            for ring in std::iter::once(face).chain(s.face_holes(i)) {
-                for (k, &a) in ring.iter().enumerate() {
-                    let b = ring[(k + 1) % ring.len()];
-                    if (height[a as usize] < 0.0) != (height[b as usize] < 0.0) {
-                        through.push((a.min(b), a.max(b)));
-                    }
-                }
-            }
+            let mut through = crossing(s, i, |k| height[k as usize] < 0.0);
             if through.is_empty() {
                 continue;
             }
             // With the solid on the left.
             let way = self.flat(cross(self.normal, s.face_normal(face)));
-            let along = |e: &(u32, u32)| {
+            let along = |e: &Edge| {
                 let p = point(*e);
                 p[0] * way[0] + p[1] * way[1]
             };
             through.sort_by(|a, b| along(a).total_cmp(&along(b)));
             next.extend(through.as_chunks::<2>().0.iter().map(|[a, b]| (*a, *b)));
         }
-        let mut rings = Vec::new();
-        while let Some(&start) = next.keys().next() {
-            let mut ring = Vec::new();
-            let mut now = start;
-            while let Some(then) = next.remove(&now) {
-                ring.push(point(now));
-                now = then;
-            }
-            // A way that does not come back is no outline.
-            if now == start && ring.len() > 2 {
-                rings.push(ring);
-            }
-        }
-        rings
+        outlines(next, point)
     }
 
     /// Whether some solids together lie against all of face `i`.
     fn is_covered<'a>(&self, s: &Solid, i: usize, by: impl Iterator<Item = &'a Solid>) -> bool {
-        let flat = |ring: &Vec<u32>| -> Vec<P2> {
-            let points = ring.iter().map(|&k| self.flat(s.vertices[k as usize]));
-            points.collect()
-        };
-        let rings = std::iter::once(&s.faces[i]).chain(s.face_holes(i));
-        let mut left: Shapes = vec![rings.map(flat).collect()];
+        let mut left: Shapes = vec![self.rings(s, i)];
         for other in by {
             let rings = self.section(other);
             if !rings.is_empty() {
-                left = left.overlay(&rings, OverlayRule::Difference, FillRule::NonZero);
-                left.retain(|shape| shape.iter().map(|r| signed_area(r)).sum::<f64>() > SLIVER);
+                left = without(&left, &rings);
             }
             if left.is_empty() {
                 return true;
@@ -284,22 +222,14 @@ impl Plane {
 
     /// What is left of face `i` without the covered areas: nothing, or less of it in no more
     /// triangles. `None` when the face is to stay as it is.
-    fn kept(&self, s: &Solid, i: usize, covered: &[Vec<Vec<P2>>]) -> Option<Shapes> {
-        let flat = |ring: &Vec<u32>| -> Vec<P2> {
-            let points = ring.iter().map(|&k| self.flat(s.vertices[k as usize]));
-            points.collect()
-        };
-        let whole: Vec<Vec<P2>> = std::iter::once(&s.faces[i])
-            .chain(s.face_holes(i))
-            .map(flat)
-            .collect();
+    fn kept(&self, s: &Solid, i: usize, covered: &[Rings]) -> Option<Shapes> {
+        let whole = self.rings(s, i);
         let area =
             |shapes: &Shapes| -> f64 { shapes.iter().flatten().map(|r| signed_area(r)).sum() };
         // One after the other: many outlines that nearly coincide take very long together.
         let mut left: Shapes = vec![whole.clone()];
         for rings in covered {
-            left = left.overlay(rings, OverlayRule::Difference, FillRule::NonZero);
-            left.retain(|shape| shape.iter().map(|r| signed_area(r)).sum::<f64>() > SLIVER);
+            left = without(&left, rings);
             if left.is_empty() {
                 break;
             }
@@ -321,7 +251,7 @@ impl Plane {
         if count > triangles(&whole) {
             return None;
         }
-        if s.is_blended(i) {
+        if s.is_blended(i, self.normal) {
             return None;
         }
         // A facet whose new corners leave its curve would lose its smooth shading.
@@ -344,7 +274,7 @@ mod tests {
 
     use super::*;
     use crate::inside::DIE;
-    use crate::solid::{normalize, sub};
+    use crate::solid::{add, normalize, plane_axes, scale, sub};
     use crate::{Pick, Spec, generate, jedec};
 
     fn block(name: &str, alpha: f32, lo: P3, hi: P3) -> Solid {

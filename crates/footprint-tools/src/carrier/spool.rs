@@ -4,9 +4,10 @@ use std::f64::consts::{FRAC_PI_2, TAU};
 
 use ecad_model::geometry::{Coord, to_mm as mm};
 
-use super::surface::{AROUND, Surface, Xy, circle, polar};
+use super::surface::{AROUND, Surface, Xy, polar};
 use super::{Colors, Molding, REEL, Reel, TAPE};
 use crate::component::NamedMesh;
+use crate::plan::circle;
 use crate::solid::P3;
 
 /// How far the keyways reach, in radii of the bore, and half their width.

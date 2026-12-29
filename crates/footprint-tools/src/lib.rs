@@ -131,6 +131,7 @@ pub mod parts;
 pub mod pdf;
 mod pinmap;
 pub mod plan;
+mod plane;
 mod resistance;
 mod rows;
 mod seat;

@@ -12,6 +12,8 @@ use ecad_model::geometry::Color;
 #[cfg(feature = "serde")]
 use serde::Serialize;
 
+use crate::plan::{arcs, circle};
+
 /// A point or vector in millimetres.
 pub type P3 = [f64; 3];
 
@@ -448,12 +450,7 @@ impl Solid {
         for k in 0..=rings {
             let a = a0 + (a1 - a0) * k as f64 / rings as f64;
             let (r, h) = (radius * a.cos(), radius * a.sin());
-            let ring = (0..segments)
-                .map(|i| {
-                    let t = std::f64::consts::TAU * i as f64 / segments as f64;
-                    [center[0] + r * t.cos(), center[1] + r * t.sin()]
-                })
-                .collect();
+            let ring = circle([center[0], center[1]], r, segments);
             sections.push((ring, center[2] + h));
         }
         let refs: Vec<(&[[f64; 2]], f64)> =
@@ -493,14 +490,8 @@ impl Solid {
         for r in 1..rings {
             let up = std::f64::consts::PI * r as f64 / rings as f64 - std::f64::consts::FRAC_PI_2;
             let (z, reach) = (radius * up.sin(), radius * up.cos());
-            for i in 0..segments {
-                let a = std::f64::consts::TAU * i as f64 / segments as f64;
-                s.vertices.push([
-                    center[0] + reach * a.cos(),
-                    center[1] + reach * a.sin(),
-                    center[2] + z,
-                ]);
-            }
+            let ring = circle([center[0], center[1]], reach, segments);
+            (s.vertices).extend(ring.into_iter().map(|[x, y]| [x, y, center[2] + z]));
         }
         s.vertices.push([center[0], center[1], center[2] + radius]);
         let top = (s.vertices.len() - 1) as u32;
@@ -543,12 +534,7 @@ impl Solid {
         height: f64,
         segments: usize,
     ) -> Self {
-        let ring: Vec<[f64; 2]> = (0..segments)
-            .map(|i| {
-                let t = std::f64::consts::TAU * i as f64 / segments as f64;
-                [center[0] + radius * t.cos(), center[1] + radius * t.sin()]
-            })
-            .collect();
+        let ring = circle([center[0], center[1]], radius, segments);
         let mut s = Self::prism(name, color, material, &ring, center[2], center[2] + height);
         s.exact = (!s.faces.is_empty()).then_some(Exact::Cylinder {
             center,
@@ -590,19 +576,21 @@ impl Solid {
                 s.vertices.push([p[0], p[1], *z]);
             }
         }
-        let at = |k: usize, i: usize| (k * n + i % n) as u32;
-        // Bottom faces down: reverse winding.
-        s.faces.push((0..n).rev().map(|i| at(0, i)).collect());
-        for k in 0..sections.len() - 1 {
-            for i in 0..n {
-                s.faces
-                    .push(vec![at(k, i), at(k, i + 1), at(k + 1, i + 1), at(k + 1, i)]);
-            }
-        }
-        let top = sections.len() - 1;
-        s.faces.push((0..n).map(|i| at(top, i)).collect());
+        s.stack(n, sections.len());
         s.drop_degenerate();
         s
+    }
+
+    /// Adds the faces between rings of `n` vertices each, all of the vertices there are: the first ring, whose
+    /// face is turned around, the sides from each to the next, and the last ring.
+    fn stack(&mut self, n: usize, rings: usize) {
+        let at = |k: usize, i: usize| (k * n + i % n) as u32;
+        self.faces.push((0..n).rev().map(|i| at(0, i)).collect());
+        for k in 1..rings {
+            let side = |i| vec![at(k - 1, i), at(k - 1, i + 1), at(k, i + 1), at(k, i)];
+            self.faces.extend((0..n).map(side));
+        }
+        self.faces.push((0..n).map(|i| at(rings - 1, i)).collect());
     }
 
     /// An upright round core of `radius` about `at`, between two heights, that widens over the height
@@ -724,7 +712,7 @@ impl Solid {
         const UP: P3 = [0.0, 0.0, 1.0];
         const STEPS: usize = 3;
         let r = radius.min((z1 - z0) / if can { 1.0 } else { 2.0 });
-        let arcs = crate::plan::arcs(ring);
+        let arcs = arcs(ring);
         // The points of an arc move along its radius, to stay on the surface.
         let mitred = crate::plan::grow(ring, -1.0);
         let on_arc = |p: &[f64; 2]| {
@@ -953,7 +941,6 @@ impl Solid {
             .map(|w| normalize(sub(w[1], w[0])))
             .collect();
         let up = |run: P3| cross(run, across);
-        let n = section.len();
         let mut bends = bends(&line, &runs, across);
         // A round section does not turn about a line that it reaches over.
         bends.retain(|bend| round.is_none_or(|r| bend.radius > 1.01 * r));
@@ -975,15 +962,7 @@ impl Solid {
                     .push(add(*p, add(scale(across, q[0]), scale(v, q[1]))));
             }
         }
-        let at = |k: usize, i: usize| (k * n + i % n) as u32;
-        s.faces.push((0..n).rev().map(|i| at(0, i)).collect());
-        for k in 0..runs.len() {
-            for i in 0..n {
-                s.faces
-                    .push(vec![at(k, i), at(k, i + 1), at(k + 1, i + 1), at(k + 1, i)]);
-            }
-        }
-        s.faces.push((0..n).map(|i| at(runs.len(), i)).collect());
+        s.stack(section.len(), line.len());
         if let Some(radius) = round {
             let straight = |k: &usize| !bends.iter().any(|b| (b.first..b.last).contains(k));
             s.curves = (0..runs.len())
@@ -1365,16 +1344,10 @@ impl Solid {
                 ));
             }
         }
-        let at = |k: usize, i: usize| (k * n + i % n) as u32;
         // The profile is counter-clockwise about +w: the first cap faces -w.
-        s.faces.push((0..n).rev().map(|i| at(0, i)).collect());
-        for i in 0..n {
-            s.faces
-                .push(vec![at(0, i), at(0, i + 1), at(1, i + 1), at(1, i)]);
-        }
-        s.faces.push((0..n).map(|i| at(1, i)).collect());
+        s.stack(n, 2);
         s.drop_degenerate();
-        s.curves = crate::plan::arcs(&ring)
+        s.curves = arcs(&ring)
             .into_iter()
             .map(|a| Curve {
                 shape: CurveShape::Cylinder(w),
@@ -1458,15 +1431,7 @@ impl Solid {
             r.reverse();
         }
         let mut s = Self::loft(name, color, material, &[(&r, z0), (&r, z1)]);
-        s.curves = crate::plan::arcs(&r)
-            .into_iter()
-            .map(|a| Curve {
-                shape: CurveShape::Cylinder([0.0, 0.0, 1.0]),
-                center: [a.center[0], a.center[1], z0],
-                radius: a.radius,
-                concave: a.concave,
-            })
-            .collect();
+        s.curves = upright_arcs(&r, z0).collect();
         s
     }
 
@@ -1501,13 +1466,8 @@ impl Solid {
                 s.faces
                     .push(vec![base + k, base + n + k, base + n + next, base + next]);
             }
-            s.curves
-                .extend(crate::plan::arcs(hole).into_iter().map(|a| Curve {
-                    shape: CurveShape::Cylinder([0.0, 0.0, 1.0]),
-                    center: [a.center[0], a.center[1], z0],
-                    radius: a.radius,
-                    concave: true,
-                }));
+            let walls = upright_arcs(hole, z0);
+            s.curves.extend(walls.map(|c| Curve { concave: true, ..c }));
         }
         s
     }
@@ -1675,23 +1635,33 @@ impl Solid {
                 }
             }
         }
-        let verts = self.vertices.clone();
+        let verts = std::mem::take(&mut self.vertices);
         self.retain_faces(|f| f.len() >= 3 && polygon_area3(&verts, f) > 1e-12);
+        self.vertices = verts;
         self.merge_vertices();
     }
 
     /// Welds vertices at the same position so every edge is shared by exactly two faces.
     pub fn merge_vertices(&mut self) {
         let key = |p: &P3| [p[0].to_bits(), p[1].to_bits(), p[2].to_bits()];
-        let mut map: HashMap<[u64; 3], u32> = HashMap::new();
-        let mut remap = Vec::with_capacity(self.vertices.len());
+        // The first vertex at the position of each. Sorting is faster here than a hash map.
+        let mut sorted: Vec<([u64; 3], usize)> = self.vertices.iter().map(key).zip(0..).collect();
+        sorted.sort_unstable();
+        let mut first = vec![0; self.vertices.len()];
+        for same in sorted.chunk_by(|a, b| a.0 == b.0) {
+            for (_, i) in same {
+                first[*i] = same[0].1;
+            }
+        }
+        let mut remap: Vec<u32> = Vec::with_capacity(self.vertices.len());
         let mut out = Vec::new();
-        for p in &self.vertices {
-            let id = *map.entry(key(p)).or_insert_with(|| {
+        for (i, p) in self.vertices.iter().enumerate() {
+            if first[i] == i {
+                remap.push(out.len() as u32);
                 out.push(*p);
-                (out.len() - 1) as u32
-            });
-            remap.push(id);
+            } else {
+                remap.push(remap[first[i]]);
+            }
         }
         for f in self.faces.iter_mut().chain(self.holes.iter_mut().flatten()) {
             for i in f.iter_mut() {
@@ -1722,8 +1692,12 @@ impl Solid {
     /// The curve that face `i` is a facet of, as an index into `curves`: all its corners lie
     /// on the surface and it faces the same way.
     pub fn face_curve(&self, i: usize) -> Option<usize> {
+        self.curve_of(i, self.face_normal(&self.faces[i]))
+    }
+
+    /// [`Self::face_curve`] for a face with the normal `n`.
+    fn curve_of(&self, i: usize, n: P3) -> Option<usize> {
         let f = &self.faces[i];
-        let n = self.face_normal(f);
         self.curves.iter().position(|c| {
             // The flat end that a torus runs into has its corners on it, and its normal there.
             if let CurveShape::Torus { axis, .. } = c.shape
@@ -1752,19 +1726,27 @@ impl Solid {
             .map(|[_, normal]| *normal)
     }
 
-    /// Whether face `i` is a facet of a surface that [`Self::blends`] describes.
-    pub(crate) fn is_blended(&self, i: usize) -> bool {
-        let (face, flat) = (&self.faces[i], self.face_normal(&self.faces[i]));
+    /// Whether face `i`, with the normal `flat`, is a facet of a surface that [`Self::blends`] describes.
+    pub(crate) fn is_blended(&self, i: usize, flat: P3) -> bool {
         let smooth = |k: &u32| self.blend(self.vertices[*k as usize], flat).is_some();
-        !self.blends.is_empty() && face.iter().all(smooth)
+        !self.blends.is_empty() && self.faces[i].iter().all(smooth)
+    }
+
+    /// Whether face `i`, with the normal `flat`, stands for a part of a curved surface, or blends into one.
+    pub(crate) fn is_curved(&self, i: usize, flat: P3) -> bool {
+        self.curve_of(i, flat).is_some() || self.is_blended(i, flat)
     }
 
     /// The normal of face `i` at a point on it: the curve's for a facet of one, or that of the smooth
     /// surface it is part of.
     pub fn shading(&self, i: usize) -> impl Fn(P3) -> P3 + '_ {
-        let flat = self.face_normal(&self.faces[i]);
-        let curve = self.face_curve(i).map(|c| self.curves[c]);
-        let blended = curve.is_none() && self.is_blended(i);
+        self.shading_of(i, self.face_normal(&self.faces[i]))
+    }
+
+    /// [`Self::shading`] of a face with the normal `flat`.
+    fn shading_of(&self, i: usize, flat: P3) -> impl Fn(P3) -> P3 + '_ {
+        let curve = self.curve_of(i, flat).map(|c| self.curves[c]);
+        let blended = curve.is_none() && self.is_blended(i, flat);
         move |p| match curve {
             Some(c) => c.normal(p),
             None if blended => self.blend(p, flat).unwrap_or(flat),
@@ -1779,8 +1761,13 @@ impl Solid {
 
     /// Enclosed volume (divergence theorem), positive for an outward-oriented shell.
     pub fn volume(&self) -> f64 {
+        self.volume_in(self.loops())
+    }
+
+    /// The volume that some of its loops enclose.
+    pub(crate) fn volume_in<'a>(&self, loops: impl Iterator<Item = &'a Vec<u32>>) -> f64 {
         let mut v = 0.0;
-        for f in self.loops().filter(|f| f.len() >= 3) {
+        for f in loops.filter(|f| f.len() >= 3) {
             let a = self.vertices[f[0] as usize];
             for i in 1..f.len() - 1 {
                 let b = self.vertices[f[i] as usize];
@@ -1793,24 +1780,23 @@ impl Solid {
 
     /// Whether every edge is used once in each direction (a closed, oriented 2-manifold).
     pub fn is_closed(&self) -> bool {
-        let mut edges: HashMap<(u32, u32), i32> = HashMap::new();
+        let mut edges: Vec<(u32, u32)> = Vec::new();
         for f in self.loops() {
-            for i in 0..f.len() {
-                let (a, b) = (f[i], f[(i + 1) % f.len()]);
-                *edges.entry((a, b)).or_default() += 1;
-            }
+            edges.extend((0..f.len()).map(|i| (f[i], f[(i + 1) % f.len()])));
         }
-        edges
-            .iter()
-            .all(|(&(a, b), &n)| n == 1 && edges.get(&(b, a)) == Some(&1))
+        edges.sort_unstable();
+        edges.windows(2).all(|w| w[0] != w[1])
+            && (edges.iter()).all(|&(a, b)| edges.binary_search(&(b, a)).is_ok())
     }
 
     /// The faces triangulated: flat faces with their own normal, facets of a curve with the
     /// curve's, so that light runs smoothly over them and into the flat faces beside them.
     pub fn mesh(&self) -> Mesh {
         let mut m = Mesh::default();
-        for fi in 0..self.faces.len() {
-            let normal = self.shading(fi);
+        let mut earcut = earcut::Earcut::new();
+        for (fi, face) in self.faces.iter().enumerate() {
+            let flat = self.face_normal(face);
+            let normal = self.shading_of(fi, flat);
             let base = m.positions.len() as u32;
             let corners = self.face_corners(fi);
             for &i in &corners {
@@ -1818,7 +1804,7 @@ impl Solid {
                 m.positions.push([p[0] as f32, p[1] as f32, p[2] as f32]);
                 m.normals.push(normal(p).map(|v| v as f32));
             }
-            for t in self.face_triangles_local(fi) {
+            for t in self.triangles_of(fi, &corners, flat, &mut earcut) {
                 m.indices.extend(t.iter().map(|&k| base + k));
             }
         }
@@ -1834,25 +1820,28 @@ impl Solid {
         c
     }
 
-    /// Triangles of face `i` as positions in [`Self::face_corners`].
-    fn face_triangles_local(&self, i: usize) -> Vec<[u32; 3]> {
-        let f = &self.faces[i];
-        let n = self.face_normal(f);
+    /// Triangles of face `i` with the normal `n`, as positions in its [corners](Self::face_corners).
+    fn triangles_of(
+        &self,
+        i: usize,
+        corners: &[u32],
+        n: P3,
+        earcut: &mut earcut::Earcut<f64>,
+    ) -> Vec<[u32; 3]> {
         let holes = self.face_holes(i);
-        let corners = self.face_corners(i);
         let (u, w) = plane_axes(n);
         let data = corners.iter().map(|&k| {
             let p = self.vertices[k as usize];
             [dot(p, u), dot(p, w)]
         });
         let mut starts = Vec::with_capacity(holes.len());
-        let mut at = f.len() as u32;
+        let mut at = self.faces[i].len() as u32;
         for h in holes {
             starts.push(at);
             at += h.len() as u32;
         }
         let mut tris: Vec<u32> = Vec::new();
-        earcut::Earcut::new().earcut(data, &starts, &mut tris);
+        earcut.earcut(data, &starts, &mut tris);
         let mut out: Vec<[u32; 3]> = tris.as_chunks::<3>().0.to_vec();
         // Those whose corners are all in line are nothing.
         let area = |t: &[u32; 3]| {
@@ -1874,7 +1863,7 @@ impl Solid {
             }
         }
         if out.len() + 2 < corners.len() + 2 * holes.len() {
-            self.split_at_skipped(i, &corners, &mut out);
+            self.split_at_skipped(i, corners, &mut out);
         }
         out
     }
@@ -1932,7 +1921,8 @@ impl Solid {
     /// cannot hold inner loops).
     pub fn face_triangles(&self, i: usize) -> Vec<[u32; 3]> {
         let corners = self.face_corners(i);
-        self.face_triangles_local(i)
+        let normal = self.face_normal(&self.faces[i]);
+        self.triangles_of(i, &corners, normal, &mut earcut::Earcut::new())
             .into_iter()
             .map(|t| t.map(|k| corners[k as usize]))
             .collect()
@@ -1947,6 +1937,16 @@ pub fn signed_area(ring: &[[f64; 2]]) -> f64 {
         a += p[0] * q[1] - q[0] * p[1];
     }
     a / 2.0
+}
+
+/// The walls that the arcs of an outline are between two heights, from `z0` up.
+fn upright_arcs(ring: &[[f64; 2]], z0: f64) -> impl Iterator<Item = Curve> {
+    arcs(ring).into_iter().map(move |a| Curve {
+        shape: CurveShape::Cylinder([0.0, 0.0, 1.0]),
+        center: [a.center[0], a.center[1], z0],
+        radius: a.radius,
+        concave: a.concave,
+    })
 }
 
 fn polygon_area3(v: &[P3], f: &[u32]) -> f64 {
@@ -2012,6 +2012,31 @@ mod tests {
     use super::*;
 
     const C: Rgba = [0.5, 0.5, 0.5, 1.0];
+
+    #[test]
+    fn welded_vertices_keep_the_order_of_the_first_of_each() {
+        let mut s = Solid::cuboid("a", [0.5; 4], Material::Body, [0.0; 3], [1.0; 3]);
+        assert!(s.is_closed());
+        let (vertices, faces) = (s.vertices.clone(), s.faces.clone());
+        // Each face with vertices of its own is open until they are welded.
+        s.vertices = (faces.iter().flatten())
+            .map(|k| vertices[*k as usize])
+            .collect();
+        s.faces = (0..6).map(|f| (4 * f..4 * f + 4).collect()).collect();
+        assert!(!s.is_closed());
+        let mut first: Vec<P3> = Vec::new();
+        for p in &s.vertices {
+            if !first.contains(p) {
+                first.push(*p);
+            }
+        }
+        s.merge_vertices();
+        assert!(s.is_closed());
+        assert_eq!(s.vertices, first);
+        // An edge used twice in one direction is no closed surface.
+        s.faces.push(s.faces[0].clone());
+        assert!(!s.is_closed());
+    }
 
     #[test]
     fn rounded_bar_is_closed_and_keeps_its_size() {
