@@ -5,7 +5,7 @@ use ecad_model::board::{Board, Component, Drill, Pad, PadCopper, PadKind, PadSha
 use ecad_model::geometry::{Point, Size, mm};
 use ecad_model::layer::{Layer, LayerSpan};
 use footprint_tools::ecad;
-use footprint_tools::edit::{FootprintEdit, apply, changes};
+use footprint_tools::edit::{Change, FootprintEdit, PadChange, apply, changes, diff};
 
 fn made(text: &str) -> Board {
     ecad::to_board(&make(text).footprint, Vec::new())
@@ -104,6 +104,89 @@ fn board(pads: Vec<Pad>) -> Board {
         components: vec![Component::default()],
         ..Board::default()
     }
+}
+
+/// FP-EDIT-2.1, FP-EDIT-2.2, FP-EDIT-2.9: each lookup uses the original footprint.
+#[test]
+fn repeated_numbers_and_later_edits_keep_the_original_targets() {
+    let b = board(vec![
+        pad("1", -2.0, 1.0),
+        pad("1", -1.0, 0.6),
+        pad("2", 2.0, 0.7),
+    ]);
+    let after = edited(
+        &b,
+        r#"{
+        "pads":[
+            {"numbers":["2","1","1"],"shift":[1,0]},
+            {"numbers":["1"],"at":[-2,0],"new_number":"2"},
+            {"numbers":["2"],"new_number":"3"}
+        ],
+        "add_pads":[{"number":"4","like":"1","center":[4,0]}],
+        "remove_pads":["2"]
+    }"#,
+    )
+    .unwrap();
+    assert_eq!(
+        after.pads,
+        [pad("2", -1.0, 1.0), pad("1", 0.0, 0.6), pad("4", 4.0, 1.0),]
+    );
+}
+
+/// FP-EDIT-2.2: shrinking the exposed pad cannot redirect the next edit to its via.
+#[test]
+fn at_keeps_the_original_pad_after_a_resize() {
+    let via = through("1", 0.0, 0.6, 0.3);
+    let b = board(vec![pad("1", 0.0, 1.0), via.clone()]);
+    let after = edited(
+        &b,
+        r#"{"pads":[
+            {"numbers":["1"],"at":[0,0],"size":[0.5,0.5]},
+            {"numbers":["1"],"at":[0,0],"new_number":"2"}
+        ]}"#,
+    )
+    .unwrap();
+    assert_eq!(after.pads, [pad("2", 0.0, 0.5), via]);
+}
+
+/// FP-EDIT-4.2, FP-EDIT-4.4: a copy is a separate pad, even at the same position.
+#[test]
+fn coincident_pads_are_matched_once_each() {
+    let b = board(vec![pad("1", 0.0, 1.0), pad("2", 1.0, 0.5)]);
+    let mut two = b.clone();
+    two.pads.reverse();
+    two.pads.push(b.pads[0].clone());
+    assert_eq!(changes(&b, &two), ["Pad 1: added"]);
+    assert_eq!(changes(&two, &b), ["Pad 1: removed"]);
+
+    let mut changed = two.clone();
+    changed.pads[1].position = Point::from_mm(0.5, 0.0);
+    assert_eq!(
+        diff(&two, &changed),
+        [Change::Pads {
+            numbers: vec!["1".to_owned()],
+            unnumbered: 0,
+            what: vec![PadChange::Moved([0.5, 0.0])],
+        }]
+    );
+}
+
+/// FP-EDIT-4.2: reordering drawings preserves the count of each shape on each layer.
+#[test]
+fn drawing_copies_are_counted_on_their_layer() {
+    let b = made("jedec = '0805'");
+    let mut after = b.clone();
+    after.graphics.reverse();
+    assert_eq!(diff(&b, &after), []);
+    after.graphics.push(b.graphics[0].clone());
+    assert_eq!(
+        diff(&b, &after),
+        [Change::Drawings {
+            layer: b.graphics[0].layer.key(),
+            added: 1,
+            removed: 0,
+        }]
+    );
 }
 
 /// FP-EDIT-2.6: a new size that only some layers would take is refused.
@@ -249,6 +332,37 @@ fn a_shared_opening_stays() {
     let a = edited(&b, r#"{"remove_pads":["2"]}"#).expect("removes");
     assert_eq!(a.pads.len(), 3);
     assert_eq!(a.pads[2], b.pads[3]);
+}
+
+/// FP-EDIT-2.10, FP-EDIT-2.12: a hole on mask layers is not its neighbour's aperture.
+#[test]
+fn a_drill_without_copper_stays_independent() {
+    let hole = Pad {
+        kind: PadKind::NonPlated,
+        copper: None,
+        mask: [true, true],
+        drill: Some(Drill {
+            diameter: mm(0.3),
+            plated: false,
+            ..Drill::default()
+        }),
+        ..pad("", 0.0, 0.3)
+    };
+    let b = board(vec![pad("1", 0.0, 1.0), hole.clone()]);
+    let after = edited(
+        &b,
+        r#"{
+        "pads":[{"numbers":["1"],"shift":[1,0]}],
+        "add_pads":[{"number":"2","like":"1","center":[2,0]}]
+    }"#,
+    )
+    .unwrap();
+    assert_eq!(after.pads.len(), 3);
+    assert_eq!(after.pads[1], hole);
+    let removed = edited(&b, r#"{"remove_pads":["1"]}"#).unwrap();
+    assert_eq!(removed.pads, [hole]);
+    let drilled = edited(&b, r#"{"remove_holes":[[0,0]]}"#).unwrap();
+    assert_eq!(drilled.pads, [b.pads[0].clone()]);
 }
 
 /// FP-EDIT-2.11: a footprint can keep its mechanical drawing without electrical contacts.

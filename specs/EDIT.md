@@ -36,11 +36,12 @@ Main tests: the tests of [`src/edit.rs`](../crates/footprint-tools/src/edit.rs).
 ## 2. Pads
 
 - **FP-EDIT-2.1** `numbers` names the pads by the numbers they had before the edit, so that numbers can
-  be swapped. `*` is every pad with a number. A number that the footprint lacks is an error that lists
+  be swapped. A repeated number in one list selects each pad only once. `*` is every pad with a number.
+  A number that the footprint lacks is an error that lists
   those it has.
 - **FP-EDIT-2.2** `at` chooses the pad within 0.005 mm of that place, among several of one number. Where pads
   of one number and different kinds share it, as an exposed pad and the via in its middle, it is the
-  largest one. That via cannot be chosen.
+  largest one before the edit. An earlier resize in the same edit cannot redirect a later change to the via.
 - **FP-EDIT-2.3** `new_number`, `center`, `shift`, `outward`, `size`, `rotation`, `shape`, `corner`,
   `drill`, `slot_length` and `slot_rotation` apply in this order. `center` is for one pad. `outward` moves away from the origin along the
   axis on which the pad is farther out, or towards it when negative, but not to it or over it. A new
@@ -64,7 +65,8 @@ Main tests: the tests of [`src/edit.rs`](../crates/footprint-tools/src/edit.rs).
 - **FP-EDIT-2.9** A new pad copies everything else from the largest pad with the number `like`, as it was
   before the edit, without its net. With `drill`, the copy of a pad without a hole is a plated
   through-hole pad: copper and mask openings on both faces, no paste and no openings of its own.
-- **FP-EDIT-2.10** A mask or paste opening of its own shape is a pad without number and copper. It belongs
+- **FP-EDIT-2.10** A mask or paste opening of its own shape is a pad without number, copper or drill.
+  A hole on mask layers stays independent of any surrounding pad. An opening belongs
   to the smallest numbered pad that contains it, to 0.1 mm, a pad without a hole first. It moves, turns,
   is copied and is removed with that pad. A new size or shape for a pad with such openings is an error.
 - **FP-EDIT-2.12** `remove_holes` takes out the unplated holes within 0.005 mm of each place, which is an
@@ -100,7 +102,9 @@ Main tests: the tests of [`src/edit.rs`](../crates/footprint-tools/src/edit.rs).
   to place models on it and to list their parts. The center of a drilled land is that of its hole, and a
   free-form pad is the box around its copper.
 - **FP-EDIT-4.2** `changes` lists the differences of two versions for people, one line for pads that
-  changed alike and one for each layer whose drawings changed. A slot is told by its width, length
+  changed alike and one for each layer whose drawings changed. Identical pads and drawings are
+  matched one for one, so extra copies count even if the library reorders them.
+  A slot is told by its width, length
   and direction on the footprint, including the turn of the pad. A turn is told from where to where, and
   the same turn in other degrees is none. Layers, mask, paste and nets are `other settings`.
 - **FP-EDIT-4.3** `edit::describe` gives the name, the description, the pads, the drawings and the models of a footprint
