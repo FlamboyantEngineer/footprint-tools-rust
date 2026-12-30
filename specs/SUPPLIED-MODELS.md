@@ -8,8 +8,9 @@ on triangles and needs no feature. Reading files needs `models`, and STEP and IG
 
 ## 1. Files
 
-- **FP-SUP-1.1** STEP, IGES, VRML 2 and STL files are read, by their extension. gzip-compressed files
-  (`.stpz`, `.wrz`) are inflated and renamed `.step` and `.wrl`.
+- **FP-SUP-1.1** STEP, IGES, VRML 2 and STL files are read, by their extension, STEP also with the triangles of AP242.
+  Compressed files (`.stpz`, `.stepz`, `.stp.gz`, `.wrz`), in ZIP or gzip, are unpacked and renamed `.step` and `.wrl`. The files
+  of a STEP assembly (`.stpa`) become one `.step` file, and `.p21` is renamed `.step`.
 - **FP-SUP-1.2** A STEP or IGES file without the feature `step` is an error that says so.
 - **FP-SUP-1.3** The file goes into the board and the libraries with its bytes unchanged, unless it
   was compressed, is an IGES file or the spec colours its parts, gives it finishes or takes marks off it.
@@ -17,7 +18,8 @@ on triangles and needs no feature. Reading files needs `models`, and STEP and IG
   list its parts (`ModelFile::parts`). It keeps the last colouring.
 - **FP-SUP-1.5** `supplied::to_step` makes a STEP file of a placed VRML or STL model, with its place,
   names, colours and finishes. Triangles that lie in one plane become one flat face. The faces are surfaces, not
-  solids: such files are seldom closed. A STEP model stays as it is.
+  solids: such files are seldom closed. A STEP model stays as it is, unpacked when it
+  was compressed.
   With the model it returns the notes of the conversion, which are those of FP-SUP-1.8 for an IGES file.
 - **FP-SUP-1.6** A STEP file whose names are in another encoding than UTF-8 is read and coloured, and keeps
   the bytes of its names.

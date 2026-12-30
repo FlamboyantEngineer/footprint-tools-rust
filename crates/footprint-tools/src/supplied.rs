@@ -1187,6 +1187,8 @@ pub use crate::faceted::to_step;
 #[cfg(feature = "step")]
 pub(crate) use file::converted;
 #[cfg(feature = "models")]
+pub(crate) use file::plain_name;
+#[cfg(feature = "models")]
 pub use file::{CONVERTED, LEFT_OUT, ModelFile, place, place_on_board, triangles};
 
 #[cfg(feature = "models")]
@@ -1198,7 +1200,8 @@ mod file {
     use ecad_model::Diagnostic;
     use ecad_model::board::{Board, Model3d, ModelFormat, ModelSource};
     use ecad_model::geometry::{Point3, mm};
-    use pcb_scene3d::gzip::{MAX_INFLATED, gunzip};
+    use pcb_scene3d::archive::unpack;
+    use pcb_scene3d::gzip::MAX_INFLATED;
     use pcb_scene3d::loaders::{ModelError as ModelError3d, model_format, read_bytes};
     use pcb_scene3d::mesh::Mesh;
     use pcb_scene3d::refine::{self, Area, Choices, FinishKind, Pieces, RefineError, Survey};
@@ -1333,7 +1336,7 @@ mod file {
 
     /// Places a supplied model file on a footprint: as the spec says, and by
     /// [`fit`](super::fit) for what it leaves out. Without lands, missing rotations and offsets
-    /// default to zero. The file is embedded as it is, inflated when it was compressed
+    /// default to zero. The file is embedded as it is, unpacked when it was compressed
     /// (`.stpz`, `.wrz`) and as STEP when it is an IGES file (`.igs`, `.iges`), with the spec's colours and finishes written into it and without the marks
     /// that it removes. [`ModelFile::place`] does the
     /// same several times without reading the file again, and [`ModelFile::notes`] says what the conversion of an
@@ -1505,17 +1508,29 @@ mod file {
         Ok((made.step, notes))
     }
 
+    /// The name that a file has once it is unpacked. Footprint programs know `.step` and `.stp` only.
+    pub(crate) fn plain_name(name: &str) -> String {
+        let is = |end: &str, kinds: &[&str]| kinds.iter().any(|k| end.eq_ignore_ascii_case(k));
+        let name = match name.rsplit_once('.') {
+            Some((inner, end)) if is(end, &["gz"]) && inner.contains('.') => inner,
+            _ => name,
+        };
+        match name.rsplit_once('.') {
+            Some((stem, end)) if is(end, &["stpz", "stepz", "stpa", "p21"]) => {
+                format!("{stem}.step")
+            }
+            Some((stem, end)) if is(end, &["wrz"]) => format!("{stem}.wrl"),
+            _ => name.to_owned(),
+        }
+    }
+
     impl ModelFile {
         /// A file by its name or path, whose extension tells the format, and its contents. With the `step`
         /// feature an IGES file is made a STEP file at once, and has the extension of one from then on.
         pub fn new(name: &str, bytes: &[u8]) -> Self {
             let name = name.rsplit(['/', '\\']).next().unwrap_or(name);
-            let name = match name.rsplit_once('.') {
-                Some((stem, end)) if end.eq_ignore_ascii_case("stpz") => format!("{stem}.step"),
-                Some((stem, end)) if end.eq_ignore_ascii_case("wrz") => format!("{stem}.wrl"),
-                _ => name.to_owned(),
-            };
-            let bytes = gunzip(bytes, MAX_INFLATED).map_or_else(|_| Arc::from(bytes), Arc::from);
+            let name = plain_name(name);
+            let bytes = unpack(bytes, MAX_INFLATED).map_or_else(|_| Arc::from(bytes), Arc::from);
             let format = model_format(&name);
             // One that does not read stays as it is, and is refused where it is used.
             #[cfg(feature = "step")]

@@ -1016,6 +1016,46 @@ mod iges {
         );
     }
 
+    /// FP-SUP-1.1
+    #[test]
+    fn a_compressed_step_model_goes_in_unpacked() {
+        let made = make("jedec = '0603'");
+        let own = SuppliedModel::default();
+        let source = |name: &str, bytes: &[u8]| {
+            let mut file = ModelFile::new(name, bytes);
+            let (placed, _) = file.place(&own, &made.footprint).expect("fits");
+            assert_eq!(placed.format, ModelFormat::Step);
+            match placed.source {
+                ModelSource::Embedded { name, data } => (name, data),
+                other => panic!("not embedded: {other:?}"),
+            }
+        };
+        let plain = source("R0603.igs", chip().as_bytes());
+        let packed = pcb_scene3d::archive::pack_step("R0603", &plain.1).expect("packs");
+        for end in ["stpZ", "STEPZ", "stp.gz", "stpA"] {
+            let (name, data) = source(&format!("maker/R0603.{end}"), &packed);
+            assert!(data == plain.1, "{end}");
+            assert!(
+                ["R0603.step", "R0603.stp"].contains(&name.as_str()),
+                "{name}"
+            );
+        }
+        assert_eq!(source("R0603.p21", &plain.1), plain);
+        let placed = Model3d {
+            source: ModelSource::Embedded {
+                name: "R0603.stpz".into(),
+                data: packed.clone().into(),
+            },
+            ..Model3d::from_path("R0603.stpz")
+        };
+        let (step, notes) = to_step(&placed).expect("unpacks");
+        assert_eq!(notes, []);
+        assert!(matches!(&step.source, ModelSource::Embedded { name, data }
+            if name == "R0603.step" && *data == plain.1));
+        // A file that calls itself plain is told by its contents.
+        assert_eq!(source("R0603.step", &packed), plain);
+    }
+
     /// FP-SUP-1.5, FP-SUP-1.8: a model that is on a board already.
     #[test]
     fn a_placed_iges_model_becomes_step() {
