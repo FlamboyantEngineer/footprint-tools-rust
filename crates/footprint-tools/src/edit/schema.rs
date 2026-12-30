@@ -92,7 +92,7 @@ pub fn schema() -> Value {
             "remove_drawings":{"type":"array","items":{"type":"integer","minimum":0},"description":"Drawings to take out, by their index in the footprint as it was read. To change one, remove it and add the new one."},
             "clear_layers":{"type":"array","items":{"type":"string","enum":DrawingLayer::ALL},"description":"Layers to take all drawings from before the new ones come. Texts stay."},
             "add_drawings":drawings_schema(),
-            "remove_holes":{"type":"array","items":several(&number, 2),"description":"Centers of the unplated holes to take out."},
+            "remove_holes":{"type":"array","items":several(&number, 2),"description":"Centers of the unplated holes to take out, including any drill offset rotated with the pad."},
             "add_holes":{"type":"array","items":hole,"description":"Unplated holes and slots to add, such as for a locating peg."},
             "model":said(model, "The 3D model.")
         }),

@@ -69,9 +69,12 @@ Main tests: the tests of [`src/edit.rs`](../crates/footprint-tools/src/edit.rs).
 - **FP-EDIT-2.10** A mask or paste opening of its own shape is a pad without number, copper or drill.
   A hole on mask layers stays independent of any surrounding pad. An opening belongs
   to the smallest numbered pad that contains it, to 0.1 mm, a pad without a hole first. It moves, turns,
-  is copied and is removed with that pad. A new size or shape for a pad with such openings is an error.
+  is copied and is removed with that pad. When several edits move the pad, the opening follows
+  from the original position and rotation to the final ones without intermediate rounding.
+  A new size or shape for a pad with such openings is an error.
 - **FP-EDIT-2.12** `remove_holes` takes out the unplated holes within 0.005 mm of each place, which is an
-  error where there is none. `add_holes` comes after it, so that a hole can be changed.
+  error where there is none. The center includes any drill offset rotated with the pad.
+  `add_holes` comes after it, so that a hole can be changed.
 - **FP-EDIT-2.11** Removing every numbered pad can leave a mechanical footprint. Removing
   pads or models must leave at least one pad, hole, graphic or model.
 
@@ -104,7 +107,8 @@ Main tests: the tests of [`src/edit.rs`](../crates/footprint-tools/src/edit.rs).
   free-form pad is the box around its copper.
 - **FP-EDIT-4.2** `changes` lists the differences of two versions for people, one line for pads that
   changed alike and one for each layer whose drawings changed. Identical pads and drawings are
-  matched one for one, so extra copies count even if the library reorders them.
+  matched one for one, so extra copies count even if the library reorders them. Equivalent
+  pad rotations and slot axes still match after reordering.
   A slot is told by its width, length and axis on the footprint, including the turn of the pad.
   Opposite turns of the pad and slot leave the axis unchanged. A pad turn is told from where to
   where, and a whole turn makes no difference. Layers, mask, paste and nets are

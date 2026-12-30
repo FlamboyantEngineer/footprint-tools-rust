@@ -172,12 +172,66 @@ fn coincident_pads_are_matched_once_each() {
     );
 }
 
+/// Moving between distant coordinates can span more than a signed coordinate.
+#[test]
+fn a_move_can_span_the_whole_coordinate_range() {
+    let mut b = board(vec![pad("1", 0.0, 1.0)]);
+    b.pads[0].position.x = i64::MIN;
+    let mut after = b.clone();
+    after.pads[0].position.x = i64::MAX;
+    refused(
+        &after,
+        r#"{"pads":[{"numbers":["1"],"shift":[1,0]}]}"#,
+        "out of range",
+    );
+    for extreme in [&b, &after] {
+        refused(
+            extreme,
+            r#"{"pads":[{"numbers":["1"],"outward":1}]}"#,
+            "out of range",
+        );
+    }
+    assert_eq!(
+        diff(&b, &after),
+        [Change::Pads {
+            numbers: vec!["1".to_owned()],
+            unnumbered: 0,
+            what: vec![PadChange::Moved([u64::MAX as f64 / 1_000_000.0, 0.0])],
+        }]
+    );
+}
+
 fn slotted_board() -> Board {
     let mut p = through("1", 0.0, 2.0, 0.6);
     let drill = p.drill.as_mut().unwrap();
     drill.slot_length = Some(mm(1.2));
     drill.slot_rotation = -45.0;
     board(vec![p])
+}
+
+/// FP-EDIT-4.2. Match equivalent rotations before pairing changed pads by number.
+#[test]
+fn coincident_slots_match_after_reordering_and_equivalent_turns() {
+    let mut b = slotted_board();
+    let mut larger = b.pads[0].clone();
+    larger.size = Size::new(mm(3.0), mm(3.0));
+    b.pads.push(larger);
+    let mut after = b.clone();
+    after.pads.reverse();
+    for p in &mut after.pads {
+        p.rotation += 360.0;
+        p.drill.as_mut().unwrap().slot_rotation += 180.0;
+    }
+    assert_eq!(diff(&b, &after), []);
+    after.pads[1].mask[0] = !after.pads[1].mask[0];
+    assert_eq!(
+        diff(&b, &after),
+        [Change::Pads {
+            numbers: vec!["1".to_owned()],
+            unnumbered: 0,
+            what: vec![PadChange::Other],
+        }]
+    );
 }
 
 /// FP-EDIT-2.7, FP-EDIT-4.2: only a change to the axis on the footprint counts.
@@ -371,6 +425,28 @@ fn stencil_windows_follow_their_pad() {
     );
 }
 
+/// FP-EDIT-2.10. Intermediate turns must not displace a window by a nanometre.
+#[test]
+fn stencil_windows_turn_once_to_the_final_position() {
+    let aperture = Pad {
+        copper: None,
+        paste: [true, false],
+        ..pad("", 0.300_002, 0.2)
+    };
+    let b = board(vec![pad("1", 0.0, 1.0), aperture]);
+    refused(
+        &b,
+        r#"{"pads":[{"numbers":["1"],"rotation":45},{"numbers":["1"],"rotation":0}]}"#,
+        "changes nothing",
+    );
+    let a = edited(
+        &b,
+        r#"{"pads":[{"numbers":["1"],"rotation":45},{"numbers":["1"],"rotation":90,"shift":[1,0]}]}"#,
+    ).unwrap();
+    assert_eq!(a.pads[1].position, Point::from_mm(1.0, 0.300_002));
+    assert_eq!(a.pads[1].rotation, 90.0);
+}
+
 /// A mask opening over a row of pads belongs to none of them.
 #[test]
 fn a_shared_opening_stays() {
@@ -392,10 +468,8 @@ fn a_shared_opening_stays() {
     assert_eq!(a.pads[2], b.pads[3]);
 }
 
-/// FP-EDIT-2.10, FP-EDIT-2.12: a hole on mask layers is not its neighbour's aperture.
-#[test]
-fn a_drill_without_copper_stays_independent() {
-    let hole = Pad {
+fn unplated() -> Pad {
+    Pad {
         kind: PadKind::NonPlated,
         copper: None,
         mask: [true, true],
@@ -405,7 +479,28 @@ fn a_drill_without_copper_stays_independent() {
             ..Drill::default()
         }),
         ..pad("", 0.0, 0.3)
-    };
+    }
+}
+
+/// FP-EDIT-2.12. Coincident pads can have holes in different places.
+#[test]
+fn removing_an_offset_hole_uses_its_rotated_center() {
+    let mut shifted = unplated();
+    shifted.rotation = 90.0;
+    shifted.drill.as_mut().unwrap().offset = Point::from_mm(0.5, 0.0);
+    let b = board(vec![unplated(), shifted.clone()]);
+    let holes = footprint_tools::edit::outline(&b).holes;
+    assert_eq!(holes[1].at, [0.0, 0.5]);
+    let a = edited(&b, r#"{"remove_holes":[[0,0.5]]}"#).unwrap();
+    assert_eq!(a.pads, [unplated()]);
+    let a = edited(&b, r#"{"remove_holes":[[0,0]]}"#).unwrap();
+    assert_eq!(a.pads, [shifted]);
+}
+
+/// FP-EDIT-2.10, FP-EDIT-2.12: a hole on mask layers is not its neighbour's aperture.
+#[test]
+fn a_drill_without_copper_stays_independent() {
+    let hole = unplated();
     let b = board(vec![pad("1", 0.0, 1.0), hole.clone()]);
     let after = edited(
         &b,

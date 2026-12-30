@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use crate::common::{bounds, make, make_at, near, outline, outline_at};
-use footprint_tools::{Dim, Pick, Spec, generate, jedec, spec::Family};
+use footprint_tools::{Dim, Pick, Spec, Table, generate, jedec, spec::Family};
 
 const PICKS: [Pick; 3] = [Pick::Min, Pick::Nom, Pick::Max];
 
@@ -167,6 +167,17 @@ fn names_lead_to_the_registered_variation() {
     }
 }
 
+fn checked_table(o: &jedec::Outline, rows: &[&str]) -> Table {
+    let t = o.table();
+    for &s in rows {
+        if let Some(v) = t.get(s) {
+            let ordered = v.minimum() <= v.nominal() && v.nominal() <= v.maximum();
+            assert!(ordered && v.minimum() > 0.0, "{} {s}: {v:?}", o.id);
+        }
+    }
+    t
+}
+
 /// FP-OUT-2.6: the rows of an outline are in order, and its leads fit its body.
 #[test]
 fn leads_of_every_dual_in_line_outline_fit_its_body() {
@@ -175,14 +186,8 @@ fn leads_of_every_dual_in_line_outline_fit_its_body() {
         let Family::DualInLine { pins, .. } = o.family() else {
             continue;
         };
-        let t = o.table();
+        let t = checked_table(o, &["A", "A1", "A2", "b", "b1", "c", "D", "E1", "L"]);
         let nom = |s: &str| t.get(s).map_or(0.0, Dim::nominal);
-        for s in ["A", "A1", "A2", "b", "b1", "c", "D", "E1", "L"] {
-            if let Some(v) = t.get(s) {
-                let ordered = v.minimum() <= v.nominal() && v.nominal() <= v.maximum();
-                assert!(ordered && v.minimum() > 0.0, "{} {s}: {v:?}", o.id);
-            }
-        }
         // Half leads at the ends have nothing of their wide part outside.
         let end = if t.get("b3").is_some() { "b" } else { "b1" };
         let span = nom("e") * (pins as f64 / 2.0 - 1.0) + nom(end);
@@ -259,14 +264,8 @@ fn leads_and_hole_of_every_flanged_outline_fit() {
         let Family::Flange { pins, .. } = o.family() else {
             continue;
         };
-        let t = o.table();
+        let t = checked_table(o, &["A", "A2", "b", "b1", "b2", "c", "D", "D2", "H", "Q"]);
         let nom = |s: &str| t.get(s).map_or(0.0, Dim::nominal);
-        for s in ["A", "A2", "b", "b1", "b2", "c", "D", "D2", "H", "Q"] {
-            if let Some(v) = t.get(s) {
-                let ordered = v.minimum() <= v.nominal() && v.nominal() <= v.maximum();
-                assert!(ordered && v.minimum() > 0.0, "{} {s}: {v:?}", o.id);
-            }
-        }
         let span = nom("e") * (pins as f64 - 1.0) + nom("b");
         assert!(span < nom("D"), "{}: {span}", o.id);
         assert!(nom("D2") < nom("D") && nom("A2") < nom("A"), "{}", o.id);

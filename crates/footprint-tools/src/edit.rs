@@ -10,7 +10,7 @@ mod schema;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use ecad_model::board::{Board, Drill, Model3d, Pad, PadKind, PadShape};
+use ecad_model::board::{Board, Drill, Model3d, ModelSource, Pad, PadKind, PadShape};
 use ecad_model::geometry::{
     BBox, Coord, Point, Point3, Size, degrees_apart, mm, normalize_degrees, to_mm,
 };
@@ -62,7 +62,7 @@ pub struct FootprintEdit {
     /// Lines and shapes to draw, after those that are there.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub add_drawings: Vec<FootprintDrawing>,
-    /// Centers of the unplated holes to take out, before the new ones come.
+    /// Centers of the unplated holes to take out, including any rotated drill offset.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub remove_holes: Vec<[f64; 2]>,
     /// Unplated holes and slots to add.
@@ -413,22 +413,40 @@ fn change(p: &mut Pad, e: &PadEdit) -> Result<(), EditError> {
         p.position = pt(c);
     }
     if let Some([x, y]) = e.shift {
-        p.position = Point::new(p.position.x + mm(x), p.position.y + mm(y));
+        let (Some(x), Some(y)) = (
+            p.position.x.checked_add(mm(x)),
+            p.position.y.checked_add(mm(y)),
+        ) else {
+            return bad(
+                EditReason::OutOfRange,
+                "the shifted position is out of range",
+            );
+        };
+        p.position = Point::new(x, y);
     }
     if let Some(d) = e.outward {
         let at = &mut p.position;
-        let v = if at.x.abs() > at.y.abs() {
+        let v = if at.x.unsigned_abs() > at.y.unsigned_abs() {
             &mut at.x
         } else {
             &mut at.y
         };
-        if *v != 0 && v.abs() + mm(d) <= 0 {
+        let Some(next) = mm(d)
+            .checked_mul(v.signum())
+            .and_then(|step| v.checked_add(step))
+        else {
+            return bad(
+                EditReason::OutOfRange,
+                "the outward position is out of range",
+            );
+        };
+        if next.signum() != v.signum() {
             return bad(
                 EditReason::OutOfRange,
                 "`outward` would move it to the origin or over it",
             );
         }
-        *v += mm(d) * v.signum();
+        *v = next;
     }
     if let Some([w, h]) = e.size {
         p.size.width = mm(w);
@@ -613,14 +631,13 @@ fn openings_by_pad(pads: &[Pad]) -> BTreeMap<usize, Vec<usize>> {
 }
 
 /// Moves and turns an opening as its pad was.
-fn follow(opening: &mut Pad, before: &Pad, after: &Pad) {
-    let turn = after.rotation - before.rotation;
-    let at = Point::new(
-        opening.position.x - before.position.x,
-        opening.position.y - before.position.y,
-    )
-    .rotated(Point::ZERO, turn);
-    opening.position = Point::new(after.position.x + at.x, after.position.y + at.y);
+fn follow(opening: &mut Pad, before: &Pad, (position, rotation): (Point, f64)) {
+    let turn = rotation - before.rotation;
+    if turn == 0.0 && before.position == position {
+        return;
+    }
+    let at = (opening.position - before.position).rotated(Point::ZERO, turn);
+    opening.position = position + at;
     if turn != 0.0 {
         opening.rotation = normalize_degrees(opening.rotation + turn);
     }
@@ -718,15 +735,25 @@ fn change_pads(board: &mut Board, was: &[Pad], edit: &FootprintEdit) -> Result<(
             && let Some(own) = openings.get(&like)
         {
             keeps_shape(old, &added[copy]).map_err(EditError::item("add_pads", n))?;
+            let place = (added[copy].position, added[copy].rotation);
             for &k in own {
                 let mut opening = was[k].clone();
-                follow(&mut opening, old, &added[copy]);
+                follow(&mut opening, old, place);
                 added.push(opening);
             }
         }
     }
     for (n, e) in edit.pads.iter().enumerate() {
         change_named(board, e, was, &known, &openings).map_err(EditError::item("pads", n))?;
+    }
+    // Turn each opening once, from its original coordinates. Rounding after
+    // intermediate turns can move the window even when its pad comes back.
+    for (&i, own) in &openings {
+        let after = &board.pads[i];
+        let place = (after.position, after.rotation);
+        for &k in own {
+            follow(&mut board.pads[k], &was[i], place);
+        }
     }
     if !edit.remove_pads.is_empty() {
         let mut removed = vec![false; was.len()];
@@ -827,16 +854,10 @@ fn change_named(
         );
     }
     for i in found {
-        let Some(own) = openings.get(&i) else {
-            change(&mut board.pads[i], e)?;
-            continue;
-        };
-        let before = board.pads[i].clone();
-        change(&mut board.pads[i], e)?;
-        let after = board.pads[i].clone();
-        keeps_shape(&before, &after)?;
-        for &k in own {
-            follow(&mut board.pads[k], &before, &after);
+        let pad = &mut board.pads[i];
+        change(pad, e)?;
+        if e.changes_shape() && openings.contains_key(&i) {
+            keeps_shape(&was[i], pad)?;
         }
     }
     Ok(())
@@ -851,7 +872,11 @@ fn near(p: Point, at: [f64; 2]) -> bool {
 fn change_holes(board: &mut Board, edit: &FootprintEdit) -> Result<(), EditError> {
     for (n, at) in edit.remove_holes.iter().enumerate() {
         let count = board.pads.len();
-        (board.pads).retain(|p| p.kind != PadKind::NonPlated || !near(p.position, *at));
+        board.pads.retain(|p| {
+            p.kind != PadKind::NonPlated
+                || p.drill
+                    .is_none_or(|d| !near(d.center(p.position, p.rotation), *at))
+        });
         if board.pads.len() == count {
             let detail = format!(
                 "remove_holes: there is no unplated hole at {}, {}",
@@ -973,9 +998,7 @@ pub fn apply_with_warnings(
     change_drawings(&mut board, edit)?;
     let mut warnings = Vec::new();
     if let Some(model) = &edit.model {
-        let models =
-            change_model(&board, model, file, &mut warnings).map_err(|e| e.about("model", None))?;
-        board.components[0].models = models;
+        change_model(&mut board, model, file, &mut warnings).map_err(|e| e.about("model", None))?;
     }
     // An explicit removal may leave only the mechanical part. Check after
     // changing models so that an edit cannot remove the last pad and body together.
@@ -1001,11 +1024,11 @@ pub fn apply_with_warnings(
 }
 
 fn change_model(
-    board: &Board,
+    board: &mut Board,
     e: &ModelEdit,
     file: Option<&[u8]>,
     warnings: &mut Vec<Warning>,
-) -> Result<Vec<Model3d>, EditError> {
+) -> Result<(), EditError> {
     let old = &board.components[0].models;
     let of = e.index.unwrap_or(0);
     if e.index.is_some_and(|i| i >= old.len()) {
@@ -1013,16 +1036,6 @@ fn change_model(
         let detail = format!("the footprint has no 3D model {of}; it has {count}, counted from 0");
         return refuse(EditReason::NoModel, detail);
     }
-    // All of them, but for the one that the edit names.
-    let with = |new: Option<Model3d>| {
-        let mut models = old.clone();
-        if e.index.is_some() || e.file.is_empty() && !e.remove {
-            models.splice(of..=of, new);
-            models
-        } else {
-            new.into_iter().collect()
-        }
-    };
     if e.remove {
         let alone = ModelEdit {
             index: e.index,
@@ -1035,7 +1048,13 @@ fn change_model(
                 "`remove` takes the 3D model out: leave out the other keys of `model`",
             );
         }
-        return Ok(with(None));
+        let models = &mut board.components[0].models;
+        if let Some(index) = e.index {
+            models.remove(index);
+        } else {
+            models.clear();
+        }
+        return Ok(());
     }
     if e.scale.is_some_and(|s| s.contains(&0.0)) {
         return refuse(
@@ -1050,13 +1069,14 @@ fn change_model(
                 "the footprint has no 3D model; name a file",
             );
         };
-        let mut model = own.clone();
         let is_finished = e.finishes.as_ref().is_some_and(|f| !f.is_empty());
         let is_cleaned = e.remove_marks.as_ref().is_some_and(|m| !m.is_empty());
         let has_areas = e.areas.as_ref().is_some_and(|a| !a.is_empty());
         if !e.colors.is_empty() || is_finished || is_cleaned || has_areas {
-            model = color(&model, e, board, warnings)?;
+            let source = color(own, e, board, warnings)?;
+            board.components[0].models[of].source = source;
         }
+        let model = &mut board.components[0].models[of];
         model.scale = e.scale.unwrap_or(model.scale);
         model.rotation = e.rotation.unwrap_or(model.rotation);
         if let Some([x, y, z]) = e.offset {
@@ -1066,7 +1086,7 @@ fn change_model(
                 z: mm(z),
             };
         }
-        return Ok(with(Some(model)));
+        return Ok(());
     }
     if e.scale.is_some() && (e.rotation.is_none() || e.offset.is_none()) {
         return refuse(
@@ -1090,7 +1110,14 @@ fn change_model(
     model.scale = e.scale.unwrap_or(model.scale);
     let turned = fit.map(|f| f.alternatives).filter(|n| *n > 0);
     warnings.extend(turned.map(|alternatives| Warning::ModelFitsTurned { alternatives }));
-    Ok(with(Some(model)))
+    let models = &mut board.components[0].models;
+    if let Some(index) = e.index {
+        models[index] = model;
+    } else {
+        models.clear();
+        models.push(model);
+    }
+    Ok(())
 }
 
 #[cfg(feature = "models")]
@@ -1116,8 +1143,7 @@ fn color(
     e: &ModelEdit,
     board: &Board,
     warnings: &mut Vec<Warning>,
-) -> Result<Model3d, EditError> {
-    use ecad_model::board::ModelSource;
+) -> Result<ModelSource, EditError> {
     let ModelSource::Embedded { name, data } = &model.source else {
         return refuse(
             EditReason::Model(ModelReason::NotEmbedded),
@@ -1135,10 +1161,7 @@ fn color(
         areas: e.areas.clone(),
     };
     let (colored, _) = supplied(&spec, data, board, warnings)?;
-    Ok(Model3d {
-        source: colored.source,
-        ..model.clone()
-    })
+    Ok(colored.source)
 }
 
 #[cfg(not(feature = "models"))]
@@ -1160,7 +1183,7 @@ fn color(
     _: &ModelEdit,
     _: &Board,
     _: &mut Vec<Warning>,
-) -> Result<Model3d, EditError> {
+) -> Result<ModelSource, EditError> {
     refuse(
         EditReason::Model(ModelReason::FormatNotBuilt),
         "coloring a 3D model needs the feature `models`",
@@ -1248,8 +1271,6 @@ pub fn outline(board: &Board) -> Footprint {
 mod tests {
     use super::*;
     use crate::{Pick, Spec, ecad, generate};
-    #[cfg(feature = "step")]
-    use ecad_model::board::ModelSource;
 
     fn board(spec: &str) -> Board {
         ecad::library_board(
