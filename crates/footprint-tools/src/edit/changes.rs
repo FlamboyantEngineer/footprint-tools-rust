@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use ecad_model::board::{Board, Pad, PadKind};
-use ecad_model::geometry::{degrees_apart, normalize_degrees, to_mm};
+use ecad_model::geometry::{Coord, NM_PER_MM, degrees_apart, normalize_degrees, to_mm};
 use serde::{Deserialize, Serialize};
 
 use super::{slot, slot_turned};
@@ -244,6 +244,34 @@ fn hole_changed(b: &Pad, a: &Pad) -> bool {
     old != new || turned
 }
 
+/// Settings reported together as `Other`. Compare the borrowed stacks and labels in place.
+fn other_settings(p: &Pad) -> impl PartialEq + '_ {
+    (
+        p.component,
+        p.kind,
+        &p.layer_overrides,
+        p.copper,
+        p.mask,
+        p.paste,
+        (p.mask_margin, p.paste_margin, p.paste_margin_ratio),
+        p.net,
+        &p.die,
+        &p.function,
+        &p.id,
+    )
+}
+
+/// Match the same turns and slot axes that the change report treats as unchanged.
+fn same_pad(b: &Pad, a: &Pad) -> bool {
+    b.position == a.position
+        && b.number == a.number
+        && b.size == a.size
+        && b.shape == a.shape
+        && other_settings(b) == other_settings(a)
+        && degrees_apart(b.rotation, a.rotation) <= 1e-9
+        && !hole_changed(b, a)
+}
+
 /// What differs in a pad that is still there. Nothing for the same turn in other degrees.
 fn pad_changes(b: &Pad, a: &Pad) -> Vec<PadChange> {
     let mut what = Vec::new();
@@ -251,8 +279,11 @@ fn pad_changes(b: &Pad, a: &Pad) -> Vec<PadChange> {
         what.push(PadChange::Number(a.number.clone()));
     }
     if a.position != b.position {
-        let (x, y) = (a.position.x - b.position.x, a.position.y - b.position.y);
-        what.push(PadChange::Moved([to_mm(x), to_mm(y)]));
+        let delta = |to: Coord, from: Coord| (i128::from(to) - i128::from(from)) as f64 / NM_PER_MM;
+        what.push(PadChange::Moved([
+            delta(a.position.x, b.position.x),
+            delta(a.position.y, b.position.y),
+        ]));
     }
     let size = |p: &Pad| [to_mm(p.size.width), to_mm(p.size.height)];
     if a.size != b.size {
@@ -270,16 +301,7 @@ fn pad_changes(b: &Pad, a: &Pad) -> Vec<PadChange> {
         let [from, to] = [b, a].map(|p| normalize_degrees(p.rotation));
         what.push(PadChange::Rotation { from, to });
     }
-    let told = Pad {
-        number: b.number.clone(),
-        position: b.position,
-        size: b.size,
-        shape: b.shape.clone(),
-        drill: b.drill,
-        rotation: b.rotation,
-        ..a.clone()
-    };
-    if told != *b {
+    if other_settings(a) != other_settings(b) {
         what.push(PadChange::Other);
     }
     what
@@ -287,12 +309,17 @@ fn pad_changes(b: &Pad, a: &Pad) -> Vec<PadChange> {
 
 /// Match unchanged items one for one. Identical copies can come and go independently.
 /// The key narrows the search, while equality still checks the complete geometry.
-fn unmatched<'a, T: PartialEq, K: Ord>(
+fn unmatched<'a, T, K: Ord>(
     before: &'a [T],
     after: &'a [T],
     key: impl Fn(&'a T) -> K,
+    equal: impl Fn(&T, &T) -> bool,
 ) -> (Vec<&'a T>, Vec<&'a T>) {
-    let common = before.iter().zip(after).take_while(|(a, b)| a == b).count();
+    let common = before
+        .iter()
+        .zip(after)
+        .take_while(|(a, b)| equal(a, b))
+        .count();
     let (before, after) = (&before[common..], &after[common..]);
     if before.is_empty() || after.is_empty() {
         return (before.iter().collect(), after.iter().collect());
@@ -306,7 +333,7 @@ fn unmatched<'a, T: PartialEq, K: Ord>(
     let mut matched = vec![false; after.len()];
     for item in before {
         let found = by_key.get_mut(&key(item)).and_then(|indices| {
-            let slot = indices.iter().rposition(|&i| after[i] == *item)?;
+            let slot = indices.iter().rposition(|&i| equal(item, &after[i]))?;
             Some(indices.remove(slot))
         });
         if let Some(i) = found {
@@ -324,9 +351,12 @@ fn unmatched<'a, T: PartialEq, K: Ord>(
 
 /// The changes of pads one by one: each with one number, or none.
 fn single_pads(before: &Board, after: &Board) -> Vec<Change> {
-    let (mut left, mut fresh) = unmatched(&before.pads, &after.pads, |p| {
-        (p.position, p.number.as_str())
-    });
+    let (mut left, mut fresh) = unmatched(
+        &before.pads,
+        &after.pads,
+        |p| (p.position, p.number.as_str()),
+        same_pad,
+    );
     let named = |p: &Pad| match p.number.as_str() {
         "" => (Vec::new(), 1),
         number => (vec![number.to_owned()], 0),
@@ -477,7 +507,12 @@ fn all(before: &Board, after: &Board, group: impl Fn(Vec<Change>) -> Vec<Change>
 
 /// The drawings that came and went, by layer.
 fn drawings(before: &Board, after: &Board) -> Vec<Change> {
-    let (gone, added) = unmatched(&before.graphics, &after.graphics, |g| g.layer);
+    let (gone, added) = unmatched(
+        &before.graphics,
+        &after.graphics,
+        |g| g.layer,
+        PartialEq::eq,
+    );
     let mut layers: BTreeMap<String, [usize; 2]> = BTreeMap::new();
     for g in added {
         layers.entry(g.layer.key()).or_default()[0] += 1;

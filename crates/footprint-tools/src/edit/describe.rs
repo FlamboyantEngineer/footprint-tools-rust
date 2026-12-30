@@ -58,7 +58,7 @@ pub struct PadDescription {
     /// [`FootprintEdit::remove_holes`](super::FootprintEdit::remove_holes).
     #[serde(skip_serializing_if = "String::is_empty")]
     pub number: String,
-    /// Center.
+    /// Pad center. To locate the drill, add the hole offset rotated by the pad rotation.
     pub center: [f64; 2],
     /// Width and height before rotation. For a custom shape those of its anchor.
     pub size: [f64; 2],
