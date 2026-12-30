@@ -8,6 +8,8 @@ use std::collections::{HashMap, HashSet};
 
 use ecad_model::Diagnostic;
 use ecad_model::board::{Model3d, ModelFormat, ModelSource};
+use pcb_scene3d::archive::{is_packed, unpack};
+use pcb_scene3d::gzip::MAX_INFLATED;
 use pcb_scene3d::loaders::read_bytes;
 use pcb_scene3d::mesh::Mesh;
 
@@ -17,15 +19,31 @@ use crate::model::Model;
 use crate::solid::{Material, P3, Rgba, Solid, cross, dot, scale, sub};
 #[cfg(feature = "step")]
 use crate::supplied::converted;
-use crate::supplied::{ModelError, ModelReason};
+use crate::supplied::{ModelError, ModelReason, plain_name};
 
 /// How far a corner may lie off the plane of its face, mm: the rounding of the coordinates.
 const FLAT: f64 = 5e-6;
 /// Area below which a triangle has no direction, mm2.
 const NO_AREA: f64 = 1e-9;
 
+/// A STEP model without its compression, which not every program reads in a library.
+fn plain(model: &Model3d) -> Result<Model3d, ModelError> {
+    let mut out = model.clone();
+    if let ModelSource::Embedded { name, data } = &mut out.source
+        && is_packed(data)
+    {
+        let step = unpack(data, MAX_INFLATED).map_err(|why| {
+            let detail = format!("{name} is not a STEP model: {why}");
+            ModelError::new(ModelReason::Unreadable, detail)
+        })?;
+        *data = step.into();
+        *name = plain_name(name);
+    }
+    Ok(out)
+}
+
 /// The model as an embedded STEP file with its place and colours. A model that is a STEP file
-/// stays as it is, and one that is an IGES file keeps its exact surfaces (feature `step`).
+/// stays as it is, unpacked when it was compressed, and one that is an IGES file keeps its exact surfaces (feature `step`).
 ///
 /// VRML and STL files hold triangles only, so the STEP file has their flat faces as surfaces and
 /// no solids: it shows the part, but has no volume to measure.
@@ -35,10 +53,10 @@ const NO_AREA: f64 = 1e-9;
 /// [`ModelFile::notes`]: crate::supplied::ModelFile::notes
 ///
 /// # Errors
-/// When the model is not embedded, or does not read as an IGES, VRML or STL model.
+/// When the model is not embedded, or does not read as an IGES, VRML or STL model, or does not unpack.
 pub fn to_step(model: &Model3d) -> Result<(Model3d, Vec<Diagnostic>), ModelError> {
     if model.format == ModelFormat::Step {
-        return Ok((model.clone(), Vec::new()));
+        return Ok((plain(model)?, Vec::new()));
     }
     let ModelSource::Embedded { name, data } = &model.source else {
         return Err(ModelError::not_embedded());

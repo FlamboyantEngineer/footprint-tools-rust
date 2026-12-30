@@ -870,7 +870,7 @@ impl ViewerApp {
     /// The spec as text.
     fn text(&mut self, ui: &mut egui::Ui) {
         let hint = "Drop a spec (.toml, .json), a datasheet PDF, or a 3D model for this \
-                    footprint (.step, .igs, .wrl, .stl) anywhere.";
+                    footprint (.step, .stpz, .igs, .wrl, .stl) anywhere.";
         ui.add(egui::Label::new(egui::RichText::new(hint).small().weak()).wrap());
         ui.add_space(4.0);
         let area = Textarea::new(&mut self.spec_text)

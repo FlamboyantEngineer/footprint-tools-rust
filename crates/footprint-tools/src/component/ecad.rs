@@ -50,7 +50,7 @@ pub enum ModelData<'a> {
     /// The file embedded in the entry.
     Embedded,
     /// The file that the caller found for the entry, in the entry's format: VRML or STL with
-    /// the `models` feature, also STEP with `step`, plain or gzip-compressed.
+    /// the `models` feature, also STEP with `step`, plain or compressed.
     Bytes(&'a [u8]),
     /// Meshes the caller has already read.
     Meshes(&'a [SourceMesh]),
@@ -836,7 +836,7 @@ fn file(index: usize, _: &str, _: &Model3d, _: &[u8]) -> Result<Read, Error> {
 #[cfg(feature = "models")]
 fn file(index: usize, name: &str, entry: &Model3d, bytes: &[u8]) -> Result<Read, Error> {
     use ecad_model::board::ModelFormat;
-    use pcb_scene3d::gzip::{gunzip, is_gzip};
+    use pcb_scene3d::archive::unpack;
     use pcb_scene3d::loaders::{ModelError, model_format, read_bytes};
 
     let fail = |rule, detail: &str| Err(Error::new(rule, Subject::Model(index), detail));
@@ -852,16 +852,11 @@ fn file(index: usize, name: &str, entry: &Model3d, bytes: &[u8]) -> Result<Read,
         ModelFormat::Unknown => model_format(name),
         f => f,
     };
-    let inflated;
-    let bytes = if is_gzip(bytes) {
-        match gunzip(bytes, MAX_BYTES) {
-            Ok(b) => inflated = b,
-            Err(why) => return unread(why, "the compressed file is damaged"),
-        }
-        &inflated
-    } else {
-        bytes
+    let unpacked = match unpack(bytes, MAX_BYTES) {
+        Ok(unpacked) => unpacked,
+        Err(why) => return unread(why, "the compressed file is damaged"),
     };
+    let bytes = &*unpacked;
     let mesh = |id: String, name: String, color, m: pcb_scene3d::mesh::Mesh| {
         source(id, name, color, &m.positions, &m.normals, m.indices)
     };
