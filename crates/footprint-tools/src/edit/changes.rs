@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
-use ecad_model::board::{Board, Graphic, Pad, PadKind};
+use ecad_model::board::{Board, Pad, PadKind};
 use ecad_model::geometry::{normalize_degrees, to_mm};
 use serde::{Deserialize, Serialize};
 
@@ -270,14 +270,48 @@ fn pad_changes(b: &Pad, a: &Pad) -> Vec<PadChange> {
     what
 }
 
+/// Match unchanged items one for one. Identical copies can come and go independently.
+/// The key narrows the search, while equality still checks the complete geometry.
+fn unmatched<'a, T: PartialEq, K: Ord>(
+    before: &'a [T],
+    after: &'a [T],
+    key: impl Fn(&'a T) -> K,
+) -> (Vec<&'a T>, Vec<&'a T>) {
+    let common = before.iter().zip(after).take_while(|(a, b)| a == b).count();
+    let (before, after) = (&before[common..], &after[common..]);
+    if before.is_empty() || after.is_empty() {
+        return (before.iter().collect(), after.iter().collect());
+    }
+    let mut by_key = BTreeMap::<K, Vec<usize>>::new();
+    // The next match is usually the next item in the file, so put it last for cheap removal.
+    for (i, item) in after.iter().enumerate().rev() {
+        by_key.entry(key(item)).or_default().push(i);
+    }
+    let mut gone = Vec::new();
+    let mut matched = vec![false; after.len()];
+    for item in before {
+        let found = by_key.get_mut(&key(item)).and_then(|indices| {
+            let slot = indices.iter().rposition(|&i| after[i] == *item)?;
+            Some(indices.remove(slot))
+        });
+        if let Some(i) = found {
+            matched[i] = true;
+        } else {
+            gone.push(item);
+        }
+    }
+    let added = after
+        .iter()
+        .zip(matched)
+        .filter_map(|(item, same)| (!same).then_some(item));
+    (gone, added.collect())
+}
+
 /// The changes of pads one by one: each with one number, or none.
 fn single_pads(before: &Board, after: &Board) -> Vec<Change> {
-    let mut left: Vec<&Pad> = (before.pads.iter())
-        .filter(|p| !after.pads.contains(p))
-        .collect();
-    let mut fresh: Vec<&Pad> = (after.pads.iter())
-        .filter(|p| !before.pads.contains(p))
-        .collect();
+    let (mut left, mut fresh) = unmatched(&before.pads, &after.pads, |p| {
+        (p.position, p.number.as_str())
+    });
     let named = |p: &Pad| match p.number.as_str() {
         "" => (Vec::new(), 1),
         number => (vec![number.to_owned()], 0),
@@ -428,18 +462,13 @@ fn all(before: &Board, after: &Board, group: impl Fn(Vec<Change>) -> Vec<Change>
 
 /// The drawings that came and went, by layer.
 fn drawings(before: &Board, after: &Board) -> Vec<Change> {
-    let mut gone = before.graphics.clone();
+    let (gone, added) = unmatched(&before.graphics, &after.graphics, |g| g.layer);
     let mut layers: BTreeMap<String, [usize; 2]> = BTreeMap::new();
-    let key = |g: &Graphic| g.layer.key();
-    for g in &after.graphics {
-        if let Some(at) = gone.iter().position(|old| old == g) {
-            gone.remove(at);
-        } else {
-            layers.entry(key(g)).or_default()[0] += 1;
-        }
+    for g in added {
+        layers.entry(g.layer.key()).or_default()[0] += 1;
     }
-    for g in &gone {
-        layers.entry(key(g)).or_default()[1] += 1;
+    for g in gone {
+        layers.entry(g.layer.key()).or_default()[1] += 1;
     }
     (layers.into_iter())
         .map(|(layer, [added, removed])| Change::Drawings {

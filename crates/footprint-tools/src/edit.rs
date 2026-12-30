@@ -562,7 +562,8 @@ fn openings_by_pad(pads: &[Pad]) -> BTreeMap<usize, Vec<usize>> {
     let mut openings = pads
         .iter()
         .enumerate()
-        .filter(|(_, p)| p.number.is_empty() && p.copper.is_none())
+        // A drill on mask-only layers is still an independent hole.
+        .filter(|(_, p)| p.number.is_empty() && p.copper.is_none() && p.drill.is_none())
         .peekable();
     if openings.peek().is_none() {
         return grouped;
@@ -621,16 +622,17 @@ fn keeps_shape(before: &Pad, after: &Pad) -> Result<(), EditError> {
     )
 }
 
-fn change_pads(board: &mut Board, edit: &FootprintEdit) -> Result<(), EditError> {
+fn change_pads(board: &mut Board, was: &[Pad], edit: &FootprintEdit) -> Result<(), EditError> {
     if edit.pads.is_empty() && edit.add_pads.is_empty() && edit.remove_pads.is_empty() {
         return Ok(());
     }
-    let known: BTreeSet<&str> = board
-        .pads
-        .iter()
-        .map(|p| p.number.as_str())
-        .filter(|n| !n.is_empty())
-        .collect();
+    // Renumbering and moving a pad must not affect later lookups in this edit.
+    let mut known = BTreeMap::<&str, Vec<usize>>::new();
+    for (i, pad) in was.iter().enumerate() {
+        if !pad.number.is_empty() {
+            known.entry(&pad.number).or_default().push(i);
+        }
+    }
     let named = edit.pads.iter().enumerate();
     let named = named.flat_map(|(i, e)| e.numbers.iter().map(move |n| ("pads", i, n)));
     let removed = edit.remove_pads.iter().enumerate();
@@ -639,8 +641,8 @@ fn change_pads(board: &mut Board, edit: &FootprintEdit) -> Result<(), EditError>
         .chain(removed.map(|(i, n)| ("remove_pads", i, n)))
         .chain(copied.map(|(i, p)| ("add_pads", i, &p.like)))
     {
-        if !known.contains(n.as_str()) {
-            let all: Vec<&str> = known.into_iter().collect();
+        if !known.contains_key(n.as_str()) {
+            let all: Vec<&str> = known.into_keys().collect();
             let detail = format!(
                 "the footprint has no pad {n}; its pads are {}",
                 all.join(", ")
@@ -648,7 +650,7 @@ fn change_pads(board: &mut Board, edit: &FootprintEdit) -> Result<(), EditError>
             return refuse(EditReason::UnknownPad, detail).map_err(EditError::item(key, i));
         }
     }
-    let openings = openings_by_pad(&board.pads);
+    let openings = openings_by_pad(was);
     let mut added = Vec::new();
     for (n, new) in edit.add_pads.iter().enumerate() {
         if new.number.trim().is_empty() {
@@ -656,11 +658,11 @@ fn change_pads(board: &mut Board, edit: &FootprintEdit) -> Result<(), EditError>
                 .map_err(EditError::item("add_pads", n));
         }
         // Of several pads of one number the largest is the pad, the others its vias.
-        let like = (0..board.pads.len()).filter(|&i| board.pads[i].number == new.like);
-        let Some(like) = like.max_by_key(|&i| ecad::pad_area(&board.pads[i])) else {
+        let like = known[new.like.as_str()].iter().copied();
+        let Some(like) = like.max_by_key(|&i| ecad::pad_area(&was[i])) else {
             continue; // Checked above.
         };
-        let old = &board.pads[like];
+        let old = &was[like];
         let mut pad = old.clone();
         pad.number.clone_from(&new.number);
         pad.net = None;
@@ -697,29 +699,21 @@ fn change_pads(board: &mut Board, edit: &FootprintEdit) -> Result<(), EditError>
         {
             keeps_shape(old, &added[copy]).map_err(EditError::item("add_pads", n))?;
             for &k in own {
-                let mut opening = board.pads[k].clone();
+                let mut opening = was[k].clone();
                 follow(&mut opening, old, &added[copy]);
                 added.push(opening);
             }
         }
     }
-    // Numbers can be swapped, so every edit looks a pad up by the number it had.
-    let was: Vec<(String, Point)> = board
-        .pads
-        .iter()
-        .map(|p| (p.number.clone(), p.position))
-        .collect();
     for (n, e) in edit.pads.iter().enumerate() {
-        change_named(board, e, &was, &openings).map_err(EditError::item("pads", n))?;
+        change_named(board, e, was, &known, &openings).map_err(EditError::item("pads", n))?;
     }
     if !edit.remove_pads.is_empty() {
-        let mut removed: Vec<bool> = was
-            .iter()
-            .map(|(n, _)| edit.remove_pads.contains(n))
-            .collect();
-        for (i, own) in openings {
-            if removed[i] {
-                for k in own {
+        let mut removed = vec![false; was.len()];
+        for i in named_pads(&known, &edit.remove_pads) {
+            removed[i] = true;
+            if let Some(own) = openings.get(&i) {
+                for &k in own {
                     removed[k] = true;
                 }
             }
@@ -731,25 +725,42 @@ fn change_pads(board: &mut Board, edit: &FootprintEdit) -> Result<(), EditError>
     Ok(())
 }
 
+/// Expand each checked number just once, then visit the pads in their original order.
+fn named_pads(known: &BTreeMap<&str, Vec<usize>>, numbers: &[String]) -> Vec<usize> {
+    if let [number] = numbers {
+        return known[number.as_str()].clone();
+    }
+    let unique: BTreeSet<_> = numbers.iter().map(String::as_str).collect();
+    let mut indices: Vec<_> = unique
+        .into_iter()
+        .flat_map(|n| &known[n])
+        .copied()
+        .collect();
+    indices.sort_unstable();
+    indices
+}
+
 /// Changes the pads that `e` names by the numbers and places that all of them had before.
 fn change_named(
     board: &mut Board,
     e: &PadEdit,
-    was: &[(String, Point)],
+    was: &[Pad],
+    known: &BTreeMap<&str, Vec<usize>>,
     openings: &BTreeMap<usize, Vec<usize>>,
 ) -> Result<(), EditError> {
     if e.numbers.is_empty() {
         return refuse(EditReason::Blank, "say the numbers of the pads to change");
     }
-    let every = e.numbers.iter().any(|n| n == "*");
-    let mut found: Vec<usize> = (0..was.len())
-        .filter(|&i| {
-            let (n, at) = &was[i];
-            !n.is_empty()
-                && (every || e.numbers.contains(n))
-                && e.at.is_none_or(|place| near(*at, place))
-        })
-        .collect();
+    let mut found: Vec<usize> = if e.numbers.iter().any(|n| n == "*") {
+        (0..was.len())
+            .filter(|&i| !was[i].number.is_empty())
+            .collect()
+    } else {
+        named_pads(known, &e.numbers)
+    };
+    if let Some(at) = e.at {
+        found.retain(|&i| near(was[i].position, at));
+    }
     if found.is_empty() {
         return refuse(
             EditReason::UnknownPad,
@@ -760,18 +771,17 @@ fn change_named(
     // get its size.
     let mut kinds: BTreeMap<&str, (PadKind, bool, usize)> = BTreeMap::new();
     for &i in &found {
-        let kind = board.pads[i].kind;
-        let (first, mixed, largest) = kinds.entry(&was[i].0).or_insert((kind, false, i));
+        let kind = was[i].kind;
+        let (first, mixed, largest) = kinds.entry(&was[i].number).or_insert((kind, false, i));
         *mixed |= *first != kind;
-        if e.at.is_some() && ecad::pad_area(&board.pads[i]) >= ecad::pad_area(&board.pads[*largest])
-        {
+        if e.at.is_some() && ecad::pad_area(&was[i]) >= ecad::pad_area(&was[*largest]) {
             *largest = i;
         }
     }
     if e.at.is_some() {
         // There the largest is meant.
         found.retain(|&i| {
-            let (_, mixed, largest) = kinds[was[i].0.as_str()];
+            let (_, mixed, largest) = kinds[was[i].number.as_str()];
             !mixed || largest == i
         });
     } else if (e.size.is_some()
@@ -938,7 +948,7 @@ pub fn apply_with_warnings(
             component.properties.insert(key.to_owned(), text.clone());
         }
     }
-    change_pads(&mut board, edit)?;
+    change_pads(&mut board, &before.pads, edit)?;
     change_holes(&mut board, edit)?;
     change_drawings(&mut board, edit)?;
     let mut warnings = Vec::new();
