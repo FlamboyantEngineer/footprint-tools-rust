@@ -200,16 +200,7 @@ fn a_part_that_fits_both_ways_can_be_turned_around() {
 fn generated_models_fit_their_footprints() {
     outlines::each_outline(|o| {
         let g = make(&format!("jedec = \"{}\"", o.id));
-        let mut t: Vec<Triangle> = Vec::new();
-        for mesh in g
-            .model
-            .solids
-            .iter()
-            .map(footprint_tools::solid::Solid::mesh)
-        {
-            let at = |i: u32| mesh.positions[i as usize].map(f64::from);
-            t.extend(mesh.indices.as_chunks::<3>().0.iter().map(|t| t.map(at)));
-        }
+        let t = crate::common::triangles(&g);
         let f = fit(&t, &g.footprint, None).unwrap_or_else(|e| panic!("{}: {e}", o.id));
         assert!(unturned(&f), "{}: {f:?}", o.id);
         // Straight pins do not show how far their body stands off the board.

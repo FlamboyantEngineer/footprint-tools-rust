@@ -4,7 +4,7 @@
 
 use ecad_model::Board;
 use ecad_model::board::{Component, Drill, Hole, Pad, PadShape};
-use ecad_model::geometry::{Coord, Point, Point3, Polygon, Size, mm};
+use ecad_model::geometry::{Contour, Coord, Point, Point3, Polygon, Size, mm};
 use ecad_model::layer::{Layer, LayerSpan, Side};
 use footprint_tools::explicit::{
     Artwork, Contact, Envelope, Land, Minima, ModelFrame, Mounting, Paste, Placement, Revision,
@@ -189,8 +189,11 @@ fn land(l: &FixtureLand) -> Land {
     }
 }
 
-pub fn vectors() -> Vec<Vector> {
-    serde_json::from_str(include_str!("footprint-parity.json")).expect("the reference boards")
+pub fn vectors() -> &'static [Vector] {
+    static CASES: std::sync::LazyLock<Vec<Vector>> = std::sync::LazyLock::new(|| {
+        serde_json::from_str(include_str!("footprint-parity.json")).expect("the reference boards")
+    });
+    &CASES
 }
 
 /// The input of one case.
@@ -228,4 +231,22 @@ pub fn board(pads: Vec<Pad>) -> Board {
         }],
         ..Board::default()
     }
+}
+
+/// Three lands whose copper extends beyond the anchor pads.
+pub fn lopsided() -> Board {
+    let custom = |number: &str, at: [f64; 2], from: f64, to: f64| Pad {
+        shape: PadShape::Custom {
+            polygons: vec![Polygon::simple(Contour::rect(
+                Point::from_mm(from, -0.25),
+                Point::from_mm(to, 0.25),
+            ))],
+        },
+        ..pad(number, at, [0.5, 0.5])
+    };
+    board(vec![
+        custom("1", [1.0, 0.0], -0.25, 3.0),
+        custom("2", [-1.0, 0.0], -3.0, 0.25),
+        custom("3", [1.0, 2.0], -0.25, 3.0),
+    ])
 }

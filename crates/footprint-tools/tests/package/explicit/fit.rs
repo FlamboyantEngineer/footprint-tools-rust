@@ -3,24 +3,15 @@
 use std::fmt::Write as _;
 use std::time::{Duration, Instant};
 
-use super::fixture::{board, pad};
-use crate::common::make;
-use ecad_model::board::{Board, Drill, Pad, PadKind, PadShape};
-use ecad_model::geometry::{Contour, Point, Polygon, mm};
+use super::fixture::{board, lopsided, pad};
+use crate::common::{make, triangles};
+use ecad_model::board::{Drill, Pad, PadKind};
+use ecad_model::geometry::{Point, mm};
 use ecad_model::layer::{Layer, LayerSpan};
+use footprint_tools::ecad;
 use footprint_tools::edit::outline;
 use footprint_tools::package::Land;
 use footprint_tools::supplied::{Fit, Triangle, fit, fit_board};
-use footprint_tools::{Generated, ecad};
-
-fn triangles(g: &Generated) -> Vec<Triangle> {
-    let mut t = Vec::new();
-    for mesh in (g.model.solids.iter()).map(footprint_tools::solid::Solid::mesh) {
-        let at = |i: u32| mesh.positions[i as usize].map(f64::from);
-        t.extend(mesh.indices.as_chunks::<3>().0.iter().map(|t| t.map(at)));
-    }
-    t
-}
 
 fn block(lo: [f64; 3], hi: [f64; 3]) -> Vec<Triangle> {
     crate::common::block(lo, hi, 0.0)
@@ -214,23 +205,6 @@ fn blades_go_into_slots() {
     assert!(stays(&f, 1e-6), "{f:?}");
     // Across the slots they do not go in.
     fit_board(&model([0.15, 0.6]), &b, Some([0.0; 3])).expect_err("too wide");
-}
-
-fn lopsided() -> Board {
-    let custom = |number: &str, at: [f64; 2], from: f64, to: f64| Pad {
-        shape: PadShape::Custom {
-            polygons: vec![Polygon::simple(Contour::rect(
-                Point::from_mm(from, -0.25),
-                Point::from_mm(to, 0.25),
-            ))],
-        },
-        ..pad(number, at, [0.5, 0.5])
-    };
-    board(vec![
-        custom("1", [1.0, 0.0], -0.25, 3.0),
-        custom("2", [-1.0, 0.0], -3.0, 0.25),
-        custom("3", [1.0, 2.0], -0.25, 3.0),
-    ])
 }
 
 /// The size of a custom pad is its anchor's: the copper counts.

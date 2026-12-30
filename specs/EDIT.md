@@ -56,7 +56,8 @@ Main tests: the tests of [`src/edit.rs`](../crates/footprint-tools/src/edit.rs).
 - **FP-EDIT-2.7** `drill` changes the hole of a pad that has one. The straight part of a slot keeps its
   length. `slot_length` makes the hole a slot, longer than wide after rounding to nanometres,
   or changes the slot. Only an explicit 0 makes it
-  round. `slot_rotation` turns a slot from the X axis of the pad. Sizes and holes are at least 0.001 mm,
+  round. `slot_rotation` turns a slot from the X axis of the pad. A half turn of the slot alone
+  changes nothing. Sizes and holes are at least 0.001 mm,
   and after a new size, shape, corner or hole a plated pad has copper all around its hole. Checks
   against rounded edges include the hole offset and both ends of a slot. In a pad stack the same
   check applies to each rectangular, rounded, oval or circular land at its own offset.
@@ -104,9 +105,10 @@ Main tests: the tests of [`src/edit.rs`](../crates/footprint-tools/src/edit.rs).
 - **FP-EDIT-4.2** `changes` lists the differences of two versions for people, one line for pads that
   changed alike and one for each layer whose drawings changed. Identical pads and drawings are
   matched one for one, so extra copies count even if the library reorders them.
-  A slot is told by its width, length
-  and direction on the footprint, including the turn of the pad. A turn is told from where to where, and
-  the same turn in other degrees is none. Layers, mask, paste and nets are `other settings`.
+  A slot is told by its width, length and axis on the footprint, including the turn of the pad.
+  Opposite turns of the pad and slot leave the axis unchanged. A pad turn is told from where to
+  where, and a whole turn makes no difference. Layers, mask, paste and nets are
+  `other settings`.
 - **FP-EDIT-4.3** `edit::describe` gives the name, the description, the pads, the drawings and the models of a footprint
   in the units and the words of an edit. A pad described so and put into an edit changes nothing. It
   also has what an edit cannot give: the offset of a hole, unplated holes, openings without

@@ -1,8 +1,8 @@
 //! What the tests of many areas need: packages made of the text of a spec, and their solids.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
-use footprint_tools::solid::{P3, Solid, cross, dot, sub};
+use footprint_tools::solid::{Mesh, P3, Solid, cross, dot, sub};
 use footprint_tools::supplied::Triangle;
 use footprint_tools::{Error, Generated, Pick, Settings, Spec, generate, generate_with};
 
@@ -170,4 +170,39 @@ pub fn block(lo: P3, hi: P3, lean: f64) -> Vec<Triangle> {
     .iter()
     .flat_map(|q| [[p(q[0]), p(q[1]), p(q[2])], [p(q[0]), p(q[2]), p(q[3])]])
     .collect()
+}
+
+/// The surface supplied to a model fitter, in millimetres.
+pub fn triangles(g: &Generated) -> Vec<Triangle> {
+    let mut t = Vec::new();
+    for mesh in (g.model.solids.iter()).map(Solid::mesh) {
+        let at = |i: u32| mesh.positions[i as usize].map(f64::from);
+        t.extend(mesh.indices.as_chunks::<3>().0.iter().map(|t| t.map(at)));
+    }
+    t
+}
+
+/// Six times the signed volume between the origin and a triangle.
+pub fn determinant([a, b, c]: Triangle) -> f64 {
+    a[0] * (b[1] * c[2] - b[2] * c[1])
+        + a[1] * (b[2] * c[0] - b[0] * c[2])
+        + a[2] * (b[0] * c[1] - b[1] * c[0])
+}
+
+/// How many edges lack a unique reverse, and the signed volume.
+pub fn mesh_stats(mesh: &Mesh) -> (usize, f64) {
+    let at = |i: u32| mesh.positions[i as usize];
+    let mut edges: HashMap<_, i32> = HashMap::new();
+    let mut volume = 0.0;
+    for t in mesh.indices.as_chunks::<3>().0 {
+        volume += determinant(t.map(|i| at(i).map(f64::from))) / 6.0;
+        for k in 0..3 {
+            let [p, q] = [t[k], t[(k + 1) % 3]].map(|i| at(i).map(|v| (v + 0.0).to_bits()));
+            *edges.entry((p, q)).or_default() += 1;
+        }
+    }
+    let open = (edges.iter())
+        .filter(|((a, b), n)| **n != 1 || edges.get(&(*b, *a)) != Some(&1))
+        .count();
+    (open, volume)
 }

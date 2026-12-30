@@ -89,8 +89,6 @@ fn every_form_is_closed_at_every_pick() {
 #[cfg(feature = "step")]
 #[test]
 fn round_bodies_read_back_from_step() {
-    use footprint_tools::export::step;
-    use footprint_tools::{Model, supplied};
     let built_in = [
         "DIN0207",
         "DO-35",
@@ -110,21 +108,11 @@ fn round_bodies_read_back_from_step() {
             .iter()
             .filter(|s| !s.name.starts_with("pin_"))
         {
-            let model = Model {
-                solids: vec![s.clone()],
-                markings: Vec::new(),
-            };
-            let file = step::write(&model, &step::StepInfo::default());
-            let read = supplied::triangles("a.step", file.as_bytes())
-                .unwrap_or_else(|e| panic!("{text}, {}: {e}", s.name));
             let (lo, hi) = s.bounds();
             let mut volume = 0.0;
-            for [a, b, c] in read {
-                volume += (a[0] * (b[1] * c[2] - b[2] * c[1])
-                    + a[1] * (b[2] * c[0] - b[0] * c[2])
-                    + a[2] * (b[0] * c[1] - b[1] * c[0]))
-                    / 6.0;
-                for p in [a, b, c] {
+            for triangle in crate::solid_step::read_step(text, s) {
+                volume += crate::common::determinant(triangle) / 6.0;
+                for p in triangle {
                     // They may close the small flat of a domed end with the rest of its ball.
                     for k in 0..3 {
                         let inside = p[k] > lo[k] - 0.12 && p[k] < hi[k] + 0.12;

@@ -7,16 +7,15 @@ use ecad_model::board::Model3d;
 use ecad_model::geometry::Point;
 use footprint_tools::Pick;
 use footprint_tools::carrier::{
-    Colors, Details, FILM, FIRST_CONTACT, Feed, Film, Group, Holes, Loaded, Molding, PACKAGE,
-    Package, Presentation, REEL, Reel, Row, Sample, TAPE, Tape, Winding, build_reel,
+    Colors, Details, FILM, FIRST_CONTACT, Feed, Film, Group, Loaded, Molding, PACKAGE, Package,
+    Presentation, REEL, Reel, Row, Sample, TAPE, Tape, Winding, build_reel,
 };
 use footprint_tools::component::{
     Appearance, Component, Drawing, EcadModel, Finish, Marking, ModelData, NamedMesh, Nm3, Pinout,
-    Placement, Rule, Selection, SourceMesh, Subject, Visibility, build, from_ecad, glb, mark,
-    meshes,
+    Placement, Rule, Selection, Subject, Visibility, build, from_ecad, glb, mark, meshes,
 };
 
-use crate::component::fixture::{chip, made, mini4};
+use crate::component::fixture::{chip, drawn_parts, made, mini4, reel, tally_meshes, tape};
 
 type P = [f64; 3];
 
@@ -25,38 +24,6 @@ const INK: Finish = Finish {
     slot: 5,
     color: [0.9, 0.9, 0.8, 1.0],
 };
-
-fn reel(diameter: i64, quantity: u32) -> Reel {
-    Reel {
-        flange: diameter * 1_000_000,
-        hub: 60_000_000,
-        quantity,
-        leader: 400_000_000,
-        trailer: 300_000_000,
-        winding: Winding::Estimated,
-        details: Details::Illustration,
-    }
-}
-
-fn tape(cavity: Nm3) -> Tape {
-    Tape {
-        width: 8_000_000,
-        gauge: 300_000,
-        first_pocket: Point::new(2_000_000, 2_750_000),
-        pocket_pitch: 4_000_000,
-        cavity,
-        cavity_tolerance: [50_000; 3],
-        holes: Holes {
-            row: Row::Upper,
-            edge: 1_750_000,
-            first: 0,
-            pitch: 4_000_000,
-            diameter: 1_500_000,
-        },
-        feed: Feed::PositiveX,
-        film: None,
-    }
-}
 
 fn film(width: i64) -> Film {
     Film {
@@ -148,23 +115,7 @@ fn close(a: f64, b: f64) {
 /// The volume inside meshes that together have no open edge.
 #[track_caller]
 fn enclosed(meshes: &[&NamedMesh]) -> f64 {
-    let mut edges: HashMap<[[u32; 3]; 2], i32> = HashMap::new();
-    let mut volume = 0.0;
-    for m in meshes {
-        for t in m.mesh.indices.chunks(3) {
-            let p = [0, 1, 2].map(|k| m.mesh.positions[t[k] as usize]);
-            let key = p.map(|p| p.map(|v| (v + 0.0).to_bits()));
-            for k in 0..3 {
-                let (a, b) = (key[k], key[(k + 1) % 3]);
-                *edges.entry([a, b]).or_default() += 1;
-                *edges.entry([b, a]).or_default() -= 1;
-            }
-            let [a, b, c] = p.map(|p| p.map(f64::from));
-            volume += a[0] * (b[1] * c[2] - b[2] * c[1])
-                + a[1] * (b[2] * c[0] - b[0] * c[2])
-                + a[2] * (b[0] * c[1] - b[1] * c[0]);
-        }
-    }
+    let (edges, volume) = tally_meshes(meshes);
     // A long edge may face several short ones on the same line along X: there what one side
     // covers has to be covered by the other.
     let mut lines: HashMap<[u32; 3], i32> = HashMap::new();
@@ -514,21 +465,7 @@ fn colours_change_alone_and_reach_the_glb() {
 fn an_ecad_model_loads_like_a_drawn_one() {
     let d = mini4();
     let case = Case::new(&d);
-    let drawn = meshes(
-        &case.component,
-        &Appearance::default(),
-        Visibility::default(),
-    );
-    let parts: Vec<SourceMesh> = (drawn.expect("visible").meshes.iter())
-        .map(|m| SourceMesh {
-            id: m.name.clone(),
-            positions: (m.mesh.positions.iter())
-                .map(|p| p.map(f64::from))
-                .collect(),
-            indices: m.mesh.indices.clone(),
-            ..SourceMesh::default()
-        })
-        .collect();
+    let parts = drawn_parts(&case.component);
     let entry = Model3d::from_path("part.step");
     let model = EcadModel {
         entry: &entry,

@@ -1,9 +1,14 @@
-//! Eight synthetic package drawings.
+//! Synthetic package drawings and their meshes and carriers.
 
 use ecad_model::geometry::{Coord, Point, Size};
 use footprint_tools::Pick;
-use footprint_tools::component::{Dimension, Drawing, Geometry, Selection, Shape, Template, build};
+use footprint_tools::carrier::{Details, Feed, Holes, Reel, Row, Tape, Winding};
+use footprint_tools::component::{
+    Appearance, Component, Dimension, Drawing, Geometry, NamedMesh, Nm3, Selection, Shape,
+    SourceMesh, Template, Visibility, build, meshes,
+};
 use footprint_tools::explicit::Contact;
+use std::collections::HashMap;
 
 /// How many solids each drawing gives.
 pub const SOLIDS: [usize; 8] = [13, 5, 5, 25, 97, 18, 17, 17];
@@ -228,4 +233,76 @@ pub fn all() -> [Drawing; 8] {
         bga(),
         header(),
     ]
+}
+
+pub fn reel(diameter: i64, quantity: u32) -> Reel {
+    Reel {
+        flange: diameter * 1_000_000,
+        hub: 60_000_000,
+        quantity,
+        leader: 400_000_000,
+        trailer: 300_000_000,
+        winding: Winding::Estimated,
+        details: Details::Illustration,
+    }
+}
+
+pub fn tape(cavity: Nm3) -> Tape {
+    Tape {
+        width: 8_000_000,
+        gauge: 300_000,
+        first_pocket: Point::new(2_000_000, 2_750_000),
+        pocket_pitch: 4_000_000,
+        cavity,
+        cavity_tolerance: [50_000; 3],
+        holes: Holes {
+            row: Row::Upper,
+            edge: 1_750_000,
+            first: 0,
+            pitch: 4_000_000,
+            diameter: 1_500_000,
+        },
+        feed: Feed::PositiveX,
+        film: None,
+    }
+}
+
+/// Supply a generated model as if it came from a file.
+pub fn drawn_parts(component: &Component) -> Vec<SourceMesh> {
+    let view = meshes(component, &Appearance::default(), Visibility::default()).expect("visible");
+    view.meshes
+        .into_iter()
+        .map(|m| SourceMesh {
+            id: m.name,
+            positions: m
+                .mesh
+                .positions
+                .into_iter()
+                .map(|p| p.map(f64::from))
+                .collect(),
+            indices: m.mesh.indices,
+            ..SourceMesh::default()
+        })
+        .collect()
+}
+
+type EdgeCounts = HashMap<[[u32; 3]; 2], i32>;
+
+/// Oriented edge counts across adjoining meshes, and six times the signed volume.
+pub fn tally_meshes(meshes: &[&NamedMesh]) -> (EdgeCounts, f64) {
+    let mut edges = EdgeCounts::new();
+    let mut volume = 0.0;
+    for m in meshes {
+        for t in m.mesh.indices.chunks(3) {
+            let p = [0, 1, 2].map(|k| m.mesh.positions[t[k] as usize]);
+            let key = p.map(|p| p.map(|v| (v + 0.0).to_bits()));
+            for k in 0..3 {
+                let (a, b) = (key[k], key[(k + 1) % 3]);
+                *edges.entry([a, b]).or_default() += 1;
+                *edges.entry([b, a]).or_default() -= 1;
+            }
+            volume += crate::common::determinant(p.map(|p| p.map(f64::from)));
+        }
+    }
+    (edges, volume)
 }

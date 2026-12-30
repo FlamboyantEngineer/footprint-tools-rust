@@ -44,12 +44,19 @@ fn vias_do_not_get_the_size_of_pads() {
     // What does not depend on the kind is for all.
     let moved =
         edited(&b, r#"{"pads":[{"numbers":["*"],"shift":[1,0]}]}"#).expect("a shift is for all");
+    assert_eq!(moved.pads.len(), b.pads.len());
     assert!((b.pads.iter().zip(&moved.pads)).all(|(a, b)| b.position.x == a.position.x + mm(1.0)));
 }
 
 /// FP-EDIT-2.2: with a via in the middle of the exposed pad, the pad is meant.
 #[test]
 fn at_chooses_the_pad_over_a_via_in_its_middle() {
+    fn of(b: &Board, kind: PadKind) -> Vec<&Pad> {
+        b.pads
+            .iter()
+            .filter(|p| p.number == "33" && p.kind == kind)
+            .collect()
+    }
     for (pitch, vias) in [("1.1", 9), ("1.5", 4)] {
         let b = exposed(pitch);
         let a = edited(
@@ -57,12 +64,6 @@ fn at_chooses_the_pad_over_a_via_in_its_middle() {
             r#"{"pads":[{"numbers":["33"],"at":[0,0],"size":[3,2.9]}]}"#,
         )
         .expect("one pad");
-        let of = |b: &Board, kind| -> Vec<Pad> {
-            (b.pads.iter())
-                .filter(|p| p.number == "33" && p.kind == kind)
-                .cloned()
-                .collect()
-        };
         let pads = of(&a, PadKind::Smd);
         assert_eq!(pads.len(), 1);
         assert_eq!(pads[0].size, Size::new(mm(3.0), mm(2.9)));
@@ -168,6 +169,63 @@ fn coincident_pads_are_matched_once_each() {
             unnumbered: 0,
             what: vec![PadChange::Moved([0.5, 0.0])],
         }]
+    );
+}
+
+fn slotted_board() -> Board {
+    let mut p = through("1", 0.0, 2.0, 0.6);
+    let drill = p.drill.as_mut().unwrap();
+    drill.slot_length = Some(mm(1.2));
+    drill.slot_rotation = -45.0;
+    board(vec![p])
+}
+
+/// FP-EDIT-2.7, FP-EDIT-4.2: only a change to the axis on the footprint counts.
+#[test]
+fn a_slot_keeps_its_axis_after_a_half_turn_or_compensating_turns() {
+    let b = slotted_board();
+    let mut same = b.clone();
+    same.pads[0].drill.as_mut().unwrap().slot_rotation = 135.0;
+    assert_eq!(diff(&b, &same), []);
+    refused(
+        &b,
+        r#"{"pads":[{"numbers":["1"],"slot_rotation":135}]}"#,
+        "changes nothing",
+    );
+    let turned = edited(
+        &b,
+        r#"{"pads":[{"numbers":["1"],"rotation":90,"slot_rotation":-135}]}"#,
+    )
+    .unwrap();
+    assert_eq!(changes(&b, &turned), ["Pad 1: turned from 0 to 90 degrees"]);
+}
+
+/// FP-EDIT-4.2: a library may write the same slot angle in another range.
+#[test]
+fn a_whole_turn_does_not_change_a_slot() {
+    let b = slotted_board();
+    let mut after = b.clone();
+    after.pads[0].drill.as_mut().unwrap().slot_rotation = 315.0;
+    assert_eq!(diff(&b, &after), []);
+    assert_eq!(changes(&b, &after), Vec::<String>::new());
+    after.pads[0].rotation = 360.0 - 1e-10;
+    assert_eq!(diff(&b, &after), []);
+    refused(
+        &b,
+        r#"{"pads":[{"numbers":["1"], "rotation":359.9999999999}]}"#,
+        "changes nothing",
+    );
+    after.pads[0].rotation = 180.0;
+    assert_eq!(changes(&b, &after), ["Pad 1: turned from 0 to 180 degrees"]);
+    after.pads[0].rotation = 90.0;
+    assert_eq!(
+        changes(&b, &after),
+        ["Pad 1: slot 0.600 x 1.200 mm at 45.000 degrees, turned from 0 to 90 degrees"]
+    );
+    after.pads[0].rotation = 0.0;
+    after.pads[0].drill.as_mut().unwrap().offset = Point::from_mm(0.1, 0.0);
+    assert!(
+        matches!(&diff(&b, &after)[..], [Change::Pads { what, .. }] if matches!(what[..], [PadChange::Hole(Some(_))]))
     );
 }
 

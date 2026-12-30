@@ -1,7 +1,6 @@
 //! The public solid builders at their limits (FP-BODY-1.1).
 
-use std::collections::HashMap;
-
+use crate::common::mesh_stats;
 use footprint_tools::Model;
 use footprint_tools::export::{step, stl, wrl};
 use footprint_tools::model::append;
@@ -17,21 +16,6 @@ fn step_of(s: Solid) -> String {
     };
     let _ = (wrl::write(&m), stl::write(&m, ""));
     step::write(&m, &step::StepInfo::default())
-}
-
-/// Every edge of the triangles is shared by two of them, in opposite directions.
-fn mesh_is_closed(s: &Solid) -> bool {
-    let mesh = s.mesh();
-    let at = |i: u32| mesh.positions[i as usize].map(|v| (v + 0.0).to_bits());
-    let mut edges: HashMap<_, i32> = HashMap::new();
-    for t in mesh.indices.as_chunks::<3>().0 {
-        for k in 0..3 {
-            *edges.entry((at(t[k]), at(t[(k + 1) % 3]))).or_default() += 1;
-        }
-    }
-    edges
-        .iter()
-        .all(|((a, b), n)| *n == 1 && edges.get(&(*b, *a)) == Some(&1))
 }
 
 #[test]
@@ -64,7 +48,7 @@ fn bars_stay_closed_at_any_radius() {
                     let s = Solid::rounded_bar("b", C, Material::Metal, min, max, radius, ends);
                     let what = format!("{size:?} at {min:?}, radius {radius}, {ends:?}");
                     assert!(s.is_closed(), "{what}");
-                    assert!(mesh_is_closed(&s), "{what}");
+                    assert_eq!(mesh_stats(&s.mesh()).0, 0, "{what}");
                     let volume: f64 = size.iter().product();
                     assert!(s.volume() > 0.4 * volume, "{what}: {}", s.volume());
                     assert!(s.volume() < volume + 1e-9, "{what}: {}", s.volume());
@@ -173,7 +157,8 @@ fn joined_parts_are_one_closed_solid() {
     let round = prism(&round, 2.0, 4.0);
     let across = prism(&rect([8.0, 4.0, 11.0, 6.0]), 1.0, 4.0);
     let core = Solid::joined(&[&plate, &flush, &round, &across]).expect("one solid");
-    assert!(core.is_closed() && mesh_is_closed(&core));
+    assert!(core.is_closed());
+    assert_eq!(mesh_stats(&core.mesh()).0, 0);
     let apart = 400.0 + 60.0 + round.volume() + 12.0;
     // The bar reaches almost 1 mm into the round leg over its width of 2 mm and 2 mm of height.
     let shared = apart - core.volume();
