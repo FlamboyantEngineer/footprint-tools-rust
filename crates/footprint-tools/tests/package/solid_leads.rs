@@ -1,10 +1,9 @@
 //! Gull-wing leads of every built-in outline and of tight packages (FP-BODY-2.1), and what every
 //! model has to satisfy (FP-BODY-1.1).
 
-use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use crate::common::{make, make_at};
+use crate::common::{make, make_at, mesh_stats};
 use crate::outlines;
 use footprint_tools::export::{step, wrl};
 use footprint_tools::model;
@@ -28,24 +27,8 @@ fn sound(what: &str, s: &Solid) {
         return;
     }
     assert!(s.is_closed(), "{what}");
-    let at = |i: u32| mesh.positions[i as usize];
-    let mut edges: HashMap<_, i32> = HashMap::new();
-    let mut volume = 0.0;
-    for t in mesh.indices.as_chunks::<3>().0 {
-        let [a, b, c] = t.map(|i| at(i).map(f64::from));
-        volume += (a[0] * (b[1] * c[2] - b[2] * c[1])
-            + a[1] * (b[2] * c[0] - b[0] * c[2])
-            + a[2] * (b[0] * c[1] - b[1] * c[0]))
-            / 6.0;
-        for k in 0..3 {
-            let [p, q] = [t[k], t[(k + 1) % 3]].map(|i| at(i).map(|v| (v + 0.0).to_bits()));
-            *edges.entry((p, q)).or_default() += 1;
-        }
-    }
+    let (open, volume) = mesh_stats(&mesh);
     assert!(volume > 0.0 && s.volume() > 0.0, "{what}: {volume}");
-    let open = (edges.iter())
-        .filter(|((a, b), n)| **n != 1 || edges.get(&(*b, *a)) != Some(&1))
-        .count();
     assert_eq!(open, 0, "{what}: edges not shared by two triangles");
 }
 
@@ -62,15 +45,17 @@ fn spans(what: &str, g: &Generated) {
         let o = side.out();
         let far = |s: &Solid| {
             let along = |v: &[f64; 3]| v[0] * o[0] + v[1] * o[1];
-            let x: Vec<f64> = s.vertices.iter().map(along).collect();
-            let lo = x.iter().copied().fold(f64::MAX, f64::min);
-            (lo, x.into_iter().fold(f64::MIN, f64::max))
+            s.vertices
+                .iter()
+                .map(along)
+                .fold((f64::MAX, f64::MIN), |(lo, hi), x| (lo.min(x), hi.max(x)))
         };
         // Several leads of one pad share a name: one of them is this one.
         assert!(
             (g.model.solids.iter())
                 .filter(|s| s.name == name)
-                .any(|s| (far(s).1 - tip).abs() < 1e-9 && far(s).0 > 0.0 && far(s).0 < *edge),
+                .map(far)
+                .any(|(lo, hi)| (hi - tip).abs() < 1e-9 && lo > 0.0 && lo < *edge),
             "{what}: {name} to {tip}"
         );
     }

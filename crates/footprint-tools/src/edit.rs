@@ -11,7 +11,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use ecad_model::board::{Board, Drill, Model3d, Pad, PadKind, PadShape};
-use ecad_model::geometry::{BBox, Coord, Point, Point3, Size, mm, normalize_degrees, to_mm};
+use ecad_model::geometry::{
+    BBox, Coord, Point, Point3, Size, degrees_apart, mm, normalize_degrees, to_mm,
+};
 use ecad_model::layer::LayerSpan;
 use serde::{Deserialize, Serialize};
 
@@ -345,8 +347,18 @@ fn corner_ratio(p: &Pad) -> Option<f64> {
     }
 }
 
+impl PadEdit {
+    fn changes_shape(&self) -> bool {
+        self.size.is_some() || self.shape.is_some() || self.corner.is_some()
+    }
+
+    fn changes_hole(&self) -> bool {
+        self.drill.is_some() || self.slot_length.is_some() || self.slot_rotation.is_some()
+    }
+}
+
 fn change(p: &mut Pad, e: &PadEdit) -> Result<(), EditError> {
-    let number = p.number.clone();
+    let number = &p.number;
     let bad = |reason, what: &str| refuse(reason, format!("pad {number}: {what}"));
     if e.size.is_some_and(|s| s.iter().any(|v| *v < MIN_LENGTH)) {
         return bad(
@@ -372,14 +384,14 @@ fn change(p: &mut Pad, e: &PadEdit) -> Result<(), EditError> {
     if (e.new_number.as_ref()).is_some_and(|n| n.trim().is_empty()) {
         return bad(EditReason::Blank, "the new number is empty");
     }
-    let look = e.size.is_some() || e.shape.is_some() || e.corner.is_some();
+    let look = e.changes_shape();
     if look && !p.layer_overrides.is_empty() {
         return bad(
             EditReason::ShapeOfItsOwn,
             "it has a different shape on some layers, so it takes no new size or shape",
         );
     }
-    let hole = e.drill.is_some() || e.slot_length.is_some() || e.slot_rotation.is_some();
+    let hole = e.changes_hole();
     if hole && p.drill.is_none() {
         return bad(
             EditReason::NoHole,
@@ -397,9 +409,6 @@ fn change(p: &mut Pad, e: &PadEdit) -> Result<(), EditError> {
         );
     }
     let ratio = e.corner.or_else(|| corner_ratio(p));
-    if let Some(n) = &e.new_number {
-        p.number.clone_from(n);
-    }
     if let Some(c) = e.center {
         p.position = pt(c);
     }
@@ -426,10 +435,10 @@ fn change(p: &mut Pad, e: &PadEdit) -> Result<(), EditError> {
         p.size.height = mm(h);
     }
     // A library may write the same turn as -90.
-    if let Some(r) = e.rotation.map(normalize_degrees)
-        && (r - normalize_degrees(p.rotation)).abs() > 1e-9
+    if let Some(r) = e.rotation
+        && degrees_apart(r, p.rotation) > 1e-9
     {
-        p.rotation = r;
+        p.rotation = normalize_degrees(r);
     }
     let side = p.size.width.min(p.size.height);
     let rounded = |r: f64| PadShape::RoundRect {
@@ -464,6 +473,10 @@ fn change(p: &mut Pad, e: &PadEdit) -> Result<(), EditError> {
             "the hole leaves no copper around it: the pad has to be larger",
         );
     }
+    // A refusal above must identify the pad by its number before this change.
+    if let Some(n) = &e.new_number {
+        p.number.clone_from(n);
+    }
     Ok(())
 }
 
@@ -497,7 +510,14 @@ fn pad_ring(p: &Pad) -> Option<f64> {
     base.into_iter().chain(layers).reduce(f64::min)
 }
 
+/// A slot has two identical ends, so a half turn leaves its axis in place.
+fn slot_turned(from: f64, to: f64) -> bool {
+    let turn = degrees_apart(from, to);
+    turn.min(180.0 - turn) > 1e-9
+}
+
 fn change_hole(drill: &mut Drill, e: &PadEdit) -> Result<(), &'static str> {
+    let was_slot = slot(drill).is_some();
     if let Some(d) = e.drill {
         // Without a replacement length the straight part of the slot stays the same.
         if e.slot_length.is_none()
@@ -523,7 +543,7 @@ fn change_hole(drill: &mut Drill, e: &PadEdit) -> Result<(), &'static str> {
         if slot(drill).is_none() {
             return Err("only a slot has a slot_rotation; give a slot_length");
         }
-        if (normalize_degrees(r) - normalize_degrees(drill.slot_rotation)).abs() > 1e-9 {
+        if !was_slot || slot_turned(drill.slot_rotation, r) {
             drill.slot_rotation = normalize_degrees(r);
         }
     }
@@ -740,6 +760,36 @@ fn named_pads(known: &BTreeMap<&str, Vec<usize>>, numbers: &[String]) -> Vec<usi
     indices
 }
 
+fn resolve_mixed_pads(found: &mut Vec<usize>, was: &[Pad], at: bool) -> Result<(), EditError> {
+    // Pads of one number and several kinds are an exposed pad and its vias, which must not
+    // get its size.
+    let mut kinds: BTreeMap<&str, (PadKind, bool, usize)> = BTreeMap::new();
+    for &i in found.as_slice() {
+        let kind = was[i].kind;
+        let (first, mixed, largest) = kinds.entry(&was[i].number).or_insert((kind, false, i));
+        *mixed |= *first != kind;
+        if at && ecad::pad_area(&was[i]) >= ecad::pad_area(&was[*largest]) {
+            *largest = i;
+        }
+    }
+    if at {
+        // There the largest is meant.
+        found.retain(|&i| {
+            let (_, mixed, largest) = kinds[was[i].number.as_str()];
+            !mixed || largest == i
+        });
+    } else if let Some((n, _)) = kinds.iter().find(|(_, (_, mixed, _))| *mixed) {
+        return refuse(
+            EditReason::AmbiguousPad,
+            format!(
+                "there are pads {n} of different kinds, such as thermal vias in an exposed pad; \
+             choose one with `at`"
+            ),
+        );
+    }
+    Ok(())
+}
+
 /// Changes the pads that `e` names by the numbers and places that all of them had before.
 fn change_named(
     board: &mut Board,
@@ -767,38 +817,8 @@ fn change_named(
             format!("there is no pad {} there", e.numbers.join(", ")),
         );
     }
-    // Pads of one number and several kinds are an exposed pad and its vias, which must not
-    // get its size.
-    let mut kinds: BTreeMap<&str, (PadKind, bool, usize)> = BTreeMap::new();
-    for &i in &found {
-        let kind = was[i].kind;
-        let (first, mixed, largest) = kinds.entry(&was[i].number).or_insert((kind, false, i));
-        *mixed |= *first != kind;
-        if e.at.is_some() && ecad::pad_area(&was[i]) >= ecad::pad_area(&was[*largest]) {
-            *largest = i;
-        }
-    }
-    if e.at.is_some() {
-        // There the largest is meant.
-        found.retain(|&i| {
-            let (_, mixed, largest) = kinds[was[i].number.as_str()];
-            !mixed || largest == i
-        });
-    } else if (e.size.is_some()
-        || e.shape.is_some()
-        || e.corner.is_some()
-        || e.drill.is_some()
-        || e.slot_length.is_some()
-        || e.slot_rotation.is_some())
-        && let Some((n, _)) = kinds.iter().find(|(_, (_, mixed, _))| *mixed)
-    {
-        return refuse(
-            EditReason::AmbiguousPad,
-            format!(
-                "there are pads {n} of different kinds, such as thermal vias in an exposed pad; \
-             choose one with `at`"
-            ),
-        );
+    if found.len() > 1 && (e.at.is_some() || e.changes_shape() || e.changes_hole()) {
+        resolve_mixed_pads(&mut found, was, e.at.is_some())?;
     }
     if e.center.is_some() && found.len() > 1 {
         return refuse(

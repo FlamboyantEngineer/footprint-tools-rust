@@ -1,12 +1,10 @@
 //! Meshes of generated components.
 
-use std::collections::HashMap;
-
 use footprint_tools::component::{
     Appearance, Component, Finish, NamedMesh, Role, Rule, Visibility, meshes,
 };
 
-use super::fixture::{all, bga, made, qfn};
+use super::fixture::{all, bga, made, qfn, tally_meshes};
 
 const RED: [f32; 4] = [1.0, 0.0, 0.0, 1.0];
 
@@ -17,21 +15,7 @@ fn view(c: &Component) -> Vec<NamedMesh> {
 
 /// Six times the volume inside a mesh, or `None` when it has an open edge.
 pub fn enclosed(m: &NamedMesh) -> Option<f64> {
-    let mut edges: HashMap<[[u32; 3]; 2], i32> = HashMap::new();
-    let mut volume = 0.0;
-    for t in m.mesh.indices.chunks(3) {
-        let p = [0, 1, 2].map(|k| m.mesh.positions[t[k] as usize]);
-        let key = p.map(|p| p.map(|v| (v + 0.0).to_bits()));
-        for k in 0..3 {
-            let (a, b) = (key[k], key[(k + 1) % 3]);
-            *edges.entry([a, b]).or_default() += 1;
-            *edges.entry([b, a]).or_default() -= 1;
-        }
-        let [a, b, c] = p.map(|p| p.map(f64::from));
-        volume += a[0] * (b[1] * c[2] - b[2] * c[1])
-            + a[1] * (b[2] * c[0] - b[0] * c[2])
-            + a[2] * (b[0] * c[1] - b[1] * c[0]);
-    }
+    let (edges, volume) = tally_meshes(&[m]);
     edges.values().all(|n| *n == 0).then_some(volume)
 }
 

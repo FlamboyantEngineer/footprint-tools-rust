@@ -1,9 +1,9 @@
 //! Boards of footprints: the reference text, and the board around free-form pads.
 
-use super::fixture::{board, pad};
+use super::fixture::{board, lopsided, pad};
 use crate::common::make;
-use ecad_model::board::{Board, Pad, PadShape, TextRole};
-use ecad_model::geometry::{Contour, Point, Polygon, Shape, mm};
+use ecad_model::board::{Board, Pad, TextRole};
+use ecad_model::geometry::{Point, Shape, mm};
 use ecad_model::layer::{Layer, Side};
 use footprint_tools::ecad;
 
@@ -77,23 +77,6 @@ fn enlarged_mask_and_paste_extend_the_board() {
     p.paste_margin_ratio = Some(0.2);
     let edge = ecad::mounted(board(vec![p]), 0.5).outlines[0].bbox();
     assert_eq!(edge.max, Point::from_mm(1.9, 1.3));
-}
-
-fn lopsided() -> Board {
-    let custom = |number: &str, at: [f64; 2], from: f64, to: f64| Pad {
-        shape: PadShape::Custom {
-            polygons: vec![Polygon::simple(Contour::rect(
-                Point::from_mm(from, -0.25),
-                Point::from_mm(to, 0.25),
-            ))],
-        },
-        ..pad(number, at, [0.5, 0.5])
-    };
-    board(vec![
-        custom("1", [1.0, 0.0], -0.25, 3.0),
-        custom("2", [-1.0, 0.0], -3.0, 0.25),
-        custom("3", [1.0, 2.0], -0.25, 3.0),
-    ])
 }
 
 /// FP-FILE-3.4: the preview's board holds all of the copper.

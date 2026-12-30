@@ -7,7 +7,7 @@ use footprint_tools::dim::Dim;
 use footprint_tools::ipc::Density;
 use footprint_tools::package::{Land, LandShape};
 use footprint_tools::spec::Family;
-use footprint_tools::supplied::{Triangle, fit};
+use footprint_tools::supplied::fit;
 use footprint_tools::{
     Error, Generated, Pick, Settings, Spec, component, ecad, explicit, export, generate_with,
     lookup,
@@ -186,21 +186,13 @@ fn every_form_is_a_whole_package() {
                 Ok(_) => fails(format!("{name}: a drawing")),
                 Err(e) => fails(format!("{name}: {e}")),
             }
-        }
-        let g = made(spec, Pick::Nom, Density::B).unwrap();
-        let mut t: Vec<Triangle> = Vec::new();
-        for mesh in g
-            .model
-            .solids
-            .iter()
-            .map(footprint_tools::solid::Solid::mesh)
-        {
-            let at = |i: u32| mesh.positions[i as usize].map(f64::from);
-            t.extend(mesh.indices.as_chunks::<3>().0.iter().map(|t| t.map(at)));
-        }
-        match fit(&t, &g.footprint, Some([0.0; 3])) {
-            Ok(f) if f.offset[0].hypot(f.offset[1]) < 0.2 => {}
-            other => fails(format!("{name}: {other:?}")),
+            if pick == Pick::Nom {
+                let t = crate::common::triangles(&g);
+                match fit(&t, &g.footprint, Some([0.0; 3])) {
+                    Ok(f) if f.offset[0].hypot(f.offset[1]) < 0.2 => {}
+                    other => fails(format!("{name}: {other:?}")),
+                }
+            }
         }
     });
     let wrong = wrong.into_inner().unwrap();

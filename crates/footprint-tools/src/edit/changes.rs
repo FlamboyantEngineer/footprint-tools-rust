@@ -4,10 +4,10 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use ecad_model::board::{Board, Pad, PadKind};
-use ecad_model::geometry::{normalize_degrees, to_mm};
+use ecad_model::geometry::{degrees_apart, normalize_degrees, to_mm};
 use serde::{Deserialize, Serialize};
 
-use super::slot;
+use super::{slot, slot_turned};
 
 /// A difference between two versions of a footprint. As text it is a line for people. Lengths are
 /// millimetres and angles degrees.
@@ -228,6 +228,22 @@ fn came_or_went(before: usize, after: usize) -> &'static str {
     }
 }
 
+fn hole_changed(b: &Pad, a: &Pad) -> bool {
+    let (Some(mut old), Some(new)) = (b.drill, a.drill) else {
+        return b.drill != a.drill;
+    };
+    let turned = if slot(&new).is_some() {
+        slot_turned(
+            b.rotation + old.slot_rotation,
+            a.rotation + new.slot_rotation,
+        )
+    } else {
+        degrees_apart(old.slot_rotation, new.slot_rotation) > 1e-9
+    };
+    old.slot_rotation = new.slot_rotation;
+    old != new || turned
+}
+
 /// What differs in a pad that is still there. Nothing for the same turn in other degrees.
 fn pad_changes(b: &Pad, a: &Pad) -> Vec<PadChange> {
     let mut what = Vec::new();
@@ -247,12 +263,11 @@ fn pad_changes(b: &Pad, a: &Pad) -> Vec<PadChange> {
     } else if a.shape != b.shape {
         what.push(PadChange::Shape);
     }
-    let holes = [b, a].map(HoleShape::of);
-    if a.drill != b.drill || holes[0].and_then(|h| h.slot) != holes[1].and_then(|h| h.slot) {
-        what.push(PadChange::Hole(holes[1]));
+    if hole_changed(b, a) {
+        what.push(PadChange::Hole(HoleShape::of(a)));
     }
-    let [from, to] = [b, a].map(|p| normalize_degrees(p.rotation));
-    if (from - to).abs() > 1e-9 {
+    if degrees_apart(a.rotation, b.rotation) > 1e-9 {
+        let [from, to] = [b, a].map(|p| normalize_degrees(p.rotation));
         what.push(PadChange::Rotation { from, to });
     }
     let told = Pad {

@@ -48,24 +48,24 @@ fn each_occurrence_puts_its_lead_on_the_right_pad() {
     }
 }
 
-/// Reads the STEP file of one solid and compares it with the solid's facets, and with its volume: the
-/// file is at most that part off.
-fn reads_back(what: &str, s: &Solid, full: f64, most: f64) {
+pub fn read_step(what: &str, s: &Solid) -> Vec<supplied::Triangle> {
     let model = Model {
         solids: vec![s.clone()],
         markings: Vec::new(),
     };
     let text = step::write(&model, &step::StepInfo::default());
-    let triangles = supplied::triangles("a.step", text.as_bytes())
-        .unwrap_or_else(|e| panic!("{what}, {}: {e}", s.name));
+    supplied::triangles("a.step", text.as_bytes())
+        .unwrap_or_else(|e| panic!("{what}, {}: {e}", s.name))
+}
+
+/// Reads the STEP file of one solid and compares it with the solid's facets, and with its volume: the
+/// file is at most that part off.
+fn reads_back(what: &str, s: &Solid, full: f64, most: f64) {
     let mut volume = 0.0;
     let (mut lo, mut hi) = ([f64::MAX; 3], [f64::MIN; 3]);
-    for [a, b, c] in triangles {
-        volume += (a[0] * (b[1] * c[2] - b[2] * c[1])
-            + a[1] * (b[2] * c[0] - b[0] * c[2])
-            + a[2] * (b[0] * c[1] - b[1] * c[0]))
-            / 6.0;
-        for p in [a, b, c] {
+    for triangle in read_step(what, s) {
+        volume += crate::common::determinant(triangle) / 6.0;
+        for p in triangle {
             for k in 0..3 {
                 lo[k] = lo[k].min(p[k]);
                 hi[k] = hi[k].max(p[k]);

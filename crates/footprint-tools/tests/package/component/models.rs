@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use super::fixture::{all, chip, header, made, mini4, soic};
+use super::fixture::{all, chip, drawn_parts, header, made, mini4, soic};
 use ecad_model::board::Model3d;
 use ecad_model::geometry::{Point, Size};
 use footprint_tools::component::*;
@@ -110,21 +110,6 @@ fn terminals_may_be_larger_than_the_contacts_of_a_part_with_a_peg() {
 /// The solids of a drawing as a model, with every piece bound to its contact.
 fn bound(d: &Drawing) -> (Vec<SourceMesh>, Pinout) {
     let g = made(d);
-    let view = meshes(
-        &g.clone().into(),
-        &Appearance::default(),
-        Visibility::default(),
-    );
-    let parts = (view.expect("draws").meshes.iter())
-        .map(|m| SourceMesh {
-            id: m.name.clone(),
-            positions: (m.mesh.positions.iter())
-                .map(|p| p.map(f64::from))
-                .collect(),
-            indices: m.mesh.indices.clone(),
-            ..SourceMesh::default()
-        })
-        .collect();
     let bindings = (g.solids.iter())
         .map(|s| Binding {
             model: 0,
@@ -137,12 +122,12 @@ fn bound(d: &Drawing) -> (Vec<SourceMesh>, Pinout) {
     let through = posts.map(|c| c.id.clone()).collect();
     let pinout = Pinout {
         contacts: g.contacts.clone(),
-        first_contact: g.first_contact,
+        first_contact: g.first_contact.clone(),
         through,
         holes: Vec::new(),
         bindings,
     };
-    (parts, pinout)
+    (drawn_parts(&g.into()), pinout)
 }
 
 /// FP-COMP-4.7: a riser stands on nothing, which its foot makes good.

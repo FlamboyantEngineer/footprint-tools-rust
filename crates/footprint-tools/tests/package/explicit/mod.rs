@@ -59,7 +59,7 @@ fn pads<'a>(b: &'a Board, number: &'a str) -> impl Iterator<Item = &'a Pad> {
 fn reference_boards_are_reproduced_exactly() {
     let vectors = vectors();
     assert_eq!(vectors.len(), 13);
-    for v in &vectors {
+    for v in vectors {
         let input = v.spec();
         for (population, expected) in [(FITTED, &v.populated), (DNP, &v.dnp)] {
             let what = format!("{} {population:?}", v.case);

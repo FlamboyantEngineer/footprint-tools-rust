@@ -2,44 +2,27 @@
 
 use super::fixture::{chip, made};
 use ecad_model::Side;
-use ecad_model::geometry::{Coord, Point};
+use ecad_model::geometry::Coord;
 use footprint_tools::Pick;
 use footprint_tools::carrier::*;
 use footprint_tools::component::*;
 
 fn reel(flange: Coord, quantity: u32) -> Reel {
     Reel {
-        flange: flange * 1_000_000,
         hub: if flange > 200 {
             100_000_000
         } else {
             60_000_000
         },
-        quantity,
-        leader: 400_000_000,
-        trailer: 300_000_000,
-        winding: Winding::Estimated,
-        details: Details::Illustration,
+        ..super::fixture::reel(flange, quantity)
     }
 }
 
 fn tape(pitch: Coord) -> Tape {
     Tape {
-        width: 8_000_000,
         gauge: if pitch < 4_000_000 { 150_000 } else { 200_000 },
-        first_pocket: Point::new(2_000_000, 2_750_000),
         pocket_pitch: pitch,
-        cavity: [1_100_000, 2_100_000, 750_000],
-        cavity_tolerance: [50_000; 3],
-        holes: Holes {
-            row: Row::Upper,
-            edge: 1_750_000,
-            first: 0,
-            pitch: 4_000_000,
-            diameter: 1_500_000,
-        },
-        feed: Feed::PositiveX,
-        film: None,
+        ..super::fixture::tape([1_100_000, 2_100_000, 750_000])
     }
 }
 

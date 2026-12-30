@@ -1,24 +1,6 @@
 //! Molded bodies with a pin 1 chamfer (FP-BODY-1.1).
 
-use std::collections::HashMap;
-
-use crate::common::{make, solid};
-use footprint_tools::solid::Solid;
-
-/// Edges of the triangles that no other triangle has in the opposite direction.
-fn open_edges(s: &Solid) -> usize {
-    let mesh = s.mesh();
-    let at = |i: u32| mesh.positions[i as usize].map(|v| (v + 0.0).to_bits());
-    let mut edges: HashMap<_, i32> = HashMap::new();
-    for t in mesh.indices.as_chunks::<3>().0 {
-        for k in 0..3 {
-            *edges.entry((at(t[k]), at(t[(k + 1) % 3]))).or_default() += 1;
-        }
-    }
-    (edges.iter())
-        .filter(|((a, b), n)| **n != 1 || edges.get(&(*b, *a)) != Some(&1))
-        .count()
-}
+use crate::common::{make, mesh_stats, solid};
 
 #[test]
 fn a_small_chamfer_leaves_the_body_whole() {
@@ -44,7 +26,7 @@ fn a_small_chamfer_leaves_the_body_whole() {
             let b = solid(&g, "body");
             let what = format!("chamfer {chamfer}, draft {draft}");
             assert!(b.is_closed(), "{what}");
-            assert_eq!(open_edges(b), 0, "{what}");
+            assert_eq!(mesh_stats(&b.mesh()).0, 0, "{what}");
             // Every horizontal section turns left all the way round.
             for f in &b.faces {
                 let up = b.face_normal(f)[2];

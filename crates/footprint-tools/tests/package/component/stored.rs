@@ -3,9 +3,8 @@
 use std::fmt::Debug;
 
 use ecad_model::Side;
-use ecad_model::geometry::Point;
 use footprint_tools::carrier::{
-    Colors, Details, Feed, Film, Holes, Molding, Presentation, Reel, Row, Sample, Tape, Winding,
+    Colors, Details, Film, Molding, Presentation, Sample, Tape, Winding,
 };
 use footprint_tools::component::{
     Appearance, Drawing, Geometry, PinStyles, Pinout, Placement, Rule, Selection, Shape, Style,
@@ -15,7 +14,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-use super::fixture::{all, bga, made, qfn};
+use super::fixture::{all, bga, made, qfn, reel, tape};
 
 fn again<T: Serialize + DeserializeOwned + PartialEq + Debug>(value: &T) -> Value {
     let text = serde_json::to_string(value).expect("written");
@@ -68,34 +67,13 @@ fn drawings_and_packages_are_stored() {
 /// FP-COMP-1.7: a reel and what is on it.
 #[test]
 fn reels_and_tapes_are_stored() {
-    let mut reel = Reel {
-        flange: 180_000_000,
-        hub: 60_000_000,
-        quantity: 4_000,
-        leader: 400_000_000,
-        trailer: 300_000_000,
-        winding: Winding::Estimated,
-        details: Details::Illustration,
-    };
+    let mut reel = reel(180, 4_000);
     assert_eq!(again(&reel)["details"], "illustration");
     reel.details = Details::Given(Molding::illustration(180_000_000, 60_000_000));
     again(&reel);
     let mut tape = Tape {
-        width: 8_000_000,
         gauge: 250_000,
-        first_pocket: Point::new(2_000_000, 2_750_000),
-        pocket_pitch: 4_000_000,
-        cavity: [1_100_000, 2_200_000, 800_000],
-        cavity_tolerance: [50_000; 3],
-        holes: Holes {
-            row: Row::Upper,
-            edge: 1_750_000,
-            first: 0,
-            pitch: 4_000_000,
-            diameter: 1_500_000,
-        },
-        feed: Feed::PositiveX,
-        film: None,
+        ..tape([1_100_000, 2_200_000, 800_000])
     };
     let mut written = again(&tape);
     assert_eq!(
