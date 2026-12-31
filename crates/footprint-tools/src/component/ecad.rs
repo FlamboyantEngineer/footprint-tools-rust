@@ -18,7 +18,7 @@ use crate::parts;
 use crate::seat::{self, even, nm};
 use crate::solid::{Material, Mesh, P3, Rgba, Solid, add, cross, dot, normalize, sub};
 use crate::spec::MountingHole;
-use crate::supplied::{COPLANARITY, Triangle, Turn, fit, fits, is_via, standing};
+use crate::supplied::{COPLANARITY, Triangle, Turn, fit, fits, pin_lands, standing};
 
 /// Most models of one component.
 pub const MAX_MODELS: usize = 32;
@@ -100,8 +100,7 @@ impl Pinout {
     pub fn of_board(board: &Board) -> Self {
         let outline = crate::edit::outline(board);
         let mut through = BTreeSet::new();
-        let lands = outline.lands.iter().filter(|l| !is_via(l, &outline.lands));
-        let contacts: Vec<Contact> = lands
+        let contacts: Vec<Contact> = pin_lands(&outline.lands)
             .map(|l| {
                 let at = |x: f64, y: f64| Point::new(nm(x), nm(y));
                 if let Some(drill) = l.drill {

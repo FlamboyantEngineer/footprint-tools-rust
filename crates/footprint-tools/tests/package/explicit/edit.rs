@@ -1,7 +1,8 @@
 //! Edits of library footprints: vias, pad stacks, stencil windows, impossible values.
 
+use super::fixture::board;
 use crate::common::make;
-use ecad_model::board::{Board, Component, Drill, Pad, PadCopper, PadKind, PadShape};
+use ecad_model::board::{Board, Drill, Pad, PadCopper, PadKind, PadShape};
 use ecad_model::geometry::{Point, Size, mm};
 use ecad_model::layer::{Layer, LayerSpan};
 use footprint_tools::ecad;
@@ -95,15 +96,6 @@ fn through(number: &str, x: f64, size: f64, drill: f64) -> Pad {
             ..Drill::default()
         }),
         ..pad(number, x, size)
-    }
-}
-
-fn board(pads: Vec<Pad>) -> Board {
-    Board {
-        copper_layer_count: 2,
-        pads,
-        components: vec![Component::default()],
-        ..Board::default()
     }
 }
 
@@ -509,6 +501,8 @@ fn removing_an_offset_hole_uses_its_rotated_center() {
 fn a_drill_without_copper_stays_independent() {
     let hole = unplated();
     let b = board(vec![pad("1", 0.0, 1.0), hole.clone()]);
+    let described = footprint_tools::edit::describe(&b);
+    assert!(described.pads[1].unplated && !described.pads[1].opening);
     let after = edited(
         &b,
         r#"{

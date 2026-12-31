@@ -89,7 +89,7 @@ pub struct PadDescription {
     /// Its hole is not plated.
     #[serde(skip_serializing_if = "is_default")]
     pub unplated: bool,
-    /// It has no copper: an opening in the mask or the stencil.
+    /// An opening in the mask or stencil without a number, copper or drill.
     #[serde(skip_serializing_if = "is_default")]
     pub opening: bool,
 }
@@ -198,7 +198,7 @@ fn pad(p: &Pad) -> PadDescription {
             .filter(|d| (d.offset.x, d.offset.y) != (0, 0))
             .map(|d| [to_mm(d.offset.x), to_mm(d.offset.y)]),
         unplated: p.kind == PadKind::NonPlated,
-        opening: p.copper.is_none(),
+        opening: super::is_opening(p),
     }
 }
 

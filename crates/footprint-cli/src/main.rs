@@ -947,11 +947,10 @@ fn report_supplied(plan: &mut Plan, placed: &Placed) -> serde_json::Value {
             warn(&format!("fptool: {}", note.message));
         }
     }
-    let offset = [model.offset.x, model.offset.y, model.offset.z]
-        .map(ecad_model::geometry::to_mm)
-        .map(|v| (v * 1e4).round() / 1e4);
+    let offset = [model.offset.x, model.offset.y, model.offset.z].map(ecad_model::geometry::to_mm);
+    let shown = offset.map(|v| (v * 1e4).round() / 1e4);
     plan.lines.push(format!(
-        "{given}: turned {:?} degrees, moved {offset:?} mm",
+        "{given}: turned {:?} degrees, moved {shown:?} mm",
         model.rotation
     ));
     if let Some(f) = fit {
@@ -1016,6 +1015,7 @@ fn outputs(
     picks: &[Pick],
     formats: &[String],
 ) -> Result<(), String> {
+    let json = formats.iter().any(|f| f == "json");
     let mut report = Vec::new();
     // The footprint and its name are the same for every pick.
     let Some(stem) = part.picks().next().map(|g| safe_name(&g.footprint.name)) else {
@@ -1055,31 +1055,33 @@ fn outputs(
             };
             if let ModelSource::Embedded { name, data } = &model.source {
                 if formats.iter().any(|f| f == "step") {
-                    plan.file(out.join(name), data.to_vec());
+                    plan.file(out.join(name), data.clone());
                 }
                 plan.lines
                     .push(format!("{name}: {} solids for analysis", solids.len()));
             }
             serde_json::json!({ "solids": solids })
         });
-        report.push(serde_json::json!({
-            "supplied_model": model,
-            "analysis_model": analysis,
-            "pick": pick,
-            "name": g.footprint.name,
-            "ipc_name": g.package.ipc_name,
-            "body": { "x": g.package.body.x, "y": g.package.body.y, "z0": g.package.body.z0, "z1": g.package.body.z1 },
-            "lands": g.footprint.lands.iter().map(|l| serde_json::json!({
-                "number": l.number, "at": l.center, "size": l.size, "drill": l.drill,
-                "slot": l.slot.map(|s| serde_json::json!({ "length": s.length, "rotation": s.rotation })) })).collect::<Vec<_>>(),
-            "holes": g.footprint.holes,
-            "markings": g.model.markings.iter().map(|m| serde_json::json!({
-                "name": m.name, "template": m.template, "text": m.text, "parameters": m.parameters,
-                "face": m.face, "at": m.at, "height": m.height, "rotation": m.rotation })).collect::<Vec<_>>(),
-            "solids": g.model.solids.iter().map(|s| s.name.clone()).collect::<Vec<_>>(),
-            "values": g.values,
-            "notes": g.notes.iter().map(|n| &n.message).collect::<Vec<_>>(),
-        }));
+        if json {
+            report.push(serde_json::json!({
+                "supplied_model": model,
+                "analysis_model": analysis,
+                "pick": pick,
+                "name": g.footprint.name,
+                "ipc_name": g.package.ipc_name,
+                "body": { "x": g.package.body.x, "y": g.package.body.y, "z0": g.package.body.z0, "z1": g.package.body.z1 },
+                "lands": g.footprint.lands.iter().map(|l| serde_json::json!({
+                    "number": l.number, "at": l.center, "size": l.size, "drill": l.drill,
+                    "slot": l.slot.map(|s| serde_json::json!({ "length": s.length, "rotation": s.rotation })) })).collect::<Vec<_>>(),
+                "holes": g.footprint.holes,
+                "markings": g.model.markings.iter().map(|m| serde_json::json!({
+                    "name": m.name, "template": m.template, "text": m.text, "parameters": m.parameters,
+                    "face": m.face, "at": m.at, "height": m.height, "rotation": m.rotation })).collect::<Vec<_>>(),
+                "solids": g.model.solids.iter().map(|s| &s.name).collect::<Vec<_>>(),
+                "values": g.values,
+                "notes": g.notes.iter().map(|n| &n.message).collect::<Vec<_>>(),
+            }));
+        }
         plan.lines.push(format!(
             "{} ({pick}): {} pads, {} solids",
             g.footprint.name,
@@ -1091,7 +1093,7 @@ fn outputs(
             }
         ));
     }
-    if formats.iter().any(|f| f == "json") {
+    if json {
         let text = serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?;
         plan.file(out.join(format!("{stem}.json")), text.into_bytes());
     }

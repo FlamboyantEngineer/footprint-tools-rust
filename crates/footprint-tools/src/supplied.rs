@@ -13,8 +13,7 @@
 use std::collections::HashMap;
 use std::fmt;
 
-use ecad_model::board::{Board, Drill, PadKind};
-use ecad_model::geometry::{Point, to_mm};
+use ecad_model::board::Board;
 use ecad_model::sets::Sets;
 use serde::{Deserialize, Serialize};
 
@@ -156,8 +155,7 @@ pub fn fit(
     footprint: &Footprint,
     rotation: Option<[f64; 3]>,
 ) -> Result<Fit, ModelError> {
-    let site = Site::of(footprint);
-    search(triangles, &site, rotation, &mut Work(MAX_WORK)).map(|(best, _)| best)
+    search(triangles, footprint, rotation, &mut Work(MAX_WORK)).map(|(best, _)| best)
 }
 
 /// Every placement that [`fit`] counts as equal, first the one that it gives: a part that looks the
@@ -170,7 +168,8 @@ pub fn fits(
     footprint: &Footprint,
     rotation: Option<[f64; 3]>,
 ) -> Result<Vec<Fit>, ModelError> {
-    every(triangles, &Site::of(footprint), rotation)
+    let (best, others) = search(triangles, footprint, rotation, &mut Work(MAX_WORK))?;
+    Ok(std::iter::once(best).chain(others).collect())
 }
 
 /// Like [`fit`], on a footprint that a library reader gave, by the holes its pads really have:
@@ -183,8 +182,7 @@ pub fn fit_board(
     board: &Board,
     rotation: Option<[f64; 3]>,
 ) -> Result<Fit, ModelError> {
-    let site = Site::of_board(board);
-    search(triangles, &site, rotation, &mut Work(MAX_WORK)).map(|(best, _)| best)
+    fit(triangles, &crate::edit::outline(board), rotation)
 }
 
 /// Like [`fits`], on a footprint that a library reader gave.
@@ -196,16 +194,7 @@ pub fn fits_board(
     board: &Board,
     rotation: Option<[f64; 3]>,
 ) -> Result<Vec<Fit>, ModelError> {
-    every(triangles, &Site::of_board(board), rotation)
-}
-
-fn every(
-    triangles: &[Triangle],
-    site: &Site,
-    rotation: Option<[f64; 3]>,
-) -> Result<Vec<Fit>, ModelError> {
-    let (best, others) = search(triangles, site, rotation, &mut Work(MAX_WORK))?;
-    Ok(std::iter::once(best).chain(others).collect())
+    fits(triangles, &crate::edit::outline(board), rotation)
 }
 
 fn check_geometry(triangles: &[Triangle]) -> Result<(), ModelError> {
@@ -227,7 +216,7 @@ fn check_geometry(triangles: &[Triangle]) -> Result<(), ModelError> {
 /// The best placement, and the others that are as good.
 fn search(
     triangles: &[Triangle],
-    site: &Site,
+    footprint: &Footprint,
     rotation: Option<[f64; 3]>,
     work: &mut Work,
 ) -> Result<(Fit, Vec<Fit>), ModelError> {
@@ -235,8 +224,8 @@ fn search(
     if let Some(r) = rotation {
         possible("rotation", r)?;
     }
-    let holes = Holes::new(site);
-    let lands: Vec<Area> = (site.lands.iter())
+    let holes = Holes::new(footprint);
+    let lands: Vec<Area> = (footprint.lands.iter())
         .filter(|l| l.drill.is_none())
         .map(Area::of)
         .collect();
@@ -359,11 +348,10 @@ impl Bore {
         Some(Self::new(l.center, l.drill?, l.slot, l.rotation))
     }
 
-    fn of_pad(drill: &Drill, position: Point, rotation: f64) -> Self {
-        let at = drill.center(position, rotation);
-        let at = [to_mm(at.x), to_mm(at.y)];
-        let slot = crate::edit::slot(drill);
-        Self::new(at, to_mm(drill.diameter), slot, rotation)
+    /// The full box of the hole, including the round ends of a slot.
+    pub(crate) fn bounds(&self) -> [[f64; 2]; 2] {
+        let [lo, hi] = bounds(self.ends);
+        [lo.map(|v| v - self.radius), hi.map(|v| v + self.radius)]
     }
 
     fn center(&self) -> [f64; 2] {
@@ -396,53 +384,28 @@ impl Bore {
     }
 }
 
-/// What a model is placed on.
-pub(crate) struct Site {
-    pub(crate) lands: Vec<Land>,
-    /// The hole of each land.
-    pub(crate) bores: Vec<Option<Bore>>,
-    /// Holes without a land, for pegs.
-    pegs: Vec<Bore>,
-}
-
-impl Site {
-    pub(crate) fn of(footprint: &Footprint) -> Self {
-        Self {
-            lands: footprint.lands.clone(),
-            bores: (footprint.lands.iter()).map(Bore::of_land).collect(),
-            pegs: (footprint.holes.iter())
-                .map(|h| Bore::new(h.at, h.diameter, h.slot(), 0.0))
-                .collect(),
+/// A drilled land within a larger surface pad of the same number is a via, with no pin of its own.
+pub(crate) fn pin_lands(lands: &[Land]) -> impl Iterator<Item = &Land> {
+    // Only mixed footprints need to match holes with the pads above them.
+    let mut surface = HashMap::<&str, Vec<_>>::new();
+    if lands.iter().any(|l| l.drill.is_some()) {
+        for l in lands.iter().filter(|l| l.drill.is_none()) {
+            surface.entry(&l.number).or_default().push(l.bounds());
         }
     }
-
-    pub(crate) fn of_board(board: &Board) -> Self {
-        let bore = |p: &ecad_model::board::Pad| {
-            (p.drill.as_ref()).map(|d| Bore::of_pad(d, p.position, p.rotation))
+    let area = |[lo, hi]: [[f64; 2]; 2]| (hi[0] - lo[0]) * (hi[1] - lo[1]);
+    lands.iter().filter(move |land| {
+        if land.drill.is_none() || surface.is_empty() {
+            return true;
+        }
+        let Some(pads) = surface.get(land.number.as_str()) else {
+            return true;
         };
-        let unplated = board.pads.iter().filter(|p| p.kind == PadKind::NonPlated);
-        Self {
-            lands: crate::edit::outline(board).lands,
-            bores: crate::edit::numbered(board).map(bore).collect(),
-            pegs: unplated.filter_map(bore).collect(),
-        }
-    }
-}
-
-/// Whether a drilled land is a via in a larger land of its number, such as a thermal via of an
-/// exposed pad: no pin goes into it and no contact stands on it.
-pub(crate) fn is_via(land: &Land, lands: &[Land]) -> bool {
-    let area = |l: &Land| {
-        let [lo, hi] = l.bounds();
-        (hi[0] - lo[0]) * (hi[1] - lo[1])
-    };
-    land.drill.is_some()
-        && (lands.iter())
-            .filter(|l| l.drill.is_none() && l.number == land.number)
-            .any(|l| {
-                let [lo, hi] = l.bounds();
-                area(l) > area(land) && (0..2).all(|k| (lo[k]..=hi[k]).contains(&land.center[k]))
-            })
+        let size = area(land.bounds());
+        !pads.iter().any(|&[lo, hi]| {
+            area([lo, hi]) > size && (0..2).all(|k| (lo[k]..=hi[k]).contains(&land.center[k]))
+        })
+    })
 }
 
 /// The 24 ways to set a box down, those that only turn it on the board first.
@@ -578,12 +541,17 @@ struct Holes {
 }
 
 impl Holes {
-    fn new(site: &Site) -> Self {
-        let plated = (site.lands.iter().zip(&site.bores))
-            .filter_map(|(l, b)| b.filter(|_| !is_via(l, &site.lands)));
-        let mut all: Vec<Bore> = plated.collect();
+    fn new(footprint: &Footprint) -> Self {
+        let mut all: Vec<Bore> = pin_lands(&footprint.lands)
+            .filter_map(Bore::of_land)
+            .collect();
         let needed = all.len();
-        all.extend(&site.pegs);
+        all.extend(
+            footprint
+                .holes
+                .iter()
+                .map(|h| Bore::new(h.at, h.diameter, h.slot(), 0.0)),
+        );
         let side = (all.iter())
             .map(|b| distance(b.ends[0], b.ends[1]) + 2.0 * b.radius)
             .fold(LEVEL, f64::max);
@@ -1206,7 +1174,7 @@ mod file {
     use pcb_scene3d::refine::{self, Area, Choices, FinishKind, Pieces, RefineError, Survey};
 
     use super::{
-        Fit, Footprint, MAX_WORK, ModelError, ModelReason, Site, Triangle, Work, possible, search,
+        Fit, Footprint, MAX_WORK, ModelError, ModelReason, Triangle, Work, possible, search,
     };
     use crate::area::joined;
     use crate::component::ecad::shown;
@@ -1809,10 +1777,9 @@ mod file {
                     // Another file, or one with colours of an earlier time.
                     return crate::parts::of_supplied(placed, footprint);
                 }
-                let site = Site::of(footprint);
                 let found = self.solids()?;
                 let colors = colors.unwrap_or_default();
-                Ok(crate::parts::placed(found, &colors, placed, &site))
+                Ok(crate::parts::placed(found, &colors, placed, footprint))
             }
         }
 
@@ -1827,26 +1794,6 @@ mod file {
             placed: &Model3d,
             footprint: &Footprint,
         ) -> Result<View, ModelError> {
-            self.view_at(placed, &Site::of(footprint))
-        }
-
-        /// Like [`ModelFile::view`], on a footprint that a library reader gave.
-        ///
-        /// # Errors
-        /// As [`ModelFile::view`].
-        pub fn view_on_board(
-            &mut self,
-            placed: &Model3d,
-            board: &Board,
-        ) -> Result<View, ModelError> {
-            self.view_at(placed, &Site::of_board(board))
-        }
-
-        #[cfg_attr(
-            not(feature = "step"),
-            expect(clippy::unused_self, reason = "it keeps the parts of STEP files only")
-        )]
-        fn view_at(&mut self, placed: &Model3d, site: &Site) -> Result<View, ModelError> {
             let ModelSource::Embedded { name, data } = &placed.source else {
                 return Err(ModelError::not_embedded());
             };
@@ -1885,7 +1832,7 @@ mod file {
                     let triangles = crate::parts::where_put(placed, mesh);
                     (p.id.clone(), String::new(), color, triangles)
                 });
-                let parts = crate::parts::describe_at(shapes.collect(), site);
+                let parts = crate::parts::describe(shapes.collect(), footprint);
                 return Ok(drawn(meshes.into_iter().map(|(_, m)| (m, false)), &parts));
             }
             #[cfg(not(feature = "step"))]
@@ -1904,12 +1851,24 @@ mod file {
                 let triangles = crate::parts::where_put(placed, m);
                 ((i + 1).to_string(), String::new(), color, triangles)
             });
-            let parts = crate::parts::describe_at(shapes.collect(), site);
+            let parts = crate::parts::describe(shapes.collect(), footprint);
             let meshes = meshes.into_iter().map(|m| {
                 let metal = material(&m).is_some_and(|m| m.metallic > 0.5);
                 (Cow::Owned(m), metal)
             });
             Ok(drawn(meshes, &parts))
+        }
+
+        /// Like [`ModelFile::view`], on a footprint that a library reader gave.
+        ///
+        /// # Errors
+        /// As [`ModelFile::view`].
+        pub fn view_on_board(
+            &mut self,
+            placed: &Model3d,
+            board: &Board,
+        ) -> Result<View, ModelError> {
+            self.view(placed, &crate::edit::outline(board))
         }
 
         /// Like [`place`], for this file whatever `spec.file` says. With the same colours and
@@ -1921,27 +1880,6 @@ mod file {
             &mut self,
             spec: &SuppliedModel,
             footprint: &Footprint,
-        ) -> Result<(Model3d, Option<Fit>), ModelError> {
-            self.place_at(spec, &Site::of(footprint))
-        }
-
-        /// Like [`ModelFile::place`], on a footprint that a library reader gave, as
-        /// [`fit_board`](super::fit_board) does.
-        ///
-        /// # Errors
-        /// As [`place`].
-        pub fn place_on_board(
-            &mut self,
-            spec: &SuppliedModel,
-            board: &Board,
-        ) -> Result<(Model3d, Option<Fit>), ModelError> {
-            self.place_at(spec, &Site::of_board(board))
-        }
-
-        fn place_at(
-            &mut self,
-            spec: &SuppliedModel,
-            site: &Site,
         ) -> Result<(Model3d, Option<Fit>), ModelError> {
             if let Some(r) = spec.rotation {
                 possible("rotation", r)?;
@@ -1956,7 +1894,7 @@ mod file {
                 }
                 (rotation, offset) => {
                     let geometry = self.triangles()?;
-                    if site.lands.is_empty() {
+                    if footprint.lands.is_empty() {
                         // Without electrical contacts the model's own frame is the datum.
                         super::check_geometry(geometry)?;
                         (
@@ -1965,7 +1903,8 @@ mod file {
                             None,
                         )
                     } else {
-                        let (found, _) = search(geometry, site, rotation, &mut Work(MAX_WORK))?;
+                        let (found, _) =
+                            search(geometry, footprint, rotation, &mut Work(MAX_WORK))?;
                         (found.rotation, offset.unwrap_or(found.offset), Some(found))
                     }
                 }
@@ -1990,6 +1929,19 @@ mod file {
                 ..Model3d::embedded(&self.name, self.format, data)
             };
             Ok((model, found))
+        }
+
+        /// Like [`ModelFile::place`], on a footprint that a library reader gave, as
+        /// [`fit_board`](super::fit_board) does.
+        ///
+        /// # Errors
+        /// As [`place`].
+        pub fn place_on_board(
+            &mut self,
+            spec: &SuppliedModel,
+            board: &Board,
+        ) -> Result<(Model3d, Option<Fit>), ModelError> {
+            self.place(spec, &crate::edit::outline(board))
         }
     }
 }
@@ -2041,14 +1993,23 @@ mod tests {
         assert_eq!(file.reads, 1);
     }
 
+    fn pegs(points: impl IntoIterator<Item = [f64; 2]>, diameter: f64) -> Footprint {
+        let mut footprint = crate::edit::outline(&Board::default());
+        footprint.holes = points
+            .into_iter()
+            .map(|at| crate::spec::MountingHole {
+                at,
+                diameter,
+                ..crate::spec::MountingHole::default()
+            })
+            .collect();
+        footprint
+    }
+
     /// A model that takes too many steps ends in an error that says what to do.
     #[test]
     fn a_search_has_an_end() {
-        let site = Site {
-            lands: Vec::new(),
-            bores: Vec::new(),
-            pegs: vec![Bore::new([0.0; 2], 1.0, None, 0.0)],
-        };
+        let site = pegs([[0.0; 2]], 1.0);
         let t = vec![[[0.0; 3], [0.1, 0.0, 1.0], [0.0, 0.1, 1.0]]; 100];
         let e = search(&t, &site, None, &mut Work(10_000)).expect_err("ends");
         assert!(e.to_string().contains("rotation and offset"), "{e}");
@@ -2099,16 +2060,7 @@ mod tests {
             .flat_map(|p| bar(*p, 0.2, -3.0, 0.0, levels))
             .collect();
         t.extend(bar([0.0; 2], n as f64, 0.0, 2.0, 1));
-        let holes = Holes {
-            needed: 0,
-            ..Holes::new(&Site {
-                lands: Vec::new(),
-                bores: Vec::new(),
-                pegs: (pins.iter())
-                    .map(|p| Bore::new(*p, 0.6, None, 0.0))
-                    .collect(),
-            })
-        };
+        let holes = Holes::new(&pegs(pins, 0.6));
         let mut work = Work(MAX_WORK);
         let m = follow(&t, &heights(&t), &holes, false, &mut work).expect("few steps");
         let m = m.expect("fits");

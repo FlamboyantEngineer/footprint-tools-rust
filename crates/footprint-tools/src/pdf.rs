@@ -31,6 +31,7 @@ mod render;
 use std::fmt;
 use std::ops::RangeInclusive;
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::Arc;
 
 use hayro_interpret::hayro_syntax::page::Page as PdfPage;
 use hayro_interpret::hayro_syntax::{LoadPdfError, Pdf};
@@ -163,6 +164,8 @@ impl PageText {
 pub struct Document {
     pdf: Pdf,
     limits: Limits,
+    // Stream numbers are local to a document. Keep its identity without retaining its bytes.
+    file_owner: Arc<()>,
 }
 
 /// The result of `read`, or `None` when it panics. What it worked on may be half done then.
@@ -199,6 +202,7 @@ impl Document {
             _ => Ok(Self {
                 pdf,
                 limits: Limits::default(),
+                file_owner: Arc::new(()),
             }),
         }
     }

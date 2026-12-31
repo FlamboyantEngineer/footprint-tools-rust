@@ -116,7 +116,7 @@ fn a_detailed_model_can_be_supplied() {
     );
 
     // By the spec, with a place of its own, relative to the spec.
-    let table = "[analysis]\nfile = \"detailed.step\"\nrotation = [0, 0, 90]\noffset = [1, 0, 0]\n";
+    let table = "[analysis]\nfile = \"detailed.step\"\nrotation = [0, 0, 90]\noffset = [1, 0.000001, -0.123456]\n";
     std::fs::write(dir.join("own/b.toml"), format!("{spec}{table}")).expect("writes");
     done(&fptool(
         &dir,
@@ -124,7 +124,14 @@ fn a_detailed_model_can_be_supplied() {
     ));
     let r = part(&dir, "R");
     assert_eq!(r.models[0].offset.x, 0);
-    assert_eq!(r.analysis_models[0].offset.x, 1_000_000);
+    let at = r.analysis_models[0].offset;
+    assert_eq!([at.x, at.y, at.z], [1_000_000, 1, -123_456]);
+    let report = std::fs::read(dir.join("o/R.json")).expect("a report");
+    let report: serde_json::Value = serde_json::from_slice(&report).expect("JSON");
+    assert_eq!(
+        report[0]["analysis_model"]["offset"],
+        serde_json::json!([1.0, 0.000_001, -0.123_456])
+    );
     assert!((r.analysis_models[0].rotation[2] - 90.0).abs() < 1e-9);
 
     let missing = fptool(

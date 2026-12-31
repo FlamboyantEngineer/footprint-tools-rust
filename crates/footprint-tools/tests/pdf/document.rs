@@ -396,7 +396,7 @@ mod pictures {
 
 /// A PDF whose catalog lists a mesh in a branch of its tree of names, and whose second page pins a
 /// note twice, and a file that is not there.
-fn carrier() -> Vec<u8> {
+fn carrier(mesh: &str) -> Vec<u8> {
     let page = |rest: &str| format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 90 90] {rest} >>");
     let pin = |spec: &str| {
         format!("<< /Type /Annot /Subtype /FileAttachment /Rect [0 0 9 9] /FS {spec} >>")
@@ -408,9 +408,10 @@ fn carrier() -> Vec<u8> {
         page(""),
         page("/Annots [9 0 R 9 0 R 10 0 R]"),
         "<< /Names [(a) 6 0 R] >>".to_owned(),
-        "<< /Type /Filespec /F (old.stl) /UF <FEFF0070006100720074002F00E9002E00730074006C> \
-         /Desc (A mesh) /EF << /F 7 0 R >> >>"
-            .to_owned(),
+        format!(
+            "<< /Type /Filespec /F (old.stl) /UF <FEFF0070006100720074002F00E9002E00730074006C> \
+         /Desc (A mesh) /EF << {mesh} >> >>"
+        ),
         stream("/Type /EmbeddedFile /Params << /Size 5 >>", "solid"),
         stream("/Type /EmbeddedFile", "a note"),
         pin("<< /F (C:\\\\notes\\\\read me.txt) /EF << /F 8 0 R >> >>"),
@@ -421,7 +422,7 @@ fn carrier() -> Vec<u8> {
 /// FP-PDF-1.11
 #[test]
 fn the_files_that_a_pdf_carries_are_listed_and_read() {
-    let carrying = Document::open(carrier()).unwrap();
+    let carrying = Document::open(carrier("/F 7 0 R")).unwrap();
     let files = carrying.files();
     let listed: Vec<_> = files
         .iter()
@@ -447,6 +448,26 @@ fn the_files_that_a_pdf_carries_are_listed_and_read() {
         plain.file_bytes(&files[2]),
         Err(PdfError::BadFile {
             name: "read me.txt".to_owned()
+        })
+    );
+}
+
+/// FP-PDF-1.11: the Unicode name can have its own stream, with its own size.
+#[test]
+fn the_attachment_stream_belongs_to_the_selected_name_and_document() {
+    let carrying = Document::open(carrier("/F 8 0 R /UF 7 0 R")).unwrap();
+    let files = carrying.files();
+    let mesh = &files[0];
+    assert_eq!(mesh.name, "é.stl");
+    assert_eq!(mesh.stated_size, Some(5));
+    assert_eq!(carrying.file_bytes(mesh).unwrap(), b"solid");
+
+    // This document also has stream 7, as page contents.
+    let other = Document::open(document(&["", "BT ET"], "", &[])).unwrap();
+    assert_eq!(
+        other.file_bytes(mesh),
+        Err(PdfError::BadFile {
+            name: mesh.name.clone()
         })
     );
 }
