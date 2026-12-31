@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use ecad_model::board::{Model3d, ModelFormat, ModelSource};
+use ecad_model::board::{Model3d, ModelFormat};
 use footprint_tools::library::{self, Error, Files, KicadOptions, Part};
 use footprint_tools::{Pick, Spec, generate};
 
@@ -105,18 +105,34 @@ fn two_files_of_one_path_are_an_error() {
     );
 }
 
+fn supplied(name: &str) -> Model3d {
+    let wrl = b"#VRML V2.0 utf8\nShape { geometry IndexedFaceSet { coord Coordinate { point [0 0 0, 1 0 0, 0 1 0] } coordIndex [0, 1, 2, -1] } }";
+    Model3d::embedded(name, ModelFormat::Wrl, wrl.as_slice().into())
+}
+
+/// FP-FILE-5.3
+#[test]
+fn shared_models_use_one_spelling_in_every_link() {
+    let parts = [
+        part("0603", "A", &[Pick::Nom]).with_model(supplied("Body.wrl")),
+        part("0603", "B", &[Pick::Nom]).with_model(supplied("body.WRL")),
+    ];
+    let files = library::kicad(&parts, &KicadOptions::new("house")).expect("one library");
+    assert_eq!(files.entries.len(), 3);
+    assert!(paths(&files).contains(&"house.3dshapes/Body.wrl".to_owned()));
+    for name in ["A.kicad_mod", "B.kicad_mod"] {
+        let text = read(&files, name);
+        assert!(
+            text.contains("(model \"${KIPRJMOD}/house.3dshapes/Body.wrl\""),
+            "{text}"
+        );
+    }
+}
+
 /// FP-FILE-5.4: a supplied model is there as it is, and as STEP in an Altium library.
 #[test]
 fn a_supplied_model_takes_the_place_of_the_generated_ones() {
-    let wrl = b"#VRML V2.0 utf8\nShape { geometry IndexedFaceSet { coord Coordinate { point [0 0 0, 1 0 0, 0 1 0] } coordIndex [0, 1, 2, -1] } }";
-    let model = Model3d {
-        source: ModelSource::Embedded {
-            name: "own.wrl".into(),
-            data: wrl.as_slice().into(),
-        },
-        format: ModelFormat::Wrl,
-        ..Model3d::from_path("own.wrl")
-    };
+    let model = supplied("own.wrl");
     let parts = [part("0603", "A", &Pick::ALL)
         .with_model(model.clone())
         .with_analysis(model)];

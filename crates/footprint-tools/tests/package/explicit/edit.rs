@@ -373,7 +373,7 @@ fn the_ring_must_fit_the_offset_copper_on_each_layer() {
 /// FP-EDIT-2.10: stencil windows go where their pad goes.
 #[test]
 fn stencil_windows_follow_their_pad() {
-    let b = made("jedec = 'QFN-32-5x5-0.5'\n[pins.exposed]\npaste_grid = [2, 2]\n");
+    let mut b = made("jedec = 'QFN-32-5x5-0.5'\n[pins.exposed]\npaste_grid = [2, 2]\n");
     let windows = |b: &Board| -> Vec<(Point, f64)> {
         (b.pads.iter())
             .filter(|p| p.number.is_empty())
@@ -410,11 +410,18 @@ fn stencil_windows_follow_their_pad() {
         refused(&b, &json, "openings");
     }
 
+    for (index, pad) in b.pads.iter_mut().enumerate() {
+        pad.id = Some(format!("pad-{index}"));
+    }
     let a = edited(
         &b,
         r#"{"add_pads":[{"number":"34","like":"33","center":[8,0]}]}"#,
     )
     .expect("copies");
+    let (original, copies) = a.pads.split_at(b.pads.len());
+    assert_eq!(original, b.pads.as_slice());
+    assert_eq!(copies.len(), 5);
+    assert!(copies.iter().all(|p| p.id.is_none()));
     let mut both = before.clone();
     both.extend(by(Point::from_mm(8.0, 0.0)));
     assert_eq!(windows(&a), both);

@@ -1041,19 +1041,18 @@ mod iges {
             );
         }
         assert_eq!(source("R0603.p21", &plain.1), plain);
-        let placed = Model3d {
-            source: ModelSource::Embedded {
-                name: "R0603.stpz".into(),
-                data: packed.clone().into(),
-            },
-            ..Model3d::from_path("R0603.stpz")
-        };
-        let (step, notes) = to_step(&placed).expect("unpacks");
-        assert_eq!(notes, []);
-        assert!(matches!(&step.source, ModelSource::Embedded { name, data }
-            if name == "R0603.step" && *data == plain.1));
         // A file that calls itself plain is told by its contents.
         assert_eq!(source("R0603.step", &packed), plain);
+        for (file, bytes) in [
+            ("R0603.stpz", packed.into()),
+            ("R0603.P21", plain.1.clone()),
+        ] {
+            let placed = Model3d::embedded(file, ModelFormat::from_path(file), bytes);
+            let (step, notes) = to_step(&placed).expect("unpacks");
+            assert_eq!(notes, []);
+            assert!(matches!(&step.source, ModelSource::Embedded { name, data }
+                if name == "R0603.step" && *data == plain.1));
+        }
     }
 
     /// FP-SUP-1.5, FP-SUP-1.8: a model that is on a board already.
@@ -1075,6 +1074,12 @@ mod iges {
             (ModelFormat::Step, model.rotation)
         );
         assert!(matches!(&step.source, ModelSource::Embedded { name, .. } if name == "R.step"));
+        let with_suffix =
+            Model3d::embedded("R.iges.GZ", ModelFormat::Iges, chip().into_bytes().into());
+        let converted = to_step(&with_suffix).expect("a STEP file").0;
+        assert!(
+            matches!(&converted.source, ModelSource::Embedded { name, .. } if name == "R.step")
+        );
         let codes = |notes: &[ecad_model::Diagnostic]| -> Vec<String> {
             notes.iter().map(|n| n.code.clone()).collect()
         };

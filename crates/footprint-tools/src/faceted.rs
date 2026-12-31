@@ -29,15 +29,19 @@ const NO_AREA: f64 = 1e-9;
 /// A STEP model without its compression, which not every program reads in a library.
 fn plain(model: &Model3d) -> Result<Model3d, ModelError> {
     let mut out = model.clone();
-    if let ModelSource::Embedded { name, data } = &mut out.source
-        && is_packed(data)
-    {
-        let step = unpack(data, MAX_INFLATED).map_err(|why| {
-            let detail = format!("{name} is not a STEP model: {why}");
-            ModelError::new(ModelReason::Unreadable, detail)
-        })?;
-        *data = step.into();
-        *name = plain_name(name);
+    if let ModelSource::Embedded { name, data } = &mut out.source {
+        if is_packed(data) {
+            let step = unpack(data, MAX_INFLATED).map_err(|why| {
+                let detail = format!("{name} is not a STEP model: {why}");
+                ModelError::new(ModelReason::Unreadable, detail)
+            })?;
+            *data = step.into();
+        }
+        // The bytes may already be plain even if the name says otherwise.
+        let plain = plain_name(name);
+        if plain != name.as_str() {
+            *name = plain.into_owned();
+        }
     }
     Ok(out)
 }
@@ -61,9 +65,10 @@ pub fn to_step(model: &Model3d) -> Result<(Model3d, Vec<Diagnostic>), ModelError
     let ModelSource::Embedded { name, data } = &model.source else {
         return Err(ModelError::not_embedded());
     };
-    let stem = name
+    let plain = plain_name(name);
+    let stem = plain
         .rsplit_once('.')
-        .map_or(name.as_str(), |(stem, _)| stem);
+        .map_or(plain.as_ref(), |(stem, _)| stem);
     let made = |step: String| Model3d {
         source: ModelSource::Embedded {
             name: format!("{stem}.step"),

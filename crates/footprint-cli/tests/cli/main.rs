@@ -3,11 +3,12 @@
 mod courtyards;
 mod fixture;
 mod libraries;
+#[path = "../../../footprint-tools/tests/pdf/source.rs"]
+mod pdf;
 mod two_models;
 mod writes;
 
 use fixture::{folder, fptool};
-use std::fmt::Write as _;
 use std::path::Path;
 
 fn text(bytes: &[u8]) -> String {
@@ -264,78 +265,12 @@ fn lists_are_printed_as_json() {
     assert_eq!(fptool(&dir, &["list", "all"]).status.code(), Some(1));
 }
 
-/// A PDF with these contents of its pages. `/X` is a drawing that repeats itself without end.
-fn pdf(contents: &[&str]) -> Vec<u8> {
-    let mut objects = vec![
-        "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
-        String::new(),
-        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>".into(),
-    ];
-    let stream = |dict: &str, body: &str| {
-        let length = body.len();
-        format!("<< {dict} /Length {length} >>\nstream\n{body}\nendstream")
-    };
-    let form = "/Type /XObject /Subtype /Form /BBox [0 0 600 800]";
-    for next in 5..13 {
-        let own = format!("{form} /Resources << /XObject << /X {next} 0 R >> >>");
-        objects.push(stream(&own, &"/X Do ".repeat(10)));
-    }
-    objects.push(stream(form, "0 0 m 9 9 l S"));
-    let mut kids = String::new();
-    for content in contents {
-        let page = objects.len() + 1;
-        write!(kids, "{page} 0 R ").expect("text");
-        objects.push(format!(
-            "<< /Type /Page /Parent 2 0 R /Contents {} 0 R >>",
-            page + 1
-        ));
-        objects.push(stream("", content));
-    }
-    objects[1] = format!(
-        "<< /Type /Pages /Kids [{kids}] /Count {} /MediaBox [0 0 600 800] \
-         /Resources << /Font << /F 3 0 R >> /XObject << /X 4 0 R >> >> >>",
-        contents.len()
-    );
-    let mut out = "%PDF-1.7\n".to_owned();
-    let mut table = String::new();
-    for (i, object) in objects.iter().enumerate() {
-        writeln!(table, "{:010} 00000 n ", out.len()).expect("text");
-        write!(out, "{} 0 obj\n{object}\nendobj\n", i + 1).expect("text");
-    }
-    let (start, size) = (out.len(), objects.len() + 1);
-    write!(
-        out,
-        "xref\n0 {size}\n0000000000 65535 f \n{table}trailer\n<< /Size {size} /Root 1 0 R >>\n\
-         startxref\n{start}\n%%EOF\n"
-    )
-    .expect("text");
-    out.into_bytes()
-}
-
 /// FP-CLI-5.4: one page is read alone.
 #[test]
 fn a_page_is_read_without_the_others() {
     let dir = folder("page");
-    let rows = [
-        "PACKAGE SOIC-8",
-        "MILLIMETERS",
-        "SYMBOL     MIN     NOM     MAX",
-        "A     1.35     1.55     1.75",
-        "D     4.80     4.90     5.00",
-        "E     5.80     6.00     6.20",
-        "E1     3.80     3.90     4.00",
-        "L     0.40     0.60     1.27",
-        "b     0.31     0.41     0.51",
-        "e     1.27 BSC",
-    ];
-    let mut content = String::new();
-    for (i, row) in rows.iter().enumerate() {
-        for (k, cell) in row.split("     ").enumerate() {
-            let (x, y) = (50 + 100 * k, 700 - 20 * i);
-            writeln!(content, "BT /F 10 Tf {x} {y} Td ({cell}) Tj ET").expect("text");
-        }
-    }
-    std::fs::write(dir.join("a.pdf"), pdf(&[&content, "/X Do"])).expect("a PDF");
+    let bytes = pdf::document(&[&pdf::soic_page(), "/X Do"], pdf::X, &pdf::bomb(9));
+    std::fs::write(dir.join("a.pdf"), bytes).expect("a PDF");
     let run = |args: &[&str]| fptool(&dir, &[&["extract", "a.pdf"], args].concat());
     let whole = run(&[]);
     assert_eq!(whole.status.code(), Some(1), "the second page is too much");
@@ -357,7 +292,7 @@ fn a_page_is_read_without_the_others() {
         let said = text(&out.stderr);
         assert!(said.starts_with("fptool: ") && said.contains(why), "{said}");
     }
-    std::fs::write(dir.join("a.txt"), rows.join("\n")).expect("a text");
+    std::fs::write(dir.join("a.txt"), pdf::SOIC.join("\n")).expect("a text");
     let out = fptool(&dir, &["extract", "a.txt", "--page", "2"]);
     assert!(text(&out.stderr).contains("no page 2"), "{out:?}");
 }

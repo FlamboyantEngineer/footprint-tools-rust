@@ -72,7 +72,7 @@ fn every_outline_is_found_by_its_names() {
 /// FP-NAME-2.2: IPC names of packages that are not built in give themselves back.
 #[test]
 fn ipc_names_of_other_packages_come_back() {
-    for name in [
+    let other = [
         "SOIC127P600X175-10N",
         "SOP65P830X130-20N",
         "SOP50P840X130-48N",
@@ -90,53 +90,13 @@ fn ipc_names_of_other_packages_come_back() {
         "INDC2822X120-2N",
         "CAPPM3728X210-2N",
         "SODFL4220X110-2N",
-        "RESMELF4520N",
-        "CAPAE700X650N",
-        "XTAL900X450X430N",
-        "XTALDFN280X210X80N",
-        "OSCDFN300P600X400X130-4N",
-        "DIODFN140X90X50-2N",
-        "TRXDFN120X80X50-3N",
         "INDDFN1814X60N",
-        "OSCCC600X400X130N",
-        "RESCAV70P180X280X60-8N",
-        "RESCAXE70P180X280X60-8N",
-        "CAPCAF70P180X280X60-8N",
-        "LEDSC180X120X60-2N",
         "FUSSC4520X60N",
-        "OSCJ508P900X1400X470-4N",
-        "SOJ127P900X380-26N",
-        "SOL127P900X380-26N",
         "SOTFL65P250X60-6N",
-        "CFP127P1000X240-14N",
-        "DIPB254P900X500-8N",
-        "PLCC127P1500X1500X440-36N",
-        "PLCCS127P1700X1700X440-36N",
         "LCC127P1200X1200X220-24N",
-        "LCCS65P820X820X220-40N",
-        "TO240P1050X240-3N",
-        "CGA64C127P8X8_1100X1100X500N",
-        "LGA64S80P8X8_700X700X90N",
-        "BGAS50C80P10X10_900X900X120N",
-        "PGA100P254C10R10L2700X2700H450B",
-        "JUMP762W60B",
-        "RESAD900W55L640D240B",
-        "CAPPAD1500W70L1000D450B",
-        "DIOADV300W55L640D240B",
-        "RESAR900W55L640T240H240B",
-        "CAPPRD250W50D650H1200C",
         "CAPRR500W50L900T300H700A",
-        "CAPRB500W50L620T300H900B",
-        "XTALR500W43L1200T500H1300B",
-        "DIP1000W48P254L1100H500Q8B",
-        "DIPS762W48P254L1100H500Q8B",
-        "OSC762W45P254L2100H560Q4B",
-        "SIP300W48P254L2100H900Q8B",
-        "HDRV10W64P254_2X5_1270X508X838B",
-        "HDRV6W50P200_1X6_1200X200X600B",
-        "TPCW60D250H500B",
-        "TPRW60L250H500B",
-    ] {
+    ];
+    for &name in crate::common::IPC_NAMES.iter().chain(&other) {
         let c = first(name);
         assert_eq!(c.name, *name);
         let mut spec = c.spec;

@@ -703,6 +703,7 @@ fn change_pads(board: &mut Board, was: &[Pad], edit: &FootprintEdit) -> Result<(
         let mut pad = old.clone();
         pad.number.clone_from(&new.number);
         pad.net = None;
+        pad.id = None;
         let drilled = new.drill.filter(|_| old.drill.is_none());
         if let Some(d) = drilled {
             pad = Pad {
@@ -738,6 +739,8 @@ fn change_pads(board: &mut Board, was: &[Pad], edit: &FootprintEdit) -> Result<(
             let place = (added[copy].position, added[copy].rotation);
             for &k in own {
                 let mut opening = was[k].clone();
+                opening.id = None;
+                opening.net = None;
                 follow(&mut opening, old, place);
                 added.push(opening);
             }

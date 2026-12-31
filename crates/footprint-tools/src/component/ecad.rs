@@ -896,10 +896,10 @@ fn file(index: usize, name: &str, entry: &Model3d, bytes: &[u8]) -> Result<Read,
                 let m = model.materials.get(i)?;
                 (format == ModelFormat::Wrl).then(|| shown(m))
             };
-            let meshes = model.meshes.iter().filter(|m| !m.is_empty()).cloned();
-            let meshes = meshes.enumerate().map(|(i, m)| {
+            let meshes = model.meshes.into_iter().filter(|m| !m.is_empty());
+            let meshes = meshes.enumerate().map(|(i, mut m)| {
                 let color = color(m.material);
-                mesh((i + 1).to_string(), m.name.clone(), color, m)
+                mesh((i + 1).to_string(), std::mem::take(&mut m.name), color, m)
             });
             Ok((meshes.collect(), Vec::new()))
         }
