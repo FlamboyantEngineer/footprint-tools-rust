@@ -64,7 +64,8 @@ Main tests: the tests of [`src/edit.rs`](../crates/footprint-tools/src/edit.rs).
 - **FP-EDIT-2.8** Pads of one number but of different kinds, such as an exposed pad and its vias, are not
   given one size, shape, corner or hole, whichever other pads the edit names. `at` chooses among them.
 - **FP-EDIT-2.9** A new pad copies everything else from the largest pad with the number `like`, as it was
-  before the edit, without its net. With `drill`, the copy of a pad without a hole is a plated
+  before the edit. The copy and its openings inherit neither the net nor the original file's pad IDs.
+  With `drill`, the copy of a pad without a hole is a plated
   through-hole pad: copper and mask openings on both faces, no paste and no openings of its own.
 - **FP-EDIT-2.10** A mask or paste opening of its own shape is a pad without number, copper or drill.
   A hole on mask layers stays independent of any surrounding pad. An opening belongs

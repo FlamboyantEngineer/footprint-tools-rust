@@ -19,7 +19,8 @@ on triangles and needs no feature. Reading files needs `models`, and STEP and IG
 - **FP-SUP-1.5** `supplied::to_step` makes a STEP file of a placed VRML or STL model, with its place,
   names, colours and finishes. Triangles that lie in one plane become one flat face. The faces are surfaces, not
   solids: such files are seldom closed. A STEP model stays as it is, unpacked when it
-  was compressed.
+  was compressed. Embedded STEP files also get the plain file names of FP-SUP-1.1 when the bytes
+  are already unpacked. A converted file such as `part.iges.gz` becomes `part.step`.
   With the model it returns the notes of the conversion, which are those of FP-SUP-1.8 for an IGES file.
 - **FP-SUP-1.6** A STEP file whose names are in another encoding than UTF-8 is read and coloured, and keeps
   the bytes of its names.

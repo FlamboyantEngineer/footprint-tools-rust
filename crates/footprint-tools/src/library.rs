@@ -182,7 +182,7 @@ impl Part {
             };
             let data = step.get_or_init(write).clone();
             let file = format!("{}{end}.step", safe_name(&g.footprint.name));
-            files.add(shapes.join(&file), data.clone())?;
+            let file = files.model(shapes, &file, data.clone())?;
             Ok(Step { of: g, file, data })
         });
         each.collect()
@@ -234,18 +234,28 @@ struct Builder {
 }
 
 impl Builder {
-    fn add(&mut self, path: PathBuf, data: impl Into<Arc<[u8]>>) -> Result<(), Error> {
+    fn add(&mut self, path: PathBuf, data: impl Into<Arc<[u8]>>) -> Result<&Path, Error> {
         let data = data.into();
         let key = path.to_string_lossy().to_lowercase();
         let place = *self.places.entry(key).or_insert(self.files.entries.len());
-        match self.files.entries.get(place) {
-            Some((_, before)) if *before == data => Ok(()),
-            Some(_) => Err(Error::SameFile { path }),
-            None => {
-                self.files.entries.push((path, data));
-                Ok(())
+        if let Some((_, before)) = self.files.entries.get(place) {
+            if *before != data {
+                return Err(Error::SameFile { path });
             }
+        } else {
+            self.files.entries.push((path, data));
         }
+        Ok(&self.files.entries[place].0)
+    }
+
+    /// Models shared under different spellings must resolve on case-sensitive systems too.
+    fn model(&mut self, shapes: &Path, name: &str, data: Arc<[u8]>) -> Result<String, Error> {
+        let path = self.add(shapes.join(name), data)?;
+        Ok(path
+            .strip_prefix(shapes)
+            .unwrap_or(path)
+            .to_string_lossy()
+            .into_owned())
     }
 }
 
@@ -293,8 +303,8 @@ pub fn kicad(parts: &[Part], options: &KicadOptions) -> Result<Files, Error> {
         let embed = options.embed || part.analysis.is_some();
         let (footprint, model, file) =
             if let Some((footprint, own, name, data)) = part.own_model()? {
-                files.add(shapes.join(name), data.clone())?;
-                (footprint, own.clone(), name.clone())
+                let file = files.model(&shapes, name, data.clone())?;
+                (footprint, own.clone(), file)
             } else {
                 let steps = part.steps(&mut files, &shapes)?;
                 for step in &steps {

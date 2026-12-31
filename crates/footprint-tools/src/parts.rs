@@ -70,13 +70,15 @@ pub fn of_model(model: &Model, footprint: &Footprint) -> Vec<Part> {
     let solids = model.solids.iter().filter(|s| !s.faces.is_empty());
     let parts = solids.map(|s| {
         let at = |i: u32| s.vertices[i as usize];
-        let fan = |f: &Vec<u32>| -> Vec<Triangle> {
-            f.windows(2)
-                .skip(1)
-                .map(|w| [at(f[0]), at(w[0]), at(w[1])])
-                .collect()
-        };
-        let triangles: Vec<Triangle> = s.faces.iter().flat_map(fan).collect();
+        let triangles: Vec<Triangle> = s
+            .faces
+            .iter()
+            .flat_map(|f| {
+                f.windows(2)
+                    .skip(1)
+                    .map(move |w| [at(f[0]), at(w[0]), at(w[1])])
+            })
+            .collect();
         (s.name.clone(), s.name.clone(), Some(s.color), triangles)
     });
     describe(parts.collect(), footprint)

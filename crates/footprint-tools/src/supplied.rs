@@ -1183,7 +1183,6 @@ fn merged(mut pieces: Vec<Piece>, work: &mut Work) -> Result<Vec<Piece>, ModelEr
 
 #[cfg(feature = "models")]
 pub use crate::faceted::to_step;
-#[cfg(feature = "models")]
 #[cfg(feature = "step")]
 pub(crate) use file::converted;
 #[cfg(feature = "models")]
@@ -1509,18 +1508,20 @@ mod file {
     }
 
     /// The name that a file has once it is unpacked. Footprint programs know `.step` and `.stp` only.
-    pub(crate) fn plain_name(name: &str) -> String {
-        let is = |end: &str, kinds: &[&str]| kinds.iter().any(|k| end.eq_ignore_ascii_case(k));
+    pub(crate) fn plain_name(name: &str) -> Cow<'_, str> {
         let name = match name.rsplit_once('.') {
-            Some((inner, end)) if is(end, &["gz"]) && inner.contains('.') => inner,
+            Some((inner, end)) if end.eq_ignore_ascii_case("gz") && inner.contains('.') => inner,
             _ => name,
         };
+        let step = |end: &str| {
+            ["stpz", "stepz", "stpa", "p21"]
+                .iter()
+                .any(|k| end.eq_ignore_ascii_case(k))
+        };
         match name.rsplit_once('.') {
-            Some((stem, end)) if is(end, &["stpz", "stepz", "stpa", "p21"]) => {
-                format!("{stem}.step")
-            }
-            Some((stem, end)) if is(end, &["wrz"]) => format!("{stem}.wrl"),
-            _ => name.to_owned(),
+            Some((stem, end)) if step(end) => format!("{stem}.step").into(),
+            Some((stem, end)) if end.eq_ignore_ascii_case("wrz") => format!("{stem}.wrl").into(),
+            _ => name.into(),
         }
     }
 
@@ -1529,7 +1530,7 @@ mod file {
         /// feature an IGES file is made a STEP file at once, and has the extension of one from then on.
         pub fn new(name: &str, bytes: &[u8]) -> Self {
             let name = name.rsplit(['/', '\\']).next().unwrap_or(name);
-            let name = plain_name(name);
+            let name = plain_name(name).into_owned();
             let bytes = unpack(bytes, MAX_INFLATED).map_or_else(|_| Arc::from(bytes), Arc::from);
             let format = model_format(&name);
             // One that does not read stays as it is, and is refused where it is used.
@@ -1891,19 +1892,23 @@ mod file {
             if placed.format == ModelFormat::Step {
                 return Err(no_step(name));
             }
-            let model = read_bytes(data, placed.format).map_err(|why| unreadable(name, &why))?;
-            let meshes: Vec<&Mesh> = model.meshes.iter().filter(|m| !m.is_empty()).collect();
+            let mut model =
+                read_bytes(data, placed.format).map_err(|why| unreadable(name, &why))?;
+            model.meshes.retain(|m| !m.is_empty());
+            let meshes = model.meshes;
             let material = |m: &Mesh| model.materials.get(m.material);
             let shapes = (meshes.iter().enumerate()).map(|(i, m)| {
                 // An STL file has no colours.
                 let color = material(m).filter(|_| placed.format != ModelFormat::Stl);
                 let color = color.map(shown);
                 let triangles = crate::parts::where_put(placed, m);
-                ((i + 1).to_string(), m.name.clone(), color, triangles)
+                ((i + 1).to_string(), String::new(), color, triangles)
             });
             let parts = crate::parts::describe_at(shapes.collect(), site);
-            let metal = |m: &&Mesh| material(m).is_some_and(|m| m.metallic > 0.5);
-            let meshes = meshes.iter().map(|m| (Cow::Borrowed(*m), metal(m)));
+            let meshes = meshes.into_iter().map(|m| {
+                let metal = material(&m).is_some_and(|m| m.metallic > 0.5);
+                (Cow::Owned(m), metal)
+            });
             Ok(drawn(meshes, &parts))
         }
 

@@ -107,7 +107,8 @@ what it does not hold. They write nothing. `fptool` writes them, see [CLI.md](CL
 - **FP-FILE-5.2** The footprints look for their models in `KicadOptions::model_dir`, which is
   `${KIPRJMOD}/X.3dshapes` when nothing else is given. `embed` also stores the nominal model inside.
 - **FP-FILE-5.3** Two parts that need different files of one path, whatever its case, are an error. The
-  same contents are one file.
+  same contents are one file. Every footprint linking to that file uses the spelling of the first
+  path, including its case.
 - **FP-FILE-5.4** A supplied model takes the place of the generated ones under its own file name. An Altium
   library holds STEP models only, so another format is converted, with a diagnostic. A model for
   analysis goes into the KiCad footprint and not into an Altium library, which a diagnostic says once.
