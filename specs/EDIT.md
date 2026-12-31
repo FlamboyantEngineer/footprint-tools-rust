@@ -104,8 +104,9 @@ Main tests: the tests of [`src/edit.rs`](../crates/footprint-tools/src/edit.rs).
 ## 5. Helpers
 
 - **FP-EDIT-4.1** `outline` gives the numbered lands and the unplated holes of a board as a `Footprint`,
-  to place models on it and to list their parts. The center of a drilled land is that of its hole, and a
-  free-form pad is the box around its copper.
+  to place models on it and to list their parts. Drilled lands and unplated holes use the drill center
+  rounded to whole nanometres after rotation. The copper stays at its original position. A free-form pad
+  is the box around its copper.
 - **FP-EDIT-4.2** `changes` lists the differences of two versions for people, one line for pads that
   changed alike and one for each layer whose drawings changed. Identical pads and drawings are
   matched one for one, so extra copies count even if the library reorders them. Equivalent
@@ -117,7 +118,8 @@ Main tests: the tests of [`src/edit.rs`](../crates/footprint-tools/src/edit.rs).
 - **FP-EDIT-4.3** `edit::describe` gives the name, the description, the pads, the drawings and the models of a footprint
   in the units and the words of an edit. A pad described so and put into an edit changes nothing. It
   also has what an edit cannot give: the offset of a hole, unplated holes, openings without
-  copper, and shapes of their own by their name (`PadShape::as_str` of `ecad-model`). A drawing that
+  copper, and shapes of their own by their name (`PadShape::as_str` of `ecad-model`). Only the separate
+  openings of FP-EDIT-2.10 have `opening` set. A drawing that
   FP-ART-1.17 cannot say, such as an ellipse, has the box around it instead. A model has its scale when it
   is not 1, whether it is hidden and its opacity. The models for simulation are listed apart, and an edit
   leaves them alone. `edit::contact_count` counts distinct nonempty pad numbers exactly as

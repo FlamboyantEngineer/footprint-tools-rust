@@ -2,6 +2,7 @@
 
 use std::collections::HashSet;
 use std::fmt;
+use std::sync::Arc;
 
 use hayro_interpret::hayro_syntax::Pdf;
 use hayro_interpret::hayro_syntax::object::dict::keys;
@@ -34,6 +35,7 @@ pub struct EmbeddedFile {
     /// How many bytes the document says that it has.
     pub stated_size: Option<u64>,
     stream: ObjectIdentifier,
+    owner: Arc<()>,
 }
 
 impl fmt::Debug for EmbeddedFile {
@@ -51,16 +53,24 @@ impl Document {
     /// The files that the document carries: those its catalog lists, in their order, then those
     /// pinned to its pages. One that is pinned twice comes once.
     pub fn files(&self) -> Vec<EmbeddedFile> {
-        guarded(|| Search::default().all(&self.pdf)).unwrap_or_default()
+        let search = Search {
+            found: Vec::new(),
+            entries: MAX_ENTRIES,
+            owner: &self.file_owner,
+        };
+        guarded(|| search.all(&self.pdf)).unwrap_or_default()
     }
 
     /// The contents of a file of this document.
     ///
     /// # Errors
-    /// [`PdfError::BadFile`] when they cannot be read, and [`PdfError::FileTooLarge`] when they are, or could be,
-    /// larger than [`MAX_FILE_BYTES`].
+    /// [`PdfError::BadFile`] when the file belongs to another document or cannot be read, and
+    /// [`PdfError::FileTooLarge`] when it is, or could be, larger than [`MAX_FILE_BYTES`].
     pub fn file_bytes(&self, file: &EmbeddedFile) -> Result<Vec<u8>, PdfError> {
         let read = guarded(|| {
+            if !Arc::ptr_eq(&self.file_owner, &file.owner) {
+                return None;
+            }
             let stream = self.pdf.xref().get::<Stream<'_>>(file.stream)?;
             if !fits(&stream, MAX_FILE_BYTES) {
                 return Some(None);
@@ -149,21 +159,13 @@ fn unpacks_within(data: &[u8], most: usize) -> bool {
     }
 }
 
-struct Search {
+struct Search<'a> {
     found: Vec<EmbeddedFile>,
     entries: usize,
+    owner: &'a Arc<()>,
 }
 
-impl Default for Search {
-    fn default() -> Self {
-        Self {
-            found: Vec::new(),
-            entries: MAX_ENTRIES,
-        }
-    }
-}
-
-impl Search {
+impl Search<'_> {
     fn all(mut self, pdf: &Pdf) -> Vec<EmbeddedFile> {
         let tree = pdf
             .xref()
@@ -199,7 +201,7 @@ impl Search {
                 if !self.goes_on() {
                     return;
                 }
-                self.found.extend(described(&spec, None));
+                self.found.extend(described(&spec, None, self.owner));
             }
         }
         if let Some(kids) = node.get::<Array<'_>>(keys::KIDS) {
@@ -227,7 +229,7 @@ impl Search {
                 .is_some_and(|kind| kind.as_str() == "FileAttachment");
             if is_pin
                 && let Some(spec) = annotation.get::<Dict<'_>>(keys::FS)
-                && let Some(file) = described(&spec, Some(page))
+                && let Some(file) = described(&spec, Some(page), self.owner)
                 && pinned.insert(file.stream)
             {
                 self.found.push(file);
@@ -237,16 +239,19 @@ impl Search {
 }
 
 /// The file that a file specification embeds.
-fn described(spec: &Dict<'_>, page: Option<usize>) -> Option<EmbeddedFile> {
+fn described(spec: &Dict<'_>, page: Option<usize>, owner: &Arc<()>) -> Option<EmbeddedFile> {
     let string = |key: &[u8]| {
         spec.get::<PdfString<'_>>(key)
             .map(|value| text(value.as_bytes()))
     };
-    let path = string(keys::UF).or_else(|| string(keys::F))?;
+    let (path, first, fallback) = match string(keys::UF) {
+        Some(path) => (path, keys::UF, keys::F),
+        None => (string(keys::F)?, keys::F, keys::UF),
+    };
     let files = spec.get::<Dict<'_>>(keys::EF)?;
     let stream = files
-        .get::<Stream<'_>>(keys::F)
-        .or_else(|| files.get::<Stream<'_>>(keys::UF))?;
+        .get::<Stream<'_>>(first)
+        .or_else(|| files.get::<Stream<'_>>(fallback))?;
     let stated = stream.dict().get::<Dict<'_>>(keys::PARAMS);
     Some(EmbeddedFile {
         name: path.rsplit(['/', '\\']).next().unwrap_or_default().into(),
@@ -256,6 +261,7 @@ fn described(spec: &Dict<'_>, page: Option<usize>) -> Option<EmbeddedFile> {
             .and_then(|params| params.get::<i32>(keys::SIZE))
             .and_then(|size| u64::try_from(size).ok()),
         stream: stream.dict().obj_id()?,
+        owner: owner.clone(),
     })
 }
 

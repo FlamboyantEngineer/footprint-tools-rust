@@ -5,6 +5,7 @@ use std::fmt::Write as _;
 
 use crate::common::{block, make};
 use crate::outlines;
+use footprint_tools::footprint::Footprint;
 use footprint_tools::spec::Family;
 use footprint_tools::supplied::{Fit, Triangle, fit, fits};
 use footprint_tools::{Pick, Settings, Spec, generate_with, parts};
@@ -68,10 +69,40 @@ fn put(f: &Fit, mut p: [f64; 3]) -> [f64; 3] {
     [0, 1, 2].map(|k| p[k] + f.offset[k])
 }
 
+type Frame = fn([f64; 3]) -> [f64; 3];
+
+/// A placement must undo the maker's transform at every sample point.
+fn check_frames(
+    model: &[Triangle],
+    footprint: &Footprint,
+    frames: &[Frame],
+    contacts: usize,
+    error: f64,
+    points: &[[f64; 3]],
+) {
+    for (i, frame) in frames.iter().enumerate() {
+        let model = moved(model, frame);
+        let f = fit(&model, footprint, None).unwrap_or_else(|e| panic!("frame {i}: {e}"));
+        assert_eq!(
+            (f.matched, f.alternatives),
+            (contacts, 0),
+            "frame {i}: {f:?}"
+        );
+        assert!((f.error - error).abs() < 1e-6, "frame {i}: {f:?}");
+        for &p in points {
+            let q = put(&f, frame(p));
+            assert!(
+                (0..3).all(|k| (p[k] - q[k]).abs() < 1e-6),
+                "frame {i}: {p:?} went to {q:?} by {f:?}"
+            );
+        }
+    }
+}
+
 #[test]
 fn a_header_goes_into_its_holes_from_any_frame() {
     let fp = make(&header_spec()).footprint;
-    let frames: [fn([f64; 3]) -> [f64; 3]; 5] = [
+    let frames: &[Frame] = &[
         |[x, y, z]| [x, y, z],
         |[x, y, z]| [x + 12.5, y - 3.25, z - 4.955],
         // Y up, as many mechanical tools have it.
@@ -80,19 +111,8 @@ fn a_header_goes_into_its_holes_from_any_frame() {
         // Lying on its side and turned.
         |[x, y, z]| [z - 2.0, x, y + 7.0],
     ];
-    for (i, frame) in frames.iter().enumerate() {
-        let model = moved(&header(), frame);
-        let f = fit(&model, &fp, None).unwrap_or_else(|e| panic!("frame {i}: {e}"));
-        assert_eq!((f.matched, f.alternatives), (6, 0), "frame {i}: {f:?}");
-        assert!(f.error < 1e-6, "frame {i}: {f:?}");
-        for p in [[-2.0, -1.5, 0.0], [4.0, 2.5, -0.9], [5.0, -4.0, 6.0]] {
-            let q = put(&f, frame(p));
-            assert!(
-                (0..3).all(|k| (p[k] - q[k]).abs() < 1e-6),
-                "frame {i}: {p:?} went to {q:?} by {f:?}"
-            );
-        }
-    }
+    let points = [[-2.0, -1.5, 0.0], [4.0, 2.5, -0.9], [5.0, -4.0, 6.0]];
+    check_frames(&header(), &fp, frames, 6, 0.0, &points);
     // A model already in the board's frame is left as it is.
     let f = fit(&header(), &fp, None).expect("fits");
     assert!(unturned(&f), "{f:?}");
@@ -118,23 +138,14 @@ fn a_surface_part_with_pegs_goes_into_its_holes() {
         t
     };
     let pegs = [(-2.0, 0.4, -1.0), (2.0, 0.25, -0.8)];
-    let frames: [fn([f64; 3]) -> [f64; 3]; 3] = [
+    let frames: &[Frame] = &[
         |p| p,
         |[x, y, z]| [x + 3.0, y - 1.0, z + 0.7],
         |[x, y, z]| [z, x, y],
     ];
-    for (i, frame) in frames.iter().enumerate() {
-        let model = moved(&part(&pegs), frame);
-        let f = fit(&model, &fp, None).unwrap_or_else(|e| panic!("frame {i}: {e}"));
-        assert_eq!((f.matched, f.alternatives), (4, 0), "frame {i}: {f:?}");
-        for p in [[-2.0, 1.0, -1.0], [1.0, -1.5, 0.0], [3.0, 2.0, 3.0]] {
-            let q = put(&f, frame(p));
-            assert!(
-                (0..3).all(|k| (p[k] - q[k]).abs() < 1e-6),
-                "frame {i}: {p:?} went to {q:?} by {f:?}"
-            );
-        }
-    }
+    let points = [[-2.0, 1.0, -1.0], [1.0, -1.5, 0.0], [3.0, 2.0, 3.0]];
+    // The pegs locate the part with its contacts 0.1 mm off the land centers.
+    check_frames(&part(&pegs), &fp, frames, 4, 0.1, &points);
     // One peg may be missing, and all of them: then the lands alone give the place.
     let f = fit(&part(&pegs[..1]), &fp, None).expect("one peg fits");
     assert_eq!(f.matched, 3);
@@ -322,20 +333,13 @@ fn forked(gap: f64) -> (String, Vec<Triangle>) {
 fn the_prongs_of_a_forked_leg_share_a_slot() {
     let (spec, model) = forked(0.7);
     let fp = make(&spec).footprint;
-    let frames: [fn([f64; 3]) -> [f64; 3]; 3] = [
+    let frames: &[Frame] = &[
         |[x, y, z]| [x, y, z],
         |[x, y, z]| [y + 1.0, -x, z - 3.0],
         |[x, y, z]| [x, z, -y],
     ];
-    for frame in frames {
-        let f = fit(&moved(&model, frame), &fp, None).expect("fits");
-        assert_eq!((f.matched, f.alternatives), (4, 0), "{f:?}");
-        assert!(f.error < 1e-6, "{f:?}");
-        for p in [[-3.0, -2.0, 0.0], [1.5, 1.0, -2.4]] {
-            let at = put(&f, frame(p));
-            assert!((0..3).all(|k| (at[k] - p[k]).abs() < 1e-6), "{f:?}: {at:?}");
-        }
-    }
+    let points = [[-3.0, -2.0, 0.0], [1.5, 1.0, -2.4]];
+    check_frames(&model, &fp, frames, 4, 0.0, &points);
     // Both prongs have to go into the slot.
     let short = spec.replace("slot_length = 2.1", "slot_length = 1.2");
     let e = fit(&model, &make(&short).footprint, None).expect_err("does not fit");

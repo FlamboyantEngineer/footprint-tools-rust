@@ -66,7 +66,9 @@ fptool extract <datasheet.pdf|table.txt> [--out spec.toml] [--page N] [--dump]
   is the same for every pick, and the report `<name>.json`.
 - **FP-CLI-2.2** The report is a list with one entry per pick: `pick`, `name`, `ipc_name`, `body`,
   `lands` (`number`, `at`, `size`, `drill`, and `slot` with its `length` and `rotation`), `holes`, `markings`, the names of the `solids`, `values`,
-  [`notes`](CONVENTIONS.md#3-generation) and `supplied_model`. The notes also go to standard error.
+  [`notes`](CONVENTIONS.md#3-generation) and `supplied_model`. A supplied model's offset in the report
+  retains the board's nanometre precision, even when the terminal shows fewer digits. The notes also go
+  to standard error.
 - **FP-CLI-2.3** `--density all` writes a footprint for each level. A spec whose lands are drawn, or
   that states its own level, gives one.
 - **FP-CLI-2.4** A supplied model is placed and reported on standard output with its rotation, offset

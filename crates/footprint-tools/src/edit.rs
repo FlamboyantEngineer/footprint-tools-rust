@@ -593,6 +593,11 @@ fn copper(p: &Pad) -> [[f64; 2]; 2] {
     [half.map(|v| -v), half]
 }
 
+/// A drill on mask-only layers is still an independent hole.
+fn is_opening(p: &Pad) -> bool {
+    p.number.is_empty() && p.copper.is_none() && p.drill.is_none()
+}
+
 /// Group separate mask and paste openings by the smallest numbered pad that contains them,
 /// preferring a pad without a hole. Most footprints need no geometry here at all.
 fn openings_by_pad(pads: &[Pad]) -> BTreeMap<usize, Vec<usize>> {
@@ -600,8 +605,7 @@ fn openings_by_pad(pads: &[Pad]) -> BTreeMap<usize, Vec<usize>> {
     let mut openings = pads
         .iter()
         .enumerate()
-        // A drill on mask-only layers is still an independent hole.
-        .filter(|(_, p)| p.number.is_empty() && p.copper.is_none() && p.drill.is_none())
+        .filter(|(_, p)| is_opening(p))
         .peekable();
     if openings.peek().is_none() {
         return grouped;
@@ -1194,7 +1198,7 @@ fn color(
 }
 
 /// The pads that a part's pins can belong to.
-pub(crate) fn numbered(board: &Board) -> impl Iterator<Item = &Pad> {
+fn numbered(board: &Board) -> impl Iterator<Item = &Pad> {
     (board.pads.iter()).filter(|p| p.kind != PadKind::NonPlated && !p.number.is_empty())
 }
 
@@ -1202,13 +1206,27 @@ pub(crate) fn numbered(board: &Board) -> impl Iterator<Item = &Pad> {
 fn land(p: &Pad) -> Land {
     let [lo, hi] = copper(p);
     let middle = [f64::midpoint(lo[0], hi[0]), f64::midpoint(lo[1], hi[1])];
-    let center = (p.drill.as_ref()).map_or(middle, |d| [to_mm(d.offset.x), to_mm(d.offset.y)]);
     let (s, c) = p.rotation.to_radians().sin_cos();
-    let aside = (0..2).any(|k| (center[k] - middle[k]).abs() > 1e-6);
-    let at = [
-        to_mm(p.position.x) + center[0] * c - center[1] * s,
-        to_mm(p.position.y) + center[0] * s + center[1] * c,
-    ];
+    let (center, at) = if let Some(d) = p.drill {
+        let hole = d.center(p.position, p.rotation);
+        // Measure the copper from the rounded hole so that it stays in place.
+        let delta = hole - p.position;
+        let (x, y) = (to_mm(delta.x), to_mm(delta.y));
+        (
+            [x * c + y * s, y * c - x * s],
+            [to_mm(hole.x), to_mm(hole.y)],
+        )
+    } else {
+        let [x, y] = middle;
+        (
+            middle,
+            [
+                to_mm(p.position.x) + x * c - y * s,
+                to_mm(p.position.y) + x * s + y * c,
+            ],
+        )
+    };
+    let aside = (0..2).any(|k| (center[k] - middle[k]).abs() > 1e-9);
     let size = if aside {
         // The largest box about the hole.
         [0, 1].map(|k| (2.0 * (center[k] - lo[k]).min(hi[k] - center[k])).max(0.0))
@@ -1384,6 +1402,7 @@ mod tests {
         b.pads[1].shape = PadShape::Octagon;
         b.pads[2].number.clear();
         b.pads[2].copper = None;
+        b.pads[2].drill = None;
         b.pads[3].number = "1".to_owned();
         let component = &mut b.components[0].properties;
         component.insert("description".into(), String::new());

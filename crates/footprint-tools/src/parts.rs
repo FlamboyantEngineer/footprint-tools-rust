@@ -27,7 +27,7 @@ use crate::solid::Rgba;
 use crate::spec::Color;
 #[cfg(feature = "models")]
 use crate::supplied::Turn;
-use crate::supplied::{Bore, ModelError, ModelReason, Site};
+use crate::supplied::{Bore, ModelError, ModelReason};
 
 /// A part of a 3D model.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
@@ -140,13 +140,6 @@ pub(crate) fn describe<T: AsRef<[Triangle]>>(
     parts: Vec<(String, String, Option<Rgba>, T)>,
     footprint: &Footprint,
 ) -> Vec<Part> {
-    describe_at(parts, &Site::of(footprint))
-}
-
-pub(crate) fn describe_at<T: AsRef<[Triangle]>>(
-    parts: Vec<(String, String, Option<Rgba>, T)>,
-    site: &Site,
-) -> Vec<Part> {
     let mut out = Vec::with_capacity(parts.len());
     let mut shapes = Vec::with_capacity(parts.len());
     for (id, name, color, triangles) in parts {
@@ -161,17 +154,19 @@ pub(crate) fn describe_at<T: AsRef<[Triangle]>>(
         });
         shapes.push(triangles);
     }
-    let lands = site.lands.iter().zip(&site.bores);
-    for (land, bore) in lands.filter(|(l, _)| !l.number.is_empty()) {
+    let mut owners = Vec::new();
+    for land in footprint.lands.iter().filter(|l| !l.number.is_empty()) {
         let on = land.bounds();
         // The triangles are looked at only where the box of the part says that they can matter: a grid
         // has thousands of balls, and each land one of them.
-        let owners: Vec<usize> = if let Some(bore) = bore {
-            let goes_through =
-                |i: usize| out[i].min[2] < -CONTACT && in_bore(shapes[i].as_ref(), bore);
-            (0..shapes.len())
-                .filter(|&i| within(&out[i], on) || goes_through(i))
-                .collect()
+        if let Some(bore) = Bore::of_land(land) {
+            let hole = bore.bounds();
+            let goes_through = |i: usize| {
+                out[i].min[2] < -CONTACT
+                    && over(&out[i], hole)
+                    && in_bore(shapes[i].as_ref(), &bore)
+            };
+            owners.extend((0..shapes.len()).filter(|&i| within(&out[i], on) || goes_through(i)));
         } else {
             // The body may reach as low as the contacts: the smallest part there is the contact.
             let volume = |i: usize| {
@@ -179,14 +174,14 @@ pub(crate) fn describe_at<T: AsRef<[Triangle]>>(
                     .map(|k| out[i].max[k] - out[i].min[k])
                     .product::<f64>()
             };
-            (0..shapes.len())
-                .filter(|&i| out[i].min[2] <= CONTACT && over(&out[i], on))
-                .filter(|&i| touches(shapes[i].as_ref(), on))
-                .min_by(|&a, &b| volume(a).total_cmp(&volume(b)))
-                .into_iter()
-                .collect()
-        };
-        for i in owners {
+            owners.extend(
+                (0..shapes.len())
+                    .filter(|&i| out[i].min[2] <= CONTACT && over(&out[i], on))
+                    .filter(|&i| touches(shapes[i].as_ref(), on))
+                    .min_by(|&a, &b| volume(a).total_cmp(&volume(b))),
+            );
+        }
+        for i in owners.drain(..) {
             if !out[i].pads.contains(&land.number) {
                 out[i].pads.push(land.number.clone());
             }
@@ -256,9 +251,7 @@ mod file {
     use ecad_model::board::{Board, Model3d, ModelFormat, ModelSource};
     use pcb_scene3d::step::{StepPart, parts, recolor};
 
-    use super::{
-        Color, Footprint, ModelError, ModelReason, Part, Rgba, Site, describe_at, resolve,
-    };
+    use super::{Color, Footprint, ModelError, ModelReason, Part, Rgba, describe, resolve};
 
     /// The parts of a STEP file as [`place`](crate::supplied::place) put it on the footprint,
     /// in the colours it has now. The same file always gives the same ids.
@@ -269,7 +262,11 @@ mod file {
     /// # Errors
     /// When the model is not a STEP file, or does not read.
     pub fn of_supplied(model: &Model3d, footprint: &Footprint) -> Result<Vec<Part>, ModelError> {
-        of_supplied_at(model, &Site::of(footprint))
+        let ModelSource::Embedded { name, data } = &model.source else {
+            return Err(ModelError::not_embedded());
+        };
+        let found = read_step(name, model.format, data)?;
+        Ok(placed(&found, &[], model, footprint))
     }
 
     /// Like [`of_supplied`], on a footprint that a library reader gave, by the holes its pads
@@ -278,15 +275,7 @@ mod file {
     /// # Errors
     /// As [`of_supplied`].
     pub fn of_supplied_on_board(model: &Model3d, board: &Board) -> Result<Vec<Part>, ModelError> {
-        of_supplied_at(model, &Site::of_board(board))
-    }
-
-    fn of_supplied_at(model: &Model3d, site: &Site) -> Result<Vec<Part>, ModelError> {
-        let ModelSource::Embedded { name, data } = &model.source else {
-            return Err(ModelError::not_embedded());
-        };
-        let found = read_step(name, model.format, data)?;
-        Ok(placed(&found, &[], model, site))
+        of_supplied(model, &crate::edit::outline(board))
     }
 
     /// The parts of a file where `model` puts them. `colors` go before the file's own, one for each
@@ -295,14 +284,14 @@ mod file {
         found: &[StepPart],
         colors: &[Option<Rgba>],
         model: &Model3d,
-        site: &Site,
+        footprint: &Footprint,
     ) -> Vec<Part> {
         let shapes = found.iter().enumerate().map(|(k, p)| {
             let triangles = super::where_put(model, &p.mesh);
             let color = colors.get(k).copied().flatten().or(p.color);
             (p.id.clone(), p.name.clone(), color, triangles)
         });
-        describe_at(shapes.collect(), site)
+        describe(shapes.collect(), footprint)
     }
 
     /// Writes the colours of a spec into the STEP file that `found` was read from. Also returns the

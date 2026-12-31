@@ -171,6 +171,26 @@ fn holes_beside_the_middle_of_their_copper() {
     assert!((lo[0] + 3.24).abs() < 1e-9 && (hi[0] + 0.64).abs() < 1e-9);
 }
 
+/// FP-EDIT-4.1: the drill is on the board grid even at a non-orthogonal angle.
+#[test]
+fn rounding_the_drill_keeps_the_copper_centered_on_the_pad() {
+    let drill = Drill {
+        diameter: mm(0.6),
+        plated: true,
+        offset: Point::from_mm(0.5, 0.0),
+        ..Drill::default()
+    };
+    let p = Pad {
+        rotation: 45.0,
+        ..through("1", [0.0; 2], [2.0; 2], drill)
+    };
+    let fp = outline(&board(vec![p]));
+    let land = &fp.lands[0];
+    assert_eq!(land.center, [0.353_553; 2]);
+    let [lo, hi] = land.bounds();
+    assert!((0..2).all(|k| (lo[k] + hi[k]).abs() < 1e-12));
+}
+
 /// Blades in slots, such as the shell tabs of a connector, whatever way the slot is stated.
 #[test]
 fn blades_go_into_slots() {
