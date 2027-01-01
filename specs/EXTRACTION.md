@@ -153,11 +153,17 @@ are read from `table::Page` values. These come from a PDF with the feature `pdf`
   was looked for: `DraftError` tells `Nothing` from a page that does not read. When there is a drawing
   that cannot be read, a table is taken instead, with a note of why.
 - **FP-PDF-4.9** `drawing::draft_at` does so for the page of an open document that has the outline, and
-  reads that page and the two behind it, where makers put the board layout and the stencil.
+  reads that page and the two behind it, where makers put the board layout and the stencil. One of those
+  two that does not read is left out with a note, and is the error only when nothing was found.
 - **FP-PDF-4.10** A draft has what the document gives. It has no markings and no values: what is printed on
   a part is up to the caller.
 - **FP-PDF-4.11** Every note has a code of the module `codes`, and names the rows or the page it is about.
 
+- **FP-PDF-4.12** The first drawing that reads is taken, of at most 8 that are tried. A note names the codes
+  and pages of the others, and another why one in front of it was not read.
+- **FP-PDF-4.13** A page with more than 20,000 pieces of coloured lines of one kind, 100,000 places where
+  they can cross, 1000 numbers, 500 tolerances or 64 ways to fit the bottom view is no drawing that is read:
+  the error is `DraftError::Unreadable`.
 ## Known gaps
 
 - Scanned pages have no words and cannot be read. There is no text recognition.

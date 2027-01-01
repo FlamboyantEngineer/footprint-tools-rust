@@ -193,6 +193,27 @@ fn a_drawing_is_read_from_its_page() {
     assert!(e.to_string().contains("no page 3"), "{e}");
 }
 
+/// FP-PDF-4.9: a page behind the named one that does not read is left out with a note.
+#[test]
+fn a_page_behind_the_named_one_can_be_unreadable() {
+    let bytes = document(&[&soic_page(), "/X Do", ""], X, &bomb(9));
+    let doc = Document::open(bytes).expect("opens");
+    let (spec, notes) = drawing::draft_at(&doc, 1, "ax100.pdf").expect("the table");
+    assert_eq!(spec.dims.get("D").and_then(|d| d.nom), Some(4.9));
+    let said = (notes.iter()).filter(|n| n.code == footprint_tools::codes::PAGE_UNREAD);
+    let said: Vec<&str> = said.map(|n| n.message.as_str()).collect();
+    assert!(
+        said.first()
+            .is_some_and(|n| n.contains("page 2 draws too much")),
+        "{said:?}"
+    );
+    // Without anything on the named page, the one behind it is why nothing was found.
+    let bytes = document(&["", "/X Do"], X, &bomb(9));
+    let doc = Document::open(bytes).expect("opens");
+    let e = drawing::draft_at(&doc, 1, "ax100.pdf").expect_err("nothing");
+    assert!(e.to_string().contains("page 2 draws too much"), "{e}");
+}
+
 #[cfg(feature = "pdf-render")]
 mod pictures {
     use super::*;
