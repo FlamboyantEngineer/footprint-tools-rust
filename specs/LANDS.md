@@ -32,8 +32,9 @@ table or section behind each value. Earlier versions took their goals from KiCad
 - **FP-LAND-1.7** A four-sided package has its own `Z` and `G` across X and across Y.
 - **FP-LAND-1.8** `footprint.ipc.fabrication` (`F`) and `placement` (`P`), which IPC-7352 leaves out, are
   0 by default. When given, `Z` and `X` grow and `G` shrinks by `sqrt(C² + F² + P²) - C`, where `C` is
-  the tolerance of that dimension.
-
+  the tolerance of that dimension. So do the lands of J-leads (1.9), and those around a terminal (1.10) by
+  that much in both directions. Balls, plated holes and rings have no fillets: `F` and `P` do nothing there, and a
+  note says so.
 - **FP-LAND-1.9** The tip of a J-lead is under the body, so its toe goal is the inner fillet: `Z` is
   the greatest overall span plus two heel goals, and `G` the least contact span less two toe goals.
 - **FP-LAND-1.10** A terminal wholly under its body (`dfn`, `LGA`) and the metal of a `tab` have a land
@@ -112,8 +113,10 @@ What the symbols of each family are:
 - **FP-LAND-4.3** The lands of neighbouring leads are at least 0.125 mm apart: a row whose side fillets
   leave less gets narrower lands. The lands beside the corners of a four-sided no-lead package or `LCC`
   are shortened under it, and the facing ends of a chip's, `chip_array`'s, `dfn`'s or no-lead package's lands
-  moved apart, for the same 0.125 mm, as those of a `chip_feedthrough` on both axes. Its lands at the ends stay
-  0.2 mm from those on the sides: the ones get shorter and the others narrower, each by half of what lacks. The neighbouring lands of a `chip_array` are 0.2 mm apart, for a line of solder mask. The facing lands of a `molded_flat` stay 0.2 mm apart, and the leads of a `tab` 0.2 mm from
+  moved apart, for the same 0.125 mm, as those of a `chip_feedthrough` on both axes. Lands face each other across the middle of the
+  package when they are also less than that apart in the other direction, and each of the two gives half of what lacks. The lands at the ends of a
+  `chip_feedthrough` stay
+  0.2 mm from those on the sides: the ones get shorter and the others narrower, each by half of what lacks. The neighbouring lands of a `chip_array` are 0.2 mm apart, for a line of solder mask. The facing lands of a `molded_flat` stay 0.2 mm apart, the land of the plate of a `SOTFL` 0.2 mm from that of the lead across from it, and the leads of a `tab` 0.2 mm from
   its land. A note says so.
 - **FP-LAND-4.4** Drawn lands and `pins` are not moved. Nothing else is moved for clearance.
   Lands of different numbers that overlap or touch are not an error: one note names up to ten pairs of them.

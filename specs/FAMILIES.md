@@ -139,13 +139,14 @@ rows with a label for a form.
 `E` runs along X, across the leads, and `D` along Y in every family. See 7.15 for the prefixes.
 
 - **FP-FAM-7.1** `melf` is a cylinder between two metal caps of the length `t`. A `DIOMELF` has a band at
-  pin 1, the cathode. Caps that meet are an error, and so are terminals of a `can` that do.
+  pin 1, the cathode. Caps that meet are an error, and so are terminals of a `can` that do or that begin outside its base.
 - **FP-FAM-7.2** `can` stands on a base with two flat leads under it. `CAPAE` is a round can of the
   diameter `D1`, with the corners of the base cut at pin 1, the positive lead, and a dark half moon
-  at the other. The other corners of the base stand up around the can. `XTAL` is an oblong can with
+  at the other. The other corners of the base stand up around the can. A `D1` over
+  the shorter side of the base is an error. Under a base that stands higher than the leads are thick, they rise into it. `XTAL` is an oblong can with
   a rounded top edge, on a flange and a plastic base whose corners stand up. `INDS` is a shielded
   inductor, see 7.13.
-- **FP-FAM-7.3** `dfn` has its terminals wholly under the body, `e` apart along X from centre to
+- **FP-FAM-7.3** `dfn` has its terminals wholly under the body, or else it is an error, `e` apart along X from centre to
   centre and `e1` along Y. Numbers run counter-clockwise from the top left. With three, the single
   terminal is 3, on the right, and `L1` by `b1`. With two, `L1` is the length of terminal 1. `e2` is the
   distance from the middle of the body to the terminals on the right, by default half of `e`. `b3` and
@@ -156,7 +157,8 @@ rows with a label for a form.
 - **FP-FAM-7.4** `chip_array` has concave terminals up the sides of a ceramic body. They are flat
   end caps when the prefix ends in `CAF`, `SF`, `CAXE` or `CAXS`. `b1` is the width of those in the
   corners, which grow towards the end of the body. With two terminals `e` is not read. Terminals
-  that reach past the end of the body are an error. `RES` has a black glaze between its terminals. A
+  that reach past the end of the body are an error. `RES` has a black glaze between its terminals, whose top is at `A`. Flat terminals end 0.01 mm
+  below that, and at `A` without a glaze. A
   concave terminal is metal under and over the body with a plated half hole between, of the radius
   `R` or by default a share of its width. Convex terminals (`CAX`) are the parts of the end that
   stand between round recesses. Diodes, bridges and LEDs on a small board are of this family too:
@@ -188,10 +190,12 @@ rows with a label for a form.
   wide, by default `D2`, and it is `c2` thick, by default as the leads. `c2` that is not less than the
   body's height is an error. The land is as wide as the widest of these and `D4`. `D4` and `b4` together are
   wings at the inner end of the tab, `b4` long and `D4` over both, that show at the sides of the body.
-  The underside of the tab is level with that of the body, but at most 0.095 mm above the board. `b2`
+  The underside of the tab is level with that of the body, but at most 0.095 mm above the board, and it goes up to a body
+  that stands higher than the tab is thick. `b2`
   and `L2` together are the width of the leads next to the body and how far they have it. A lead that
   the pin map leaves out keeps a stub at the body, `b5` wide, by default as the leads there, and `L4`
-  long, by default `L2` or 35 % of what stands out of the body, at most 1 mm.
+  long, by default `L2` or 35 % of what stands out of the body, at most 1 mm. A stub of a flat lead is clear of the
+  board by a third of its thickness.
 - **FP-FAM-7.10** `grid_array` has round contacts, or square ones with `square`. `BGAS` has balls, `CGA`
   columns, `PCGA` square pillars, `LGA` flat lands and `PGA` pins through the board. `staggered` leaves
   out every other position, and those of `BGAS` are always staggered: a full grid of balls is a `bga`. Positions are named as those of a BGA.
@@ -223,7 +227,8 @@ rows with a label for a form.
   `LCC` has a half hole of the radius `R`, lined with metal, at each terminal, and cut corners: `h1` at pin
   1 and `h` at the others, by default 0.38 and 1.02 mm, less where the terminals need the room. A `CQFP`,
   is two upright slabs of ceramic with the leads
-  sealed in glass between them, and a lid.
+  sealed in glass between them, and a lid. Each slab is at least as thick as the glass is over or under the leads: where
+  `body.lead_exit` or `body.parting` leaves less, the leads leave the body as near to it as that allows, with a note.
 - **FP-FAM-7.15** `Family::prefixes` lists the prefixes that a family knows. Letters are capitals: another
   case of a known prefix is an error. In `small_outline`, `chip_carrier`, `grid_array`, `dual_in_line`, `header`
   and `chip_array`, by its end, the prefix chooses the leads, and one that is not known is an error. In the

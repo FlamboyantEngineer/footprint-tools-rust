@@ -52,5 +52,6 @@ mod solid_standoff;
 mod solid_step;
 mod standoffs;
 mod supplied;
+mod terminals;
 mod two_leads;
 mod wettable;
