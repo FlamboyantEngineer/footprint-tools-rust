@@ -42,8 +42,6 @@ All writers return bytes or text and cannot fail. Heights are measured from the 
   other solids, such as the ends of leads in a body, and solids inside others. A face that is partly
   inside is cut back where that takes no more triangles. Clear solids and ink hide nothing. STEP and STL
   keep every solid closed, because programs that measure or cut a part need that.
-- **FP-FILE-1.8** The colour of a plating ([FP-BODY-1.11](MODELS.md)) in STEP, and its material in VRML, has the id of the
-  finish as its name, so that the 3D viewers show it as that. glTF has its metalness and roughness.
 - **FP-FILE-1.9** `export::step::write` stores matching metal `pin_*` solids once in a STEP assembly.
   Each occurrence has the original pin name and a placement. Pins may differ by a translation or
   a quarter turn, half turn or three-quarter turn about Z. Shape, colour, opacity and plating must
@@ -51,6 +49,8 @@ All writers return bytes or text and cannot fail. Heights are measured from the 
   stays flat. `export::step::write_flat` always writes separate solids in model order for tools
   that need an independent solid id for each pin. Every product has an id of its own: where several
   shapes have one name, those after the first get `_2`, `_3` and so on behind it, and keep the name.
+- **FP-FILE-1.10** The colour of a plating ([FP-BODY-1.11](MODELS.md)) in STEP, and its material in VRML, has the id of the
+  finish as its name, so that the 3D viewers show it as that. glTF has its metalness and roughness.
 
 ## 2. Footprint drawing
 

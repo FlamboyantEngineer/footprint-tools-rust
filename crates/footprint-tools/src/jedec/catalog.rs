@@ -577,7 +577,7 @@ const KINDS: &[(&str, &[Row])] = &[
                 "D2PAK",
                 "TO-263",
                 More(
-                    &["TO-263-*", "TS-005-AA"],
+                    &["TO-263-*", "SOT-426", "TS-005-AA"],
                     &[("Three leads, 2.4 mm pitch", "TO240P1050X240-3N")],
                 ),
             ),

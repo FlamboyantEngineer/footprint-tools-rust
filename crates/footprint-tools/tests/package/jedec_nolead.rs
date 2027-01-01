@@ -308,7 +308,7 @@ fn a_lead_under_a_turned_pad_is_turned() {
 
 #[test]
 fn names_of_outlines_with_their_own_pads_are_read() {
-    // FP-NAME-2.6
+    // FP-NAME-2.7
     for (id, name) in [
         ("MO-364-A", "TRXDFN600X500X110-3M"),
         ("TO-276-AA", "TRXLCC1016X752X315-3N"),
