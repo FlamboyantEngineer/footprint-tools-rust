@@ -176,3 +176,17 @@ sharper. The picture itself has at most 4096 a side. `Document::with_limits` set
 - `edit::diff`: the differences of two footprints as data.
 - `Solid::joined`: one solid of several that overlap or touch.
 - `elements::Kind::{ALL, name}`.
+
+### Corrections
+
+- Dimension tables: numbers of notes no longer replace a size, and inches in brackets are not read as millimetres.
+  Ranges such as `4.80-5.00`, limits such as `+0.10 -0.05` and rows such as `D/E` are read. Rows that do not read or
+  make no sense are named in a note, and an unnamed unit always is.
+- A table with columns for several variants of a package says so (`codes::TABLE_VARIANTS`), and the first is read.
+- Words of a PDF: a lowered index belongs to its symbol, as in `D2`, and a raised footnote mark is no digit of a number.
+- A datasheet with several package drawings gives the first that reads, and names the others
+  (`codes::DRAWING_ELSEWHERE`). Tables and drawings that would take minutes are refused or read in seconds.
+- `drawing::draft_at` reads a page also when one behind it is unreadable (`codes::PAGE_UNREAD`).
+- `pdf::Document::file_bytes` gives `BadFile` for a file that is cut off or packed in an unknown way.
+- `datasheet::same_revision` knows `REV0` and `RevB`.
+- `fptool` refuses an empty `--model`, and a `--lib` that is empty or names a folder. `extract --out` makes the folder.
