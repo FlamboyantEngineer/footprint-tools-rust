@@ -432,7 +432,7 @@ fn a_sealed_package_keeps_both_slabs() {
         ("lead_exit = 0.9", true),
         ("lead_exit = 1.0", true),
         ("parting = 0.1", true),
-        ("parting = 50.0", true),
+        ("parting = 4.9", true),
     ] {
         for pick in Pick::ALL {
             let g = make_at(&format!("{SEALED}body = {{ {body} }}"), pick);

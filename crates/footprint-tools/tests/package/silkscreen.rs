@@ -26,9 +26,8 @@ fn lines(fp: &Footprint) -> Vec<[[f64; 2]; 2]> {
 /// does not, on the board and on the part.
 #[test]
 fn every_outline_has_one_footprint_for_all_picks() {
-    // The lands of a block at a right angle are tested with the standoffs.
     let all = jedec::outlines().iter();
-    for outline in all.filter(|o| !o.id.contains("RIGHT-ANGLE")) {
+    for outline in all {
         let spec = Spec {
             jedec: Some(outline.id.clone()),
             ..Spec::default()
