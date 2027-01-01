@@ -593,7 +593,9 @@ fn rest(board: &Board) -> Board {
         own.analysis_models.clear();
         let text = own.description().to_owned();
         let tells = |key: &str| key.to_ascii_lowercase().ends_with("description");
-        (own.properties).retain(|key, value| !(tells(key) && *value == text));
+        // Many files have the text in one place and another that is empty. An edit fills both.
+        let said = |value: &String| value.is_empty() || *value == text;
+        (own.properties).retain(|key, value| !(tells(key) && said(value)));
     }
     Board {
         components,
