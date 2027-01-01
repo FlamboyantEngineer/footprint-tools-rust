@@ -192,3 +192,5 @@ sharper. The picture itself has at most 4096 a side. `Document::with_limits` set
 - With `inside`: no lead touches metal of another pin in a TO-3P, a crystal with three leads or a can with little room, the
   die of a DIP as wide as its rows is in its body, flat leads under a higher body go on in it, and the tab of a can is
   one solid with its flange. A lead is always one solid.
+- `elements`: the shoulder of a DIP lead is out of reach of solder without an `inside` too, and a lead with the number of
+  another lead or of the exposed pad has its own kind and surfaces.
