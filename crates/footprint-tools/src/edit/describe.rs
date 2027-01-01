@@ -7,6 +7,7 @@ use ecad_model::geometry::{Coord, to_mm};
 use serde::Serialize;
 
 use super::corner_ratio;
+use super::pieces::{Pieces, is_opening};
 use crate::shape::Primitive;
 use crate::spec::is_default;
 
@@ -60,7 +61,8 @@ pub struct PadDescription {
     pub number: String,
     /// Pad center. To locate the drill, add the hole offset rotated by the pad rotation.
     pub center: [f64; 2],
-    /// Width and height before rotation. For a custom shape those of its anchor.
+    /// Width and height before rotation. For a custom shape, and one of copper areas as Altium has it,
+    /// those of its anchor.
     pub size: [f64; 2],
     /// Degrees counter-clockwise.
     #[serde(skip_serializing_if = "is_default")]
@@ -68,7 +70,8 @@ pub struct PadDescription {
     /// Shape, by its [name](PadShape::as_str): those of [`Outline`](super::Outline) for the shapes an
     /// edit can give.
     pub shape: &'static str,
-    /// An edit cannot give this shape, and changes the size only along with another one.
+    /// An edit cannot give this shape, and changes the size only along with another one, or not at all
+    /// where the copper is areas beside the pad.
     #[serde(skip_serializing_if = "is_default")]
     pub own_shape: bool,
     /// Corner radius of a rounded rectangle, as a part of the shorter side.
@@ -89,7 +92,7 @@ pub struct PadDescription {
     /// Its hole is not plated.
     #[serde(skip_serializing_if = "is_default")]
     pub unplated: bool,
-    /// An opening in the mask or stencil without a number, copper or drill.
+    /// An opening in the mask or stencil, without copper or drill.
     #[serde(skip_serializing_if = "is_default")]
     pub opening: bool,
 }
@@ -173,7 +176,8 @@ fn corner(pad: &Pad) -> Option<f64> {
     Some(rounded.into_iter().find(same).unwrap_or(ratio))
 }
 
-fn pad(p: &Pad) -> PadDescription {
+/// A pad; `has_areas` when its copper is areas beside it.
+fn pad(p: &Pad, has_areas: bool) -> PadDescription {
     let hole = p.drill.as_ref();
     let slot = hole.and_then(super::slot);
     PadDescription {
@@ -182,7 +186,8 @@ fn pad(p: &Pad) -> PadDescription {
         size: [to_mm(p.size.width), to_mm(p.size.height)],
         rotation: p.rotation,
         shape: p.shape.as_str(),
-        own_shape: !p.layer_overrides.is_empty()
+        own_shape: has_areas
+            || !p.layer_overrides.is_empty()
             || matches!(
                 p.shape,
                 PadShape::Chamfered { .. }
@@ -198,7 +203,7 @@ fn pad(p: &Pad) -> PadDescription {
             .filter(|d| (d.offset.x, d.offset.y) != (0, 0))
             .map(|d| [to_mm(d.offset.x), to_mm(d.offset.y)]),
         unplated: p.kind == PadKind::NonPlated,
-        opening: super::is_opening(p),
+        opening: is_opening(p),
     }
 }
 
@@ -219,6 +224,7 @@ fn drawing((index, g): (usize, &Graphic)) -> DrawingDescription {
 /// What a footprint that a library reader gave has, in the names and units of an edit: the
 /// counterpart of [`apply`](super::apply).
 pub fn describe(board: &Board) -> FootprintDescription {
+    let pieces = Pieces::of(board);
     let component = board.components.first();
     let models = |of: fn(&Component) -> &Vec<Model3d>| {
         let own = component.iter().flat_map(|c| of(c));
@@ -227,7 +233,9 @@ pub fn describe(board: &Board) -> FootprintDescription {
     FootprintDescription {
         name: component.map(|c| c.footprint.clone()).unwrap_or_default(),
         description: component.map_or("", Component::description).to_owned(),
-        pads: board.pads.iter().map(pad).collect(),
+        pads: (board.pads.iter().enumerate())
+            .map(|(k, p)| pad(p, pieces.has_areas(k)))
+            .collect(),
         drawings: board.graphics.iter().enumerate().map(drawing).collect(),
         models: models(|c| &c.models),
         analysis_models: models(|c| &c.analysis_models),

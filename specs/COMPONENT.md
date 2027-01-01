@@ -101,7 +101,7 @@ A manufacturer's model for a generated footprint is [another thing](SUPPLIED-MOD
 - **FP-COMP-4.9** At most 4096 parts, 4 million triangles and 256 MiB a file. Placed parts lie within
   500 mm of the origin.
 - **FP-COMP-4.10** `Pinout::of_board` makes the pinout of a library footprint: a contact for each numbered
-  pad, as large as its copper or its hole, with its unplated holes. The first contact is `1` or `A1`, or
+  pad with copper, as large as that or its hole, with its unplated holes. The first contact is `1` or `A1`, or
   else the first pad.
 - **FP-COMP-4.11** `of_model` gives the embedded model of a library footprint as a view: a mesh for each part
   of a STEP file, or for each look of a VRML file, in the frame of the file, with the number of the one pad that it

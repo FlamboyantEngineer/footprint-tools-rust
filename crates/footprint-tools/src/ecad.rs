@@ -12,6 +12,7 @@ use ecad_model::geometry::{
 };
 use ecad_model::layer::{Layer, LayerSpan, Side};
 
+use crate::edit::Pieces;
 use crate::footprint::{self, Draw, FieldRole, Footprint};
 use crate::inside;
 use crate::model::Model;
@@ -101,10 +102,7 @@ pub fn pads(l: &Land) -> Vec<Pad> {
         } else {
             LayerSpan::on(Layer::TOP_COPPER)
         }),
-        mask: match (through, &l.mask) {
-            (true, _) => [true, true],
-            (false, mask) => [mask.is_none(), false],
-        },
+        mask: [l.mask.is_none(), through && l.mask.is_none()],
         paste: [!through && l.paste.is_none(), false],
         mask_margin: l.mask_margin.map(mm),
         paste_margin: (l.paste_margin != 0.0 && l.paste.is_none()).then(|| mm(l.paste_margin)),
@@ -125,7 +123,8 @@ pub fn pads(l: &Land) -> Vec<Pad> {
             shape: pad_shape(&o),
             size: size(o.size),
             copper: None,
-            mask: [mask, false],
+            // A hole opens the mask on both faces.
+            mask: [mask, mask && through],
             paste: [paste, false],
             mask_margin: mask.then_some(0),
             ..Pad::default()
@@ -391,24 +390,27 @@ pub(crate) fn pad_bounds(p: &Pad) -> BBox {
     b
 }
 
-/// Size used to choose among pads with the same number, independent of rotation.
-pub(crate) fn pad_area(pad: &Pad) -> i128 {
-    i128::from(pad.size.width) * i128::from(pad.size.height)
-}
-
 /// Writes the number of every pad on it, in place of the texts on the board, for a picture in which
 /// the pins are compared with a datasheet. Of several pads with one number, as an exposed pad and
 /// its vias, the largest gets it.
 pub fn number_pads(board: &mut Board) {
-    let mut largest: BTreeMap<&str, &Pad> = BTreeMap::new();
-    for pad in board.pads.iter().filter(|p| !p.number.is_empty()) {
-        let best = largest.entry(&pad.number).or_insert(pad);
-        if pad_area(pad) > pad_area(best) {
-            *best = pad;
+    let pieces = Pieces::of(board);
+    let mut largest: BTreeMap<&str, (i128, usize)> = BTreeMap::new();
+    for (k, pad) in board.pads.iter().enumerate() {
+        if pad.number.is_empty() || pieces.is_owned(k) {
+            continue;
+        }
+        let area = pieces.area(board, k);
+        let best = largest.entry(&pad.number).or_insert((area, k));
+        if area > best.0 {
+            *best = (area, k);
         }
     }
-    let texts = largest.into_values().map(|pad| {
-        let height = (pad.size.width.min(pad.size.height) * 7 / 10).clamp(mm(0.15), mm(0.8));
+    let texts = largest.into_values().map(|(_, k)| {
+        let pad = &board.pads[k];
+        let ([lo, hi], _) = pieces.copper(board, k);
+        let side = mm((hi[0] - lo[0]).min(hi[1] - lo[1]));
+        let height = (side * 7 / 10).clamp(mm(0.15), mm(0.8));
         let text = centered(&pad.number, pad.position, height, height / 7);
         BoardText {
             role: TextRole::Plain,

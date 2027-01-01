@@ -11,7 +11,8 @@ Main tests: [`tests/package/settings.rs`](../crates/footprint-tools/tests/packag
   round or half-round body, the flange of a TO-3 and a power inductor, with its rounded or cut corners,
   have their own outline.
 - **FP-ART-1.2** The silkscreen, by default, is the body outline moved out by half the pen, `footprint.silk_width`
-  wide (else the setting `silk_width`, 0.12 mm). It is cut wherever it would come within `footprint.silk_clearance` (0.2 mm) of the
+  wide (else the setting `silk_width`, 0.12 mm). A shape other than a rectangle that the pen covers has no
+  outline. It is cut wherever it would come within `footprint.silk_clearance` (0.2 mm) of the
   bounds of a land or a hole. Pieces up to 0.4 mm, or twice the pen, are left out.
 - **FP-ART-1.3** The silkscreen's pin 1 corner is angled, as large as the fabrication outline's or as
   the lands leave room for, down to 0.2 mm. The setting `silk_pin1_corner` turns it off.
@@ -22,12 +23,14 @@ Main tests: [`tests/package/settings.rs`](../crates/footprint-tools/tests/packag
   the top left, whether ball A1 is there or not. A header or socket has no dot: its angled corner
   shows pin 1, also where the first pin is removed, or on a box header the key of 1.16. A DFN or `dfn` has two lines around the outer
   corner of pin 1's land in place of the dot and of the angled corner. In the box of 1.12 it keeps
-  the angled one. The angled corners of 1.1 and 1.3 are at the corner of the body where pin 1 is.
+  the angled one. The angled corners of 1.1 and 1.3 are at the corner of the body where pin 1 is. That is told
+  by the largest body, whatever the pick, for the mark on the 3D model too.
 - **FP-ART-1.14** A diode that lies on the board with a band at its cathode has a filled area as wide as
   that band, at its place and across the body, in place of the dot and the angled corner.
 - **FP-ART-1.15** A radial electrolytic capacitor has a plus sign, 1 mm wide, in place of the dot: at the
-  upper left of the can, or left of the box of 1.12. With the setting `silk_polarity` at `half`, the
-  half of the can on the side of the negative lead is filled instead. The lands cut both this and the
+  upper left of the can, or left of the box of 1.12. Where a land or a hole is within the silkscreen clearance
+  there, it is further along that side of the can. Without any place it is left out, with a note. With the setting `silk_polarity` at `half`, the
+  half of the can on the side of the negative lead is filled instead. The lands cut that half and the
   area of 1.14.
 - **FP-ART-1.16** The outline of a box header has no angled corner on the silkscreen. It goes in around
   the opening for the key of the plug, which is on the side of pin 1, or at the mating end of one at a

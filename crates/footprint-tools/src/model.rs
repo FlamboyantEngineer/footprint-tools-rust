@@ -220,20 +220,30 @@ pub fn build(
 ) -> Model {
     let leads = pkg.leads();
     let leads = leads.map(|(number, lead)| own_solid(number, lead, &pkg.body, palette));
-    build_on(pkg, leads.collect(), pin1, markings, values, palette)
+    let mirror = pin1_mirror(pkg, &pkg.body);
+    build_on(
+        pkg,
+        leads.collect(),
+        pin1,
+        mirror,
+        markings,
+        values,
+        palette,
+    )
 }
 
-/// Builds the model with the solids that [`leads`] made.
+/// Builds the model with the solids that [`leads`] made. `mirror` is the corner of pin 1 as [`pin1_mirror`]
+/// gives it.
 pub(crate) fn build_on(
     pkg: &Package,
     leads: Vec<Option<Solid>>,
     pin1: &Pin1Mark,
+    mirror: [f64; 2],
     markings: &[Marking],
     values: &BTreeMap<String, String>,
     palette: Palette,
 ) -> Model {
     let b = &pkg.body;
-    let mirror = pin1_mirror(pkg);
     let mut solids = body_solids(b, palette, mirror);
     for ((number, lead), own) in pkg.leads().zip(leads) {
         if let Lead::Formed { shapes, .. } = lead {

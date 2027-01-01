@@ -35,7 +35,7 @@ use crate::seat::{self, even, nm};
 ///
 /// # Errors
 /// When the footprint has something a recommendation cannot hold: thermal vias, several
-/// lands with one number, or a mask opening of another shape than its land. Whether the rest keeps every rule is for
+/// lands with one number, a mask opening of another shape than its land, or paste that is larger than its land. Whether the rest keeps every rule is for
 /// [`super::build`] to say.
 pub fn from_generated(made: &Generated) -> Result<Spec, Error> {
     let fp = &made.footprint;
@@ -81,6 +81,13 @@ pub fn from_generated(made: &Generated) -> Result<Spec, Error> {
                 Rule::Shape,
                 subject(),
                 "a recommendation holds no mask opening of another shape than its land",
+            ));
+        }
+        if l.drill.is_none() && l.paste.is_none() && nm(l.paste_margin) > 0 {
+            return Err(Error::new(
+                Rule::Opening,
+                subject(),
+                "a recommendation holds no paste that is larger than its land",
             ));
         }
         let turn = l.rotation.rem_euclid(360.0);

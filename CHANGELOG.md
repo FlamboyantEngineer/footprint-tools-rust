@@ -230,3 +230,17 @@ sharper. The picture itself has at most 4096 a side. `Document::with_limits` set
   one solid with its flange. A lead is always one solid.
 - `elements`: the shoulder of a DIP lead is out of reach of solder without an `inside` too, and a lead with the number of
   another lead or of the exposed pad has its own kind and surfaces.
+- `edit::apply` treats a pad that an Altium library holds as several items (a small pad, copper areas, mask and paste
+  regions) as one: all of it moves, turns, is copied and goes. An edit that cannot be followed is refused.
+- An opening follows the pad on its own face, one with the number of its pad is no contact any more, and the largest
+  pad of a number is the one with the most copper.
+- A model of another format than STEP that gets colours in a footprint is a STEP model there.
+- `edit::changes` and `edit::diff` tell of copper areas, tracks, vias, holes, texts and other settings too:
+  `Change::Items` and `Change::Settings`.
+- The pin 1 mark of a part with its leads beside the body, such as a SIP, is on one side for every pick.
+- A free-form pad with a hole and a mask opening of its own opens only that, on both faces.
+- The plus sign of an electrolytic capacitor keeps clear of lands and holes; without a place it is left out, with the note
+  `footprint.silkscreen.polarity-left-out`.
+- A silkscreen pen wider than the body is no panic, and a courtyard is rounded outward also where the part lies on one side
+  of the origin.
+- `explicit::from_generated` refuses paste that is larger than its land; it was made as large as the land.

@@ -1,5 +1,8 @@
 //! The files of KiCad and Altium libraries.
 
+#[path = "library/edits.rs"]
+mod edits;
+
 use std::collections::BTreeMap;
 
 use ecad_model::board::{Model3d, ModelFormat};
