@@ -152,13 +152,18 @@ fn literature_suffix(word: &str) -> Option<&str> {
 /// Whether two texts name one revision: `Rev. C`, `REV C,` and `C` do.
 pub fn same_revision(a: &str, b: &str) -> bool {
     let mark = |text: &str| {
-        let text = text.trim().to_ascii_lowercase();
-        let word = (text.strip_prefix("revision"))
-            .or_else(|| text.strip_prefix("rev"))
-            // `Revo` is no label.
-            .filter(|rest| !rest.starts_with(char::is_alphanumeric))
-            .unwrap_or(&text);
-        word.trim_matches(|c: char| !c.is_alphanumeric()).to_owned()
+        let text = text.trim();
+        let behind = |label: &str| {
+            let start = text.get(..label.len())?;
+            let rest = &text[label.len()..];
+            // `Revo` is no label, and `RevB` is one with its mark.
+            let end = rest.trim_end_matches(|c: char| !c.is_ascii_alphanumeric());
+            let is_label = !rest.starts_with(char::is_alphanumeric) || is_mark(end);
+            (start.eq_ignore_ascii_case(label) && is_label).then_some(rest)
+        };
+        let word = (behind("revision").or_else(|| behind("rev"))).unwrap_or(text);
+        word.trim_matches(|c: char| !c.is_alphanumeric())
+            .to_lowercase()
     };
     let (a, b) = (mark(a), mark(b));
     !a.is_empty() && a == b
@@ -321,6 +326,14 @@ mod tests {
         assert!(!same_revision("Rev. C", "Rev. D"));
         assert!(!same_revision("Rev.", ""));
         assert!(!same_revision("Revo", "o"));
+        for (touching, mark) in [
+            ("REV0", "0"),
+            ("RevB", "Rev. B"),
+            ("Revision2", "REV 2"),
+            ("Rev1.2,", "1.2"),
+        ] {
+            assert!(same_revision(touching, mark), "{touching}");
+        }
     }
 
     /// FP-SHEET-1.3
