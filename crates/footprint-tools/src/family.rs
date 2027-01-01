@@ -211,29 +211,41 @@ pub fn generate(family: &Family, d: &Dims, pick: Pick, o: &Options) -> Result<Ra
 /// happens at pitches of 0.4 mm.
 fn part_neighbours(raw: &mut Raw, least: f64) {
     let mut noted = false;
+    // The least gap in the rows that are narrowed.
+    let mut left = f64::INFINITY;
     for side in [Side::Left, Side::Bottom, Side::Right, Side::Top] {
         let k = usize::from(side.out()[0] != 0.0);
         let row: Vec<usize> = (0..raw.slots.len())
             .filter(|i| raw.slots[*i].land.side == Some(side))
             .collect();
-        let gap = |w: &[usize]| {
-            let (a, b) = (&raw.slots[w[0]].land, &raw.slots[w[1]].land);
-            (a.center[k] - b.center[k]).abs() - f64::midpoint(a.size[k], b.size[k])
+        let least_gap = |slots: &[Slot]| {
+            let gap = |w: &[usize]| {
+                let (a, b) = (&slots[w[0]].land, &slots[w[1]].land);
+                (a.center[k] - b.center[k]).abs() - f64::midpoint(a.size[k], b.size[k])
+            };
+            row.windows(2).map(gap).fold(f64::INFINITY, f64::min)
         };
-        let gap = row.windows(2).map(gap).fold(f64::INFINITY, f64::min);
-        let less = least - gap;
+        let less = least - least_gap(&raw.slots);
         if less > 1e-6 {
-            for i in row {
-                let width = &mut raw.slots[i].land.size[k];
+            for i in &row {
+                let width = &mut raw.slots[*i].land.size[k];
                 *width = (*width - less).max(0.5 * *width);
             }
+            left = left.min(least_gap(&raw.slots));
             noted = true;
         }
     }
     if noted {
-        raw.notes.push(shorter(format!(
-            "the lands are narrower than their fillets ask for, to keep {least} mm between neighbours"
-        )));
+        let text = "the lands are narrower than their fillets ask for";
+        raw.notes.push(shorter(if left > least - 1e-6 {
+            format!("{text}, to keep {least} mm between neighbours")
+        } else {
+            let left = (left * 1000.0).round() / 1000.0;
+            format!(
+                "{text}, and only {left} mm of the {least} mm between neighbours are kept: a land stays \
+                 at least half as wide"
+            )
+        }));
     }
 }
 
