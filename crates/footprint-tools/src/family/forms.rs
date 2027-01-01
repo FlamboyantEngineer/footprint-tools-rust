@@ -116,6 +116,15 @@ pub(super) fn tipped(mut shape: Shape, at: [Tip; 2]) -> Shape {
 /// Least height of the narrow part of a J-lead above the board, mm.
 const NARROW: f64 = 1.0;
 
+/// How near to the middle of a part its thickest metal comes, mm: that of the other end is there too.
+const MIDDLE: f64 = 0.02;
+
+/// The inner end of the foot of a lead that is bent in under a part: at least as far in as its upright
+/// metal is thick.
+pub(super) fn foot_end(tip: f64, foot: f64, thickness: f64) -> f64 {
+    (tip - foot).min((tip - 1.1 * thickness).max(MIDDLE))
+}
+
 /// A terminal at the left end of a part and one at the right, `width` wide, on their lands.
 pub(super) fn two_ends(
     width: f64,
@@ -213,7 +222,9 @@ impl Place {
         if let [first, .., last] = &mut foot[..] {
             (first[1], last[1]) = (bend, round);
         }
-        let top = bent(&[[edge - 0.2, exit], [line, exit], [line, bend]], 1.5 * t);
+        // Far enough in for the bend to go around the thickness.
+        let start = (edge - 0.2).min(line - 1.1 * t);
+        let top = bent(&[[start, exit], [line, exit], [line, bend]], 1.5 * t);
         let shapes = if let Some(width) = shoulder {
             let wide = Place { width, ..self };
             vec![self.strip(&foot, t), wide.strip(&top, t)]
@@ -229,12 +240,15 @@ impl Place {
     pub fn inward(self, edge: f64, tip: f64, foot: f64, exit: f64, thickness: f64) -> Lead {
         let t = thickness;
         let line = tip - t / 2.0;
+        // Every run is long enough for its bends to go around the thickness, and the upper one is clear
+        // of the foot.
+        let exit = exit.max(1.5 * t + 0.05);
         let path = bent(
             &[
-                [(edge - 0.2).min(line - t), exit],
+                [(edge - 0.2).min((line - 1.2 * t).max(MIDDLE)), exit],
                 [line, exit],
                 [line, t / 2.0],
-                [tip - foot, t / 2.0],
+                [foot_end(tip, foot, t), t / 2.0],
             ],
             t,
         );
