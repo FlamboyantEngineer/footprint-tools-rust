@@ -31,7 +31,7 @@ const COARSE: [(f64, f64); 11] = [
     (6.0, 1.0),
 ];
 
-/// Room around the peg in its hole, across.
+/// Room around the largest peg in its hole, across.
 const PEG_ROOM: f64 = 0.2;
 /// The paste is drawn in from the edge of the ring by this much across, and keeps this much from the hole.
 const PASTE_IN: f64 = 0.13;
@@ -255,7 +255,7 @@ fn upright(d: &Dims, pick: Pick, o: &Options, prefix: &str, form: Form) -> Resul
             bore: hole,
         }],
     };
-    let ring = Ring::of(d, o, dia.nominal(), peg.map(|p| p.0.nominal()))?;
+    let ring = Ring::of(d, o, dia.nominal(), peg.map(|p| p.0))?;
     let slot = Slot::new(ring.land(o), lead);
     let body = Body {
         outline: Outline::Circle,
@@ -318,16 +318,16 @@ struct Ring {
 }
 
 impl Ring {
-    fn of(d: &Dims, o: &Options, across: f64, peg: Option<f64>) -> Result<Self, Error> {
+    fn of(d: &Dims, o: &Options, across: f64, peg: Option<Dim>) -> Result<Self, Error> {
         let get = |s: &str| d.get(s).map(|v| v.nominal());
         // The rows are those of a drawing, which are for the density level B.
         let outer = get("Z").map_or_else(
             || across + 2.0 * toe(o, [0.7, 0.5, 0.35]),
             |z| z + 2.0 * toe(o, [0.15, 0.0, -0.15]),
         );
-        let hole = peg.map(|peg| get("Dh").unwrap_or(peg + PEG_ROOM));
+        let hole = peg.map(|peg| get("Dh").unwrap_or(peg.maximum() + PEG_ROOM));
         let inner = hole.map(|hole| get("G").unwrap_or(hole));
-        let halves = peg.is_some_and(|peg| peg < PIN * across);
+        let halves = peg.is_some_and(|peg| peg.nominal() < PIN * across);
         let grown = get("Z").map_or(0.0, |z| outer - z);
         let margin = 2.0 * o.paste_margin;
         let paste = [
@@ -349,7 +349,7 @@ impl Ring {
             bar,
             halves,
         };
-        made.check(peg)?;
+        made.check(peg.map(|peg| peg.maximum()))?;
         Ok(made)
     }
 
@@ -358,7 +358,7 @@ impl Ring {
             && hole <= peg
         {
             return invalid(format!(
-                "the hole (Dh {hole} mm) does not let the peg (D1 {peg} mm) in"
+                "the hole (Dh {hole} mm) does not let the peg (D1 up to {peg} mm) in"
             ));
         }
         if let (Some(inner), Some(hole)) = (self.inner, self.hole)
@@ -555,7 +555,8 @@ fn level(d: &Dims, pick: Pick, o: &Options, prefix: &str, form: Form) -> Result<
     // Four lands under it, which the gaps between them hold level.
     let gap = d.get("g").map_or(0.25, |g| g.nominal());
     let reach = 0.075 + toe(o, [0.1, 0.0, -0.05]);
-    let outer = [2.0 * foot, wide.nominal()].map(|v| v + 2.0 * reach);
+    let lands = long.nominal() / 2.0 - step[0];
+    let outer = [2.0 * lands, wide.nominal()].map(|v| v + 2.0 * reach);
     let each = outer.map(|v| (v - gap) / 2.0);
     if !(gap > 0.0 && each[0] > 0.2 && each[1] > 0.2) {
         return invalid(format!(
@@ -603,7 +604,7 @@ struct Pins {
 const PIN_KEEP: [f64; 2] = [0.515, 0.285];
 /// The gap between its two parts.
 const PIN_GAP: f64 = 1.0;
-/// Room around a pin of a block in its hole, across.
+/// Room around the largest pin of a block in its hole, across.
 const PIN_ROOM: f64 = 0.13;
 /// Edges of the copper around half of a hole and of the rest of an end at each side of it. A free-form
 /// land takes 64 in all.
@@ -630,15 +631,16 @@ fn both(half: &[[f64; 2]]) -> Vec<[f64; 2]> {
 
 impl Pins {
     fn of(d: &Dims, wide: f64, foot: f64) -> Result<Self, Error> {
-        let [across, long, apart] =
-            [d.need("D1")?, d.need("L")?, d.need("S")?].map(|v| v.nominal());
+        let pin = d.need("D1")?;
+        let [across, long, apart] = [pin, d.need("L")?, d.need("S")?].map(|v| v.nominal());
         if !(across > 0.0 && long > 0.0) {
             return invalid("the pins of a block have no size (D1, L)");
         }
-        let hole = d.get("Dh").map_or(across + PIN_ROOM, |v| v.nominal());
-        if hole <= across {
+        let most = pin.maximum();
+        let hole = d.get("Dh").map_or(most + PIN_ROOM, |v| v.nominal());
+        if hole <= most {
             return invalid(format!(
-                "the hole (Dh {hole} mm) does not let the pin (D1 {across} mm) in"
+                "the hole (Dh {hole} mm) does not let the pin (D1 up to {most} mm) in"
             ));
         }
         if 2.0 * foot >= wide - 0.1 {

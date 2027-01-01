@@ -1,10 +1,11 @@
 //! Surface-mount power inductors: a wound core with a magnetic shield, or molded in metal powder.
 
-use super::forms::{PARTS, Place, bent, part, rod, two_ends};
+use super::forms::{PARTS, Place, bent, foot_end, part, rod, two_ends};
 use super::rounds;
 use super::surface::on_two_feet;
 use super::{Dims, Ipc, LeadFamily, Options, Raw, hundredths};
 use crate::Error;
+use crate::codes;
 use crate::dim::{Dim, Pick};
 use crate::model::{self, colors};
 use crate::package::{Body, BodyKind, Lead, Outline, Part, Section, Shape};
@@ -12,6 +13,7 @@ use crate::panel::Panel;
 use crate::plan;
 use crate::solid::{Material, counter_clockwise, signed_area};
 use crate::spec::{Face, Form};
+use ecad_model::Diagnostic;
 
 /// How far the ends of a tower's flanges reach across, as a part of its width.
 const STEP: f64 = 0.88;
@@ -21,6 +23,9 @@ const EVEN: f64 = 0.97;
 
 /// The room between the core and the shield around it, as a part of the core's diameter.
 const GAP: f64 = 0.10;
+
+/// The most of the smaller side that the core can take with that room and a wall of the shield around it.
+const MOST_CORE: f64 = 0.96 / (1.0 + GAP);
 
 /// The radius of the corners of a square shield or a molded body, as a part of its smaller side.
 const CORNER: f64 = 0.14;
@@ -51,7 +56,10 @@ pub(super) fn shielded(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Resul
     let pair = o.lands(&ipc, &l, &foot, &b, false);
     let (x, y, top) = (bx.pick(pick), by.pick(pick), a.pick(pick));
     let small = x.min(y);
-    let metal = d.or("c", Dim::range(0.1, 0.2)).pick(pick).min(0.1 * top);
+    // Thin enough to go around the body, and for the body to be between the two terminals.
+    let metal = (d.or("c", Dim::range(0.1, 0.2)).pick(pick))
+        .min(0.1 * top)
+        .min(0.1 * x);
     let share = match form {
         Form::Tower => 0.8,
         Form::Corner => 0.68,
@@ -60,15 +68,14 @@ pub(super) fn shielded(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Resul
     };
     // The terminals of the corner form are bent over its top.
     let over = if form == Form::Corner { metal } else { 0.0 };
+    let most = if form == Form::Tower { 0.95 } else { MOST_CORE } * small;
+    let core = d.get("D1").map_or(share * small, |v| v.pick(pick));
     let s = Sizes {
         x,
         y,
         low: d.or("A1", Dim::basic(0.0)).pick(pick).max(metal + 0.02),
         top: top - over,
-        core: d
-            .get("D1")
-            .map_or(share * small, |v| v.pick(pick))
-            .min(0.95 * small),
+        core: core.min(most),
         width: b.pick(pick),
         metal,
     };
@@ -95,7 +102,16 @@ pub(super) fn shielded(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Resul
     };
     let (x, y) = (hundredths(bx.nominal()), hundredths(by.nominal()));
     let stem = format!("{prefix}{x}X{y}X{}{{s}}", hundredths(a.maximum()));
-    Ok(Raw::new(slots, body, pair.courtyard, stem))
+    let held = (core > most).then(|| {
+        let text = format!(
+            "the core (D1) is drawn {most:.2} mm wide instead of {core:.2} mm, to fit in the body"
+        );
+        Diagnostic::warning(codes::BODY_HELD, text).about("D1")
+    });
+    Ok(Raw {
+        notes: held.into_iter().collect(),
+        ..Raw::new(slots, body, pair.courtyard, stem)
+    })
 }
 
 /// The outline of a rounded body for the drawings, with finer corners than the body itself.
@@ -118,8 +134,16 @@ fn around(form: Form, s: &Sizes) -> Outline {
 /// The metal of a terminal: under the body, and up its side where it shows.
 fn terminal(form: Form, s: &Sizes, place: Place, tip: f64, foot: f64) -> Lead {
     let t = s.metal;
-    let (inner, line) = (tip - foot, tip - t / 2.0);
+    let (inner, line) = (foot_end(tip, foot, t), tip - t / 2.0);
+    let end = s.x / 2.0;
     let up = match form {
+        // Where it reaches past the lower flange it stays on the board, and goes up at the end of that.
+        Form::Tower if tip > end + 1e-6 => {
+            let wall = end - t / 2.0;
+            let level = place.strip(&[[inner.min(end - t), t / 2.0], [tip, t / 2.0]], t);
+            let upright = place.strip(&[[wall, t], [wall, flange(s)[0]]], t);
+            return place.lead(tip - foot, tip, vec![level, upright]);
+        }
         // On the ends of the lower flange.
         Form::Tower => vec![[line, flange(s)[0]]],
         // A clip that holds the top of the shield.
@@ -131,19 +155,21 @@ fn terminal(form: Form, s: &Sizes, place: Place, tip: f64, foot: f64) -> Lead {
         // Over the edge of the base.
         Form::Base => {
             let over = plate(s) + t / 2.0;
-            vec![[line, over], [line - (0.06 * s.x).max(1.5 * t), over]]
+            // As far as the plate, which the metal at its ends covers.
+            let rim = (line - (0.06 * s.x).max(1.5 * t)).min(end - 2.0 * t);
+            vec![[line, over], [rim, over]]
         }
         // A block in a recess of the shield.
         _ => {
             let high = recess(s);
-            let edge = tip.min(s.x / 2.0);
-            let strip = place.strip(&[[inner, high / 2.0], [edge, high / 2.0]], high);
-            return place.lead(inner, edge, vec![strip]);
+            let inner = tip - foot;
+            let strip = place.strip(&[[inner, high / 2.0], [tip, high / 2.0]], high);
+            return place.lead(inner, tip, vec![strip]);
         }
     };
     let mut path = vec![[inner, t / 2.0], [line, t / 2.0]];
     path.extend(up);
-    place.lead(inner, tip, vec![place.strip(&bent(&path, t), t)])
+    place.lead(tip - foot, tip, vec![place.strip(&bent(&path, t), t)])
 }
 
 fn ferrite(name: &'static str, shape: Shape) -> Part {
@@ -288,7 +314,7 @@ fn square(s: &Sizes) -> Vec<Part> {
                 z1: floor,
             },
         ),
-        shield(ring, hole, [floor, s.top]),
+        shield(ring.clone(), hole, [floor, s.top]),
     ];
     parts.extend(wound(s, floor));
     // It stands on its corners, between which the terminals are.
@@ -301,19 +327,29 @@ fn square(s: &Sizes) -> Vec<Part> {
             ("foot_3", [1.0, -1.0]),
             ("foot_4", [1.0, 1.0]),
         ] {
-            let mut ring = vec![
+            let mut foot = vec![
                 [sx * (hx - long), sy * (hy - long)],
                 [sx * hx, sy * (hy - long)],
                 [sx * hx, sy * hy],
                 [sx * (hx - long), sy * hy],
             ];
-            let mut radii = [0.0, 0.0, radius.min(long), 0.0];
-            if signed_area(&ring) < 0.0 {
-                ring.reverse();
+            let mut radii = [0.0, 0.0, radius, 0.0];
+            if signed_area(&foot) < 0.0 {
+                foot.reverse();
                 radii.reverse();
             }
+            if long < 2.0 * radius {
+                // Too short for a corner as round as that of the shield: as far as that is over it.
+                let under = plan::common(&ring, &foot).into_iter().next();
+                let Some(under) = under.filter(|r| signed_area(r) > 0.1 * long * long) else {
+                    continue;
+                };
+                foot = under;
+            } else {
+                foot = plan::round(&foot, &radii);
+            }
             let shape = Shape::Prism {
-                ring: plan::round(&ring, &radii),
+                ring: foot,
                 z0: 0.02,
                 z1: low,
             };

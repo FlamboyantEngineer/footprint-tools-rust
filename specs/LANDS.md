@@ -114,7 +114,8 @@ What the symbols of each family are:
   are shortened under it, and the facing ends of a chip's, `chip_array`'s, `dfn`'s or no-lead package's lands
   moved apart, for the same 0.125 mm, as those of a `chip_feedthrough` on both axes. Its lands at the ends stay
   0.2 mm from those on the sides: the ones get shorter and the others narrower, each by half of what lacks. The neighbouring lands of a `chip_array` are 0.2 mm apart, for a line of solder mask. The facing lands of a `molded_flat` stay 0.2 mm apart, and the leads of a `tab` 0.2 mm from
-  its land. A note says so.
+  its land. A note says so. A land in a row of leads stays at least half as wide as its fillets ask for: where that leaves
+  less than the gap, the note tells what is left.
 - **FP-LAND-4.4** Drawn lands and `pins` are not moved. Nothing else is moved for clearance.
   Lands of different numbers that overlap or touch are not an error: one note names up to ten pairs of them.
 - **FP-LAND-4.5** `least_gap` and `exposed_clearance` of the [settings](FOOTPRINT.md#4-house-style) replace the

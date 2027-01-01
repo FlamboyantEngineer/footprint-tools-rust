@@ -55,7 +55,7 @@ Main tests: the tests of [`src/model.rs`](../crates/footprint-tools/src/model.rs
   dimensions, and so does generating at that pick.
   The wide part of a lead with a shoulder ends where its first bend begins at the latest.
 - **FP-BODY-2.2** Bends are arcs of a 16-sided circle with a centre-line radius of up to 1.25 times the
-  thickness. Where there is no room the corner is plain.
+  thickness. Where there is no room, or the inner side would have no radius, the corner is plain.
   The bends of round leads and of square pins shade smoothly.
 - **FP-BODY-2.3** A no-lead terminal is a box from the body edge inward, `A3` thick, at most 90 % of the
   height. It stands out of the side by 0.005 mm so that it shows. It goes on up to a body that stands
@@ -74,7 +74,8 @@ Main tests: the tests of [`src/model.rs`](../crates/footprint-tools/src/model.rs
   above the lead's thickness it also rises, one thickness wide, just inside the body's side into its
   bottom.
 - **FP-BODY-2.8** J-leads, inward leads, wires and pins are drawn along their middle line with rounded
-  bends, round or flat as the lead is. They end `L` below the board's surface when they go through it.
+  bends, round or flat as the lead is. An inward lead begins far enough inside of the body, and its foot is at
+  least a little longer than the lead is thick, for that. They end `L` below the board's surface when they go through it.
   A bend of a square pin is three flat strips that shade as one round surface and are an exact cylinder
   in STEP.
 - **FP-BODY-2.9** The leads of the forms in [FAMILIES.md](FAMILIES.md#7-surface-mount-forms) follow the

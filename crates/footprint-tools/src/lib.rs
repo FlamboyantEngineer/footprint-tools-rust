@@ -631,7 +631,13 @@ pub fn generate_with(
     // Bottom terminals are inside the body, as those of a no-lead family are.
     let a3 = spec.aliases.get("A3").map_or("A3", String::as_str);
     let terminal = (table.get(a3).map_or(0.2, |a3| a3.pick(pick))).min(raw.body.z1 * 0.9);
-    let (pins, joined) = pinmap::apply(&raw, &pinmap, pick, terminal, settings)?;
+    let widened = (pinmap.overrides.values()).any(|o| o.lead_width.is_some());
+    let usual = if widened {
+        Some(family::generate(&family, &dims, Pick::Nom, &opts)?)
+    } else {
+        None
+    };
+    let (pins, joined) = pinmap::apply(&raw, usual.as_ref(), &pinmap, pick, terminal, settings)?;
     if pins.is_empty() && !matches!(family, spec::Family::Custom { .. }) {
         return Err(Error::Invalid("the package has no pads".into()));
     }
@@ -683,6 +689,7 @@ pub fn generate_with(
     let leads = model::leads(&package, palette)?;
     let mut notes = notes(spec, &family, opts.form, raw.shortened, settings);
     notes.extend(raw.notes.iter().cloned());
+    notes.extend(pinmap::misnamed(&raw, &pinmap, &spec.pins));
     notes.extend(joined);
     notes.extend(pinmap::overlaps(&package));
     let present = pinmap::present(&raw, &pinmap).count();

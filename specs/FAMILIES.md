@@ -213,7 +213,10 @@ rows with a label for a form.
   their corners. The plates have metal on their ends, and two wires that leave the core on one side
   and go down to the terminals; `corner` is a shield with cut corners and the terminals bent over
   it, within the height `A`; `base` is a round shield on a square base with a box of solder on the wire at two corners.
-  `D1` gives the core another diameter. Another form for either, or one of these for another family,
+  `D1` gives the core another diameter, up to 95% of the smaller side in a `tower` and 87% in the others, which
+  need room for the shield: a larger one is drawn at that, with a note. The feet of a square shield are under it, and
+  left out where the terminals leave no room for them. Terminals with a span `L` over `E` reach past the body and hold on
+  to it. Their metal is at most a tenth of `A` and of `E` thick. Another form for either, or one of these for another family,
   is an error.
 
 - **FP-FAM-7.14** The top of a `PLCC` has a bevel along the side of pin 1, as wide as its cut corner. An
@@ -243,18 +246,18 @@ rows with a label for a form.
 - **FP-FAM-7.18** `standoff` is a round piece of metal that is soldered to a ring, with the prefix `STDI` for a thread
   inside, `STDE` for a stud `L1` long on top and `SPC` for a spacer with a plain bore of the diameter `P`. `D` is its
   diameter and `A` its height over the board. A peg of the diameter `D1` goes `L` down into an unplated hole `Dh`,
-  by default 0.2 mm wider. It may be longer than the board is thick: then the part hangs from its flange, `A` high.
+  by default 0.2 mm wider than the largest `D1`. It may be longer than the board is thick: then the part hangs from its flange, `A` high.
   `M` is the thread, and `e` its pitch, by default the coarse one of ISO 261 up to M6. A thread goes through unless
   `L2` is its depth. The whole part is the lead of pad 1. It has no pin 1 mark and takes no text.
 - **FP-FAM-7.19** `STDIRA` and `SPCRA` are blocks with the bore along X, `Q` above the board: `E` long, `D` wide and
   `A` high. Steps `L3` long and `A1` high under both ends keep solder away from the bore. A block stands on four lands
   `g` apart, all with the number 1. A stud at a right angle is refused.
-- **FP-FAM-7.20** A bore that leaves no wall, a peg that is not thinner than the body, a hole the peg does not go
+- **FP-FAM-7.20** A bore that leaves no wall, a peg that is not thinner than the body, a hole the largest peg does not go
   into, a thread as deep as the body is high, a pitch that does not suit the thread and a thread without a usual
   pitch are errors.
 - **FP-FAM-7.21** `SPCPRA` is a block with a plain bore through its narrow side, `E` long, between round ends that are arcs of
   the diameter `D` about its middle. Two pins of the diameter `D1`, `S` apart across the bore, go `L` down into unplated holes `Dh`,
-  by default 0.13 mm wider. It stands on one land.
+  by default 0.13 mm wider than the largest `D1`. It stands on one land.
 
 ## 8. Through-hole forms
 

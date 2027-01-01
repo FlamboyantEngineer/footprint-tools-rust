@@ -191,3 +191,16 @@ sharper. The picture itself has at most 4096 a side. `Document::with_limits` set
 - `spec::schema()` names every row that a family reads, and takes tables in mil over 1000.
 - The default draft of a body with folded leads is at most 10 % of its shorter side, so that a high one has a top. Errors
   about it no longer name `body.draft` when the spec has none, and a land without room beside the exposed pad names `D2` or `E2`.
+- Fused pins are one lead in every form: castellated terminals are joined and keep their half holes, and J-leads no longer
+  run into the next pin. Leads that cannot be one get the note `codes::LEADS_APART`.
+- `pins.overrides.<id>.lead_width` changes the land and the lead alike in every family with leads in rows. Elsewhere, and for a
+  `land_width` without a row, it gets the note `codes::UNUSED_KEY`.
+- A key of `pins` that names a position without a pad, or the number of another pad, gets the note `codes::NO_POSITION` or
+  `codes::OTHER_NUMBER`.
+- Thermal vias outside of the exposed pad get the note `codes::VIA_OUTSIDE`, and the note on narrowed lands tells the gap there is.
+- A `size` that a ring land cannot have is an error at `pins.overrides.<id>.size`, before any file is written.
+- The lands of a standoff or a spacer at a right angle are the same at every pick. The default hole for a peg, and the check of
+  a given one, go by the largest peg.
+- Molded parts whose terminals end about flush with the body keep them in STEP files.
+- Shielded inductors of any size are one piece within their outline. A core (`D1`) without room for its shield is drawn smaller, with
+  the note `codes::BODY_HELD`. A very narrow one no longer stops the generator.

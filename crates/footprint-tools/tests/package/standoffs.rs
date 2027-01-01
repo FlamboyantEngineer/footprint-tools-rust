@@ -1,10 +1,10 @@
 //! Standoffs and spacers that are soldered to a ring (spec FP-FAM-7.18 to 7.20, FP-LAND-7, FP-BODY-8).
 
-use crate::common::{make, near, refused};
+use crate::common::{make, make_at, near, refused};
 use footprint_tools::export::step::{StepInfo, write as write_step};
 use footprint_tools::package::LandShape;
 use footprint_tools::solid::{Plating, Solid};
-use footprint_tools::{Generated, Spec, ecad, edit, jedec};
+use footprint_tools::{Generated, Pick, Spec, ecad, edit, jedec};
 use std::collections::BTreeMap;
 
 const DRAWING: &str = include_str!("../../../../examples/specs/standoff-m3.toml");
@@ -390,4 +390,53 @@ fn sizes_that_do_not_go_together_are_refused() {
     said(of("SPC", &format!("{peg}, G = 7.5")), "(G)");
     said(of("SPC", &format!("{peg}, Zp = 9.0")), "(Zp)");
     said(of("SPC", &format!("{peg}, g = 5.0")), "(g)");
+    // The largest peg is what has to go in.
+    let peg = "P = 3.2, D = 6.0, A = 3.0, D1 = [3.9, 4.0, 4.3], L = 1.4";
+    said(of("SPC", &format!("{peg}, Dh = 4.2")), "4.3");
+    let pins =
+        "P = 3.3, E = 4.33, D = 7.0, A = 7.0, Q = 3.5, D1 = [0.8, 0.9, 1.1], L = 1.0, S = 5.0";
+    said(of("SPCPRA", &format!("{pins}, Dh = 1.0")), "1.1");
+}
+
+/// FP-FAM-7.18 and 7.21: a hole without a row of its own has room for the largest peg.
+#[test]
+fn a_hole_has_room_for_the_largest_peg() {
+    for (prefix, dims, most) in [
+        (
+            "SPC",
+            "P = 3.2, D = 7.0, A = 3.0, D1 = [3.9, 4.0, 4.3], L = 1.4",
+            4.5,
+        ),
+        (
+            "SPCPRA",
+            "P = 3.3, E = 4.33, D = 7.0, A = 7.0, Q = 3.5, D1 = [0.8, 0.9, 1.0], L = 1.0, S = 5.0",
+            1.13,
+        ),
+    ] {
+        let g = make(&format!(
+            "family = {{ type = 'standoff', prefix = '{prefix}' }}\ndims = {{ {dims} }}"
+        ));
+        for hole in &g.footprint.holes {
+            assert!(near(hole.diameter, most), "{prefix}: {}", hole.diameter);
+        }
+        assert!(!g.footprint.holes.is_empty(), "{prefix}");
+    }
+}
+
+/// FP-CONV-2.2: the footprint of a standoff or a spacer is the same at every pick, also with a wide
+/// tolerance on its length.
+#[test]
+fn the_lands_of_a_standoff_do_not_follow_the_pick() {
+    let mut texts: Vec<String> = (jedec::outlines().iter())
+        .filter(|o| o.id.starts_with("STANDOFF-") || o.id.starts_with("SPACER-"))
+        .map(|o| format!("jedec = '{}'", o.id))
+        .collect();
+    assert!(texts.len() > 5);
+    texts.push("jedec = 'STANDOFF-RIGHT-ANGLE-M3'\ndims.E = [5.7, 6.0, 6.3]".to_owned());
+    for text in texts {
+        let usual = make(&text).footprint;
+        for pick in [Pick::Min, Pick::Max] {
+            assert_eq!(make_at(&text, pick).footprint, usual, "{text}, {pick:?}");
+        }
+    }
 }
