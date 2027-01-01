@@ -189,3 +189,6 @@ sharper. The picture itself has at most 4096 a side. `Document::with_limits` set
 - The slots of a pin socket are along the wide side of its contacts.
 - Leads of axial parts and jumpers end as far below the board as `L2` or `L` says. They were 0.2 mm shorter.
 - The shoulders of slanted DIP leads end level on the board, and round `ZIP` pins with a low standoff have bends that fit.
+- With `inside`: no lead touches metal of another pin in a TO-3P, a crystal with three leads or a can with little room, the
+  die of a DIP as wide as its rows is in its body, flat leads under a higher body go on in it, and the tab of a can is
+  one solid with its flange. A lead is always one solid.

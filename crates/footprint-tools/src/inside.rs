@@ -74,6 +74,8 @@ const DOWNSET: f64 = 0.02;
 /// the most of it, mm: the bond wires go over it.
 const GAP: f64 = 0.05;
 const MOST_GAP: f64 = 1.0;
+/// Least share of its thickness that a flat lead reaches into the body to go on there as it is.
+const LEAST_INTO: f64 = 0.25;
 /// Shortest finger that is drawn, mm.
 const LEAST_FINGER: f64 = 0.05;
 
@@ -298,6 +300,10 @@ fn entry<'a>(number: &'a str, lead: &Lead, body: Area, own: &Body) -> Option<Ent
             ..
         } => {
             let end = own.flat_end(*edge, *tip, *foot);
+            if let Some([end, low]) = own.flat_post(lead) {
+                let z = low + thickness / 2.0;
+                return Some(made(*side, *along, *width, z, *thickness, end));
+            }
             let z = thickness / 2.0;
             Some(made(*side, *along, *width, z, *thickness, end))
         }
@@ -339,6 +345,58 @@ fn entry<'a>(number: &'a str, lead: &Lead, body: Area, own: &Body) -> Option<Ent
         | Lead::Box { .. }
         | Lead::Prism { .. } => None,
     }
+}
+
+impl Body {
+    /// Where a flat lead that reaches hardly above the underside of the body goes up into it: the
+    /// distance of its inner face from the origin, and the height from which it goes on inwards.
+    fn flat_post(&self, lead: &Lead) -> Option<[f64; 2]> {
+        let Lead::Flat {
+            tip,
+            foot,
+            thickness,
+            edge,
+            ..
+        } = lead
+        else {
+            return None;
+        };
+        if thickness - self.z0 >= LEAST_INTO * thickness {
+            return None;
+        }
+        let end = if self.z0 > *thickness {
+            // In the part of the lead that goes up to a body over it.
+            (tip.min(edge - self.inset_below()) - thickness).max(0.0)
+        } else {
+            self.flat_end(*edge, *tip, *foot)
+        };
+        Some([end, self.z0 + 0.01])
+    }
+}
+
+/// What goes up into the body from the flat leads that end at its underside.
+fn posts(pkg: &Package) -> Vec<Solid> {
+    let post = |(number, lead): (&str, &Lead)| {
+        let Lead::Flat {
+            side,
+            along,
+            width,
+            thickness,
+            ..
+        } = lead
+        else {
+            return None;
+        };
+        let [end, low] = pkg.body.flat_post(lead)?;
+        let area = Area::between(
+            side.at(end, along - width / 2.0),
+            side.at(end + thickness, along + width / 2.0),
+        );
+        let name = format!("pin_{number}");
+        let z = [thickness / 2.0, low + thickness];
+        Some(area.solid(&name, colors::LEADFRAME, Material::Metal, z))
+    };
+    pkg.leads().filter_map(post).collect()
 }
 
 /// The terminals of a no-lead package in plan, with their sides.
@@ -616,7 +674,13 @@ fn parts(
     if let Some(solids) = own {
         return Ok(fit(all, solids, asked.leadframe).into_iter().collect());
     }
-    let (solids, note) = build(asked, family, pkg)?;
+    let (mut solids, note) = build(asked, family, pkg)?;
+    if asked.leadframe && !solids.is_empty() {
+        solids.extend(posts(pkg));
+        if matches!(family, Family::Flange { .. }) {
+            flange::clear(pkg, &solids, all);
+        }
+    }
     let failed = fit(all, solids, asked.leadframe);
     Ok(note.into_iter().chain(failed).collect())
 }
@@ -823,7 +887,7 @@ fn fit(all: &mut Vec<Solid>, inner: Vec<Solid>, leadframe: bool) -> Option<Strin
             let holds = |s: &Solid| {
                 s.name == "flange" || s.name.starts_with("pin_") && !fingers.contains(&s.name)
             };
-            a.name == b.name && (free(a) || fingers.contains(&a.name))
+            a.name == b.name && (free(a) || a.name.starts_with("pin_"))
                 || free(a) && (free(b) || holds(b))
                 || free(b) && holds(a)
         };
@@ -1184,7 +1248,11 @@ impl Frame<'_> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use super::*;
+    use crate::boolean::reaches_into;
+    use crate::{Pick, Spec};
 
     #[test]
     fn the_spacing_of_places_is_the_least_in_any_order() {
@@ -1198,5 +1266,111 @@ mod tests {
         let fits = |at: [f64; 2], size: [f64; 2]| held(DIE, Area::about(at, size), room).is_ok();
         assert!(fits([0.0; 2], [2.0; 2]) && fits([0.5; 2], [1.0; 2]));
         assert!(!fits([0.6; 2], [1.0; 2]) && !fits([0.0; 2], [1.0, 0.0]));
+    }
+
+    /// The pairs of solids that share more than rounding leaves, with how much, mm³.
+    fn shared(text: &str, pick: Pick) -> Vec<(String, String, f64)> {
+        let spec = Spec::from_toml(text).unwrap_or_else(|e| panic!("{text}: {e}"));
+        let made = crate::generate(&spec, pick, &BTreeMap::new());
+        let made = made.unwrap_or_else(|e| panic!("{text}: {e}"));
+        // Without an inside the leads reach into the body.
+        if !made.model.solids.iter().any(is_core) {
+            return Vec::new();
+        }
+        let all = crate::elements::of(&made);
+        let mut found = Vec::new();
+        for (i, a) in all.iter().enumerate() {
+            for b in all.iter().skip(i + 1) {
+                if !reaches_into(&a.solid, &b.solid) && !reaches_into(&b.solid, &a.solid) {
+                    continue;
+                }
+                let less = |a: &Solid, b: &Solid| Some(a.volume() - cut(a, &[b])?.volume());
+                let both = less(&a.solid, &b.solid).or_else(|| less(&b.solid, &a.solid));
+                // A body that is flush with a round pin all along can be too much for a second cut.
+                let solid = |e: &crate::elements::Element| e.solid.material != Material::Body;
+                let most = if solid(a) && solid(b) {
+                    f64::INFINITY
+                } else {
+                    0.0
+                };
+                let both = both.unwrap_or(most);
+                if both > 1e-4 {
+                    found.push((a.id.clone(), b.id.clone(), both));
+                }
+            }
+        }
+        found
+    }
+
+    /// FP-ELEM-1.4, FP-BODY-7.3 and 7.9: no metal of a through-hole part is in other metal, or in anything else.
+    #[test]
+    fn no_elements_of_a_through_hole_outline_share_space() {
+        let own = |f: &Family| {
+            matches!(
+                f,
+                Family::RoundCan { .. }
+                    | Family::Flange { .. }
+                    | Family::Radial { .. }
+                    | Family::SingleInLine { .. }
+            )
+        };
+        let mut count = 0;
+        for o in crate::jedec::outlines().iter().filter(|o| own(&o.family())) {
+            for pick in [Pick::Min, Pick::Nom, Pick::Max] {
+                let text = format!("jedec = \"{}\"\n[inside]\n", o.id);
+                let found = shared(&text, pick);
+                assert!(found.is_empty(), "{} {pick:?}: {found:?}", o.id);
+                count += 1;
+            }
+        }
+        assert!(count > 300, "only {count}");
+    }
+
+    /// The same for sizes that no outline has: three leads in a crystal, at two heights, leads folded
+    /// at the very end of the body, and round pins under a low standoff.
+    #[test]
+    fn no_elements_of_other_sizes_share_space() {
+        for (text, core) in [
+            (
+                "family = { type = 'radial', prefix = 'XTALR', pins = 3 }\n\
+                 dims = { b = 0.43, e = 2.44, A = 13.5, L = 11, W = 4.7 }",
+                QUARTZ,
+            ),
+            (
+                "family = { type = 'radial', prefix = 'XTALR', pins = 3 }\n\
+                 dims = { b = 0.43, e = 2.44, A = 4, L = 11, W = 4.7 }",
+                QUARTZ,
+            ),
+            (
+                "family = { type = 'molded_flat', prefix = 'CAPMP' }\n\
+                 dims = { L = 7.3, Lp = 1.3, b = 2.4, D = 7.3, E = 4.3, A = 2.9 }",
+                PELLET,
+            ),
+            (
+                "family = { type = 'molded_flat', prefix = 'DIOM' }\n\
+                 dims = { L = 5, Lp = 1.3, b = 1.4, D = 5, E = 2.6, A = 2.3 }",
+                DIE,
+            ),
+            (
+                "family = { type = 'single_in_line', prefix = 'ZIP', pins = 9 }\n\
+                 dims = { e = 1.27, e1 = 2.54, b = 0.5, D = 13, E1 = 3, A = 9 }",
+                DIE,
+            ),
+        ] {
+            let text = format!("{text}\n[inside]\n");
+            for pick in [Pick::Min, Pick::Nom, Pick::Max] {
+                let spec = Spec::from_toml(&text).unwrap_or_else(|e| panic!("{text}: {e}"));
+                let made = crate::generate(&spec, pick, &BTreeMap::new());
+                let made = made.unwrap_or_else(|e| panic!("{text}: {e}"));
+                assert!(made.model.solids.iter().any(|s| s.name == core), "{text}");
+                assert!(
+                    made.notes.iter().all(|n| n.code != codes::INSIDE),
+                    "{text}: {:?}",
+                    made.notes
+                );
+                let found = shared(&text, pick);
+                assert!(found.is_empty(), "{text} {pick:?}: {found:?}");
+            }
+        }
     }
 }

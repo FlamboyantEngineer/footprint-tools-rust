@@ -179,7 +179,12 @@ fn checked(id: &str) -> bool {
                 let apart = (0..3).any(|k| a1[k] <= b0[k] + 1e-9 || b1[k] <= a0[k] + 1e-9);
                 // The die lies on the metal of its pin, and a lead goes to the flange.
                 let meant = |s: &Solid| ["die", "flange"].contains(&s.name.as_str());
-                if a.name == b.name || own(a) && own(b) || meant(a) || meant(b) || apart {
+                // The plate of a square lamp stands on both leads of a side.
+                let pair = [a.name.as_str(), b.name.as_str()];
+                let plate = id.starts_with("LED-SUPERFLUX")
+                    && [["pin_1", "pin_2"], ["pin_3", "pin_4"]].contains(&pair);
+                let one = a.name == b.name || plate;
+                if one || own(a) && own(b) || meant(a) || meant(b) || apart {
                     continue;
                 }
                 // At one height that both have: the end of a J-lead is under the inside of others.

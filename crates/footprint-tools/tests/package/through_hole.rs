@@ -210,3 +210,111 @@ fn shoulders_end_on_the_board() {
         }
     });
 }
+
+fn is_within(s: &Solid, body: &Generated) -> bool {
+    let b = &body.package.body;
+    let (lo, hi) = s.bounds();
+    let [x, y] = [b.x / 2.0, b.y / 2.0];
+    lo[0] > b.at[0] - x
+        && hi[0] < b.at[0] + x
+        && lo[1] > b.at[1] - y
+        && hi[1] < b.at[1] + y
+        && lo[2] > b.z0
+        && hi[2] < b.z1
+}
+
+/// FP-BODY-7.6, 7.18: the die and its paddle are in the body, whether the leads stand beside it or
+/// under it.
+#[test]
+fn the_inside_of_a_dip_of_any_width_is_in_its_body() {
+    for prefix in ["DIP", "CDIP"] {
+        for e1 in [6.35, 7.3, 7.5, 7.62, 7.8, 9.0] {
+            let g = make(&format!(
+                "family = {{ type = 'dual_in_line', prefix = '{prefix}', pins = 8 }}\n\
+                 dims = {{ e = 2.54, eA = 7.62, b = 0.46, c = 0.25, E1 = {e1}, D = 10, A = 4.5 }}\n\
+                 [inside]"
+            ));
+            for name in ["die", "paddle"] {
+                assert!(
+                    is_within(one(&g.model.solids, name), &g),
+                    "{prefix} {e1} {name}"
+                );
+            }
+            assert!(g.notes.is_empty(), "{prefix} {e1}: {:?}", g.notes);
+            // A lead and what continues it are one solid.
+            for n in 1..=8 {
+                one(&g.model.solids, &format!("pin_{n}"));
+            }
+        }
+    }
+    // Hardly under it, where nothing goes up.
+    let g = make(
+        "family = { type = 'dual_in_line', pins = 8 }\n\
+         dims = { e = 2.54, eA = 7.62, b = 0.46, c = 0.25, E1 = 7.42, D = 10, A = 4.5 }\n[inside]",
+    );
+    let edge = g.notes.iter().any(|n| n.code == codes::NO_ROOM_INSIDE);
+    assert_eq!(edge, g.model.solids.iter().all(|s| s.name != "die"));
+}
+
+/// FP-BODY-7.3, 7.22 and 7.27: a can whose leads have no room for glass gets no inside, with a note, or
+/// an error where the spec says what the die is.
+#[test]
+fn leads_at_the_wall_of_a_can_leave_it_empty() {
+    let near = "family = { type = 'round_can', prefix = 'TO', pins = 3 }\n\
+                dims = { D = 9.2, D1 = 8.3, A = 6.5, b = 0.6, e = 7.2 }\n";
+    let far = "family = { type = 'round_can', prefix = 'TO', pins = 12 }\n\
+               dims = { A = 5.09, A1 = 0.6, D = 9.1, D1 = 8.25, L = 3.5, b = 0.46, e = 5.84 }\n\
+               pins.overrides.5.offset = [30.0, -0.56]\n";
+    for text in [near, far] {
+        let g = make(&format!("{text}[inside]"));
+        assert!(g.notes.iter().any(|n| n.code == codes::NO_ROOM_INSIDE));
+        assert_eq!(g.model, make(text).model);
+        assert!(refused(&format!("{text}[inside]\ndie = [1.0, 1.0]")).contains("glass"));
+    }
+}
+
+/// FP-BODY-7.5: flat leads that end at the underside of the body, or hardly over it, go on in it as one
+/// solid each, that is not inside out.
+#[test]
+fn flat_leads_under_a_higher_body_go_on_in_it() {
+    for id in ["SOD-123W", "DO-219AC"] {
+        for (c, a1) in [
+            (0.15, 0.13),
+            (0.15, 0.145),
+            (0.15, 0.15),
+            (0.15, 0.225),
+            (0.10, 0.11),
+            (0.20, 0.21),
+        ] {
+            let text = format!("jedec = '{id}'\ndims = {{ c = {c}, A1 = {a1} }}\n[inside]");
+            for pick in [Pick::Min, Pick::Nom, Pick::Max] {
+                let g = make_at(&text, pick);
+                for s in g.model.solids.iter().filter(|s| !s.sheet) {
+                    assert!(s.volume() > 0.0, "{id} {c} {a1}: {}", s.name);
+                }
+                let [body, lead] = ["body", "pin_1"].map(|n| bounds(&g, n));
+                one(&g.model.solids, "pin_1");
+                one(&g.model.solids, "pin_2");
+                assert!(lead[1][2] >= body[0][2] + 0.05, "{id} {c} {a1}");
+            }
+        }
+    }
+}
+
+/// FP-BODY-7.3, 7.8: pins beside the metal of a flange do not touch it.
+#[test]
+fn leads_as_far_back_as_a_flange_have_pockets_in_it() {
+    for (form, pick) in [
+        ("", Pick::Nom),
+        ("", Pick::Max),
+        ("-LYING", Pick::Min),
+        ("-LYING", Pick::Nom),
+        ("-FACE-DOWN", Pick::Nom),
+    ] {
+        let text = format!("jedec = 'TO-3P-3{form}'");
+        let plain = make_at(&text, pick);
+        let with = make_at(&format!("{text}\n[inside]"), pick);
+        let less = solid(&plain, "flange").volume() - solid(&with, "flange").volume();
+        assert!((0.05..4.0).contains(&less), "{form} {pick:?}: {less}");
+    }
+}
