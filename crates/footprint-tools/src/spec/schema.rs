@@ -34,9 +34,9 @@ fn point() -> Value {
 fn dim() -> Value {
     let value = json!({ "type": ["number", "null"] });
     let parts = json!({
-        "min": number(),
-        "nom": number(),
-        "max": number(),
+        "min": { "type": "number" },
+        "nom": { "type": "number" },
+        "max": { "type": "number" },
         "qualifier": one_of(&["toleranced", "basic", "reference"])
     });
     json!({ "anyOf": [
@@ -89,12 +89,35 @@ const FAMILIES: [(&str, &[&str], &[&str]); 27] = [
     ("custom", &[], &["prefix"]),
 ];
 
-/// The families as `anyOf`, each with the prefixes and the rows of its kinds.
+/// The same family with each prefix that it knows. Arrays know the ends of theirs, and read more for
+/// a diode or a crystal than for the others.
+fn with_each_prefix(family: &Family) -> Vec<Family> {
+    let heads: &[&str] = match family {
+        Family::ChipArray { .. } => &["RES", "DIO", "XTAL"],
+        _ => &[""],
+    };
+    let prefixes = (family.prefixes().iter()).flat_map(|end| heads.iter().map(move |h| (h, end)));
+    let named = prefixes.filter_map(|(head, end)| {
+        let mut value = json!(family);
+        value["prefix"] = json!(format!("{head}{end}"));
+        serde_json::from_value(value).ok()
+    });
+    std::iter::once(family.clone()).chain(named).collect()
+}
+
+/// The families as `anyOf`, each with the prefixes of its kinds, and the rows that it reads with any
+/// prefix and count.
 fn families() -> Value {
     let custom = Family::Custom {
         prefix: String::new(),
     };
-    let made: Vec<(Value, Family)> = (all().iter().map(|k| k.family(Positions::default())))
+    // One to four contacts a side, as the count changes the rows too. Those of one a side are last.
+    let counts = [4, 3, 2, 1].map(|n| Positions {
+        left: n,
+        ..Positions::default()
+    });
+    let made: Vec<(Value, Family)> = (counts.iter())
+        .flat_map(|at| all().iter().map(|k| k.family(*at)))
         .chain([custom])
         .map(|family| (json!(family)["type"].clone(), family))
         .collect();
@@ -102,13 +125,10 @@ fn families() -> Value {
         let of_type = || made.iter().filter(|(t, _)| t == name).map(|(_, f)| f);
         let prefixes: BTreeSet<&str> = of_type().filter_map(Family::prefix).collect();
         let mut rows: Vec<&str> = Vec::new();
-        for symbol in of_type().flat_map(Family::symbols) {
-            if !rows.contains(&symbol) {
-                rows.push(symbol);
-            }
-        }
-        let forms = of_type().flat_map(Form::of).flat_map(|f| f.rows());
-        for row in forms {
+        let all = of_type().flat_map(with_each_prefix).collect::<Vec<_>>();
+        let of_families = all.iter().flat_map(Family::rows);
+        let of_forms = all.iter().flat_map(Form::of).flat_map(|f| f.rows());
+        for row in of_families.chain(of_forms) {
             if !rows.contains(&row.symbol) {
                 rows.push(row.symbol);
             }
@@ -209,7 +229,7 @@ fn pins() -> Value {
             "paste_grid": said(several(&json!({ "type": "integer", "minimum": 1 }), 2), "Columns and rows of paste windows."),
             "paste_size": said(several(&size(), 2), "Size of each paste window."),
             "paste_pitch": several(&size(), 2),
-            "paste_coverage": { "type": "number", "minimum": 0, "maximum": 1, "description": "Share of the pad under paste. Default 0.5 with windows." },
+            "paste_coverage": { "type": "number", "exclusiveMinimum": 0, "maximum": 1, "description": "Share of the pad under paste. Default 0.5 with windows." },
             "vias": said(vias, "Thermal vias."),
             "chamfer": said(size(), "Cut corner at pin 1.")
         }),
@@ -633,6 +653,89 @@ mod tests {
         for family in &read {
             fits(family, families, "family").unwrap();
         }
+    }
+
+    /// FP-SPEC-1.6
+    #[test]
+    fn a_family_names_every_row_that_it_reads() {
+        let schema = schema();
+        let families = &schema["properties"]["family"]["anyOf"];
+        let rows = |family: &Family| {
+            let name = &json!(family)["type"];
+            let found = families.as_array().unwrap().iter();
+            let mut found = found.filter(|f| &f["properties"]["type"]["const"] == name);
+            let said = found.next().unwrap()["description"].as_str().unwrap();
+            said.trim_end_matches('.')
+                .split(' ')
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        };
+        for outline in crate::jedec::outlines() {
+            let family = outline.family();
+            let said = rows(&family);
+            for row in family.reads(outline.form) {
+                assert!(
+                    said.iter().any(|s| s == row.symbol),
+                    "{}: {}",
+                    outline.id,
+                    row.symbol
+                );
+            }
+        }
+        let lamp = Family::MoldedFlat {
+            prefix: "LEDM".into(),
+        };
+        assert!(rows(&lamp).contains(&"D1".to_owned()));
+    }
+
+    /// FP-SPEC-1.6, FP-DIM-3.2: the limit of 1000 is one of millimetres, and the table can be in mil.
+    #[test]
+    fn a_dimension_in_mil_is_over_no_limit() {
+        let of = &schema()["properties"]["dims"]["additionalProperties"]["anyOf"];
+        let named = of
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["type"] == "object");
+        for (key, schema) in named.unwrap()["properties"].as_object().unwrap() {
+            assert!(schema.get("maximum").is_none(), "{key}");
+        }
+        let text =
+            r#"{"jedec": "MS-018-AF", "units": "mil", "dims": {"E": {"min": 1185, "max": 1195}}}"#;
+        let spec = Spec::from_json(text).unwrap();
+        crate::generate(&spec, crate::Pick::Nom, &std::collections::BTreeMap::new()).unwrap();
+    }
+
+    /// FP-SPEC-1.6: the reference has every key.
+    #[test]
+    fn the_reference_has_every_key_of_the_schema() {
+        fn keys(schema: &Value, out: &mut Vec<String>) {
+            for (key, of) in schema["properties"].as_object().into_iter().flatten() {
+                out.push(key.clone());
+                keys(of, out);
+            }
+            for inner in ["items", "additionalProperties"] {
+                if schema[inner].is_object() {
+                    keys(&schema[inner], out);
+                }
+            }
+            for of in schema["anyOf"].as_array().into_iter().flatten() {
+                keys(of, out);
+            }
+        }
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../specs/SPEC-FORMAT.md");
+        let reference = std::fs::read_to_string(path).unwrap();
+        let mut all = Vec::new();
+        keys(&schema(), &mut all);
+        all.sort();
+        all.dedup();
+        let missing: Vec<&String> = (all.iter())
+            .filter(|key| {
+                let whole = [format!("`{key}`"), format!(".{key}`")];
+                !whole.iter().any(|k| reference.contains(k))
+            })
+            .collect();
+        assert!(missing.is_empty(), "{missing:?}");
     }
 
     /// FP-SPEC-1.6

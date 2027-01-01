@@ -605,6 +605,9 @@ pub(super) const BESIDE: f64 = 0.03;
 /// The outline of a flange in plan: a circle cut off at `flat` on the left.
 pub(super) fn flange(diameter: f64, flat: f64) -> Vec<[f64; 2]> {
     let r = diameter / 2.0;
+    if flat > r - 1e-6 {
+        return crate::plan::circle([0.0; 2], r, 28);
+    }
     let open = (flat / r).clamp(-1.0, 1.0).acos();
     let start = std::f64::consts::PI + open;
     let turn = std::f64::consts::TAU - 2.0 * open;

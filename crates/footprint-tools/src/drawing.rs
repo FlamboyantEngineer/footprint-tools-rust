@@ -7,6 +7,7 @@
 //! scale follows from the body size printed beside it. The printed `max/min` pairs give the
 //! tolerances: a measured size takes the pair whose middle it is.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use ecad_model::Diagnostic;
@@ -36,6 +37,23 @@ const SCALES: std::ops::RangeInclusive<f64> = 0.1..=1000.0;
 
 /// Farthest point of a page, page units: 20 times the largest page a PDF file can state.
 const MAX_PAGE: f64 = 288_000.0;
+
+/// Most straight pieces of the lines that outline shapes on a page. The largest packages have some
+/// thousand, with their round corners.
+const MAX_PIECES: usize = 20_000;
+
+/// Most places where such lines can cross. Outlines touch at their ends, and hardly cross.
+const MAX_CROSSINGS: usize = 100_000;
+
+/// Most whole and decimal numbers on a page of a drawing, and most tolerances made of them.
+const MAX_NUMBERS: usize = 1_000;
+const MAX_PAIRS: usize = 500;
+
+/// Most frames and scales tried for the bottom view.
+const MAX_VIEWS: usize = 64;
+
+/// Most drawings tried until one reads.
+const MAX_TRIES: usize = 8;
 
 /// Lines meet within this distance, mm.
 const TOUCH: f64 = 0.02;
@@ -84,26 +102,40 @@ impl std::error::Error for DraftError {
 /// a dimension table.
 ///
 /// # Errors
-/// When the pages hold neither, or the drawing cannot be made out and there is no table.
+/// When the pages hold neither, or no drawing can be made out and there is no table.
 pub fn draft(pages: &[Page], document: &str) -> Result<Draft, DraftError> {
     either(pages, document, crate::table::extract)
 }
 
 /// Like [`draft`], from the page of a PDF that has the package outline, by its number from 1.
 /// Makers put the example board layout and the stencil on the two pages behind it: they are read
-/// too, and no others. A table on the page itself comes before those on them.
+/// too, and no others. A table on the page itself comes before those on them. One of those two that
+/// does not read is left out, with a note.
 ///
 /// # Errors
-/// As [`draft`], and when there is no such page or it does not read.
+/// As [`draft`], and when there is no such page or it does not read. When nothing was found and a page
+/// behind it does not read, that is the error.
 #[cfg(feature = "pdf")]
 pub fn draft_at(
     pdf: &crate::pdf::Document,
     page: usize,
     document: &str,
 ) -> Result<Draft, DraftError> {
-    let pages = pdf.pages(page..=page.saturating_add(2));
-    let pages = pages.map_err(DraftError::Pdf)?;
-    either(&pages, document, crate::table::extract_from_first)
+    let (pages, unread) = (pdf.page_and_behind(page, 2)).map_err(DraftError::Pdf)?;
+    match either(&pages, document, crate::table::extract_from_first) {
+        Ok((spec, mut notes)) => {
+            notes.extend(unread.iter().map(|e| {
+                let text = format!("a page behind page {page} was left out: {e}");
+                Diagnostic::warning(codes::PAGE_UNREAD, text)
+            }));
+            Ok((spec, notes))
+        }
+        Err(DraftError::Nothing) => {
+            let why = unread.into_iter().next();
+            Err(why.map_or(DraftError::Nothing, DraftError::Pdf))
+        }
+        Err(e) => Err(e),
+    }
 }
 
 /// A draft from a drawing, else from the table that `extract` finds.
@@ -135,38 +167,106 @@ fn either(
     Ok((spec, notes))
 }
 
-/// Reads the first drawing with a board layout and a package outline on `pages`, or gives `None`
-/// when there is no such drawing.
+/// Reads the first drawing with a board layout and a package outline on `pages` that can be made out,
+/// or gives `None` when there is no such drawing. Notes name the others, and say why one before it was
+/// not read.
 ///
 /// # Errors
-/// [`DraftError::Unreadable`] when there is one but its shapes cannot be made out.
+/// [`DraftError::Unreadable`] when there are drawings but the shapes of none can be made out.
 pub fn read(pages: &[Page], document: &str) -> Option<Result<Draft, DraftError>> {
-    let (at, land_page) = pages
-        .iter()
-        .enumerate()
-        .find(|(_, p)| find(p, "LAND PATTERN EXAMPLE").is_some() && !p.strokes.is_empty())?;
-    let code = code(land_page);
-    let same = |p: &&Page| self::code(p) == code;
-    let outline = pages[..at]
-        .iter()
-        .rev()
-        .chain(&pages[at..])
-        .filter(same)
-        .find(|p| find(p, "PACKAGE OUTLINE").is_some());
-    let stencil = pages[at..]
-        .iter()
-        .filter(same)
-        .find(|p| find(p, "SOLDER PASTE EXAMPLE").is_some());
-    let made = assemble(land_page, outline, stencil, document);
-    let checked = |notes: Vec<String>| {
-        (notes.into_iter())
-            .map(|n| Diagnostic::warning(codes::DRAWING_GUESS, n))
-            .collect()
+    let sheets: Vec<Sheet> = pages.iter().map(Sheet::of).collect();
+    let mut by_code: BTreeMap<Option<&str>, Vec<usize>> = BTreeMap::new();
+    for (at, sheet) in sheets.iter().enumerate() {
+        by_code.entry(sheet.code.as_deref()).or_default().push(at);
+    }
+    let layouts: Vec<usize> = (0..sheets.len()).filter(|k| sheets[*k].is_layout).collect();
+    // The pages of the drawing whose board layout is at a place.
+    let outline = |at: usize| {
+        let same = by_code.get(&sheets[at].code.as_deref())?;
+        let (before, behind) = same.split_at(same.partition_point(|k| *k < at));
+        let mut near = before.iter().rev().chain(behind);
+        near.find(|k| sheets[**k].is_outline).map(|k| &pages[*k])
     };
-    Some(
-        made.map(|(spec, notes)| (spec, checked(notes)))
-            .map_err(DraftError::Unreadable),
-    )
+    let stencil = |at: usize| {
+        let same = by_code.get(&sheets[at].code.as_deref())?;
+        let found = same.iter().find(|k| **k >= at && sheets[**k].is_stencil);
+        found.map(|k| &pages[*k])
+    };
+    let name = |at: usize| {
+        let page = outline(at).unwrap_or(&pages[at]).number;
+        match &sheets[at].code {
+            Some(code) => (format!("{code} (page {page})"), page),
+            None => (format!("the one on page {page}"), page),
+        }
+    };
+    layouts.first()?;
+    let mut failed: Vec<(usize, String)> = Vec::new();
+    for &at in layouts.iter().take(MAX_TRIES) {
+        let (spec, guesses) = match assemble(&pages[at], outline(at), stencil(at), document) {
+            Ok(made) => made,
+            Err(why) => {
+                failed.push((at, why));
+                continue;
+            }
+        };
+        let guesses = guesses.into_iter();
+        let mut notes: Vec<Diagnostic> = guesses
+            .map(|n| Diagnostic::warning(codes::DRAWING_GUESS, n))
+            .collect();
+        for (at, why) in &failed {
+            let (name, page) = name(*at);
+            let text = format!("the package drawing {name} could not be read: {why}");
+            notes.push(Diagnostic::warning(codes::DRAWING_UNREAD, text).about(page.to_string()));
+        }
+        let mut told: BTreeSet<&str> = (failed.iter().map(|f| f.0).chain([at]))
+            .filter_map(|k| sheets[k].code.as_deref())
+            .collect();
+        let others: Vec<(String, u32)> = (layouts.iter().filter(|k| **k > at))
+            .filter(|k| sheets[**k].code.as_deref().is_none_or(|c| told.insert(c)))
+            .map(|k| name(*k))
+            .collect();
+        if !others.is_empty() {
+            let names: Vec<&str> = others.iter().map(|o| o.0.as_str()).collect();
+            let text = format!(
+                "the drawing that was read is {}: there are others too, {}",
+                name(at).0,
+                names.join(", ")
+            );
+            let note = Diagnostic::warning(codes::DRAWING_ELSEWHERE, text);
+            let pages = others.iter().map(|o| o.1.to_string());
+            notes.push(pages.fold(note, Diagnostic::about));
+        }
+        return Some(Ok((spec, notes)));
+    }
+    let why = match failed.as_slice() {
+        [(_, why)] => why.clone(),
+        several => {
+            let each = several
+                .iter()
+                .map(|(at, why)| format!("{}: {why}", name(*at).0));
+            each.collect::<Vec<_>>().join("; ")
+        }
+    };
+    Some(Err(DraftError::Unreadable(why)))
+}
+
+/// What a page is of a drawing.
+struct Sheet {
+    code: Option<String>,
+    is_layout: bool,
+    is_outline: bool,
+    is_stencil: bool,
+}
+
+impl Sheet {
+    fn of(page: &Page) -> Self {
+        Self {
+            code: code(page),
+            is_layout: find(page, "LAND PATTERN EXAMPLE").is_some() && !page.strokes.is_empty(),
+            is_outline: find(page, "PACKAGE OUTLINE").is_some(),
+            is_stencil: find(page, "SOLDER PASTE EXAMPLE").is_some(),
+        }
+    }
 }
 
 fn assemble(
@@ -179,9 +279,8 @@ fn assemble(
         outline_page.ok_or("the drawing has a board layout but no package outline page")?;
     let mut notes = Vec::new();
     let mut lands = lands(land_page)?;
-    let pairs = pairs(outline_page);
-    let view = bottom_view(outline_page, &pairs, &lands)
-        .ok_or("the bottom view of the package outline could not be matched to the board layout")?;
+    let pairs = pairs(outline_page)?;
+    let view = bottom_view(outline_page, &pairs, &lands)?;
     lands.shift(view.offset);
     let owners = view.owners(&lands.pads);
 
@@ -390,12 +489,15 @@ fn number_of(text: &str) -> Option<f64> {
 
 /// The printed tolerances: a larger value over a smaller one, or a value and what is left of
 /// `± tolerance` beside it (the sign is seldom a readable character).
-fn pairs(page: &Page) -> Vec<Dim> {
+fn pairs(page: &Page) -> Result<Vec<Dim>, String> {
     let numbers: Vec<(&Word, f64)> = page
         .words
         .iter()
         .filter_map(|w| Some((w, value(w)?)))
         .collect();
+    if numbers.len() > MAX_NUMBERS {
+        return Err("the package outline has more numbers than a drawing".into());
+    }
     let mut out = Vec::new();
     for (a, va) in &numbers {
         for (b, vb) in &numbers {
@@ -411,7 +513,10 @@ fn pairs(page: &Page) -> Vec<Dim> {
             }
         }
     }
-    out
+    if out.len() > MAX_PAIRS {
+        return Err("the package outline has more tolerances than a drawing".into());
+    }
+    Ok(out)
 }
 
 /// What a measured size is, to choose between printed tolerances with the same middle.
@@ -496,6 +601,31 @@ fn ink(s: &Stroke) -> Option<Ink> {
     } else {
         None
     }
+}
+
+/// Refuses lines that would take too long to make shapes of, which no drawing has.
+fn check_lines(lines: &[Ring]) -> Result<(), String> {
+    let too_many = || "the page has more coloured lines than a drawing".to_owned();
+    let mut pieces: Vec<[P2; 2]> = Vec::new();
+    for line in lines {
+        if pieces.len() + line.len() > MAX_PIECES {
+            return Err(too_many());
+        }
+        pieces.extend(line.windows(2).map(bounds));
+    }
+    // From left to right, so that the search for those a piece can meet ends behind it.
+    pieces.sort_by(|a, b| a[0][0].total_cmp(&b[0][0]));
+    let mut crossings = 0;
+    for (k, a) in pieces.iter().enumerate() {
+        let near = pieces[k + 1..].iter().take_while(|b| b[0][0] <= a[1][0]);
+        crossings += near
+            .filter(|b| b[0][1] <= a[1][1] && a[0][1] <= b[1][1])
+            .count();
+        if crossings > MAX_CROSSINGS {
+            return Err(too_many());
+        }
+    }
+    Ok(())
 }
 
 /// The closed shapes lines make: outlines, counter-clockwise, without what lies inside them.
@@ -776,13 +906,17 @@ fn lands(page: &Page) -> Result<Lands, String> {
             .filter(|s| i != Ink::Metal || !hidden(s))
             .map(|s| to_mm(s, scale))
             .collect();
-        faces(&lines)
+        check_lines(&lines).map(|()| faces(&lines))
     };
     let dashes: Vec<P2> = of(Ink::Metal)
         .filter(|s| hidden(s))
         .flat_map(|s| to_mm(s, scale))
+        .take(MAX_PIECES + 1)
         .collect();
-    let metal = rings(Ink::Metal);
+    if dashes.len() > MAX_PIECES {
+        return Err("the board layout has more dashed lines than a drawing".into());
+    }
+    let metal = rings(Ink::Metal)?;
     let mut holes = Vec::new();
     let mut pads = Vec::new();
     for ring in &metal {
@@ -803,7 +937,7 @@ fn lands(page: &Page) -> Result<Lands, String> {
             });
         }
     }
-    for ring in rings(Ink::Mask) {
+    for ring in rings(Ink::Mask)? {
         let b = bounds(&ring);
         // An opening around metal drawn solid is that pad's own, not another pad.
         if metal
@@ -825,7 +959,7 @@ fn lands(page: &Page) -> Result<Lands, String> {
     if pads.is_empty() {
         return Err("no pads found in the board layout: are its lines coloured?".into());
     }
-    let labels = page
+    let labels: Vec<(u32, P2)> = page
         .words
         .iter()
         .filter(|w| w.y < floor)
@@ -835,6 +969,9 @@ fn lands(page: &Page) -> Result<Lands, String> {
             Some((n, [center[0] / scale, -center[1] / scale]))
         })
         .collect();
+    if labels.len() > MAX_NUMBERS {
+        return Err("the board layout has more numbers than a drawing".into());
+    }
     let radii = page
         .words
         .iter()
@@ -998,12 +1135,14 @@ fn edges(b: &[P2; 2], body: P2) -> Vec<Side> {
     .collect()
 }
 
-fn bottom_view(page: &Page, pairs: &[Dim], lands: &Lands) -> Option<View> {
+fn bottom_view(page: &Page, pairs: &[Dim], lands: &Lands) -> Result<View, String> {
     let lines: Vec<Ring> = strokes(page)
         .filter(|s| ink(s) == Some(Ink::Metal))
         .map(|s| s.points.clone())
         .collect();
+    check_lines(&lines)?;
     let frames = connected(&lines);
+    let mut views = 0;
     let mut best: Option<(f64, View)> = None;
     for frame in frames {
         let (w, h) = (frame[1][0] - frame[0][0], frame[1][1] - frame[0][1]);
@@ -1036,6 +1175,10 @@ fn bottom_view(page: &Page, pairs: &[Dim], lands: &Lands) -> Option<View> {
                 continue;
             }
             tried.push(scale);
+            views += 1;
+            if views > MAX_VIEWS {
+                return Err("the package outline fits its printed sizes in too many ways".into());
+            }
             // Seen from below: turned over about the level or the upright axis.
             for (sx, sy) in [(1.0, 1.0), (-1.0, -1.0)] {
                 let turned: Vec<Ring> = inside
@@ -1065,7 +1208,9 @@ fn bottom_view(page: &Page, pairs: &[Dim], lands: &Lands) -> Option<View> {
         }
     }
     // Most of the pads must have a terminal under them.
-    best.filter(|b| b.0 > 0.7).map(|b| b.1)
+    best.filter(|b| b.0 > 0.7).map(|b| b.1).ok_or_else(|| {
+        "the bottom view of the package outline could not be matched to the board layout".into()
+    })
 }
 
 /// Bounds of the groups of lines that touch.
@@ -1259,6 +1404,7 @@ fn windows(page: &Page, lands: &Lands, exposed: &Ring) -> Option<([usize; 2], P2
         .filter(|s| ink(s) == Some(Ink::Paste) && s.points.iter().all(|p| p[1] < floor))
         .map(|s| to_mm(s, scale))
         .collect();
+    check_lines(&lines).ok()?;
     let found: Vec<[P2; 2]> = faces(&lines).iter().map(bounds).collect();
     if found.is_empty() {
         return None;
@@ -1510,7 +1656,7 @@ mod tests {
         assert_eq!((&spec.markings[..], spec.values.len()), (&[][..], 0));
 
         // The draft builds as it is.
-        let made = crate::generate(&spec, crate::Pick::Nom, &std::collections::BTreeMap::new());
+        let made = crate::generate(&spec, crate::Pick::Nom, &BTreeMap::new());
         assert!(made.is_ok(), "{:?}", made.err());
     }
 
@@ -1561,6 +1707,105 @@ e               1.27
         assert!(said.message.contains("no package outline page"), "{said:?}");
         let (_, notes) = draft(&[Page::from_text(9, TABLE)], "xyz.pdf").expect("a table");
         assert!(notes.iter().all(|n| n.code != codes::DRAWING_UNREAD));
+    }
+
+    /// The drawing of [`part`] under another code, its pages from `first` on.
+    fn other(first: u32) -> Vec<Page> {
+        let mut pages = part();
+        for (page, number) in pages.iter_mut().zip(first..) {
+            page.number = number;
+            for w in page.words.iter_mut().filter(|w| w.text == "XYZ0004A") {
+                w.text = "DEF0010B".into();
+            }
+        }
+        pages
+    }
+
+    /// FP-PDF-4.12
+    #[test]
+    fn several_drawings_are_named_and_the_first_that_reads_is_taken() {
+        let of = |notes: &[Diagnostic], code: &str| {
+            let those = notes.iter().filter(|n| n.code == code);
+            (those.map(|n| (n.message.clone(), n.items.clone()))).collect::<Vec<_>>()
+        };
+        let both = [part(), other(7)].concat();
+        let (spec, notes) = draft(&both, "xyz.pdf").expect("a drawing");
+        assert!(spec.description.starts_with("XYZ0004A"));
+        let said = of(&notes, codes::DRAWING_ELSEWHERE);
+        let [(text, items)] = said.as_slice() else {
+            panic!("{said:?}");
+        };
+        assert!(text.contains("DEF0010B (page 7)"), "{text}");
+        assert_eq!(items, &["7"]);
+        assert_eq!(of(&notes, codes::DRAWING_UNREAD), []);
+
+        // The first one has no outline page.
+        let broken = [part()[1..].to_vec(), other(7)].concat();
+        let (spec, notes) = draft(&broken, "xyz.pdf").expect("the second drawing");
+        assert!(spec.description.starts_with("DEF0010B"));
+        assert_eq!(spec.source.and_then(|s| s.page), Some(7));
+        let said = of(&notes, codes::DRAWING_UNREAD);
+        let [(text, items)] = said.as_slice() else {
+            panic!("{said:?}");
+        };
+        assert!(text.contains("XYZ0004A (page 5)") && text.contains("no package outline"));
+        assert_eq!(items, &["5"]);
+        assert_eq!(of(&notes, codes::DRAWING_ELSEWHERE), []);
+
+        // None of them reads.
+        let none = [part()[1..].to_vec(), other(7)[1..].to_vec()].concat();
+        let e = draft(&none, "xyz.pdf").expect_err("no outline pages");
+        assert!(matches!(&e, DraftError::Unreadable(why)
+            if why.contains("XYZ0004A") && why.contains("DEF0010B")));
+
+        // One drawing has nothing to add.
+        let (_, notes) = draft(&part(), "xyz.pdf").expect("a drawing");
+        assert_eq!(of(&notes, codes::DRAWING_ELSEWHERE), []);
+    }
+
+    /// FP-PDF-4.13: lines without number are refused, not followed for minutes.
+    #[test]
+    fn a_page_full_of_lines_is_refused() {
+        // Places that look random and are the same in every run.
+        let mut seed = 1_u32;
+        let mut next = || {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            f64::from(seed >> 16 & 0x7fff) / 32_768.0
+        };
+        let mut lines = |n: usize| -> Vec<Stroke> {
+            let stroke = |_| Stroke {
+                points: vec![
+                    [200.0 + 200.0 * next(), 175.0 + 150.0 * next()],
+                    [200.0 + 200.0 * next(), 175.0 + 150.0 * next()],
+                ],
+                color: BLUE,
+                width: 0.6,
+                dashed: false,
+            };
+            (0..n).map(stroke).collect()
+        };
+        for (page, count) in [(0, 5_000), (0, 200_000), (1, 5_000), (1, 200_000)] {
+            let begun = std::time::Instant::now();
+            let mut pages = part();
+            pages[page].strokes.extend(lines(count));
+            let e = draft(&pages, "xyz.pdf").expect_err("too many lines");
+            assert!(e.to_string().contains("more coloured lines"), "{e}");
+            assert!(begun.elapsed().as_secs() < 20, "{:?}", begun.elapsed());
+        }
+        // Numbers that fit each other in every way.
+        let begun = std::time::Instant::now();
+        let mut pages = part();
+        let numbers = (0..20_000).map(|n| Word {
+            text: format!("{}", 1.0 + f64::from(n) * 1e-4),
+            x0: 50.0,
+            x1: 60.0,
+            y: 700.0 + f64::from(n % 2) * 8.0,
+            size: 7.0,
+        });
+        pages[0].words.extend(numbers);
+        let e = draft(&pages, "xyz.pdf").expect_err("too many numbers");
+        assert!(e.to_string().contains("more numbers"), "{e}");
+        assert!(begun.elapsed().as_secs() < 20, "{:?}", begun.elapsed());
     }
 
     #[test]

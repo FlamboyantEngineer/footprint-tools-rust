@@ -29,7 +29,7 @@ every outline at every pick, and [`tests/package/density.rs`](../crates/footprin
 
 ## 2. The outlines
 
-There are 2,301. `fptool list` prints them all with their sizes. An id is the standard's variation where
+There are 2,308. `fptool list` prints them all with their sizes. An id is the standard's variation where
 that is how the package is known, and otherwise its common name.
 
 | Ids | Family | Standard |
@@ -53,7 +53,7 @@ that is how the package is known, and otherwise its common name.
 | `MO-142-…`, `MO-183-…`, `MO-259-…` (TSOP I); `TSOP-II-28` to `-86`, `MS-024-…`, `MS-025-…`, `MO-135-…`, `MO-182-…`, `MO-249-…`; `MO-119-…`, `MO-155-AA`, `MO-223-…` | gull wing, two rows | JEDEC, as the id; MS-024 |
 | `SOT-23`, `-5`, `-6`, `-8`, `TSOT-23-3`, `-5`, `-6`, `-8`, `SC-70`, `-5`, `-6`, `-8`, `SOT-143`, `SOT-343`, `SOT-223`, `-5`, `-6`, `-8`, `SOT-416`, `SOT-523`, `SOT-26-SC-74`, `SOT-346`, `SOT-23W` | gull wing, two rows | JEDEC TO-236, MO-178, MO-193, MO-203, TO-253, TO-261, JEITA SC-59, SC-70, SC-74, SC-75 |
 | `TO-236-AA`, `HSOT-23-6`, `SC-59B`, `SC-61A`, `SC-75A`, `SC-82`, `-AA`, `-AB`, `SC-95`, `SC-96` | gull wing, two rows | JEDEC TO-236, MO-370, JEITA |
-| `SOT-89`, `TO-243-AB`, `TO-252-3`, `-5`, `TO-263-3` to `-7`, `-9`, `TO-268-3`, `TO-277A`, `TOLL`, `LFPAK-33`, `-56`, `-88` | `tab` | JEDEC TO-243, TO-252, TO-263, TO-268, TO-277, TO-283, MO-235, MO-299 |
+| `SOT-89`, `TO-243-AB`, `TO-252-3`, `-5`, `TO-263-3` to `-7`, `-9`, `SOT-426`, `TO-268-3`, `TO-277A`, `TOLL`, `LFPAK-33`, `-56`, `-88` | `tab` | JEDEC TO-243, TO-252, TO-263, TO-268, TO-277, TO-283, MO-235, MO-299 |
 | `TO-252-AB`, `-AC`, `-AE`, `TO-263-AA`, `-AC`, `-CB`, `TO-278-AA` to `-BC`, `TS-003-AA`, `TS-005-AA`, `MO-169-AA` to `-BD`, `MO-235-AB`, `-AC`, `MO-306-AA`, `MO-319`, `MO-327-BA`, `-BB`, `SC-97`, `SC-98`, `SC-98AA`, `-98AB` | `tab` | JEDEC registrations of the same names, JEITA ED-7500A |
 | `LQFP-…`, `TQFP-…`; `PQFP-…`, `MS-022-…`, `MS-029-…`, `MO-071-…`, `MO-108-…`, `MO-112-…`, `MO-189-…` (metal below; `-1` with two rows), `MO-212-AA` | gull wing, four sides | JEDEC MS-026, a few sizes typical; MS-022, MS-029 and as the id |
 | `QFN-…`, `WQFN-…`, `UQFN-…`, `MO-241-AA` to `-AC`, `MO-251-…`, `MO-254-…`, `MO-255-…`, `MO-263-…`; `DFN-…`, `UDFN-8-3x2-0.5`, `MO-240-AA` to `-DA`, `MO-245-…`, `MO-232-AA` | no-lead | JEDEC MO-220, MO-248, MO-288, MO-241, MO-251, MO-254, MO-255, MO-263; MO-229, MO-240, MO-245, MO-232 |
@@ -99,13 +99,15 @@ that is how the package is known, and otherwise its common name.
   body: their leads tell the orientation.
 - **FP-OUT-2.4** Outlines with leads cut off or left out are laid out with all positions and numbered
   as the part is: a `SOT-23` has six positions with three missing. A tab has a number of its own: 4 on
-  a `SOT-223` and `SOT-89`, 3 on a `TO-252-3`. `MO-155-AA` has pins 1 and 2 on the side with two leads. The `MS-024` and
+  a `SOT-223` and `SOT-89`. Where a lead is cut off before a tab, the tab has the number of
+  that lead: 2 on a `TO-252-3`, 3 on a `SOT-426`. `MO-155-AA` has pins 1 and 2 on the side with two leads. The `MS-024` and
   `MS-025` bodies with leads left out keep the numbers of all positions, and `MO-223-AB` counts its
   five leads.
 - **FP-OUT-2.5** An outline can have pads that its family does not place: the second row of a `MO-247`,
   every pad of a `custom` one. They are `pins.extra` of a
   spec that lists none and whose family is the outline's. The two rows are numbered `A1` and `B1` on
-  as `pins.rename` has it, their corners `D1` on, and the exposed pad `EP`.
+  as `pins.rename` has it, their corners `D1` on, and the exposed pad `EP`. A spec with `pins.numbers` or a
+  `pins.rename` of its own has its numbers instead, and so has a merged pin with a `number`.
 - **FP-OUT-2.6** The limits of a row are in order, and the leads of a dual-in-line outline fit the
   length of its body.
 - **FP-OUT-2.7** The leads of a flange-mounted outline fit the width of its body, and its hole is

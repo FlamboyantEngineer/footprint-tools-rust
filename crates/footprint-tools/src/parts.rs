@@ -23,7 +23,7 @@ use crate::area::bounds;
 use crate::footprint::Footprint;
 use crate::model::Model;
 use crate::package::Land;
-use crate::solid::Rgba;
+use crate::solid::{Rgba, signed_area};
 use crate::spec::Color;
 #[cfg(feature = "models")]
 use crate::supplied::Turn;
@@ -155,6 +155,7 @@ pub(crate) fn describe<T: AsRef<[Triangle]>>(
         shapes.push(triangles);
     }
     let mut owners = Vec::new();
+    let mut low: Vec<Option<f64>> = vec![None; shapes.len()];
     for land in footprint.lands.iter().filter(|l| !l.number.is_empty()) {
         let on = land.bounds();
         // The triangles are looked at only where the box of the part says that they can matter: a grid
@@ -168,17 +169,31 @@ pub(crate) fn describe<T: AsRef<[Triangle]>>(
             };
             owners.extend((0..shapes.len()).filter(|&i| within(&out[i], on) || goes_through(i)));
         } else {
-            // The body may reach as low as the contacts: the smallest part there is the contact.
+            // The body may reach as low as the contacts, and a lead onto the land of the next one: the
+            // contact is what has most of its underside on the land and covers most of it. Where the
+            // undersides tell nothing, as those of round parts, it is the smallest part.
             let volume = |i: usize| {
                 (0..3)
                     .map(|k| out[i].max[k] - out[i].min[k])
                     .product::<f64>()
             };
+            let standing = (0..shapes.len())
+                .filter(|&i| out[i].min[2] <= CONTACT && over(&out[i], on))
+                .filter(|&i| touches(shapes[i].as_ref(), on))
+                .map(|i| {
+                    let part = shapes[i].as_ref();
+                    let all = *low[i].get_or_insert_with(|| underside(part, None));
+                    let here = underside(part, Some(on));
+                    let share = if all > 0.0 { here * here / all } else { 0.0 };
+                    (i, share)
+                });
             owners.extend(
-                (0..shapes.len())
-                    .filter(|&i| out[i].min[2] <= CONTACT && over(&out[i], on))
-                    .filter(|&i| touches(shapes[i].as_ref(), on))
-                    .min_by(|&a, &b| volume(a).total_cmp(&volume(b))),
+                standing
+                    .min_by(|&(a, m), &(b, n)| {
+                        n.total_cmp(&m)
+                            .then_with(|| volume(a).total_cmp(&volume(b)))
+                    })
+                    .map(|(i, _)| i),
             );
         }
         for i in owners.drain(..) {
@@ -222,6 +237,47 @@ pub(crate) fn touches(part: &[Triangle], [lo, hi]: [[f64; 2]; 2]) -> bool {
                 a <= hi[k] && b >= lo[k]
             })
     })
+}
+
+/// The area of what a part has facing down at the height of the contacts, seen from above, or of what
+/// it has of that within the box of a land.
+fn underside(part: &[Triangle], on: Option<[[f64; 2]; 2]>) -> f64 {
+    let facing = part.iter().filter(|t| {
+        let low = t.iter().any(|p| p[2] <= CONTACT);
+        let [a, b, c] = **t;
+        low && (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]) < 0.0
+    });
+    let mut area = 0.0;
+    for t in facing {
+        let mut shape = below(t, 2, CONTACT, 1.0);
+        for (k, lo, hi) in on
+            .iter()
+            .flat_map(|[lo, hi]| [0, 1].map(|k| (k, lo[k], hi[k])))
+        {
+            shape = below(&shape, k, hi, 1.0);
+            shape = below(&shape, k, lo, -1.0);
+        }
+        let flat: Vec<[f64; 2]> = shape.iter().map(|p| [p[0], p[1]]).collect();
+        area += signed_area(&flat).abs();
+    }
+    area
+}
+
+/// What a convex shape has up to `limit` along an axis, or from it on with a `side` of -1.
+fn below(shape: &[[f64; 3]], axis: usize, limit: f64, side: f64) -> Vec<[f64; 3]> {
+    let past = |p: &[f64; 3]| (p[axis] - limit) * side;
+    let mut out = Vec::with_capacity(shape.len() + 1);
+    for (a, b) in shape.iter().zip(shape.iter().cycle().skip(1)) {
+        let (from, to) = (past(a), past(b));
+        if from <= 0.0 {
+            out.push(*a);
+        }
+        if from < 0.0 && to > 0.0 || from > 0.0 && to < 0.0 {
+            let s = from / (from - to);
+            out.push([0, 1, 2].map(|k| a[k] + (b[k] - a[k]) * s));
+        }
+    }
+    out
 }
 
 /// The triangles of a mesh of a file where the entry `model` puts them: scaled, turned about X, Y and

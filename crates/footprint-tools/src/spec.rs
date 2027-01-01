@@ -355,8 +355,8 @@ pub enum Family {
     },
     /// Ball grid array.
     ///
-    /// Symbols: `A` height, `A1` ball height, `A2` body (substrate and mold) thickness,
-    /// `b` ball diameter, `D` body (Y), `E` body (X), `e` pitch (or `eD`/`eE` per axis).
+    /// Symbols: `A` height, `A1` ball height, `b` ball diameter, `D` body (Y), `E` body (X), `e`
+    /// pitch (or `eD`/`eE` per axis).
     /// Rows are lettered from the top (A, B, … skipping I, O, Q, S, X, Z), columns numbered
     /// from the left.
     Bga {
@@ -570,13 +570,15 @@ pub enum Family {
     /// Round metal can with its pins on a circle (TO-5, TO-18, TO-99).
     ///
     /// Symbols: `D` flange diameter, `D1` can diameter, `A` height, `b` pin diameter, `e` diameter
-    /// of the pin circle. With two pins and a rhombic flange (TO-3) also `E` its length, `Q` between
+    /// of the pin circle, also of a bridge rectifier (`BR`), which has `E`, its side, or `D`. With two
+    /// pins and a rhombic flange (TO-3) also `E` its length, `Q` between
     /// the screws, `P` their holes and `F` how far the pins are off the middle.
     RoundCan {
         /// IPC name prefix.
         #[serde(default = "default_transistor_prefix")]
         prefix: String,
-        /// Positions on the circle: 4 for a three-pin TO-5, with one left out.
+        /// Positions on the circle. Two or three of a metal can have the places of four, so that the
+        /// pins of a three-pin TO-5 are 90 degrees apart.
         pins: usize,
     },
     /// Pin header, straight or at a right angle.
@@ -659,6 +661,12 @@ impl Family {
         crate::rows::of(self)
     }
 
+    /// [`Self::rows`] and those of the form of the body.
+    pub(crate) fn reads(&self, form: Option<Form>) -> impl Iterator<Item = &'static Row> + use<> {
+        let own = form.map_or(&[][..], Form::rows);
+        self.rows().iter().chain(own)
+    }
+
     /// How many lead positions the family has, before the pin map.
     pub fn positions(&self) -> usize {
         match self {
@@ -723,6 +731,19 @@ impl Family {
             | Family::Custom { .. } => true,
             Family::ChipCarrier { prefix, .. } => prefix.starts_with("CQFP"),
             _ => false,
+        }
+    }
+
+    /// Whether its lands are made for terminals on the board, with fillets: balls, holes and rings are
+    /// not, and do not grow with the tolerances of the board and of its assembly.
+    pub(crate) fn takes_board_tolerances(&self) -> bool {
+        match self {
+            Family::Dfn { .. }
+            | Family::ChipFeedthrough { .. }
+            | Family::CornerConcave { .. }
+            | Family::Tab { .. } => true,
+            Family::GridArray { prefix, .. } => prefix.starts_with("LGA"),
+            _ => self.takes_drawn_lands(),
         }
     }
 

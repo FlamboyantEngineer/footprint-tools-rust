@@ -38,6 +38,9 @@ const D5: Row = may(
     "Length of a heat slug with narrow ends that stand out",
 );
 const A4: Row = may("A4", "Thickness of a heat slug that reaches the ends");
+const OPENING: Row = may("D1", "Diameter of a round opening");
+const OPENING_WIDTH: Row = may("E3", "Width of a rectangular opening");
+const OPENING_LENGTH: Row = may("D3", "Length of a rectangular opening");
 const PITCH: Row = need("e", "Pitch");
 const LEAD: Row = need("b", "Lead width");
 const FOOT: Row = need("L", "Foot length");
@@ -84,6 +87,21 @@ const MOLDED_FLAT: &[Row] = &[
     A2,
     C,
 ];
+/// The same of an LED in a white housing.
+const MOLDED_LAMP: &[Row] = &[
+    need("L", "Span from lead tip to lead tip"),
+    need("Lp", "Foot length"),
+    LEAD,
+    need("D", "Body length, along X"),
+    need("E", "Body width, along Y"),
+    OPENING,
+    OPENING_WIDTH,
+    OPENING_LENGTH,
+    A,
+    A1,
+    A2,
+    C,
+];
 const GULL_WING_DUAL: &[Row] = &[
     PITCH,
     LEAD,
@@ -120,6 +138,10 @@ const GULL_WING_QUAD: &[Row] = &[
     E2,
     D3,
     E3,
+    E4,
+    D4,
+    D5,
+    A4,
 ];
 const NO_LEAD: &[Row] = &[
     PITCH,
@@ -175,6 +197,14 @@ const DIODE: &[Row] = &[
     A1,
     A2,
     C,
+    D2,
+    E2,
+    D3,
+    E3,
+    E4,
+    D4,
+    D5,
+    A4,
 ];
 const MELF: &[Row] = &[
     need("L", "Length"),
@@ -315,15 +345,16 @@ const LAMP: &[Row] = &[
     need("E1", "Body width, without the leads"),
     need("D", "Body length"),
     need("L", "Foot length"),
-    may("L1", "Foot length on the side of pin 1, if it is another"),
-    may("D1", "Diameter of a round opening"),
-    may("E3", "Width of a rectangular opening"),
-    may("D3", "Length of a rectangular opening"),
+    FIRST_FOOT,
+    OPENING,
+    OPENING_WIDTH,
+    OPENING_LENGTH,
     A,
     A1,
     A2,
     C,
 ];
+const FIRST_FOOT: Row = may("L1", "Foot length on the side of pin 1, if it is another");
 const BUTT: &[Row] = &[
     PITCH,
     LEAD,
@@ -339,6 +370,20 @@ const FORMED: &[Row] = &[
     PITCH,
     LEAD,
     FOOT,
+    need("E", "Span from lead tip to lead tip"),
+    need("E1", "Body width, without the leads"),
+    need("D", "Body length"),
+    A,
+    A1,
+    A2,
+    C,
+];
+/// The same with leads bent under the body.
+const INWARD: &[Row] = &[
+    PITCH,
+    LEAD,
+    FOOT,
+    FIRST_FOOT,
     need("E", "Span from lead tip to lead tip"),
     need("E1", "Body width, without the leads"),
     need("D", "Body length"),
@@ -463,6 +508,11 @@ const AXIAL: &[Row] = &[
     A1,
     TAILS,
 ];
+const IN_SQUARE: Row = may(
+    "e1",
+    "Distance between two rows, if it has four leads in a square",
+);
+const STOPS: Row = may("b1", "Width of the stops on its leads");
 const RADIAL: &[Row] = &[
     WIRE,
     need("e", "Lead spacing"),
@@ -471,11 +521,7 @@ const RADIAL: &[Row] = &[
     may("L", "Body length, if it is not"),
     may("W", "Body width or thickness, if it is not round"),
     may("c", "Lead thickness, if it is flat"),
-    may(
-        "e1",
-        "Distance between two rows, if it has four leads in a square",
-    ),
-    may("b1", "Width of the stops on its leads"),
+    IN_SQUARE,
     A1,
     TAILS,
 ];
@@ -485,6 +531,7 @@ const RADIAL_ROUND: &[Row] = &[
     need("A", "Overall height"),
     need("D", "Body diameter"),
     may("c", "Lead thickness, if it is flat"),
+    IN_SQUARE,
     A1,
     TAILS,
 ];
@@ -495,10 +542,19 @@ const RADIAL_BOX: &[Row] = &[
     need("L", "Body length"),
     need("W", "Body width"),
     may("c", "Lead thickness, if it is flat"),
-    may(
-        "e1",
-        "Distance between two rows, if it has four leads in a square",
-    ),
+    IN_SQUARE,
+    A1,
+    TAILS,
+];
+const BOX_LAMP: &[Row] = &[
+    WIRE,
+    need("e", "Lead spacing"),
+    need("A", "Overall height"),
+    need("L", "Body length"),
+    need("W", "Body width"),
+    may("c", "Lead thickness, if it is flat"),
+    IN_SQUARE,
+    STOPS,
     A1,
     TAILS,
 ];
@@ -512,11 +568,8 @@ const ROUND_LAMP: &[Row] = &[
     may("L", "Block length, if it has no flange"),
     may("W", "Block width, if it has no flange"),
     may("c", "Lead thickness, if it is flat"),
-    may(
-        "e1",
-        "Distance between two rows, if it has four leads in a square",
-    ),
-    may("b1", "Width of the stops on its leads"),
+    IN_SQUARE,
+    STOPS,
     A1,
     TAILS,
 ];
@@ -584,16 +637,31 @@ const FLANGE: &[Row] = &[
     C,
     PINS,
 ];
+const FLANGE_THICKNESS: Row = may("F1", "Thickness of the flange");
+const TAB_WIDTH: Row = may("j", "Width of the tab");
+const TAB_LENGTH: Row = may("k", "Length of the tab");
 const ROUND_CAN: &[Row] = &[
     need("D", "Flange diameter"),
     need("A", "Overall height"),
     need("b", "Pin diameter"),
     need("e", "Diameter of the pin circle"),
     may("D1", "Can diameter"),
-    may("F1", "Thickness of the flange"),
-    may("j", "Width of the tab"),
-    may("k", "Length of the tab"),
-    may("E", "Side of a square body, as bridge rectifiers have"),
+    FLANGE_THICKNESS,
+    TAB_WIDTH,
+    TAB_LENGTH,
+    A1,
+    PINS,
+];
+/// A bridge rectifier, which is square or round.
+const BRIDGE_CAN: &[Row] = &[
+    may("E", "Side of a square body. It or D is needed"),
+    may("D", "Diameter of a round body. It or E is needed"),
+    need("A", "Overall height"),
+    need("b", "Pin diameter"),
+    need(
+        "e",
+        "Diameter of the pin circle, 1.414 times the distance between neighbouring pins",
+    ),
     may("P", "Diameter of the screw hole of a square body"),
     A1,
     PINS,
@@ -605,6 +673,9 @@ const TWO_PIN_CAN: &[Row] = &[
     need("b", "Pin diameter"),
     need("e", "Distance between the pins"),
     may("D1", "Can diameter"),
+    FLANGE_THICKNESS,
+    TAB_WIDTH,
+    TAB_LENGTH,
     may("E", "Length of a rhombic flange"),
     may("Q", "Distance between its screws"),
     may("P", "Diameter of its holes"),
@@ -885,6 +956,7 @@ pub(crate) fn of(family: &Family) -> &'static [Row] {
     match family {
         Family::Chip { prefix } if prefix.starts_with("LED") => CHIP_LAMP,
         Family::Chip { .. } => CHIP,
+        Family::MoldedFlat { prefix } if prefix.starts_with("LED") => MOLDED_LAMP,
         Family::MoldedFlat { .. } => MOLDED_FLAT,
         Family::GullWingDual { pins: 2 } => DIODE,
         Family::GullWingDual { .. } => GULL_WING_DUAL,
@@ -899,7 +971,11 @@ pub(crate) fn of(family: &Family) -> &'static [Row] {
         Family::Dfn { pins: 4, .. } => DFN_4,
         Family::Dfn { .. } => DFN,
         Family::ChipFeedthrough { .. } => CHIP_FEEDTHROUGH,
-        Family::ChipArray { pins: 2, prefix } if prefix.starts_with("DIO") => CHIP_BOARD,
+        Family::ChipArray { pins: 2, prefix }
+            if prefix.starts_with("DIO") || prefix.starts_with("LED") =>
+        {
+            CHIP_BOARD
+        }
         Family::ChipArray { pins: 2, .. } | Family::CornerConcave { .. } => CERAMIC_2,
         Family::ChipArray { .. } => CHIP_ARRAY,
         Family::SmallOutline { prefix, .. } => match prefix.as_str() {
@@ -907,7 +983,8 @@ pub(crate) fn of(family: &Family) -> &'static [Row] {
             p if p.ends_with('J') => J_LEAD,
             p if p.starts_with("DIPB") => BUTT,
             p if p.ends_with("FL") => FLAT,
-            _ => FORMED,
+            p if p.starts_with("CFP") => FORMED,
+            _ => INWARD,
         },
         Family::ChipCarrier { prefix, .. } => match prefix.as_str() {
             p if p.starts_with("PLCC") => PLCC,
@@ -920,14 +997,15 @@ pub(crate) fn of(family: &Family) -> &'static [Row] {
         Family::Axial { prefix, .. } if prefix.starts_with("JUMP") => JUMP,
         Family::Axial { .. } => AXIAL,
         Family::Radial { prefix, .. } if prefix.starts_with("LEDRD") => ROUND_LAMP,
-        Family::Radial { prefix, .. } if prefix.starts_with("LED") => RADIAL,
+        Family::Radial { prefix, .. } if prefix.starts_with("LEDRR") => BOX_LAMP,
         Family::Radial { prefix, .. } if prefix.ends_with("RD") => RADIAL_ROUND,
         Family::Radial { prefix, .. } if prefix.ends_with("RR") => RADIAL_BOX,
         Family::Radial { .. } => RADIAL,
         Family::DualInLine { .. } => DUAL_IN_LINE,
         Family::SingleInLine { .. } => SINGLE_IN_LINE,
         Family::Flange { .. } => FLANGE,
-        Family::RoundCan { pins: 2, .. } => TWO_PIN_CAN,
+        Family::RoundCan { prefix, pins: 2 } if !prefix.starts_with("BR") => TWO_PIN_CAN,
+        Family::RoundCan { prefix, .. } if !prefix.starts_with("TO") => BRIDGE_CAN,
         Family::RoundCan { .. } => ROUND_CAN,
         Family::Header { prefix, .. } => header(HeaderKind::of(prefix)),
         Family::TestPoint { .. } => TEST_POINT,

@@ -16,11 +16,25 @@ pub const UNUSED_KEY: &str = "footprint.spec.unused-key";
 pub const PAD_WITHOUT_CONTACT: &str = "footprint.spec.pad-without-contact";
 /// The family does not know the prefix of its name; the item is the prefix.
 pub const UNKNOWN_PREFIX: &str = "footprint.spec.unknown-prefix";
+/// The leads leave the body at another height than the spec asks for, which leaves no room for it.
+pub const LEAD_EXIT: &str = "footprint.spec.lead-exit";
 /// Joined pins that go through the board keep a hole and a pad each; the items are the pins.
 pub const JOINED_THROUGH: &str = "footprint.pins.joined-through";
+/// Leads that were to be fused stay separate; the items are the pins.
+pub const LEADS_APART: &str = "footprint.pins.leads-apart";
+/// A key of the pin map has no effect, because its position has no pad of its own; the item is the key's path.
+pub const NO_POSITION: &str = "footprint.pins.no-position";
+/// A key of the pin map names a position, and its text is the number of another pad; the item is the key's path.
+pub const OTHER_NUMBER: &str = "footprint.pins.other-number";
+/// Thermal vias are not within the exposed pad; the items are the paths of their positions.
+pub const VIA_OUTSIDE: &str = "footprint.pins.via-outside";
+/// Part of a body is drawn with another size than its row has, for lack of room; the item is the row's symbol.
+pub const BODY_HELD: &str = "footprint.body.held";
 /// Pads of different numbers overlap; the items are the numbers.
 pub const PADS_OVERLAP: &str = "footprint.lands.overlap";
-/// The package has no room for the usual die, so nothing is drawn inside.
+/// The sign of the polarity has no place on the silkscreen.
+pub const POLARITY_LEFT_OUT: &str = "footprint.silkscreen.polarity-left-out";
+/// The package has no room for the usual die or the metal of a lamp, so nothing is drawn inside.
 pub const NO_ROOM_INSIDE: &str = "footprint.inside.no-room";
 /// What is drawn inside the package differs from what was asked, or is a guess.
 pub const INSIDE: &str = "footprint.inside.note";
@@ -40,7 +54,13 @@ pub const TABLE_GUESS: &str = "footprint.table.guess";
 pub const TABLE_NO_FAMILY: &str = "footprint.table.no-family";
 /// Other pages have dimension tables too; the items are their numbers.
 pub const TABLE_ELSEWHERE: &str = "footprint.table.other-pages";
+/// A table has columns for several variants of a package, of which the first was read.
+pub const TABLE_VARIANTS: &str = "footprint.table.variants";
 /// Something of a package drawing was assumed or simplified.
 pub const DRAWING_GUESS: &str = "footprint.drawing.guess";
-/// A package drawing was found but not read, and a table was used instead.
+/// A package drawing was found but not read, and a table or another drawing was used instead.
 pub const DRAWING_UNREAD: &str = "footprint.drawing.unread";
+/// There are other package drawings too; the items are the numbers of their pages.
+pub const DRAWING_ELSEWHERE: &str = "footprint.drawing.other-pages";
+/// A page behind the one that was asked for does not read and was left out.
+pub const PAGE_UNREAD: &str = "footprint.pdf.page-unread";

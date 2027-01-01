@@ -858,7 +858,7 @@ fn tabs() -> Vec<Outline> {
             "TO-263-5",
             "JEDEC TO-263-BA",
             "D2PAK with five leads, 1.7 mm pitch",
-            &["D2PAK-5", "TO-263-BA", "SOT-426", "DDPAK-5"],
+            &["D2PAK-5", "TO-263-BA", "DDPAK-5"],
             5,
             &["1", "2", "3", "4", "5", "6"],
             d2pak(1.702, r(0.51, 0.99)),
@@ -1028,7 +1028,7 @@ pub(super) fn tabbed(
         "LFPAK-88" => Some(0.58),
         "LFPAK-33" => Some(0.60),
         _ if id.starts_with("TO-252") => Some(0.54),
-        _ if id.starts_with("TO-263") || id.starts_with("TO-268") => Some(0.60),
+        _ if id.starts_with("TO-263") || id.starts_with("TO-268") || id == "SOT-426" => Some(0.60),
         _ => None,
     };
     o.lead_exit = exit;

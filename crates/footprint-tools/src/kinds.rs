@@ -404,7 +404,7 @@ const KINDS: &[Kind] = &[
     kind(
         "Transistors and power packages",
         "round_can",
-        "Round metal can with wires on a circle, such as TO-5, TO-18",
+        "Round metal can with wires on a circle, such as TO-5, TO-18, where two or three wires have the places of four",
         |at| Family::RoundCan {
             prefix: "TO".into(),
             pins: at.left,

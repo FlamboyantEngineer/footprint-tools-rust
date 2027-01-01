@@ -1,5 +1,6 @@
 //! Surface-mount families other than chips, gull wings, no-lead packages and balls.
 
+use super::apart::{NOISE, Row, not_zero, too_large};
 use super::castellated::{self, Bite};
 use super::forms::{PARTS, Place, bar, block, part, two_ends};
 use super::lamps;
@@ -9,7 +10,10 @@ use super::{
     Dims, Options, Raw, Slot, along_positions, clear_corners, even_pins, four_sides, free_land,
     hundredths, land_shape, molded_body, shorter, two_rows,
 };
+use ecad_model::Diagnostic;
+
 use crate::Error;
+use crate::codes;
 use crate::dim::{Dim, Pick};
 use crate::ipc::{Ipc, LeadFamily};
 use crate::model::colors;
@@ -110,15 +114,41 @@ pub(super) fn can(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Raw
     let pair = o.lands(&ipc, &l, &foot, &b, false);
     let (x, y, top) = (bx.pick(pick), by.pick(pick), a.pick(pick));
     let crystal = prefix.starts_with("XTAL");
+    let gap = l.nominal() - 2.0 * foot.nominal();
+    if gap > bx.nominal() - NOISE {
+        return too_large(
+            d,
+            "L",
+            format!(
+                "the terminals begin {gap:.3} mm apart, outside a base of {:.3} mm (E)",
+                bx.nominal()
+            ),
+        );
+    }
+    let least = bx.nominal().min(by.nominal());
+    let round = d.get("D1").filter(|_| !crystal);
+    if let Some(round) = round.filter(|v| v.nominal() > least + NOISE) {
+        let text = format!(
+            "a can of {:.3} mm is wider than its base, {least:.3} mm",
+            round.nominal()
+        );
+        return too_large(d, "D1", text);
+    }
     let c = d.or("c", Dim::range(0.1, 0.2)).pick(pick);
     let z0 = d.or("A1", Dim::basic(0.0)).pick(pick).max(c / 2.0);
+    let base = z0 + (0.12 * (top - z0)).clamp(0.1, 1.0).min(0.5 * (top - z0));
     let slots = two_ends(b.pick(pick), pair, o, |place| {
         let tip = l.pick(pick) / 2.0;
         let inner = tip - foot.pick(pick);
-        let strip = place.strip(&[[inner, c / 2.0], [tip, c / 2.0]], c);
-        place.lead(inner, tip, vec![strip])
+        let mut line = vec![[inner, c / 2.0], [tip, c / 2.0]];
+        if z0 >= c {
+            // The base stands higher: the inner end goes up into it.
+            let at = (inner + c / 2.0).min((x - c) / 2.0).min(tip - c / 2.0);
+            line[0][0] = at;
+            line.insert(0, [at, z0 + 0.5 * (base - z0)]);
+        }
+        place.lead(inner, tip, vec![place.strip(&line, c)])
     });
-    let base = z0 + (0.12 * (top - z0)).clamp(0.1, 1.0).min(0.5 * (top - z0));
     let (hx, hy) = (x / 2.0, y / 2.0);
     let mut parts = Vec::new();
     let panels;
@@ -153,7 +183,7 @@ pub(super) fn can(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Raw
             Material::Body,
             Shape::Prism { ring, z0, z1: base },
         ));
-        let around = (d.get("D1")).map_or(0.96 * x.min(y), |v| v.pick(pick));
+        let around = round.map_or(0.96 * x.min(y), |v| v.pick(pick).min(x.min(y)));
         // The base holds the can between its corners, which stand higher.
         let rim = base + (0.08 * (top - z0)).min(0.6);
         let near = 0.72 * around;
@@ -332,22 +362,27 @@ fn posts([hx, hy]: [f64; 2], r: f64, [z0, z1]: [f64; 2]) -> Vec<Part> {
         .collect()
 }
 
-/// Moves the facing edges of the lands of a small body apart to `least`. Says whether that
-/// changed any.
+/// Moves the facing edges of the lands of a small body apart to `least`: of two lands that face each
+/// other across the middle, each gives half of what lacks. Says whether that changed any.
 pub(super) fn part_terminals(slots: &mut [Slot], least: f64) -> bool {
     let mut changed = false;
     for k in 0..2 {
-        // The least gap across the middle, which all of them face.
-        let half = (slots.iter())
-            .filter(|s| s.land.center[k].abs() > 1e-6)
-            .map(|s| s.land.center[k].abs() - s.land.size[k] / 2.0)
-            .fold(f64::INFINITY, f64::min);
-        let less = least / 2.0 - half;
-        if less <= 1e-6 {
-            continue;
-        }
-        for land in slots.iter_mut().map(|s| &mut s.land) {
-            if land.center[k].abs() > 1e-6 {
+        // From one land to the other in the direction `k`.
+        let gap = |a: &Land, b: &Land, k: usize| {
+            (a.center[k] - b.center[k]).abs() - f64::midpoint(a.size[k], b.size[k])
+        };
+        let less: Vec<f64> = (slots.iter())
+            .map(|Slot { land: a, .. }| {
+                (slots.iter().map(|s| &s.land))
+                    .filter(|b| a.center[k].min(b.center[k]) < -1e-6)
+                    .filter(|b| a.center[k].max(b.center[k]) > 1e-6)
+                    .filter(|b| gap(a, b, 1 - k) < least - 1e-6)
+                    .map(|b| (least - gap(a, b, k)) / 2.0)
+                    .fold(0.0, f64::max)
+            })
+            .collect();
+        for (land, less) in slots.iter_mut().map(|s| &mut s.land).zip(less) {
+            if less > 1e-6 {
                 land.size[k] -= less;
                 land.center[k] += land.center[k].signum() * less / 2.0;
                 changed = true;
@@ -515,6 +550,50 @@ fn end_recesses(
     Ok((bites.collect(), high))
 }
 
+/// The nominal terminals of a small no-lead package, at these places with their lengths and widths,
+/// do not touch each other and lie under the body.
+fn under_body(d: &Dims, places: &[([f64; 2], (Dim, Dim))]) -> Result<(), Error> {
+    let half = [d.need("E")?, d.need("D")?].map(|v| v.nominal() / 2.0);
+    let size = |(l, b): &(Dim, Dim)| [l.nominal(), b.nominal()];
+    for (k, row) in ["L", "b"].into_iter().enumerate() {
+        for (at, terminal) in places {
+            let reach = at[k].abs() + size(terminal)[k] / 2.0;
+            if reach > half[k] + LEAST_SIDE {
+                let text = format!(
+                    "a terminal reaches {reach:.3} mm from the middle, past the side of the body at \
+                     {:.3} mm",
+                    half[k]
+                );
+                return too_large(d, row, text);
+            }
+        }
+    }
+    let pitch = d.get("e1").map(|v| v.nominal());
+    let count = places.len().div_ceil(2);
+    Row { d, count }.neighbours("b", pitch)?;
+    for (i, (p, a)) in places.iter().enumerate() {
+        for (q, b) in &places[..i] {
+            let [x, y] =
+                [0, 1].map(|k| (p[k] - q[k]).abs() - f64::midpoint(size(a)[k], size(b)[k]));
+            if x.max(y) < NOISE {
+                return too_large(
+                    d,
+                    "L",
+                    format!(
+                        "terminals {:.3} and {:.3} mm long meet under the body",
+                        size(b)[0],
+                        size(a)[0]
+                    ),
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+/// How far drawings round the terminals of such a package past its sides, mm.
+const LEAST_SIDE: f64 = 0.01;
+
 /// How far the metal up the ends of a small no-lead package goes into them and stands out, mm.
 const FLANK: f64 = 0.01;
 
@@ -564,6 +643,7 @@ pub(super) fn dfn(
             ([right, down], (l, b)),
         ],
     };
+    under_body(d, &places)?;
     let ipc = Ipc::new(LeadFamily::Underbody, o.ipc);
     let z = d.or("A1", Dim::new(0.0, 0.02, 0.05)).pick(pick).max(0.005);
     let end = bx.pick(pick) / 2.0;
@@ -578,7 +658,7 @@ pub(super) fn dfn(
     let mut slots = Vec::new();
     for (i, (at, (l, b))) in places.into_iter().enumerate() {
         let id = (i + 1).to_string();
-        let size = [ipc.around(l.maximum()), ipc.around(b.maximum())];
+        let size = [ipc.around(&l), ipc.around(&b)];
         let (hx, hy) = (l.pick(pick) / 2.0, b.pick(pick) / 2.0);
         // The longest terminals beside metal on the ends stop at the end.
         let hx = match flank {
@@ -741,6 +821,10 @@ fn raised(d: &Dims, [size, l, height]: [&Dim; 3]) -> Result<Option<(Dim, Dim)>, 
     Ok(Some((middle, ends)))
 }
 
+/// Thickness of the glaze over the resistors of an array, and of flat metal on its body, mm.
+const GLAZE: f64 = 0.02;
+const LAID: f64 = 0.01;
+
 pub(super) fn chip_array(
     d: &Dims,
     pick: Pick,
@@ -777,16 +861,25 @@ pub(super) fn chip_array(
         .min(0.4 * wide)
         .max(2.0 * castellated::METAL);
     let through = concave && !lid;
+    let last = pins / 2 - 1;
+    // Each terminal with its width: one in a corner can be wider, and grows towards the end of the body.
+    let places: Vec<(Place, Dim)> = (dual(pins, pitch).into_iter().enumerate())
+        .map(|(i, (side, along))| {
+            let k = i % (last + 1);
+            let corner = pins > 2 && (k == 0 || k == last);
+            let own = d.get("b1").filter(|_| corner).unwrap_or(b);
+            let more = (own.nominal() - b.nominal()) / 2.0;
+            let place = Place {
+                side,
+                along: along + more * along.signum(),
+                width: own.pick(pick),
+            };
+            (place, own)
+        })
+        .collect();
     let recesses: Vec<Bite> = if through {
-        (dual(pins, pitch).into_iter())
-            .map(|(side, along)| {
-                let place = Place {
-                    side,
-                    along,
-                    width: wide,
-                };
-                Bite::hole(place, hole)
-            })
+        (places.iter())
+            .map(|(place, _)| Bite::hole(*place, hole))
             .collect()
     } else if prefix.contains("CAX") {
         // Between the terminals, which stand out.
@@ -808,7 +901,9 @@ pub(super) fn chip_array(
     } else {
         Vec::new()
     };
+    let thin = castellated::metal(body.z1);
     let size = [body.x, body.y];
+    let glazed = prefix.starts_with("RES");
     let raised = raised(d, [&bx, &l, &a])?;
     // The top of the terminals, lower than that of a raised middle.
     let mut ends = body.z1;
@@ -817,13 +912,7 @@ pub(super) fn chip_array(
     if lid {
         let mut cut = Cut::default();
         if o.form == Some(Form::CeramicLid) {
-            let places: Vec<Place> = (dual(pins, pitch).into_iter())
-                .map(|(side, along)| Place {
-                    side,
-                    along,
-                    width: wide,
-                })
-                .collect();
+            let places: Vec<Place> = places.iter().map(|p| p.0).collect();
             let (bites, high) = end_recesses(d, pick, &body, [long, wide], &places)?;
             cut.recesses.clone_from(&bites);
             end_metal = Some((bites, high));
@@ -833,17 +922,23 @@ pub(super) fn chip_array(
         let high = body.z1;
         body = lamps::array(size, high, long, pins, &recesses, o);
     } else {
-        // Metal lies on it, or under it only.
-        let metal = if through { castellated::METAL } else { 0.0 };
+        // Metal lies on it, and a glaze as high or a little higher.
+        let metal = if through { thin } else { LAID };
         // Between the terminals, which reach over the top.
         let mut free = 2.0 * (edge - long);
+        if glazed && raised.is_some() {
+            body.z1 -= GLAZE;
+        }
         if let Some((middle, high)) = raised {
             (ends, free) = (
                 high.pick(pick).min(body.z1 - metal),
                 middle.pick(pick).min(free),
             );
         } else {
-            body.z1 -= metal;
+            if glazed && !through {
+                ends -= GLAZE - metal;
+            }
+            body.z1 = ends - metal;
         }
         let ring = castellated::outline(size, &recesses, [0.0; 4]);
         body.parts = super::forms::body(Shape::Prism {
@@ -872,18 +967,18 @@ pub(super) fn chip_array(
         let middle = [f64::midpoint(from, to), 0.0, top];
         body.panels = Some(vec![Panel::flat(Face::Top, middle, [to - from, body.y])]);
     }
-    if prefix.starts_with("RES") {
+    if glazed {
         // The glaze over the resistors, as far as the terminals.
         let half = edge - if through { long } else { 0.8 * long };
         if half > 0.0 {
-            let top = [body.z1 - 0.01, body.z1 + 0.02];
+            let top = [body.z1 - 0.01, body.z1 + GLAZE];
             let glaze = block(
                 [-half, 0.02 - body.y / 2.0, top[0]],
                 [half, body.y / 2.0 - 0.02, top[1]],
             );
             let color = Some(colors::RESISTOR);
             (body.parts).push(part("glaze", color, Material::Body, glaze));
-            let on_it = [0.0, 0.0, body.z1 + 0.02];
+            let on_it = [0.0, 0.0, body.z1 + GLAZE];
             // It reads along a long one.
             let turn = if body.y > body.x { 90.0 } else { 0.0 };
             let panel = Panel::flat(Face::Top, on_it, [2.0 * half, body.y]);
@@ -891,8 +986,9 @@ pub(super) fn chip_array(
         }
     }
     let mut slots = Vec::new();
-    let last = pins / 2 - 1;
-    let reach = pitch * last as f64 / 2.0 + b.nominal() / 2.0;
+    let reach = (places.iter())
+        .map(|(place, own)| place.along.abs() + own.nominal() / 2.0)
+        .fold(0.0, f64::max);
     if reach > by.nominal() / 2.0 + 0.05 {
         return Err(Error::Invalid(format!(
             "the terminals reach {reach:.2} mm from the middle, past the end of the body (D {:.2} mm)",
@@ -901,11 +997,8 @@ pub(super) fn chip_array(
     }
     let mut narrow = false;
     let (least, between) = (o.settings.least_gap(), o.settings.wide_gap());
-    for (i, (side, along)) in dual(pins, pitch).into_iter().enumerate() {
+    for (i, (place, w)) in places.into_iter().enumerate() {
         let id = (i + 1).to_string();
-        let k = i % (last + 1);
-        let corner = pins > 2 && (k == 0 || k == last);
-        let w = d.get("b1").filter(|_| corner).unwrap_or(b);
         let mut pair = o.lands(&ipc(&w), &bx, &l, &w, false);
         // The fillets at the sides leave room between the lands.
         let most = (pitch - between).max(b.nominal());
@@ -913,18 +1006,10 @@ pub(super) fn chip_array(
             pair.x = most + (w.nominal() - b.nominal());
             narrow = true;
         }
-        // A wider corner terminal grows towards the end of the body.
-        let more = (w.nominal() - b.nominal()) / 2.0 * along.signum();
-        let along = along + if corner { more } else { 0.0 };
-        let place = Place {
-            side,
-            along,
-            width: w.pick(pick),
-        };
         let base = if lamp {
             lamps::chip_base(body.z1)
         } else if through {
-            ends - castellated::METAL
+            ends - thin
         } else {
             ends
         };
@@ -934,11 +1019,11 @@ pub(super) fn chip_array(
         } else if lid {
             place.castellation(edge, long, 0.6 * body.z1)
         } else if through {
-            let high = base + if lamp { 0.0 } else { castellated::METAL };
+            let high = base + if lamp { 0.0 } else { thin };
             castellated::terminal(place, [edge, long], Bite::hole(place, hole), high, true)
         } else {
             // The metal at an end of the body stands out of it there too.
-            let width = w.pick(pick);
+            let Place { side, along, width } = place;
             let more = if ((along.abs() + width / 2.0) - body.y / 2.0).abs() < super::SHOWN {
                 super::SHOWN
             } else {
@@ -949,7 +1034,7 @@ pub(super) fn chip_array(
                 along: along + (more / 2.0).copysign(along),
                 width: width + more,
                 length: long,
-                thickness: base + 0.01,
+                thickness: if lamp { base + LAID } else { ends },
                 edge,
             }
         };
@@ -973,7 +1058,6 @@ pub(super) fn chip_array(
     };
     Ok(Raw {
         pitch: (pins > 2).then_some(pitch),
-        lead_width: Some(b.nominal()),
         notes: [
             narrow.then(|| {
                 shorter(format!(
@@ -1174,7 +1258,7 @@ pub(super) fn small_outline(
         let pair = if o.drawn.is_some() {
             o.lands(&ipc, &e, &inner, &b, false)
         } else {
-            ipc.pair_within(&e, inner.minimum(), &b)
+            ipc.pair_within(&e, &inner, &b)
         };
         (ipc, pair)
     } else if kind.starts_with("DIPB") {
@@ -1209,12 +1293,21 @@ pub(super) fn small_outline(
     let through = (d.get("E2").zip(d.get("D2")))
         .filter(|_| flat && pins % 4 == 2 && !kind.starts_with("LED"));
     let mut slots = Vec::new();
+    let mut notes = Vec::new();
     for (i, (side, along)) in dual(pins, pitch).into_iter().enumerate() {
         let id = (i + 1).to_string();
         if let Some((reach, wide)) = through.filter(|_| i == middle) {
             let mut own = o.lands(&ipc, &e, &reach, &wide, false);
             if o.drawn.is_none() {
-                own.g = own.g.max(2.0 * o.settings.wide_gap() - pair.g);
+                let clearance = o.settings.wide_gap();
+                let least = 2.0 * clearance - pair.g;
+                if own.g < least - NOISE {
+                    own.g = least;
+                    notes.push(shorter(format!(
+                        "the land of the plate is shortened to end {clearance} mm from that of the lead \
+                         across from it"
+                    )));
+                }
             }
             // A hair from the lead that it faces, so that each is a contact of its own.
             let facing = first.map_or(foot, |f| f.1);
@@ -1279,16 +1372,19 @@ pub(super) fn small_outline(
     Ok(Raw {
         reads_down: by.nominal() > bx.nominal(),
         pitch: Some(pitch),
-        lead_width: Some(b.nominal()),
+        notes,
         ..Raw::new(slots, body, ipc.goals.courtyard, stem)
     })
 }
 
 /// Makes a molded body that of a ceramic package whose leads are sealed in glass between two slabs,
 /// with a lid on the upper one.
-fn sealed(body: &mut Body, o: &Options) {
+///
+/// The leads leave it at the height that is returned: where the body parts, or as near to that as both
+/// slabs stay whole.
+fn sealed(body: &mut Body, o: &Options) -> Option<f64> {
     let BodyKind::Molded { parting, .. } = body.kind else {
-        return;
+        return None;
     };
     let (hx, hy) = (body.x / 2.0, body.y / 2.0);
     let high = body.z1 - body.z0;
@@ -1300,6 +1396,8 @@ fn sealed(body: &mut Body, o: &Options) {
     };
     let lid = 0.22 * body.x.min(body.y);
     let own = std::mem::take(&mut body.parts);
+    // The thinner slab is at least as thick as the glass.
+    let parting = parting.min(top - 2.0 * glass).max(body.z0 + 2.0 * glass);
     let (low, up) = (parting - glass, parting + glass);
     body.parts = vec![
         part("base", ceramic, Material::Body, slab(0.0, body.z0, low)),
@@ -1323,6 +1421,7 @@ fn sealed(body: &mut Body, o: &Options) {
     body.mark = Some([dot + lid - hx, hy - lid - dot]);
     let flat = [body.x, body.y].map(|v| v - 2.0 * lid);
     body.panels = Some(vec![Panel::flat(Face::Top, [0.0, 0.0, body.z1], flat)]);
+    Some(parting)
 }
 
 /// The leads of a four-sided carrier in order: around from the top left, or from the middle of
@@ -1357,7 +1456,27 @@ pub(super) fn chip_carrier(
         let mut raw = super::gull_wing(d, pick, o, &four_sides(pins_x, pins_y))?;
         raw.ipc_stem = raw.ipc_stem.replacen("QFP", prefix, 1);
         if prefix.starts_with('C') {
-            sealed(&mut raw.body, o);
+            let asked = match raw.body.kind {
+                BodyKind::Molded { parting, .. } => parting,
+                _ => 0.0,
+            };
+            if let Some(seam) = sealed(&mut raw.body, o).filter(|s| (s - asked).abs() > NOISE) {
+                for lead in raw.slots.iter_mut().map(|s| &mut s.lead) {
+                    if let Lead::GullWing {
+                        exit_z, thickness, ..
+                    } = lead
+                    {
+                        *exit_z = seam.max(*thickness / 2.0 + 0.01);
+                    }
+                }
+                raw.notes.push(Diagnostic::warning(
+                    codes::LEAD_EXIT,
+                    format!(
+                        "the leads leave the body at {seam:.2} mm, not at {asked:.2} mm: both slabs of \
+                         ceramic need some height"
+                    ),
+                ));
+            }
         }
         return Ok(raw);
     }
@@ -1374,10 +1493,13 @@ pub(super) fn chip_carrier(
         let spans = [contact_span(d, "E2", ex), contact_span(d, "D2", ey)];
         (ipc, spans, None)
     };
+    if leadless {
+        not_zero(d, "L1")?;
+    }
     let pair = |outer: &Dim, inner: &Dim, length: Option<Dim>, vertical: bool| match length {
         Some(l) => o.lands(&ipc, outer, &l, &b, vertical),
         None if o.drawn.is_some() => o.lands(&ipc, outer, inner, &b, vertical),
-        None => ipc.pair_within(outer, inner.minimum(), &b),
+        None => ipc.pair_within(outer, inner, &b),
     };
     let mut notes = Vec::new();
     let mut inner = [0.0; 2];
@@ -1508,7 +1630,6 @@ pub(super) fn chip_carrier(
     );
     Ok(Raw {
         pitch: Some(pitch),
-        lead_width: Some(b.nominal()),
         notes,
         ..Raw::new(slots, body, ipc.goals.courtyard, stem)
     })
@@ -1523,30 +1644,53 @@ pub(super) fn cut_leads(
     pick: Pick,
 ) {
     for lead in absent.iter().map(|s| &s.lead) {
-        if let Lead::GullWing {
-            along,
-            width,
-            tip,
-            thickness,
-            exit_z,
-            edge,
-            shoulder,
-            ..
-        } = *lead
-        {
-            let width = shoulder.map_or(width, |s| s[0]);
-            let w = wide.map_or(width, |v| v.pick(pick)) / 2.0;
-            let t = thickness / 2.0;
-            let reach = long.map(|v| v.pick(pick)).or(shoulder.map(|s| s[1]));
-            let usual = (0.35 * (tip - edge)).min(1.0);
-            let out = edge + reach.map_or(usual, |v| v.min(tip - edge));
-            // The left side counts its leads downwards.
-            let shape = block(
-                [-out, -along - w, exit_z - t],
-                [0.3 - edge, -along + w, exit_z + t],
-            );
-            (body.parts).push(part("stub", Some(colors::TIN), Material::Metal, shape));
-        }
+        // Where the lead leaves the body, and how it is there.
+        let (along, tip, edge, inner, shoulder, [low, high], width) = match *lead {
+            Lead::GullWing {
+                along,
+                width,
+                tip,
+                thickness,
+                exit_z,
+                edge,
+                shoulder,
+                ..
+            } => {
+                let t = thickness / 2.0;
+                let wide = shoulder.map_or(width, |s| s[0]);
+                (
+                    along,
+                    tip,
+                    edge,
+                    edge - 0.3,
+                    shoulder,
+                    [exit_z - t, exit_z + t],
+                    wide,
+                )
+            }
+            Lead::Flat {
+                along,
+                width,
+                tip,
+                foot,
+                thickness,
+                edge,
+                ..
+            } => {
+                let inner = body.flat_end(edge, tip, foot);
+                // It has no land, and does not stand on the board as the other leads do.
+                let low = body.z0.max(thickness / 3.0);
+                (along, tip, edge, inner, None, [low, thickness], width)
+            }
+            _ => continue,
+        };
+        let w = wide.map_or(width, |v| v.pick(pick)) / 2.0;
+        let reach = long.map(|v| v.pick(pick)).or(shoulder.map(|s| s[1]));
+        let usual = (0.35 * (tip - edge)).min(1.0);
+        let out = edge + reach.map_or(usual, |v| v.min(tip - edge));
+        // The left side counts its leads downwards.
+        let shape = block([-out, -along - w, low], [-inner, -along + w, high]);
+        (body.parts).push(part("stub", Some(colors::TIN), Material::Metal, shape));
     }
 }
 
@@ -1606,19 +1750,40 @@ pub(super) fn tab(
     };
     let (tx, ty) = (d.need("E2")?, d.need("D2")?);
     let out = d.or("L3", Dim::basic(0.0));
+    if bx.nominal() + out.nominal() > e.nominal() + NOISE {
+        let message = format!(
+            "{} is {:.3} mm, less than the body with its tab, {:.3} mm long ({})",
+            d.key("E"),
+            e.nominal(),
+            bx.nominal() + out.nominal(),
+            d.key("E1")
+        );
+        return too_large(d, "E", message);
+    }
     let c = d.or("c", Dim::range(0.4, 0.6));
     let gull = Ipc::new(LeadFamily::GullWing, o.ipc);
     // The tab: its solderable metal all around by the lug's margin.
     let lug = Ipc::new(LeadFamily::Lug, o.ipc);
     let outer = d.or("b3", ty);
     let across = d.or("D4", ty);
-    let widest = (ty.maximum().max(outer.maximum())).max(across.maximum());
-    let size = [lug.around(tx.maximum()), lug.around(widest)];
-    let far = e.maximum() / 2.0 + lug.goals.toe;
+    let widest = [outer, across]
+        .into_iter()
+        .fold(ty, |a, b| if b.maximum() > a.maximum() { b } else { a });
+    let size = [lug.around(&tx), lug.around(&widest)];
+    let far = e.maximum() / 2.0 + lug.goals.toe + lug.extra(tx.tolerance()) / 2.0;
     let mut pair = gull.pair(&e, &l, &b);
     // The leads keep clear of it.
     let near = far - size[0];
-    pair.g = pair.g.max(2.0 * (o.settings.exposed_clearance() - near));
+    let clearance = o.settings.exposed_clearance();
+    let least = 2.0 * (clearance - near);
+    let mut notes = Vec::new();
+    if pair.g < least - NOISE {
+        pair.g = least;
+        notes.push(shorter(format!(
+            "the lead lands are shortened to end {clearance} mm from that of the tab: check the heel \
+             joints"
+        )));
+    }
     if pair.length() < 0.1 {
         return Err(Error::Invalid(
             "the metal of the tab (E2) reaches the feet of the leads".into(),
@@ -1639,6 +1804,9 @@ pub(super) fn tab(
         return Err(Error::Invalid("a tabbed package is molded".into()));
     };
     let shoulder = (d.get("b2").zip(d.get("L2"))).map(|(w, l)| [w.pick(pick), l.pick(pick)]);
+    let wide = shoulder.map_or(0.0, |[w, _]| w).max(b.pick(pick));
+    let row = f64::midpoint((pins - 1) as f64 * pitch, wide);
+    body.reach_to([[body.at[0], -row], [body.at[0], row]]);
     let mut slots = Vec::new();
     for along in along_positions(pins, pitch) {
         let id = (slots.len() + 1).to_string();
@@ -1697,7 +1865,7 @@ pub(super) fn tab(
             [tip, metal, step],
             [ty, outer].map(|v| v.pick(pick) / 2.0),
             wings,
-            [low, low + slug],
+            [low, super::up_to(&body, low + slug)],
         ),
     ));
     let height = d.get("A").map_or(body.z1, |a| a.maximum());
@@ -1710,7 +1878,7 @@ pub(super) fn tab(
     Ok(Raw {
         reads_down: true,
         pitch: (pins > 1).then_some(pitch),
-        lead_width: Some(b.nominal()),
+        notes,
         ..Raw::new(slots, body, gull.goals.courtyard, stem)
     })
 }

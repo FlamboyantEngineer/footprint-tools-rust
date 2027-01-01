@@ -2,7 +2,9 @@
 //! terminals.
 
 use i_overlay::core::fill_rule::FillRule;
+use i_overlay::core::overlay_rule::OverlayRule;
 use i_overlay::float::simplify::SimplifyShape;
+use i_overlay::float::single::SingleFloatOverlay;
 
 use crate::area::Area;
 
@@ -60,6 +62,30 @@ pub fn union(rings: &[Ring]) -> Vec<Vec<Ring>> {
                 .collect()
         })
         .collect()
+}
+
+/// What two counter-clockwise rings have in common, as the outline of each piece.
+pub(crate) fn common(a: &Ring, b: &Ring) -> Vec<Ring> {
+    let whole =
+        vec![a.clone()].overlay(&vec![b.clone()], OverlayRule::Intersect, FillRule::NonZero);
+    (whole.into_iter())
+        .filter_map(|shape| shape.into_iter().next())
+        .collect()
+}
+
+/// What is left of a counter-clockwise ring without the area of another: each piece as its outline, with
+/// the hole after it where it goes around the other.
+pub(crate) fn without(a: &Ring, b: &Ring) -> Vec<Vec<Ring>> {
+    vec![a.clone()].overlay(&vec![b.clone()], OverlayRule::Difference, FillRule::NonZero)
+}
+
+/// Whether a counter-clockwise ring has no corner that turns inward.
+pub(crate) fn is_convex(ring: &[[f64; 2]]) -> bool {
+    let next = |i: usize| ring[(i + 1) % ring.len()];
+    (0..ring.len()).all(|i| {
+        let (a, b, c) = (ring[i], next(i), next(i + 1));
+        (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]) > -1e-9
+    })
 }
 
 /// Removes corners that lie on the line between their neighbours.

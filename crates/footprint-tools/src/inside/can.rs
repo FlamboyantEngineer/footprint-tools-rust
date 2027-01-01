@@ -20,6 +20,8 @@ const MOST_HEADER: f64 = 1.8;
 /// the room between two leads.
 const BEAD: f64 = 2.6;
 const MOST_BEAD: f64 = 0.85;
+/// The least diameter of that glass, as a share of that of the lead: less keeps no lead from the metal.
+const LEAST_BEAD: f64 = 1.2;
 /// How far the leads stand out of the header, as a share of the room over it, and the most of it, mm.
 const POST: f64 = 0.25;
 const MOST_POST: f64 = 1.0;
@@ -92,8 +94,12 @@ fn wire(lead: &Lead) -> Option<([f64; 2], f64)> {
 /// Builds the inside of a can: the header, the leads in their glass, and the die in the middle.
 ///
 /// # Errors
-/// When the die does not fit between the leads.
-pub(super) fn build(asked: &Inside, pkg: &Package, all: &mut [Solid]) -> Result<Vec<Solid>, Error> {
+/// When the die does not fit between the leads, or a lead has no room for glass around it.
+pub(super) fn build(
+    asked: &Inside,
+    pkg: &Package,
+    all: &mut Vec<Solid>,
+) -> Result<Vec<Solid>, Error> {
     let Some(can) = read(&pkg.body) else {
         return Ok(Vec::new());
     };
@@ -123,6 +129,12 @@ pub(super) fn build(asked: &Inside, pkg: &Package, all: &mut [Solid]) -> Result<
     // The metal under the cap goes around the glass.
     let filling = inner - sheet;
     let bead = |d: f64| (BEAD * d).min(MOST_BEAD * apart).min(2.0 * (filling - far));
+    if let Some((n, _, d)) = leads.iter().find(|(_, _, d)| bead(*d) < LEAST_BEAD * d) {
+        return Err(Error::Invalid(format!(
+            "lead {n} of {d:.3} mm has no room for glass around it: the leads reach {far:.3} mm from \
+             the middle and are {apart:.3} mm apart, in a header of {filling:.3} mm radius"
+        )));
+    }
 
     // A square between the glass of the leads.
     let edge = |(_, [x, y], d): &(&str, [f64; 2], f64)| x.abs().max(y.abs()) - bead(*d) / 2.0;
@@ -155,6 +167,17 @@ pub(super) fn build(asked: &Inside, pkg: &Package, all: &mut [Solid]) -> Result<
         let block = shape_solid("flange", flange.color, Material::Metal, &shape, None);
         if let Some(one) = join(&[flange, &block]) {
             *flange = one;
+        }
+    }
+    // So is its tab.
+    if let Some(at) = all.iter().position(|s| s.name == "tab") {
+        let tab = all.remove(at);
+        let flange = all.iter_mut().find(|s| s.name == "flange");
+        let one = flange.and_then(|f| join(&[f, &tab]).map(|one| (f, one)));
+        if let Some((flange, one)) = one {
+            *flange = one;
+        } else {
+            all.insert(at, tab);
         }
     }
     hollow_out(all, &["flange"], &holes);

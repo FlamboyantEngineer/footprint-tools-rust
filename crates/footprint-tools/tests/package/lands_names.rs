@@ -219,3 +219,15 @@ fn an_infinite_value_is_refused_and_an_empty_row_is_missing() {
         made("jedec = 'MS-012-AA'")
     );
 }
+
+/// FP-FAM-8.6: a square bridge rectifier is called by its side.
+#[test]
+fn a_square_bridge_has_its_side_in_its_library_name() {
+    for side in [15, 25] {
+        let text = format!(
+            "family = {{ type = 'round_can', prefix = 'BR', pins = 4 }}\n\
+             dims = {{ E = {side}, A = 8, b = 1, e = 12 }}"
+        );
+        assert_eq!(name(&text, Naming::Kicad), format!("BR-4_{side}mm"));
+    }
+}

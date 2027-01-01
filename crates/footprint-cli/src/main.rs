@@ -276,7 +276,10 @@ fn run_parts(args: &[String]) -> Result<(), String> {
                 };
                 spec = Some((own, PathBuf::new()));
             }
-            "--model" => model = Some(it.next().ok_or("--model needs a file")?.clone()),
+            "--model" => {
+                let file = it.next().filter(|f| !f.trim().is_empty());
+                model = Some(file.ok_or("--model needs a file")?.clone());
+            }
             path if !path.starts_with("--") => {
                 one(&spec)?;
                 spec = Some((read_spec(Path::new(path))?, PathBuf::from(path)));
@@ -398,6 +401,9 @@ fn run_extract(args: &[String]) -> Result<(), String> {
         }
     }
     let (spec, notes) = draft.map_err(|e| e.to_string())?;
+    if let Some(dir) = out.as_deref().and_then(Path::parent) {
+        create_dir(dir)?;
+    }
     tell(spec.description.clone())?;
     // The rows a table gave, to compare with the datasheet; a drawing gives none.
     if spec.pins.extra.is_empty()
@@ -467,6 +473,12 @@ fn run_generate(args: &[String]) -> Result<(), String> {
                 .cloned()
                 .ok_or_else(|| format!("{a} needs a value"))
         };
+        let file = |name: String| {
+            let is_empty = name.trim().is_empty();
+            (!is_empty)
+                .then(|| PathBuf::from(name))
+                .ok_or_else(|| format!("{a} needs a file"))
+        };
         match a.as_str() {
             "--out" => out = PathBuf::from(next()?),
             "--jedec" => {
@@ -488,10 +500,18 @@ fn run_generate(args: &[String]) -> Result<(), String> {
             "--altium" => altium = Some(PathBuf::from(next()?)),
             "--model-dir" => model_dir = Some(next()?),
             "--embed" => embed = true,
-            "--model" => model = Some(PathBuf::from(next()?)),
+            "--model" => model = Some(file(next()?)?),
             "--analysis" => analysis = true,
-            "--analysis-model" => analysis_model = Some(PathBuf::from(next()?)),
-            "--lib" => lib = next()?,
+            "--analysis-model" => analysis_model = Some(file(next()?)?),
+            "--lib" => {
+                lib = next()?;
+                // It is the start of file names in the folders that are given.
+                if safe_name(&lib) != lib {
+                    return Err(format!(
+                        "--lib takes a name that files can have, without a folder, not {lib:?}"
+                    ));
+                }
+            }
             "--naming" => {
                 let all = [("ipc", Naming::Ipc), ("kicad", Naming::Kicad)];
                 settings.naming = one_of(a, &next()?, &all)?;
@@ -1119,6 +1139,10 @@ fn read_spec(path: &Path) -> Result<Spec, String> {
 fn kicad_library(plan: &mut Plan, files: Files, dir: &Path) {
     let mut height_left_out = false;
     for left in &files.diagnostics {
+        if left.code == library::MODEL_CONVERTED {
+            plan.lines.push(left.message.clone());
+            continue;
+        }
         // Nearly every footprint has a height, so it is said once for all of them.
         if left.code == HEIGHT && std::mem::replace(&mut height_left_out, true) {
             continue;

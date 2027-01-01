@@ -1,15 +1,15 @@
 //! Transistors with a metal tab or back for a heat sink, and bridges and drivers in the same bodies.
 
 use super::forms::{PARTS, bent, part, rod};
-use super::through::{Pin, below, courtyard, invalid, row_of_pins};
+use super::through::{Pin, below, courtyard, invalid, row_of_pins, stepped_out};
 use super::{Dims, Options, Raw, hundredths};
 use crate::Error;
 use crate::dim::{Dim, Pick};
-use crate::model::colors;
+use crate::model::{self, colors};
 use crate::package::{Body, PlateAxis, Section, Shape};
 use crate::panel::Panel;
 use crate::plan;
-use crate::solid::Material;
+use crate::solid::{Material, counter_clockwise, signed_area};
 use crate::spec::{Face, Form, MountingHole};
 
 /// Radius of the round edges of a metal case, as a share of its width.
@@ -39,6 +39,7 @@ struct Frame {
 impl Frame {
     /// A plate across the part between two of its depths.
     fn across(self, ring: Vec<[f64; 2]>, holes: Vec<([f64; 2], f64)>, h: [f64; 2]) -> Shape {
+        let (ring, holes) = pierced(ring, holes);
         let up = |p: [f64; 2]| [p[0], p[1] + self.start];
         let (from, to, facing) = match self.mount {
             Mount::Standing => (self.back - h[1], self.back - h[0], PlateAxis::Front),
@@ -76,6 +77,40 @@ impl Frame {
     }
 }
 
+/// The place of a round hole and its diameter.
+type Hole = ([f64; 2], f64);
+
+/// The least wall that a hole leaves between it and the edge.
+const LEAST_WALL: f64 = 0.05;
+
+/// An outline with its round holes. One without a wall to the edge becomes a notch, and of what that parts
+/// the largest piece is left.
+fn pierced(mut ring: Vec<[f64; 2]>, holes: Vec<Hole>) -> (Vec<[f64; 2]>, Vec<Hole>) {
+    let mut whole = Vec::new();
+    for (at, across) in holes {
+        let round = |wall: f64| {
+            let ring = model::circle((across + 2.0 * wall).max(0.01)).into_iter();
+            counter_clockwise(ring.map(|p| [p[0] + at[0], p[1] + at[1]]).collect())
+        };
+        if plan::common(&ring, &round(-LEAST_WALL)).is_empty() {
+            continue;
+        }
+        let around = plan::without(&ring, &round(LEAST_WALL));
+        if around.iter().any(|piece| piece.len() > 1) {
+            whole.push((at, across));
+            continue;
+        }
+        // A little wider, so that no sliver is left.
+        let pieces = plan::without(&ring, &round(2.0 * LEAST_WALL));
+        let outlines = pieces.into_iter().filter_map(|p| p.into_iter().next());
+        let largest = outlines.max_by(|a, b| signed_area(a).total_cmp(&signed_area(b)));
+        if let Some(left) = largest {
+            ring = left;
+        }
+    }
+    (ring, whole)
+}
+
 /// Thickness of the plastic between the screw and the metal in the back of a body, mm.
 const LINING: f64 = 0.2;
 /// Smaller notches are not drawn.
@@ -104,6 +139,7 @@ struct Case {
 /// A rectangle from the leads' end to `end`, `w` wide, with its far corners cut by `[x, s]`.
 fn slab(w: f64, [from, end]: [f64; 2], [cx, cs]: [f64; 2]) -> Vec<[f64; 2]> {
     let x = w / 2.0;
+    let (cx, cs) = (cx.min(0.45 * w), cs.min(0.9 * (end - from)));
     if cx < 1e-6 || cs < 1e-6 {
         return vec![[-x, from], [x, from], [x, end], [-x, end]];
     }
@@ -157,10 +193,14 @@ impl Case {
         let large = |_: &(f64, f64)| width > 12.0;
         let mut notches = Vec::new();
         if form == Form::MetalBack
-            && let Some((s, _)) = hole.filter(|h| d.get("R").is_some() || large(h))
+            && let Some((s, p)) = hole.filter(|h| d.get("R").is_some() || large(h))
         {
             let r = d.get("R").map_or(0.16 * width, |v| v.pick(pick));
-            let r = r.min(0.9 * (length - s)).min(0.9 * s).min(0.4 * width);
+            // Beside the hole there is plastic left.
+            let beside = 0.45 * (width - p);
+            let r = (r.min(0.9 * (length - s)).min(0.9 * s))
+                .min(0.4 * width)
+                .min(beside);
             if r > MIN_NOTCH {
                 notches.push((s, r));
             }
@@ -359,6 +399,7 @@ impl Case {
         let mut ring = slab(self.width, [0.0, end], [self.cut; 2]);
         if corner > 0.0 && self.cut < 1e-6 {
             // The corner over the first lead.
+            let corner = corner.min(0.45 * self.width).min(0.9 * end);
             ring.truncate(3);
             ring.extend([[corner - x, end], [-x, end - corner]]);
         }
@@ -375,7 +416,14 @@ impl Case {
             [high, self.thickness],
             [0.0, self.thickness],
         ];
-        let face = f.along_x(&section, [-x, x]);
+        let under = |(s, p): &(f64, f64)| s - p / 2.0 < high + slope;
+        let face = if self.hole.as_ref().is_some_and(under) {
+            // The thick part reaches around the hole.
+            let ring = slab(self.width, [0.0, high], [0.0; 2]);
+            f.across(ring, self.holes(), [self.metal, self.thickness])
+        } else {
+            f.along_x(&section, [-x, x])
+        };
         let back = f.across(ring, self.holes(), [0.0, self.metal]);
         parts.push(part("body", None, Material::Body, face));
         parts.push(part("back", None, Material::Body, back));
@@ -407,6 +455,7 @@ pub(super) fn flange(
     // To the faces of the leads that are nearer to the back, and from those to their middle.
     let near = d.or("Q", Dim::basic(0.55 * a.nominal() - 0.5 * c.nominal()));
     let lying = mount != Mount::Standing;
+    super::apart::not_zero(d, "L1")?;
     let lead = d.or("L1", Dim::basic(if lying { 3.8 } else { 2.5 }));
     let stagger = ["e2", "e1"].map(|s| -d.get(s).map_or(0.0, |v| v.nominal()));
     let frame = Frame {
@@ -449,7 +498,7 @@ pub(super) fn flange(
     let parts = case.parts(frame, o);
     let (start, long, t) = (frame.start, case.length, case.thickness);
     let panels = Some(vec![case.panel(frame)]);
-    let package = if lying {
+    let mut package = if lying {
         let plastic = long - case.bare;
         Body {
             at: [0.0, start + long / 2.0],
@@ -466,6 +515,9 @@ pub(super) fn flange(
             ..Body::new([case.width, t], start, start + long, PARTS)
         }
     };
+    // The shoulders of the outer leads can be wider than the body.
+    let outer = (pins - 1) as f64 / 2.0 * e + leads.shoulder.max(leads.width) / 2.0;
+    package.reach_to([[-outer, package.at[1]], [outer, package.at[1]]]);
     let holes = match (case.hole, d.get("P")) {
         (Some((s, _)), Some(p)) if lying => vec![MountingHole {
             at: [0.0, start + s],
@@ -543,14 +595,10 @@ impl Leads {
         }
         if at[1].abs() > 1e-9 {
             // Bent out from the row of the body to its own hole.
-            let z = 0.35 * start;
-            let line = [
-                [0.0, down],
-                [0.0, z],
-                [-at[1], 0.85 * start],
-                [-at[1], start + 0.05],
-            ];
-            return vec![rod(at, [0.0, 1.0], &line, section(self.width))];
+            let way = -at[1].signum();
+            let heights = [down, 0.35 * start, 0.85 * start, start];
+            let line = stepped_out(heights, at[1].abs(), self.thick / 2.0);
+            return vec![rod(at, [0.0, way], &line, section(self.width))];
         }
         if wire {
             let line = [[0.0, down], [0.0, start + 0.05]];

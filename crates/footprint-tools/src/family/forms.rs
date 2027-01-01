@@ -31,7 +31,13 @@ pub(super) fn stepped(place: Place, ends: [f64; 3], halves: [f64; 2], thickness:
         (inner, near),
     ];
     let at = |(s, w)| place.side.at(s, w + place.along);
-    let mut ring: Vec<[f64; 2]> = line.into_iter().map(at).collect();
+    // All of it can have the outer width.
+    let all = if shoulder > inner + 1e-6 {
+        &line[..]
+    } else {
+        &line[2..6]
+    };
+    let mut ring: Vec<[f64; 2]> = all.iter().copied().map(at).collect();
     ring.dedup();
     Shape::Prism {
         ring,
@@ -115,6 +121,18 @@ pub(super) fn tipped(mut shape: Shape, at: [Tip; 2]) -> Shape {
 
 /// Least height of the narrow part of a J-lead above the board, mm.
 const NARROW: f64 = 1.0;
+
+/// How near to the middle of a part its thickest metal comes, mm: that of the other end is there too.
+const MIDDLE: f64 = 0.02;
+
+/// The inner end of the foot of a lead that is bent in under a part: at least as far in as its upright
+/// metal is thick.
+pub(super) fn foot_end(tip: f64, foot: f64, thickness: f64) -> f64 {
+    (tip - foot).min((tip - 1.1 * thickness).max(MIDDLE))
+}
+/// The least straight length beside a bend for each thickness of a lead: a bend takes half of it, and
+/// its inner side needs a radius.
+const TURN: f64 = 1.1;
 
 /// A terminal at the left end of a part and one at the right, `width` wide, on their lands.
 pub(super) fn two_ends(
@@ -200,10 +218,13 @@ impl Place {
         let t = thickness;
         let line = outer - t / 2.0;
         let inner = (2.0 * contact - outer).min(line - 1.5 * t);
-        let radius = ((line - inner) / 2.0).min(0.6 * exit - t).max(0.0);
+        let radius = ((line - inner) / 2.0).min((0.6 * exit - t).max(TURN * t / 2.0));
         // The curl, and the narrow part of the lead, end here.
         let round = t / 2.0 + radius + 0.02;
-        let bend = round.max(NARROW).min(0.7 * exit).max(round);
+        // Above it the lead turns into the body, for which it needs its thickness.
+        let exit = exit.max(round + TURN * t);
+        let most = (0.7 * exit).min(exit - TURN * t);
+        let bend = round.max(NARROW).min(most).max(round);
         // With ends so long that the curl is round, which are then cut.
         let far = bend + radius + t;
         let mut foot = bent(
@@ -213,7 +234,9 @@ impl Place {
         if let [first, .., last] = &mut foot[..] {
             (first[1], last[1]) = (bend, round);
         }
-        let top = bent(&[[edge - 0.2, exit], [line, exit], [line, bend]], 1.5 * t);
+        // Far enough in for the bend to go around the thickness.
+        let start = (edge - 0.2).min(line - TURN * t);
+        let top = bent(&[[start, exit], [line, exit], [line, bend]], 1.5 * t);
         let shapes = if let Some(width) = shoulder {
             let wide = Place { width, ..self };
             vec![self.strip(&foot, t), wide.strip(&top, t)]
@@ -229,12 +252,15 @@ impl Place {
     pub fn inward(self, edge: f64, tip: f64, foot: f64, exit: f64, thickness: f64) -> Lead {
         let t = thickness;
         let line = tip - t / 2.0;
+        // Every run is long enough for its bends to go around the thickness, and the upper one is clear
+        // of the foot.
+        let exit = exit.max(1.5 * t + 0.05);
         let path = bent(
             &[
-                [(edge - 0.2).min(line - t), exit],
+                [(edge - 0.2).min((line - 1.2 * t).max(MIDDLE)), exit],
                 [line, exit],
                 [line, t / 2.0],
-                [tip - foot, t / 2.0],
+                [foot_end(tip, foot, t), t / 2.0],
             ],
             t,
         );

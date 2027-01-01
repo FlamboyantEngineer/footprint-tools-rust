@@ -28,7 +28,7 @@ a command line tool (`fptool`) and a previewer (`fpview`, also for the web).
 | --- | --- | --- |
 | Packages, surface mount | Chips, arrays, MELF, molded and tantalum parts, aluminium cans, crystals; SOIC, SOP, SOT, SOJ, QFP, PLCC, LCC, QFN, DFN; DPAK and other tabs; BGA, CGA, LGA | Connectors, other than as custom pads |
 | Packages, through-hole | Axial and radial parts, DIP, SIP, ZIP, TO-92, TO-220 and the like, metal cans, PGA, pin headers and sockets, lamps, test points | Connectors other than pin headers and sockets |
-| Built-in outlines | [2,301 JEDEC, JEITA, EIA and other outlines](specs/OUTLINES.md) | |
+| Built-in outlines | [2,308 JEDEC, JEITA, EIA and other outlines](specs/OUTLINES.md) | |
 | Package names | [IPC names, common names and chip sizes](specs/NAMES.md), as a spec with every dimension to edit | |
 | Footprint pins | Missing, joined, renamed and resized pins, free-form and mask-defined pads, exposed pads with paste windows and vias | |
 | [Schematic symbols](specs/SYMBOLS.md) | Rust library with `symbols`. Named electrical pins, automatic layout or custom graphics and pin positions | Symbol commands in `fptool` or a symbol editor in `fpview` |
@@ -75,7 +75,7 @@ feature; without `toml`, specs are read as JSON alone.
 | `models` | Supplied VRML and STL models | 31 |
 | `step` | `models`, and supplied STEP models with colours for their parts | 109 |
 | `serde` | Results as data for a host in another language, and stored [recommendations](specs/EXPLICIT.md) | Default set |
-| `kicad` | [`library::kicad`](specs/EXPORTS.md#5-library-folders): the files of a KiCad library | 31 |
+| `kicad` | `models`, and [`library::kicad`](specs/EXPORTS.md#5-library-folders): the files of a KiCad library | 34 |
 | `altium` | `models`, and `library::altium`: the files of an Altium library | 32 |
 | `symbols` | [Schematic symbols](specs/SYMBOLS.md) from electrical pins and optional drawings, and `part::draw` for a symbol with its footprint | Default set |
 

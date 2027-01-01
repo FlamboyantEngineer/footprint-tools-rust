@@ -9,6 +9,11 @@ use crate::spec::Face;
 /// Thickness of the metal of a terminal, mm.
 pub(super) const METAL: f64 = 0.02;
 
+/// That thickness over and under a chip `high` high: a very thin one keeps half of its height between.
+pub(super) fn metal(high: f64) -> f64 {
+    METAL.min(high / 4.0)
+}
+
 /// Edges in a quarter of a circle.
 const QUARTER: usize = 4;
 
@@ -156,19 +161,20 @@ pub(super) fn terminal(
     let plate = ring(plate);
     let mut lining = bite.line(0.0);
     lining.extend(bite.line(METAL).into_iter().rev());
+    let thin = metal(high);
     let level = |z0: f64| Shape::Prism {
         ring: plate.clone(),
         z0,
-        z1: z0 + METAL,
+        z1: z0 + thin,
     };
     let lining = Shape::Prism {
         ring: ring(lining),
-        z0: METAL,
-        z1: if over { high - METAL } else { high },
+        z0: thin,
+        z1: if over { high - thin } else { high },
     };
     let mut shapes = vec![level(0.0), lining];
     if over {
-        shapes.push(level(high - METAL));
+        shapes.push(level(high - thin));
     }
     place.lead(edge - length, edge, shapes)
 }
@@ -186,21 +192,23 @@ pub(super) fn plated_end(side: Side, [edge, length]: [f64; 2], wide: [f64; 2], h
     let slab = |from: f64, half: f64, z: [f64; 2]| {
         block([out * from, -half, z[0]], [out * edge, half, z[1]])
     };
+    let thin = metal(high);
     let shapes = vec![
-        slab(edge - length, flat, [0.0, METAL]),
-        slab(edge - METAL, all, [METAL, high - METAL]),
-        slab(edge - length, flat, [high - METAL, high]),
+        slab(edge - length, flat, [0.0, thin]),
+        slab(edge - METAL, all, [thin, high - thin]),
+        slab(edge - length, flat, [high - thin, high]),
     ];
     place.lead(edge - length, edge, shapes)
 }
 
 /// The body between two of those ends, whose terminals are `length` long.
 pub(super) fn plated([l, w, high]: [f64; 3], length: f64, polarized: bool) -> Body {
-    let (x, y, top) = (l / 2.0 - METAL, w / 2.0, high - METAL);
+    let thin = metal(high);
+    let (x, y, top) = (l / 2.0 - METAL, w / 2.0, high - thin);
     let free = l - 2.0 * length;
     let mut b = Body {
-        parts: body(block([-x, -y, METAL], [x, y, top])),
-        ..Body::new([l, w], METAL, top, PARTS)
+        parts: body(block([-x, -y, thin], [x, y, top])),
+        ..Body::new([l, w], thin, top, PARTS)
     };
     let mut from = -free / 2.0;
     if polarized {

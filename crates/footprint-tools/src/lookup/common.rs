@@ -6,6 +6,7 @@ use std::sync::OnceLock;
 use super::ipc::share;
 use super::{Candidate, Named, Note, complete, standard, unknown};
 use crate::Error;
+use crate::dim::Dim;
 use crate::jedec::{self, Outline};
 use crate::spec::{Family, Form};
 
@@ -48,13 +49,27 @@ const MAKERS: &[&str] = &[
     "XILINX",
 ];
 
-/// The name of the package behind that of its maker, and behind the `PG-` of Infineon.
+/// The name of a footprint behind that of its KiCad library, as in `Package_SO:SOIC-8`.
+pub(super) fn without_library(name: &str) -> &str {
+    match name.split_once(':') {
+        Some((library, rest)) if !library.contains([' ', '(']) => rest.trim(),
+        _ => name,
+    }
+}
+
+/// A name without the `L` for leads behind its pin count, as in `SOT-23-5L`.
+pub(super) fn without_leads(text: &str) -> Option<String> {
+    let (name, rest) = text.split_at(text.find('_').unwrap_or(text.len()));
+    let name = name.strip_suffix('L')?;
+    (name.ends_with(|c: char| c.is_ascii_digit())).then(|| format!("{name}{rest}"))
+}
+
+/// The name of the package behind that of its maker.
 pub(super) fn without_maker(text: &str) -> &str {
-    let text = match text.split_once('_') {
+    match text.split_once('_') {
         Some((maker, rest)) if MAKERS.contains(&maker) => rest,
         _ => text,
-    };
-    text.strip_prefix("PG-").unwrap_or(text)
+    }
 }
 
 /// Reads a name whose text in parentheses is not part of it, as distributors write them:
@@ -162,10 +177,16 @@ fn unread<'a>(words: impl Iterator<Item = &'a str>) -> Result<Vec<Note>, Error> 
     Ok(notes)
 }
 
-/// A name without what separates its parts.
+/// A name without what separates its parts. The point of a number stays: a standoff of 1.5 mm is not
+/// one of 15 mm.
 fn key(text: &str) -> String {
-    (text.chars().filter(char::is_ascii_alphanumeric))
-        .map(|c| c.to_ascii_uppercase())
+    let parts = text.as_bytes();
+    let digit = |i: Option<usize>| i.and_then(|i| parts.get(i)).is_some_and(u8::is_ascii_digit);
+    (text.char_indices())
+        .filter(|(i, c)| {
+            c.is_ascii_alphanumeric() || *c == '.' && digit(i.checked_sub(1)) && digit(Some(i + 1))
+        })
+        .map(|(_, c)| c.to_ascii_uppercase())
         .collect()
 }
 
@@ -216,12 +237,20 @@ pub(super) fn outlines(text: &str) -> Result<Vec<Candidate>, Error> {
                 .trim_end_matches('M')
                 .bytes()
                 .all(|c| c.is_ascii_digit());
-            let found: Vec<&Outline> = (by_key().get(&want).into_iter().flatten())
+            let mut found: Vec<&Outline> = (by_key().get(&want).into_iter().flatten())
                 .copied()
                 .filter(|_| !chip)
                 // A size behind the name of a kind says which of its packages it is.
                 .filter(|o| head == from || !sized || o.kinds().is_empty())
                 .collect();
+            // Two names can differ in their separators alone: `TO-5-2` and `TO-52`.
+            let same = |o: &&Outline| {
+                let is = |n: &str| n.eq_ignore_ascii_case(head);
+                is(&o.id) || o.aliases().any(is)
+            };
+            if found.iter().any(same) {
+                found.retain(same);
+            }
             if !found.is_empty() {
                 return with(&found, from.strip_prefix(head).unwrap_or_default());
             }
@@ -237,11 +266,60 @@ pub(super) fn outlines(text: &str) -> Result<Vec<Candidate>, Error> {
     }
 }
 
+/// The position of the tab of an outline that is soldered to the board: that of a tabbed package, or
+/// the wide lead that an `SOT-223` has alone on its side.
+fn tab(o: &Outline) -> Option<usize> {
+    let count = o.family().positions();
+    match o.family() {
+        Family::Tab { .. } => Some(count),
+        Family::GullWingDual { .. } => {
+            let pins = o.pins();
+            let mut used = (count / 2 + 1..=count)
+                .filter(|i| pins.numbers.get(i - 1).is_some_and(|n| !n.is_empty()));
+            let (Some(only), None) = (used.next(), used.next()) else {
+                return None;
+            };
+            let wide = pins.overrides.get(&only.to_string())?.lead_width?;
+            let body = o.table().get("D")?.nominal();
+            (wide > 0.4 * body).then_some(only)
+        }
+        _ => None,
+    }
+}
+
+/// Gives the tab the number that a KiCad name has for it, as in `SOT-223-3_TabPin2`. `None` when the
+/// outline has no tab on the board.
+fn number_tab(c: &mut Candidate, o: &Outline, number: &str) -> Option<()> {
+    let at = tab(o)?;
+    let numbers = o.pins().numbers;
+    if numbers.get(at - 1).is_some_and(|n| n == number) {
+        return Some(());
+    }
+    c.spec.pins.rename.insert(at.to_string(), number.to_owned());
+    // A cut lead has the number of the tab.
+    if matches!(o.family(), Family::Tab { .. }) && numbers.iter().any(String::is_empty) {
+        c.notes.push(Note::TabCounted);
+    }
+    Some(())
+}
+
+/// Whether a word is a size behind its letter, as `P2.54mm` and `EP3x3mm`, a metric chip code, or counts
+/// exposed pads.
+fn is_size(word: &str) -> bool {
+    let number = word.trim_start_matches(|c: char| c.is_ascii_uppercase());
+    let is_length = number.ends_with("MM") || number.contains(['.', 'X']);
+    number.ends_with("EP") || number.ends_with("METRIC") || is_length && sizes(number).is_some()
+}
+
 /// The outlines with what the rest of a KiCad name adds to them: the distance between the holes,
-/// and whether the part lies or stands.
+/// the number of the tab, and whether the part lies or stands.
 fn with(found: &[&Outline], rest: &str) -> Result<Vec<Candidate>, Error> {
-    let words = rest.split(is_separator).filter(|w| w.len() > 2);
-    let notes = unread(words.filter(|w| w.bytes().all(|b| b.is_ascii_uppercase())))?;
+    // `D_DO-35_SOD27` has two names of the same part.
+    let words = (rest.split('_').filter(|w| !by_key().contains_key(&key(w))))
+        .flat_map(|w| w.split(is_separator))
+        .filter(|w| w.len() > 2 && !is_size(w) && !w.starts_with("TABPIN"));
+    let notes = unread(words)?;
+    let tab_word = rest.split('_').find(|w| w.starts_with("TABPIN"));
     let has = |word: &str| rest.contains(word);
     let holes = (rest.split('_'))
         .find_map(|w| w.strip_prefix('P').and_then(sizes))
@@ -271,7 +349,7 @@ fn with(found: &[&Outline], rest: &str) -> Result<Vec<Candidate>, Error> {
                 .find_map(|(word, form)| has(word).then_some(*form));
         }
         if let (Some(e), Family::Axial { .. } | Family::Radial { .. }) = (holes, o.family()) {
-            c.spec.dims.set("e", crate::dim::Dim::basic(e));
+            c.spec.dims.set("e", Dim::basic(e));
             c.origins.insert("e".into(), super::Origin::Name);
         }
         if let (true, Family::Axial { prefix, .. }) = (has("VERTICAL"), o.family()) {
@@ -283,6 +361,15 @@ fn with(found: &[&Outline], rest: &str) -> Result<Vec<Candidate>, Error> {
             });
         }
         c.notes.extend(notes.iter().cloned());
+        if let Some(word) = tab_word {
+            let number = word.trim_start_matches("TABPIN");
+            let is_number = !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit());
+            if !is_number || number_tab(&mut c, o, number).is_none() {
+                c.notes.push(Note::NotRead {
+                    words: vec![word.to_owned()],
+                });
+            }
+        }
         all.push(c);
     }
     Ok(all)
@@ -307,7 +394,7 @@ fn staggered(c: &mut Candidate, rest: &str) {
         given.push(("L1", long));
     }
     for (row, v) in given {
-        c.spec.dims.set(row, crate::dim::Dim::basic(v));
+        c.spec.dims.set(row, Dim::basic(v));
         c.origins.insert(row.into(), super::Origin::Name);
     }
 }
@@ -358,6 +445,8 @@ struct Parts {
     grid: Option<(usize, usize)>,
     /// Lands at the top and at the left of a grid array that has them only around its border.
     border: Option<(usize, usize)>,
+    /// The word that asks for a wide body, or for a narrow one, and whether it is wide.
+    width: Option<(String, bool)>,
     /// The pitch is written as in the KiCad libraries, whose names mention every exposed pad.
     is_kicad: bool,
     /// Words that were not understood.
@@ -427,6 +516,9 @@ fn split(text: &str) -> Result<Parts, Error> {
             continue;
         } else if !letters.is_empty() {
             p.exposed |= matches!(word, "EXPOSED" | "THERMALVIAS");
+            if word == "WIDE" {
+                p.width = Some((word.to_owned(), true));
+            }
             p.unread.push(word.to_owned());
             continue;
         }
@@ -448,9 +540,14 @@ fn split(text: &str) -> Result<Parts, Error> {
             } else if p.pitch.is_none() {
                 p.pitch = Some(*v);
             }
-        } else if let Some(Ok(v)) = number.strip_suffix('W').map(str::parse) {
-            // `SOIC-16W`, the wide body, which its size says too.
+        } else if let (None, Some(Ok(v))) =
+            (p.pins, number.strip_suffix(['W', 'N', 'L']).map(str::parse))
+        {
+            // `SOIC-16W` is the wide body and `SOIC-16N` the narrow one; `L` counts leads.
             p.pins = Some(v);
+            if !number.ends_with('L') {
+                p.width = Some((number.to_owned(), number.ends_with('W')));
+            }
         } else {
             return unknown(format!("{word:?} means nothing"));
         }
@@ -514,7 +611,13 @@ pub(super) fn read(text: &str) -> Result<Vec<Candidate>, Error> {
     };
     let mut n = Named::new(family);
     n.grid = p.grid.is_some();
-    let stated = counted || p.exposed;
+    let gull = matches!(
+        first,
+        Family::GullWingDual { .. } | Family::GullWingQuad { .. }
+    );
+    // The `H` of an HTSSOP is its heat sink.
+    let sinks = gull && kind.starts_with('H');
+    let stated = counted || p.exposed || sinks;
     // Names of the KiCad libraries mention the pad of every package that has one.
     n.pad_guessed = no_lead && !stated && !(p.is_kicad && p.body.is_some());
     n.exposed = stated || n.pad_guessed;
@@ -555,7 +658,30 @@ pub(super) fn read(text: &str) -> Result<Vec<Candidate>, Error> {
         // Those with a usual pitch: the row spacing, or the pin count alone, says the rest.
         Family::DualInLine { .. } | Family::SingleInLine { .. }
     );
+    let guessed = match n.family {
+        Family::GullWingQuad { pins_x, pins_y }
+        | Family::NoLeadQuad { pins_x, pins_y }
+        | Family::ChipCarrier { pins_x, pins_y, .. }
+            if pins_x != pins_y && p.border.is_none() =>
+        {
+            Some(Note::SidesGuessed {
+                left_right: pins_x,
+                top_bottom: pins_y,
+            })
+        }
+        _ => None,
+    };
     let mut found = complete(n, of_kind)?;
+    // An HDSOP is cooled at its top.
+    if gull && stated && kind != "HDSOP" {
+        pads_first(&mut found);
+    }
+    if let (Some(width), None, None) = (&p.width, p.body, p.row) {
+        of_width(&mut found, width);
+    }
+    for c in found.iter_mut().filter(|c| c.standard.is_none()) {
+        c.notes.extend(guessed.clone());
+    }
     let built_in = found.first().is_some_and(|c| c.standard.is_some());
     if let (Some(e), false) = (unlike, built_in) {
         return Err(e);
@@ -579,6 +705,51 @@ pub(super) fn read(text: &str) -> Result<Vec<Candidate>, Error> {
         ));
     }
     Ok(found)
+}
+
+/// Puts the packages with metal under the body first, then those with metal in the top, and says so of
+/// the others. One of the size of the likeliest package goes before those of other sizes.
+fn pads_first(found: &mut [Candidate]) {
+    let Some(first) = found.first().map(|c| c.spec.dims.clone()) else {
+        return;
+    };
+    let same_size = |c: &Candidate| {
+        ["E1", "D", "e"].iter().all(|row| {
+            let [a, b] = [&c.spec.dims, &first].map(|t| t.get(row).map_or(0.0, Dim::nominal));
+            (a - b).abs() < 0.051
+        })
+    };
+    let rank = |c: &Candidate| {
+        ["D2", "D3"]
+            .iter()
+            .position(|row| c.spec.dims.get(row).is_some())
+    };
+    found.sort_by_key(|c| (rank(c).unwrap_or(2), !same_size(c)));
+    for c in found.iter_mut().filter(|c| rank(c).is_none()) {
+        c.notes.push(Note::PadLeftOut);
+    }
+}
+
+/// Puts the small outlines with a wide body first, or those with a narrow one. When there is none, a
+/// note has the word that asks for it.
+fn of_width(found: &mut [Candidate], (word, wide): &(String, bool)) {
+    let fits = |c: &Candidate| {
+        let gull = matches!(c.spec.family, Some(Family::GullWingDual { .. }));
+        gull && c
+            .spec
+            .dims
+            .get("E1")
+            .is_some_and(|d| (d.nominal() > 7.0) == *wide)
+    };
+    if found.iter().any(fits) {
+        found.sort_by_key(|c| !fits(c));
+        return;
+    }
+    for c in found {
+        c.notes.push(Note::NotRead {
+            words: vec![word.clone()],
+        });
+    }
 }
 
 /// The rows that hold the two body sizes of a name.

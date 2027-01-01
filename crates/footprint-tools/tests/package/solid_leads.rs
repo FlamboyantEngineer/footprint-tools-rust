@@ -228,3 +228,59 @@ fn a_lead_inside_the_body_is_an_error() {
         "{error}"
     );
 }
+
+/// FP-BODY-1.1, FP-BODY-2.8 and FP-FILE-1.1: leads that are folded under a body and end about flush with
+/// it, or whose foot is short, have neither edges without length nor faces without area.
+#[test]
+fn folded_leads_have_no_empty_faces() {
+    let mut texts = Vec::new();
+    for (part, d, c) in [
+        ("INDUCTOR-MOLDED-0420", 4.06, 0.15),
+        ("DO-214BA", 4.45, 0.23),
+        ("EIA-3528-21", 3.5, 0.12),
+    ] {
+        for k in 0..9 {
+            let l = d + 0.5 * f64::from(k) * c;
+            texts.push(format!(
+                "jedec = '{part}'\ndims = {{ D = {d}, L = {l}, c = {c} }}"
+            ));
+        }
+        for foot in [0.5, 1.0, 1.2, 1.6, 2.2] {
+            texts.push(format!(
+                "jedec = '{part}'\ndims = {{ c = {c}, Lp = {} }}",
+                foot * c
+            ));
+        }
+    }
+    texts.push("jedec = 'INDUCTOR-MOLDED-0420'\ndims = { A = 0.5, c = 0.2 }".to_owned());
+    for text in texts {
+        for pick in [Pick::Min, Pick::Nom, Pick::Max] {
+            let g = make_at(&text, pick);
+            for s in &g.model.solids {
+                assert!(s.is_closed(), "{text}, {pick:?}: {}", s.name);
+                for face in &s.faces {
+                    let area = s.face_area(face);
+                    assert!(
+                        area > 1e-9,
+                        "{text}, {pick:?}: {} has a face of {area}",
+                        s.name
+                    );
+                    for (a, b) in face.iter().zip(face.iter().cycle().skip(1)) {
+                        let [a, b] = [a, b].map(|i| s.vertices[*i as usize]);
+                        let long = (0..3).map(|k| (a[k] - b[k]).powi(2)).sum::<f64>().sqrt();
+                        assert!(
+                            long > 1e-6,
+                            "{text}, {pick:?}: {} has an edge of {long}",
+                            s.name
+                        );
+                    }
+                }
+            }
+            let step = step::write(&g.model, &step::StepInfo::default());
+            assert!(
+                !step.contains("DIRECTION('',(0.,0.,0.))"),
+                "{text}, {pick:?}"
+            );
+        }
+    }
+}

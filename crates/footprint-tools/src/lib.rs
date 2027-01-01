@@ -332,11 +332,18 @@ impl Spec {
                 if pins.missing.is_empty() && pins.numbers.is_empty() {
                     pins.missing = base.missing;
                 }
+                // Numbers that the spec gives stay, those of a joined pad too: renaming comes after
+                // both.
+                if pins.rename.is_empty() && pins.numbers.is_empty() {
+                    pins.rename = base.rename;
+                    for joined in &pins.merge {
+                        if pinmap::given(joined.number.as_deref()).is_some() {
+                            pins.rename.retain(|id, _| !joined.pins.contains(id));
+                        }
+                    }
+                }
                 if pins.numbers.is_empty() {
                     pins.numbers = base.numbers;
-                }
-                if pins.rename.is_empty() {
-                    pins.rename = base.rename;
                 }
                 pins.exposed.number = pins.exposed.number.or(base.exposed.number);
                 if pins.extra.is_empty() {
@@ -451,10 +458,8 @@ fn notes(
         );
         out.push(Diagnostic::warning(codes::LANDS_SHORTENED, text));
     }
-    let own = form.map_or(&[][..], spec::Form::rows);
-    let read: Vec<&str> = (family.symbols())
-        .chain(own.iter().map(|r| r.symbol))
-        .map(|s| spec.aliases.get(s).map_or(s, String::as_str))
+    let read: Vec<&str> = (family.reads(form))
+        .map(|r| spec.aliases.get(r.symbol).map_or(r.symbol, String::as_str))
         .collect();
     // Bottom terminals, which extra pads of any family can have, are as thick as `A3`.
     let terminals = spec.pins.extra.iter().any(|p| !p.terminals.is_empty());
@@ -492,6 +497,15 @@ fn notes(
     };
     if !family.takes_drawn_lands() && spec.footprint.drawn.is_some() {
         unused("footprint.drawn");
+    }
+    if !family.takes_board_tolerances() {
+        let ipc = &spec.footprint.ipc;
+        if ipc.fabrication.is_some() {
+            unused("footprint.ipc.fabrication");
+        }
+        if ipc.placement.is_some() {
+            unused("footprint.ipc.placement");
+        }
     }
     let asked = spec::ExposedPad {
         omit: false,
@@ -560,6 +574,8 @@ pub fn generate_with(
     let dims = family::Dims {
         table: &table,
         aliases: &spec.aliases,
+        family: &family,
+        form: spec.form(),
     };
     // What a drawing gives does not change with the density level.
     let drawn = spec.lands_are_drawn();
@@ -594,6 +610,8 @@ pub fn generate_with(
     body.lead_exit = body.lead_exit.or(exit);
     let corner = built_in.as_ref().and_then(|o| o.cut_corner);
     body.cut_corner = body.cut_corner.or(corner);
+    // A family without one says so in a note.
+    let no_pad = spec::ExposedPad::default();
     let opts = family::Options {
         bands: &bands,
         form: spec.form(),
@@ -602,10 +620,15 @@ pub fn generate_with(
         body: &body,
         shape: spec.footprint.shape,
         paste_margin: spec.footprint.paste_margin.unwrap_or(0.0),
-        exposed: &pinmap.exposed,
+        exposed: if family.takes_exposed_pad() {
+            &pinmap.exposed
+        } else {
+            &no_pad
+        },
         settings,
         through: &spec.footprint.through,
         polarized,
+        listed: built_in.is_some_and(|o| o.family() == family),
     };
     let mut raw = family::generate(&family, &dims, pick, &opts)?;
     match family {
@@ -616,14 +639,21 @@ pub fn generate_with(
         _ => {}
     }
     // Bottom terminals are inside the body, as those of a no-lead family are.
-    let terminal = (dims.get("A3").map_or(0.2, |a3| a3.pick(pick))).min(raw.body.z1 * 0.9);
-    let (pins, joined) = pinmap::apply(&raw, &pinmap, pick, terminal, settings)?;
+    let a3 = spec.aliases.get("A3").map_or("A3", String::as_str);
+    let terminal = (table.get(a3).map_or(0.2, |a3| a3.pick(pick))).min(raw.body.z1 * 0.9);
+    let widened = (pinmap.overrides.values()).any(|o| o.lead_width.is_some());
+    let usual = if widened {
+        Some(family::generate(&family, &dims, Pick::Nom, &opts)?)
+    } else {
+        None
+    };
+    let (pins, joined) = pinmap::apply(&raw, usual.as_ref(), &pinmap, pick, terminal, settings)?;
     if pins.is_empty() && !matches!(family, spec::Family::Custom { .. }) {
         return Err(Error::Invalid("the package has no pads".into()));
     }
     // A mechanical body has no first contact to distinguish on the silk or the model.
     let polarized = polarized && !pins.is_empty();
-    validate::made(&raw.body, &pins)?;
+    validate::made(spec, &raw, &pins)?;
     if !drawn {
         let kept = pinmap::present(&raw, &pinmap).map(|(_, slot)| slot);
         validate::contacts_on_body(&family, &raw.body, kept)?;
@@ -669,6 +699,7 @@ pub fn generate_with(
     let leads = model::leads(&package, palette)?;
     let mut notes = notes(spec, &family, opts.form, raw.shortened, settings);
     notes.extend(raw.notes.iter().cloned());
+    notes.extend(pinmap::misnamed(&raw, &pinmap, &spec.pins));
     notes.extend(joined);
     notes.extend(pinmap::overlaps(&package));
     let present = pinmap::present(&raw, &pinmap).count();
@@ -678,6 +709,7 @@ pub fn generate_with(
     } else {
         family::generate(&family, &dims, Pick::Max, &opts)?
     };
+    validate::parting(&body, &largest.body)?;
     // The IPC name ends in the density level; other names tell when it is not the nominal one.
     let level = if density == ipc::Density::B {
         String::new()
@@ -765,7 +797,7 @@ pub fn generate_with(
             Error::Invalid(message)
         });
     }
-    let mut fp = footprint::build(
+    let (mut fp, left_out) = footprint::build(
         &name,
         &description,
         &tags,
@@ -774,6 +806,7 @@ pub fn generate_with(
         &largest.body,
         draw,
     );
+    notes.extend(left_out);
     let artwork = shape::graphics(&spec.footprint.drawings, "footprint.drawings")?;
     if !(artwork.is_empty() && spec.footprint.omit_drawings.is_empty()) {
         fp.draw(artwork, &spec.footprint.omit_drawings);
@@ -842,7 +875,9 @@ pub fn generate_with(
     }
     let mut fields = all_values.clone();
     fields.extend(code.map(|c| ("resistance_code".into(), c)));
-    let mut model = model::build_on(&package, leads, &pin1, &markings, &fields, palette);
+    // The same corner as on the footprint.
+    let mirror = footprint::pin1_mirror(&package, &largest.body);
+    let mut model = model::build_on(&package, leads, &pin1, mirror, &markings, &fields, palette);
     if let Some(asked) = &spec.inside {
         notes.extend(inside::add(asked, &family, &package, &mut model.solids)?);
     }
@@ -954,13 +989,17 @@ fn resistor_bands(
 const USUAL_TOLERANCE: &str = "1";
 
 fn percent(tolerance: Option<&String>) -> Result<f64, Error> {
-    let tolerance = tolerance.map_or(USUAL_TOLERANCE, |v| v.trim());
+    let tolerance = (tolerance.map(|v| v.trim()))
+        .filter(|v| !v.is_empty())
+        .unwrap_or(USUAL_TOLERANCE);
     tolerance
         .trim_start_matches('±')
         .trim_end_matches('%')
         .trim()
         .parse::<f64>()
-        .map_err(|_| {
+        .ok()
+        .filter(|v| v.is_finite() && *v > 0.0)
+        .ok_or_else(|| {
             let message = format!("{tolerance:?} is not a tolerance in percent");
             Error::field("values.tolerance", message)
         })

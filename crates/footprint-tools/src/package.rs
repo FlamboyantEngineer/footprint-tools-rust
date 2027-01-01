@@ -13,6 +13,9 @@ use crate::spec::Face;
 /// Copper around a hole of at most this much is no ring, mm: half a step of the nanometre grid.
 pub(crate) const NO_RING: f64 = 5e-7;
 
+/// A ring of paste is wider than this, mm.
+pub(crate) const LEAST_PASTE: f64 = 0.1;
+
 /// Side of the body a lead leaves from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -803,14 +806,43 @@ impl Lead {
         }
     }
 
-    /// The same lead centred at `along` with `width`.
+    /// Whether [`Self::with_along_width`] changes its metal: a lead of a row that is neither round nor a
+    /// body of its own.
+    pub(crate) fn has_width(&self) -> bool {
+        match self {
+            Lead::GullWing { .. } | Lead::Flat { .. } | Lead::NoLead { .. } => true,
+            Lead::Formed {
+                side: Some(_),
+                shapes,
+                ..
+            } => shapes.iter().all(|s| match s {
+                Shape::Prism { .. } => true,
+                Shape::Rod { section, .. } => matches!(section, Section::Flat { .. }),
+                _ => false,
+            }),
+            _ => false,
+        }
+    }
+
+    /// The same lead centred at `along` with `width`. A part of it that is wider, such as the shoulder
+    /// of a J-lead, stays wider by as much.
     #[must_use]
     pub fn with_along_width(&self, a: f64, w: f64) -> Lead {
         let mut l = self.clone();
         match &mut l {
-            Lead::GullWing { along, width, .. }
-            | Lead::Flat { along, width, .. }
-            | Lead::NoLead { along, width, .. } => {
+            Lead::GullWing {
+                along,
+                width,
+                shoulder,
+                ..
+            } => {
+                if let Some([wide, _]) = shoulder {
+                    *wide += w - *width;
+                }
+                *along = a;
+                *width = w;
+            }
+            Lead::Flat { along, width, .. } | Lead::NoLead { along, width, .. } => {
                 *along = a;
                 *width = w;
             }
@@ -820,7 +852,6 @@ impl Lead {
                 shapes,
             } => {
                 let v = side.along();
-                // A lead of two widths keeps their proportion.
                 let was = (seat.size[0] * v[0] + seat.size[1] * v[1]).abs();
                 let from = seat.center[0] * v[0] + seat.center[1] * v[1];
                 let by = [v[0] * (a - from), v[1] * (a - from)];
@@ -832,17 +863,7 @@ impl Lead {
                 }
                 for s in shapes {
                     s.shift(by);
-                    if let Shape::Rod {
-                        section: Section::Flat { width, .. },
-                        ..
-                    } = s
-                    {
-                        *width = if *width > was + 1e-9 && was > 0.0 {
-                            *width * w / was
-                        } else {
-                            w
-                        };
-                    }
+                    s.widen(v, a, [was, w]);
                 }
             }
             _ => {}
@@ -851,7 +872,58 @@ impl Lead {
     }
 }
 
+/// How near to the side of a lead its metal ends there, mm.
+const AT_SIDE: f64 = 1e-6;
+
+/// How far along `way` the points of an outline are from the one at `at`, at most.
+pub(crate) fn half_width(ring: &[[f64; 2]], way: [f64; 2], at: f64) -> f64 {
+    (ring.iter()).fold(0.0, |m, p| {
+        m.max((p[0] * way[0] + p[1] * way[1] - at).abs())
+    })
+}
+
 impl Shape {
+    /// Makes a piece of a lead that was `was` wide along `way`, about `at`, fit one `w` wide. In a wider
+    /// lead a notch keeps its size, and so does what lines it; a narrower one has all of it narrower.
+    /// Metal that is wider than the lead, over all of the end of a body, stays.
+    fn widen(&mut self, way: [f64; 2], at: f64, [was, w]: [f64; 2]) {
+        let half = was / 2.0;
+        match self {
+            Shape::Rod {
+                section: Section::Flat { width, .. },
+                ..
+            } => {
+                *width = if (*width - was).abs() < AT_SIDE {
+                    w
+                } else if *width > was {
+                    *width + w - was
+                } else {
+                    *width * (w / was).min(1.0)
+                };
+            }
+            Shape::Prism { ring, .. } => {
+                let reach = half_width(ring, way, at);
+                if reach > half + AT_SIDE {
+                    return;
+                }
+                let plain = plan::is_convex(ring);
+                for p in ring {
+                    let off = p[0] * way[0] + p[1] * way[1] - at;
+                    let side = plain && off.abs() > AT_SIDE || off.abs() > half - AT_SIDE;
+                    let to = if w < was {
+                        off * w / was
+                    } else if reach > half - AT_SIDE && side {
+                        off + ((w - was) / 2.0).copysign(off)
+                    } else {
+                        off
+                    };
+                    *p = [p[0] + way[0] * (to - off), p[1] + way[1] * (to - off)];
+                }
+            }
+            _ => {}
+        }
+    }
+
     /// Moves the shape in plan.
     pub(crate) fn shift(&mut self, by: [f64; 2]) {
         match self {
@@ -1197,6 +1269,18 @@ impl Body {
             hi[0] += cap;
         }
         [lo, hi]
+    }
+
+    /// Counts a part that lies between two corners in plan to what sticks out of the body, if it does.
+    pub(crate) fn reach_to(&mut self, [low, high]: [[f64; 2]; 2]) {
+        let [from, to] = self.envelope();
+        if (0..2).any(|k| low[k] < from[k] - 1e-6 || high[k] > to[k] + 1e-6) {
+            let all = self.reach.unwrap_or([low, high]);
+            self.reach = Some([
+                [all[0][0].min(low[0]), all[0][1].min(low[1])],
+                [all[1][0].max(high[0]), all[1][1].max(high[1])],
+            ]);
+        }
     }
 
     /// The bounds in plan of the body and what sticks out of it.

@@ -313,6 +313,67 @@ fn advance(c: &str) -> f64 {
     }
 }
 
+/// How much smaller the characters of an index or of a footnote's mark are.
+const SMALLER: f64 = 0.85;
+/// How many lines above an index its line is looked for: those of other columns can be between.
+const LINES_ABOVE: usize = 8;
+
+/// Whether `ch` stands right behind `before`, without a gap between them.
+fn touches(before: &Char, ch: &Char) -> bool {
+    ch.x - before.end <= GAP * before.size && ch.x - before.x >= -0.2 * before.size
+}
+
+/// Moves lowered indexes, as in `D2` with a small 2, from lines of their own to the characters they
+/// stand behind. Every line is in the order of reading, and the lines go down the page.
+fn join_indexes(lines: &mut [Vec<&Char>]) {
+    for at in 1..lines.len() {
+        let (above, rest) = lines.split_at_mut(at);
+        let Some(line) = rest.first_mut() else {
+            return;
+        };
+        let near = above.len().saturating_sub(LINES_ABOVE);
+        let above = above.get_mut(near..).unwrap_or_default();
+        // Where the last character went, which the next one of an index follows.
+        let mut last: Option<(&Char, usize)> = None;
+        let mut moved: Vec<(usize, &Char)> = Vec::new();
+        line.retain(|ch| {
+            let with_last = last.filter(|(l, _)| touches(l, ch)).map(|(_, k)| k);
+            let place = with_last.or_else(|| {
+                (0..above.len()).rev().find(|&k| {
+                    let behind = above[k].partition_point(|p| p.x < ch.x);
+                    behind.checked_sub(1).is_some_and(|b| {
+                        let p = above[k][b];
+                        ch.size <= SMALLER * p.size
+                            && ch.y > p.y
+                            && (ch.middle() - p.middle()).abs() < p.size / 2.0
+                            && !p.c.trim().is_empty()
+                            && touches(p, ch)
+                    })
+                })
+            });
+            let place = place.filter(|_| !ch.c.trim().is_empty());
+            last = place.map(|k| (*ch, k));
+            moved.extend(last.map(|(ch, k)| (k, ch)));
+            place.is_none()
+        });
+        for (k, ch) in moved {
+            above[k].push(ch);
+        }
+        for line in above {
+            line.sort_by(|a, b| a.x.total_cmp(&b.x));
+        }
+    }
+}
+
+/// Whether `ch` is the raised mark of a footnote behind the digit `before`, and not another digit.
+fn is_mark(before: &Char, ch: &Char) -> bool {
+    let is_digit = |c: &Char| c.c.chars().all(|c| c.is_ascii_digit());
+    is_digit(before)
+        && is_digit(ch)
+        && ch.size <= SMALLER * before.size
+        && before.y - ch.y > 0.05 * before.size
+}
+
 /// The words of the text that runs in one direction.
 fn words(chars: &[Char], turn: Turn) -> Vec<Word> {
     let mut chars: Vec<&Char> = chars.iter().filter(|c| c.turn == turn).collect();
@@ -326,15 +387,17 @@ fn words(chars: &[Char], turn: Turn) -> Vec<Word> {
             _ => lines.push(vec![ch]),
         }
     }
-    let mut out = Vec::new();
-    for mut line in lines {
+    for line in &mut lines {
         line.sort_by(|a, b| a.x.total_cmp(&b.x));
+    }
+    join_indexes(&mut lines);
+    let mut out = Vec::new();
+    for line in lines {
         let mut current: Option<Word> = None;
         let mut last: Option<&Char> = None;
         for ch in line {
             let space = ch.c.trim().is_empty();
-            let joins =
-                last.is_some_and(|p| ch.x - p.end <= GAP * p.size && ch.x - p.x >= -0.2 * p.size);
+            let joins = last.is_some_and(|p| touches(p, ch) && !is_mark(p, ch));
             if (space || !joins)
                 && let Some(w) = current.take()
             {

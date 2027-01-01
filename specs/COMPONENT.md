@@ -95,13 +95,14 @@ A manufacturer's model for a generated footprint is [another thing](SUPPLIED-MOD
   contact. The seat of a part with pegs or pins is the lowest point over any contact on
   the board. Each part is looked at by itself, so a terminal that ends level with the body beside it stands
   on its contact, and so does a flat lead that goes on inside the body, when it is no wider than the contact.
-  A generated package has no seat to report.
+  A through-hole part that was placed by its contacts may keep the standoff of its file
+  ([FP-SUP-2.4](SUPPLIED-MODELS.md#2-placement)), which is no conflict. A generated package has no seat to report.
 - **FP-COMP-4.8** `Supplied::check` refuses the first unmatched contact, conflict or, when pin 1 matters,
   ambiguous way around.
 - **FP-COMP-4.9** At most 4096 parts, 4 million triangles and 256 MiB a file. Placed parts lie within
   500 mm of the origin.
 - **FP-COMP-4.10** `Pinout::of_board` makes the pinout of a library footprint: a contact for each numbered
-  pad, as large as its copper or its hole, with its unplated holes. The first contact is `1` or `A1`, or
+  pad with copper, as large as that or its hole, with its unplated holes. The first contact is `1` or `A1`, or
   else the first pad.
 - **FP-COMP-4.11** `of_model` gives the embedded model of a library footprint as a view: a mesh for each part
   of a STEP file, or for each look of a VRML file, in the frame of the file, with the number of the one pad that it

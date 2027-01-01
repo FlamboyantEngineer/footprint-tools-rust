@@ -6,9 +6,9 @@ mod numbers;
 
 use crate::Error;
 use crate::dim::{Dim, Pick, Table};
-use crate::family::{Dims, Slot};
+use crate::family::{Dims, Raw, Slot};
 use crate::package::{Body, BodyKind, LandShape, NO_RING, Pin};
-use crate::spec::{Family, Pin1Mark, PinMap, Settings, Spec};
+use crate::spec::{BodyOptions, Family, Pin1Mark, PinMap, Settings, Spec};
 
 /// Most lead positions of a leaded or no-lead package: many times the largest one made.
 pub(crate) const MAX_PINS: usize = 4096;
@@ -23,16 +23,26 @@ pub(crate) const MAX_VALUE: f64 = 1000.0;
 /// thousand steps of the nanometre grid.
 pub(crate) const MIN_LENGTH: f64 = 0.001;
 
-/// Family symbols of lengths that no package has at zero.
-const POSITIVE: [&str; 41] = [
-    "A", "A2", "A3", "A4", "D", "D1", "D2", "D3", "D4", "D5", "E", "E1", "E2", "E3", "E4", "H",
-    "L", "Lp", "N", "P", "S", "T", "W", "b", "b1", "b2", "c", "e", "eA", "eD", "eE", "t", "A1",
-    "b3", "F1", "j", "k", "b4", "b5", "L4", "c2",
-];
-/// Family symbols of distances and lengths that may be zero.
-const NOT_NEGATIVE: [&str; 13] = [
-    "F", "H1", "L1", "L3", "Q", "Q1", "Q2", "R", "R1", "e1", "e2", "L2", "t1",
-];
+/// The least that a row can be. Most are sizes of something that is there. Some are distances from
+/// another thing, or sizes of what a package can be without.
+fn least_of(family: &Family, symbol: &str) -> f64 {
+    let may_be_zero = match symbol {
+        // Only a BGA stands on its `A1`; other bodies may touch the board.
+        "A1" => !matches!(family, Family::Bga { .. }),
+        // In the others it is the length of the leads below the board or the depth of a thread.
+        "L2" => matches!(family, Family::MoldedFlat { .. } | Family::Tab { .. }),
+        "F" | "H1" | "L1" | "L3" | "Q" | "Q1" | "Q2" | "R" | "R1" | "e1" | "e2" | "h" | "h1"
+        | "t1" => true,
+        _ => false,
+    };
+    if may_be_zero { 0.0 } else { MIN_LENGTH }
+}
+
+/// The path of a row, by the symbol that the table has for it.
+fn path_of(spec: &Spec, symbol: &str) -> String {
+    let name = spec.aliases.get(symbol).map_or(symbol, String::as_str);
+    format!("dims.{name}")
+}
 
 fn invalid<T>(message: String) -> Result<T, Error> {
     Err(Error::Invalid(message))
@@ -62,21 +72,21 @@ pub(crate) fn spec(
     let dims = Dims {
         table,
         aliases: &spec.aliases,
+        family,
+        form: spec.form(),
     };
-    let rows = (POSITIVE.map(|symbol| (symbol, MIN_LENGTH)).into_iter())
-        .chain(NOT_NEGATIVE.map(|symbol| (symbol, 0.0)));
-    for (symbol, least) in rows {
-        // Only a BGA stands on its `A1`; other bodies may touch the board.
-        let least = if symbol == "A1" && !matches!(family, Family::Bga { .. }) {
-            0.0
-        } else {
-            least
-        };
+    for symbol in family.reads(spec.form()).map(|row| row.symbol) {
         if let Some(d) = dims.get(symbol) {
-            let name = spec.aliases.get(symbol).map_or(symbol, String::as_str);
-            let at = format!("dims.{name}");
-            row(&at, &at, &d, least)?;
+            let at = path_of(spec, symbol);
+            row(&at, &at, &d, least_of(family, symbol))?;
         }
+    }
+    // Bottom terminals, which extra pads of any family can have, are as thick as `A3`.
+    let terminals = pins.extra.iter().any(|p| !p.terminals.is_empty());
+    let a3 = spec.aliases.get("A3").map_or("A3", String::as_str);
+    if let (true, Some(d)) = (terminals, table.get(a3)) {
+        let at = path_of(spec, "A3");
+        row(&at, &at, d, MIN_LENGTH)?;
     }
     let named = |at: &str, name: &str, v: Option<f64>, least: f64| match v {
         Some(v) if v < least => field(at, format!("{name} is {v}, less than {least}")),
@@ -110,6 +120,16 @@ pub(crate) fn spec(
         let short = size.map(|s| s[0].min(s[1]));
         let name = "pins.exposed.paste_size or paste_pitch";
         named(at, name, short, MIN_LENGTH)?;
+    }
+    if let Some(share) = ep.paste_coverage
+        && !(share > 0.0 && share <= 1.0)
+    {
+        return field(
+            "pins.exposed.paste_coverage",
+            format!(
+                "pins.exposed.paste_coverage is a share of the pad, above 0 and at most 1, not {share}"
+            ),
+        );
     }
     for (id, o) in &pins.overrides {
         least(
@@ -152,6 +172,13 @@ pub(crate) fn spec(
     least("footprint.silk_width", f.silk_width, 0.0)?;
     least("footprint.silk_clearance", f.silk_clearance, 0.0)?;
     least("footprint.ipc.round_off", f.ipc.round_off, 1e-6)?;
+    if let Some(drawn) = &f.drawn {
+        least("footprint.drawn.outer", Some(drawn.outer), 0.0)?;
+        least("footprint.drawn.inner", Some(drawn.inner), 0.0)?;
+        least("footprint.drawn.width", Some(drawn.width), 0.0)?;
+        least("footprint.drawn.outer_y", drawn.outer_y, 0.0)?;
+        least("footprint.drawn.inner_y", drawn.inner_y, 0.0)?;
+    }
     let t = &f.through;
     least("footprint.through.hole", t.hole, 0.01)?;
     least("footprint.through.slot_length", t.slot_length, 0.01)?;
@@ -166,7 +193,12 @@ pub(crate) fn spec(
     }
     least("footprint.through.pad", t.pad, 0.02)?;
     least("footprint.ipc.courtyard", f.ipc.courtyard, 0.0)?;
+    least("footprint.ipc.fabrication", f.ipc.fabrication, 0.0)?;
+    least("footprint.ipc.placement", f.ipc.placement, 0.0)?;
+    let ratio = f.ipc.ball_land_ratio;
+    least("footprint.ipc.ball_land_ratio", ratio, 0.0)?;
     least("body.draft", spec.body.draft, 0.0)?;
+    least("body.parting", spec.body.parting, 0.0)?;
     least("body.lead_exit", spec.body.lead_exit, 0.0)?;
     if let Some(share) = spec.body.lead_exit
         && share > 1.0
@@ -459,8 +491,23 @@ fn positive_size(size: [f64; 2], margin: f64) -> bool {
         .all(|v| v.is_finite() && v + 2.0 * margin > 0.0 && mm(v) > -2 * mm(margin))
 }
 
+/// The leads leave the `largest` body, not the air over it.
+pub(crate) fn parting(asked: &BodyOptions, largest: &Body) -> Result<(), Error> {
+    match asked.parting {
+        Some(at) if at > largest.z1 => field(
+            "body.parting",
+            format!(
+                "body.parting is {at} mm above the board, and the body only {} mm high",
+                short(largest.z1)
+            ),
+        ),
+        _ => Ok(()),
+    }
+}
+
 /// Checks the body and the lands made for one pick.
-pub(crate) fn made(body: &Body, pins: &[Pin]) -> Result<(), Error> {
+pub(crate) fn made(spec: &Spec, raw: &Raw, pins: &[Pin]) -> Result<(), Error> {
+    let body = &raw.body;
     if body.z1 <= body.z0 {
         return invalid(format!(
             "the body has no height: it goes from {:.3} to {:.3} mm (A or A2 against A1, or T)",
@@ -486,7 +533,20 @@ pub(crate) fn made(body: &Body, pins: &[Pin]) -> Result<(), Error> {
     }
     for land in pins.iter().flat_map(|p| &p.lands) {
         if !positive_size(land.size, 0.0) || land.center.iter().any(|v| !v.is_finite()) {
-            return invalid(format!("the land of pad {} has no size", land.number));
+            let side = land.side.filter(|_| raw.shortened);
+            let Some(side) = side else {
+                return invalid(format!("the land of pad {} has no size", land.number));
+            };
+            let at = if spec.pins.exposed.size.is_some() {
+                "pins.exposed.size".to_owned()
+            } else {
+                path_of(spec, if side.out()[0] == 0.0 { "D2" } else { "E2" })
+            };
+            let message = format!(
+                "the land of pad {} has no size: the exposed pad ({at}) takes its room",
+                land.number
+            );
+            return field(at, message);
         }
         if let (Some(hole), None) = (land.drill, &land.side)
             && !(hole.is_finite() && ecad_model::geometry::mm(hole) > 0)

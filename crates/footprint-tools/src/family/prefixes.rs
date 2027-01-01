@@ -12,9 +12,9 @@ impl Family {
     /// ends of a prefix, behind what it is an array of: `RESCAV` ends in `CAV`. Empty for a family
     /// without a prefix, and for `custom`, which takes any.
     ///
-    /// In `small_outline`, `chip_carrier`, `grid_array`, `dual_in_line`, `header` and `chip_array` the
-    /// prefix chooses the leads, and any other one is an error. In the rest it chooses no more than
-    /// the look and the polarity, and another one gets a note.
+    /// In `small_outline`, `chip_carrier`, `grid_array`, `dual_in_line`, `header`, `chip_array` and
+    /// `standoff` the prefix chooses the leads or the whole part, and any other one is an error. In the
+    /// rest it chooses no more than the look and the polarity, and another one gets a note.
     ///
     /// ```
     /// use footprint_tools::spec::Family;

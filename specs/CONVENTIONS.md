@@ -43,7 +43,8 @@ conventions.
   [shortened](LANDS.md#4-clearances) for the exposed pad, and [rows](DIMENSIONS.md#3-the-table) or
   [drawn lands](LANDS.md#5-drawn-lands) or an [exposed pad](PIN-MAP.md#4-the-exposed-pad) that the
   family does not use, a [prefix](FAMILIES.md#7-surface-mount-forms) that it does not know, and
-  [pads that overlap](LANDS.md#4-clearances). It is empty when there is nothing to say. Each note is an
+  [pads that overlap](LANDS.md#4-clearances), and [keys of the pin map](PIN-MAP.md#1-positions) that do nothing or may be
+  meant for another pad. It is empty when there is nothing to say. Each note is an
   `ecad_model::Diagnostic`: a stable code of the module `codes`, a sentence, and the rows, keys or pads it
   is about. `fptool` and the previewer show the sentences.
 - **FP-CONV-3.7** With the feature `serde`, `Generated` serializes for a host in another language: the

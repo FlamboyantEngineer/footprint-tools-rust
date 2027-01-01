@@ -305,10 +305,21 @@ impl Patches {
     /// rounding error apart would leave gaps.
     fn placed(&mut self, solid: &Solid) -> Solid {
         let vertices = solid.vertices.iter().map(|p| self.points.place(*p));
-        Solid {
+        let mut placed = Solid {
             vertices: vertices.collect(),
             ..solid.clone()
+        };
+        // The corners of a face that now are one, as on the inner side of a fold, give it no plane.
+        let at = |i: &u32| placed.vertices.get(*i as usize);
+        let folded = |f: &Vec<u32>| {
+            f.iter()
+                .zip(f.iter().cycle().skip(1))
+                .any(|(a, b)| at(a) == at(b))
+        };
+        if placed.holes.iter().all(Vec::is_empty) && placed.faces.iter().any(folded) {
+            placed.drop_degenerate();
         }
+        placed
     }
 
     /// Adds parts of a face, turned around for the wall of a hollow.

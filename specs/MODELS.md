@@ -55,11 +55,11 @@ Main tests: the tests of [`src/model.rs`](../crates/footprint-tools/src/model.rs
   dimensions, and so does generating at that pick.
   The wide part of a lead with a shoulder ends where its first bend begins at the latest.
 - **FP-BODY-2.2** Bends are arcs of a 16-sided circle with a centre-line radius of up to 1.25 times the
-  thickness. Where there is no room the corner is plain.
+  thickness. Where there is no room, or the inner side would have no radius, the corner is plain.
   The bends of round leads and of square pins shade smoothly.
 - **FP-BODY-2.3** A no-lead terminal is a box from the body edge inward, `A3` thick, at most 90 % of the
   height. It stands out of the side by 0.005 mm so that it shows. It goes on up to a body that stands
-  higher than that.
+  higher than that, and so does the exposed pad.
 - **FP-BODY-2.4** A ball is a sphere that touches the board and is cut flat where it meets the body, at
   `A1`. One with `A1` above 0.985 `b` is wider so that it reaches the body, and one with `A1` above
   1.15 `b` is a column of the diameter `b`. In the mesh it has 8 sides and 3 bands, for packages with many
@@ -74,7 +74,8 @@ Main tests: the tests of [`src/model.rs`](../crates/footprint-tools/src/model.rs
   above the lead's thickness it also rises, one thickness wide, just inside the body's side into its
   bottom.
 - **FP-BODY-2.8** J-leads, inward leads, wires and pins are drawn along their middle line with rounded
-  bends, round or flat as the lead is. They end `L` below the board's surface when they go through it.
+  bends, round or flat as the lead is. An inward lead begins far enough inside of the body, and its foot is at
+  least a little longer than the lead is thick, for that. They end `L` below the board's surface when they go through it.
   A bend of a square pin is three flat strips that shade as one round surface and are an exact cylinder
   in STEP.
 - **FP-BODY-2.9** The leads of the forms in [FAMILIES.md](FAMILIES.md#7-surface-mount-forms) follow the
@@ -82,7 +83,8 @@ Main tests: the tests of [`src/model.rs`](../crates/footprint-tools/src/model.rs
 - **FP-BODY-2.10** A J-lead curls in under the body in a half circle about the line on which it stands. Its
   wide part ends 1 mm above the board, or at the curl where that is higher. On a carrier with four sides
   the curl ends 0.05 mm before the last lead of the side around the corner: with picks that bring it
-  nearer, the lead stands further out.
+  nearer, the lead stands further out. Beside each bend of a J-lead or an inward lead there are at least 1.1
+  thicknesses of it: a lead that is thick for its height or its span goes higher or further in for that.
 
 ## 3. Pin 1 mark
 
@@ -142,7 +144,7 @@ Main tests: the tests of [`src/model.rs`](../crates/footprint-tools/src/model.rs
 ## 5. Resistance codes
 
 - **FP-BODY-5.1** A `chip` whose prefix starts with `RES` and is longer than 1.45 mm, and that has no
-  `markings`, carries the code of the value `resistance` at `tolerance` percent (default `1`). Without a
+  `markings`, carries the code of the value `resistance` at `tolerance` percent (default `1`, also for a blank one). Without a
   `resistance` it is blank, and `tolerance` alone says nothing.
   `{resistance_code}` gives it to a marking of the spec. A marking with an empty text, or an empty
   `resistance`, leaves the part blank.
@@ -191,7 +193,8 @@ files have the true surfaces: cylinders, balls and tori.
   through show the lead frame, `frame_1` onwards. In a through-hole lamp of any lens shape the light is in the
   middle of a round reflecting `cup`, on its axis: `chip_1`, or one chip for each colour. The cup is on
   the lead of pin 1, the cathode, or on pin 2 of a lamp with 3 or 4 leads in a row, and touches no other
-  lead. Where the lamp shines to the side, so does the cup.
+  lead. Where the lamp shines to the side, so does the cup. A lamp too low for them is drawn without, with
+  the note `codes::NO_ROOM_INSIDE`.
 - **FP-BODY-6.5** `CAPPRD` has a sleeve rolled in around the seal, a metal `top` inside its edge, with
   the score lines of a `vent` above 6 mm, and a stripe with minus signs, `minus_1` onwards, over pin 2.
   The can of a `CAPAE` is bare. Discs have rounded edges and a `coating` down their leads,
@@ -230,15 +233,17 @@ frames, and their sizes are estimates from the package around them, but for what
   held by a `tie_bar` to each side without leads, or to each corner. The leads run in towards it,
   closer together at their ends, and stop short of it by 0.05 of the body's shorter side, at most 1 mm.
 - **FP-BODY-7.5** With the lead frame, a lead and what continues it inside are one solid, named after its
-  pin. So are an exposed pad or a flange and the paddle, rim and bars on it. A paddle and its bars without
-  a pad are one solid that belongs to no pin, as the die does.
+  pin. A flat lead that ends at the underside of the body, or hardly above it, goes up into it first. So are
+  an exposed pad or a flange and the paddle, rim and bars on it. A paddle and its bars without a pad are one
+  solid that belongs to no pin, as the die does.
 - **FP-BODY-7.6** Every solid is closed, and the inside is within the body. An opaque body hides it in
   exported files.
 - **FP-BODY-7.7** The exposed pad of a no-lead package has a rim at its top and tie bars from there, all
   of them half as thick as the pad, where the terminals leave room.
 - **FP-BODY-7.8** On a `flange` the middle lead of an odd number, or the first of two, goes to the metal.
   The others end beside it in a wider pad. Where the plastic covers the metal but for its back, a
-  paddle is the rest of it, one solid with the `flange`.
+  paddle is the rest of it, one solid with the `flange`. The metal has a pocket around a lead
+  that is as far back as its face, 0.1 mm wider on every side.
 - **FP-BODY-7.9** The body is hollow where the die is and, with the lead frame, where any metal is: then no
   two solids share space, and what is around the die and the metal touches them everywhere. With the die
   alone the leads reach into the body, as they do without `inside`.
@@ -256,8 +261,9 @@ frames, and their sizes are estimates from the package around them, but for what
   and the minus. Two dies are on the first, and one on each of the next two. A clip goes from a die to
   the plate of the next lead in the circuit. `die` is the size of each, and their places are fixed.
 - **FP-BODY-7.15** The chip that is drawn in a lamp or a glass diode is its `die`, with the size it is drawn
-  with, and the metal under it, with the cup of a through-hole lamp, is one solid with its lead. A lamp in a housing gets plates under its
-  dies. Any other round diode has its die between two studs on its leads.
+  with, and the metal under it, with the cup of a through-hole lamp, is one solid with its lead. With four
+  leads in a square, the plate of either side stands on both leads there. A lamp in a housing gets plates
+  under its dies. Any other round diode has its die between two studs on its leads.
 - **FP-BODY-7.16** A `single_in_line` part has an upright frame with the die on its front. Its middle lead of
   three, five or seven, or the first of two, is one piece with the metal under the die. A full pack has the
   metal of its flange inside the plastic.
@@ -266,7 +272,8 @@ frames, and their sizes are estimates from the package around them, but for what
 - **FP-BODY-7.18** A DIP is a `dual_in_line` package, also a ceramic or a side-brazed one, or a
   `gull_wing_dual` one with a pitch of 2.54 mm and a body over 3 mm high. Its paddle is a small pad on two
   bars that go to the ends of the body. The leads next to the ends go in, turn, and run along the body to
-  the ends of the pad; those in the middle go to its sides. Ceramic is hollow over the pad.
+  the ends of the pad; those in the middle go to its sides. Leads that stand under the body go up in it to the
+  height of 0.45 of it first. Ceramic is hollow over the pad.
 - **FP-BODY-7.19** A `flange` part with a metal `body` is a hollow case. The die is on the flange. Every lead
   goes through the wall in an `insulator`, a ring of ceramic, and ends in the hollow: none touches the case.
 - **FP-BODY-7.20** The ceramic of a `bga` or a `grid_array` is a `substrate`, the interconnect board, up to
@@ -279,13 +286,14 @@ frames, and their sizes are estimates from the package around them, but for what
 - **FP-BODY-7.21** A crystal (`XTAL`) has a `quartz` in place of the die, which `die`, `die_at` and
   `die_thickness` are for. In ceramic it lies on two `mount` pieces at one end of the hollow under the lid.
   In a can its two leads go through the base in an `insulator` of glass each and hold it as clips: a disc
-  that stands where the can is over 6 mm high, or else a strip that lies. An oscillator (`OSC`) has the
+  that stands where the can is over 6 mm high, or else a strip that lies. A lead between them is the contact
+  of the can and ends in the base. An oscillator (`OSC`) has the
   `quartz` and a `die`, which the three are for: in ceramic the die is in a pit under the quartz, and in a
   can both are on a `substrate` that the leads go through.
 - **FP-BODY-7.22** A `round_can` of the prefix `TO` or with two screws is a hollow cap on a header, one solid
-  with its `flange`. The header of a round one is a cup of sheet, up to 0.4 of the height of the cap, that
-  an `insulator` of glass fills; that of the other is a thick plate. Every lead goes through it in glass,
-  touches no metal, and ends over it. The die is on the header, in the middle. Under a `window` the cap
+  with its `flange` and its `tab`. The header of a round one is a cup of sheet, up to 0.4 of the height of the
+  cap, that an `insulator` of glass fills; that of the other is a thick plate. Every lead goes through it in
+  glass, touches no metal, and ends over it. The die is on the header, in the middle. Under a `window` the cap
   is open.
 
 - **FP-BODY-7.23** A `chip_carrier` of the prefix `LCC` or `CQFP` has a stepped hollow under its lid. The
@@ -309,7 +317,9 @@ frames, and their sizes are estimates from the package around them, but for what
   The tines touch the pin over their whole length, so the area is several times that of the usual `"fork"`. Any
   other package gets a note.
 - **FP-BODY-7.27** A package that has no room for the usual die, or for what a passive part has instead, is drawn
-  without an inside, with a note. It is an error when the spec gives `die`, `die_at` or `die_thickness`.
+  without an inside, with a note. So is a can whose leads have no room for glass around them, as they are too
+  near to its wall or to each other, and a DIP whose leads are hardly under its body. It is an error when the
+  spec gives `die`, `die_at` or `die_thickness`.
 
 ## 8. Threads
 

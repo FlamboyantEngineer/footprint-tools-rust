@@ -5,14 +5,17 @@
 
 mod changes;
 mod describe;
+mod pieces;
 mod schema;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use ecad_model::board::{Board, Drill, Model3d, ModelSource, Pad, PadKind, PadShape};
+#[cfg(feature = "models")]
+use ecad_model::board::ModelSource;
+use ecad_model::board::{Board, Drill, Graphic, Model3d, Pad, PadKind, PadShape};
 use ecad_model::geometry::{
-    BBox, Coord, Point, Point3, Size, degrees_apart, mm, normalize_degrees, to_mm,
+    Coord, Point, Point3, Size, degrees_apart, mm, normalize_degrees, to_mm,
 };
 use ecad_model::layer::LayerSpan;
 use serde::{Deserialize, Serialize};
@@ -26,7 +29,10 @@ use crate::supplied::{Fit, ModelError, ModelReason};
 use crate::validate::MIN_LENGTH;
 use crate::{Error, ecad, export};
 
-pub use changes::{Change, HoleShape, PadChange, changes, diff};
+pub(crate) use pieces::Pieces;
+use pieces::{Motion, copper as copper_of, is_contact};
+
+pub use changes::{Change, HoleShape, ItemKind, PadChange, changes, diff};
 pub use describe::{
     DrawingDescription, FootprintDescription, ModelDescription, PadDescription, contact_count,
     describe,
@@ -200,9 +206,6 @@ pub struct ModelEdit {
     pub remove: bool,
 }
 
-/// How far a mask or paste opening may reach over the pad it belongs to: a usual mask margin.
-const OPENING_MARGIN: Coord = 100_000;
-
 /// Why an edit was refused.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EditError {
@@ -357,7 +360,9 @@ impl PadEdit {
     }
 }
 
-fn change(p: &mut Pad, e: &PadEdit) -> Result<(), EditError> {
+/// Changes a pad. `copper` is the box around it in its own frame with the areas that belong to it, where it
+/// has some.
+fn change(p: &mut Pad, e: &PadEdit, copper: Option<[[f64; 2]; 2]>) -> Result<(), EditError> {
     let number = &p.number;
     let bad = |reason, what: &str| refuse(reason, format!("pad {number}: {what}"));
     if e.size.is_some_and(|s| s.iter().any(|v| *v < MIN_LENGTH)) {
@@ -485,7 +490,10 @@ fn change(p: &mut Pad, e: &PadEdit) -> Result<(), EditError> {
     {
         return bad(EditReason::Conflict, why);
     }
-    if (look || hole) && p.has_plated_hole() && pad_ring(p).is_some_and(|ring| ring <= NO_RING) {
+    if (look || hole)
+        && p.has_plated_hole()
+        && pad_ring(p, copper).is_some_and(|ring| ring <= NO_RING)
+    {
         return bad(
             EditReason::NoRing,
             "the hole leaves no copper around it: the pad has to be larger",
@@ -499,8 +507,11 @@ fn change(p: &mut Pad, e: &PadEdit) -> Result<(), EditError> {
 }
 
 /// The narrowest ring in the stack. Hole and copper offsets share the pad frame.
-fn pad_ring(p: &Pad) -> Option<f64> {
+fn pad_ring(p: &Pad, copper: Option<[[f64; 2]; 2]>) -> Option<f64> {
     let d = p.drill.as_ref()?;
+    if let Some(whole) = copper {
+        return land(p, whole, true).ring();
+    }
     let ring = |shape: &PadShape, size: Size, offset: Point| {
         let size = [to_mm(size.width), to_mm(size.height)];
         let radius = match shape {
@@ -520,7 +531,7 @@ fn pad_ring(p: &Pad) -> Option<f64> {
             slot(d),
         ))
     };
-    let base = ring(&p.shape, p.size, Point::ZERO).or_else(|| land(p).ring());
+    let base = ring(&p.shape, p.size, Point::ZERO).or_else(|| land(p, copper_of(p), false).ring());
     let layers = p
         .layer_overrides
         .iter()
@@ -577,103 +588,78 @@ pub(crate) fn slot(drill: &Drill) -> Option<HoleSlot> {
     })
 }
 
-/// The box of a pad's copper in its own frame, mm. The size of a custom pad is only that of its
-/// anchor.
-fn copper(p: &Pad) -> [[f64; 2]; 2] {
-    if let PadShape::Custom { polygons } = &p.shape {
-        let mut b = BBox::EMPTY;
-        for polygon in polygons {
-            b.union(&polygon.outline.bbox());
-        }
-        if !b.is_empty() {
-            return [b.min, b.max].map(|p| [to_mm(p.x), to_mm(p.y)]);
-        }
-    }
-    let half = [to_mm(p.size.width) / 2.0, to_mm(p.size.height) / 2.0];
-    [half.map(|v| -v), half]
-}
-
-/// A drill on mask-only layers is still an independent hole.
-fn is_opening(p: &Pad) -> bool {
-    p.number.is_empty() && p.copper.is_none() && p.drill.is_none()
-}
-
-/// Group separate mask and paste openings by the smallest numbered pad that contains them,
-/// preferring a pad without a hole. Most footprints need no geometry here at all.
-fn openings_by_pad(pads: &[Pad]) -> BTreeMap<usize, Vec<usize>> {
-    let mut grouped = BTreeMap::<usize, Vec<usize>>::new();
-    let mut openings = pads
-        .iter()
-        .enumerate()
-        .filter(|(_, p)| is_opening(p))
-        .peekable();
-    if openings.peek().is_none() {
-        return grouped;
-    }
-    let boxes: Vec<BBox> = pads.iter().map(ecad::pad_bounds).collect();
-    let area = |b: &BBox| i128::from(b.width()) * i128::from(b.height());
-    for (i, _) in openings {
-        let own = boxes[i];
-        if own.is_empty() {
-            continue;
-        }
-        let owner = (0..pads.len())
-            .filter(|&k| !pads[k].number.is_empty() && pads[k].copper.is_some())
-            .filter(|&k| {
-                let b = boxes[k];
-                own.min.x >= b.min.x.saturating_sub(OPENING_MARGIN)
-                    && own.min.y >= b.min.y.saturating_sub(OPENING_MARGIN)
-                    && own.max.x <= b.max.x.saturating_add(OPENING_MARGIN)
-                    && own.max.y <= b.max.y.saturating_add(OPENING_MARGIN)
-            })
-            .min_by_key(|&k| (pads[k].drill.is_some(), area(&boxes[k])));
-        if let Some(k) = owner {
-            grouped.entry(k).or_default().push(i);
-        }
-    }
-    grouped
-}
-
-/// Moves and turns an opening as its pad was.
-fn follow(opening: &mut Pad, before: &Pad, (position, rotation): (Point, f64)) {
-    let turn = rotation - before.rotation;
-    if turn == 0.0 && before.position == position {
-        return;
-    }
-    let at = (opening.position - before.position).rotated(Point::ZERO, turn);
-    opening.position = position + at;
-    if turn != 0.0 {
-        opening.rotation = normalize_degrees(opening.rotation + turn);
-    }
-}
-
-/// Refuses another size or shape for a pad with openings of its own, which would not fit it any
-/// more.
-fn keeps_shape(before: &Pad, after: &Pad) -> Result<(), EditError> {
+/// Refuses another size or shape for a pad with pieces of its own, which would not fit it any more.
+fn keeps_shape(before: &Pad, after: &Pad, has_areas: bool) -> Result<(), EditError> {
     if before.size == after.size && before.shape == after.shape {
         return Ok(());
     }
-    refuse(
-        EditReason::HasOpenings,
-        format!(
-            "pad {}: it has mask or paste openings of a shape of their own, which would not follow \
-             another size or shape",
-            before.number
-        ),
-    )
+    let (reason, why) = if has_areas {
+        (
+            EditReason::ShapeOfItsOwn,
+            "its copper is an area of its own shape, which has no other size or shape",
+        )
+    } else {
+        (
+            EditReason::HasOpenings,
+            "it has mask or paste openings of a shape of their own, which would not follow another \
+             size or shape",
+        )
+    };
+    refuse(reason, format!("pad {}: {why}", before.number))
 }
 
-fn change_pads(board: &mut Board, was: &[Pad], edit: &FootprintEdit) -> Result<(), EditError> {
-    if edit.pads.is_empty() && edit.add_pads.is_empty() && edit.remove_pads.is_empty() {
-        return Ok(());
-    }
-    // Renumbering and moving a pad must not affect later lookups in this edit.
-    let mut known = BTreeMap::<&str, Vec<usize>>::new();
-    for (i, pad) in was.iter().enumerate() {
-        if !pad.number.is_empty() {
-            known.entry(&pad.number).or_default().push(i);
+/// The board before the edit, with what belongs to its pads.
+struct Before<'a> {
+    board: &'a Board,
+    pieces: Pieces,
+    /// The pads of each number. Openings that go with one of them are not among them.
+    known: BTreeMap<&'a str, Vec<usize>>,
+}
+
+impl<'a> Before<'a> {
+    fn of(board: &'a Board) -> Self {
+        let pieces = Pieces::of(board);
+        let mut known = BTreeMap::<&str, Vec<usize>>::new();
+        for (i, pad) in board.pads.iter().enumerate() {
+            if !pad.number.is_empty() && !pieces.is_owned(i) {
+                known.entry(&pad.number).or_default().push(i);
+            }
+        }
+        Self {
+            board,
+            pieces,
+            known,
         }
     }
+
+    /// The box around the copper of a pad with areas of its own.
+    fn areas_of(&self, i: usize) -> Option<[[f64; 2]; 2]> {
+        let (copper, has_areas) = self.pieces.copper(self.board, i);
+        has_areas.then_some(copper)
+    }
+
+    /// Checks that what belongs to pad `i` still fits `after`.
+    fn keeps_shape(&self, i: usize, after: &Pad) -> Result<(), EditError> {
+        if self.pieces.groups_of(i).next().is_none() {
+            return Ok(());
+        }
+        keeps_shape(&self.board.pads[i], after, self.pieces.has_areas(i))
+    }
+}
+
+/// Changes the pads and what belongs to them. Gives back the drawings that go with removed pads, by
+/// their index; new ones come after those that are there.
+fn change_pads(
+    board: &mut Board,
+    was: &Board,
+    edit: &FootprintEdit,
+) -> Result<BTreeSet<usize>, EditError> {
+    if edit.pads.is_empty() && edit.add_pads.is_empty() && edit.remove_pads.is_empty() {
+        return Ok(BTreeSet::new());
+    }
+    // Renumbering and moving a pad must not affect later lookups in this edit.
+    let before = Before::of(was);
+    let known = &before.known;
     let named = edit.pads.iter().enumerate();
     let named = named.flat_map(|(i, e)| e.numbers.iter().map(move |n| ("pads", i, n)));
     let removed = edit.remove_pads.iter().enumerate();
@@ -683,7 +669,7 @@ fn change_pads(board: &mut Board, was: &[Pad], edit: &FootprintEdit) -> Result<(
         .chain(copied.map(|(i, p)| ("add_pads", i, &p.like)))
     {
         if !known.contains_key(n.as_str()) {
-            let all: Vec<&str> = known.into_keys().collect();
+            let all: Vec<&str> = known.keys().copied().collect();
             let detail = format!(
                 "the footprint has no pad {n}; its pads are {}",
                 all.join(", ")
@@ -691,91 +677,149 @@ fn change_pads(board: &mut Board, was: &[Pad], edit: &FootprintEdit) -> Result<(
             return refuse(EditReason::UnknownPad, detail).map_err(EditError::item(key, i));
         }
     }
-    let openings = openings_by_pad(was);
-    let mut added = Vec::new();
+    let mut added = Board::default();
     for (n, new) in edit.add_pads.iter().enumerate() {
-        if new.number.trim().is_empty() {
-            return refuse(EditReason::Blank, "a new pad needs a number")
-                .map_err(EditError::item("add_pads", n));
-        }
-        // Of several pads of one number the largest is the pad, the others its vias.
-        let like = known[new.like.as_str()].iter().copied();
-        let Some(like) = like.max_by_key(|&i| ecad::pad_area(&was[i])) else {
-            continue; // Checked above.
-        };
-        let old = &was[like];
-        let mut pad = old.clone();
-        pad.number.clone_from(&new.number);
-        pad.net = None;
-        pad.id = None;
-        let drilled = new.drill.filter(|_| old.drill.is_none());
-        if let Some(d) = drilled {
-            pad = Pad {
-                kind: PadKind::ThroughHole,
-                copper: Some(LayerSpan::THROUGH),
-                mask: [true, true],
-                paste: [false, false],
-                drill: Some(Drill {
-                    diameter: mm(d),
-                    plated: true,
-                    ..Drill::default()
-                }),
-                ..pad
-            };
-        }
-        let look = PadEdit {
-            center: Some(new.center),
-            size: new.size,
-            rotation: new.rotation,
-            drill: new.drill,
-            slot_length: new.slot_length,
-            slot_rotation: new.slot_rotation,
-            ..PadEdit::default()
-        };
-        change(&mut pad, &look).map_err(EditError::item("add_pads", n))?;
-        // The openings of a surface mount pad are not those of a pad with a hole.
-        let copy = added.len();
-        added.push(pad);
-        if drilled.is_none()
-            && let Some(own) = openings.get(&like)
-        {
-            keeps_shape(old, &added[copy]).map_err(EditError::item("add_pads", n))?;
-            let place = (added[copy].position, added[copy].rotation);
-            for &k in own {
-                let mut opening = was[k].clone();
-                opening.id = None;
-                opening.net = None;
-                follow(&mut opening, old, place);
-                added.push(opening);
-            }
-        }
+        add_pad(&mut added, new, &before).map_err(EditError::item("add_pads", n))?;
     }
     for (n, e) in edit.pads.iter().enumerate() {
-        change_named(board, e, was, &known, &openings).map_err(EditError::item("pads", n))?;
+        change_named(board, e, &before).map_err(EditError::item("pads", n))?;
     }
-    // Turn each opening once, from its original coordinates. Rounding after
-    // intermediate turns can move the window even when its pad comes back.
-    for (&i, own) in &openings {
-        let after = &board.pads[i];
-        let place = (after.position, after.rotation);
-        for &k in own {
-            follow(&mut board.pads[k], &was[i], place);
-        }
+    let mut removed = vec![false; was.pads.len()];
+    for i in named_pads(known, &edit.remove_pads) {
+        removed[i] = true;
     }
-    if !edit.remove_pads.is_empty() {
-        let mut removed = vec![false; was.len()];
-        for i in named_pads(&known, &edit.remove_pads) {
-            removed[i] = true;
-            if let Some(own) = openings.get(&i) {
-                for &k in own {
-                    removed[k] = true;
-                }
+    // Turn each piece once, from its original coordinates. Rounding after
+    // intermediate turns can move it even when its pad comes back.
+    let mut graphics = BTreeSet::<usize>::new();
+    let mut zones = BTreeSet::<usize>::new();
+    for group in &before.pieces.groups {
+        let Some(motion) = pieces::together(group, &was.pads, &board.pads, &removed)? else {
+            for &k in &group.openings {
+                removed[k] = true;
             }
+            graphics.extend(&group.graphics);
+            zones.extend(&group.zones);
+            continue;
+        };
+        for &k in &group.openings {
+            let opening = &was.pads[k];
+            let owner = (group.pads.iter()).find(|&&i| was.pads[i].number == opening.number);
+            if let Some(&i) = owner {
+                let number = board.pads[i].number.clone();
+                board.pads[k].number = number;
+            }
+            motion.pad(&mut board.pads[k]);
         }
-        let mut gone = removed.into_iter();
-        board.pads.retain(|_| !gone.next().unwrap_or_default());
+        for &k in &group.graphics {
+            motion.graphic(&mut board.graphics[k]);
+        }
+        for &k in &group.zones {
+            motion.zone(&mut board.zones[k]);
+        }
     }
-    board.pads.extend(added);
+    let mut gone = removed.into_iter();
+    board.pads.retain(|_| !gone.next().unwrap_or_default());
+    let mut index = 0..;
+    board
+        .zones
+        .retain(|_| !index.next().is_some_and(|i| zones.contains(&i)));
+    board.pads.append(&mut added.pads);
+    board.graphics.append(&mut added.graphics);
+    board.zones.append(&mut added.zones);
+    Ok(graphics)
+}
+
+/// Puts a copy of a pad on `added`, with what belongs to it.
+fn add_pad(added: &mut Board, new: &NewPad, before: &Before<'_>) -> Result<(), EditError> {
+    if new.number.trim().is_empty() {
+        return refuse(EditReason::Blank, "a new pad needs a number");
+    }
+    // Of several pads of one number the largest is the pad, the others its vias. Of equal ones it is
+    // the first.
+    let was = before.board;
+    let like = before.known.get(new.like.as_str()).into_iter().flatten();
+    let like = like.rev().copied();
+    let Some(like) = like.max_by_key(|&i| (is_contact(&was.pads[i]), before.pieces.area(was, i)))
+    else {
+        return Ok(()); // The caller has checked the numbers.
+    };
+    let old = &was.pads[like];
+    let mut pad = old.clone();
+    pad.number.clone_from(&new.number);
+    pad.net = None;
+    pad.id = None;
+    let areas = before.areas_of(like);
+    let shared = || before.pieces.groups_of(like).any(|g| g.pads.len() > 1);
+    let drilled = new.drill.filter(|_| old.drill.is_none());
+    if areas.is_some() && drilled.is_some() || shared() {
+        return refuse(
+            EditReason::ShapeOfItsOwn,
+            format!(
+                "pad {}: its copper is an area that a copy cannot have; copy another pad",
+                old.number
+            ),
+        );
+    }
+    if let Some(d) = drilled {
+        pad = Pad {
+            kind: PadKind::ThroughHole,
+            copper: Some(LayerSpan::THROUGH),
+            mask: [true, true],
+            paste: [false, false],
+            drill: Some(Drill {
+                diameter: mm(d),
+                plated: true,
+                ..Drill::default()
+            }),
+            ..pad
+        };
+    }
+    let look = PadEdit {
+        center: Some(new.center),
+        size: new.size,
+        rotation: new.rotation,
+        drill: new.drill,
+        slot_length: new.slot_length,
+        slot_rotation: new.slot_rotation,
+        ..PadEdit::default()
+    };
+    change(&mut pad, &look, areas)?;
+    // The openings of a surface mount pad are not those of a pad with a hole.
+    if drilled.is_none() {
+        before.keeps_shape(like, &pad)?;
+        let motion = Motion::of(old, &pad);
+        added.pads.push(pad);
+        for group in before.pieces.groups_of(like) {
+            added.pads.extend(group.openings.iter().map(|&k| {
+                let mut opening = was.pads[k].clone();
+                opening.id = None;
+                opening.net = None;
+                if !opening.number.is_empty() {
+                    opening.number.clone_from(&new.number);
+                }
+                motion.pad(&mut opening);
+                opening
+            }));
+            added.graphics.extend(group.graphics.iter().map(|&k| {
+                let mut drawing = Graphic {
+                    id: None,
+                    net: None,
+                    ..was.graphics[k].clone()
+                };
+                motion.graphic(&mut drawing);
+                drawing
+            }));
+            added.zones.extend(group.zones.iter().map(|&k| {
+                let mut area = was.zones[k].clone();
+                area.id = None;
+                area.net = None;
+                motion.zone(&mut area);
+                area
+            }));
+        }
+    } else {
+        added.pads.push(pad);
+    }
     Ok(())
 }
 
@@ -794,23 +838,30 @@ fn named_pads(known: &BTreeMap<&str, Vec<usize>>, numbers: &[String]) -> Vec<usi
     indices
 }
 
-fn resolve_mixed_pads(found: &mut Vec<usize>, was: &[Pad], at: bool) -> Result<(), EditError> {
+fn resolve_mixed_pads(
+    found: &mut Vec<usize>,
+    before: &Before<'_>,
+    at: bool,
+) -> Result<(), EditError> {
     // Pads of one number and several kinds are an exposed pad and its vias, which must not
-    // get its size.
-    let mut kinds: BTreeMap<&str, (PadKind, bool, usize)> = BTreeMap::new();
+    // get its size. Nor must an opening in the stencil.
+    let pads = &before.board.pads;
+    let kind = |i: usize| (pads[i].kind, pads[i].copper.is_some());
+    let mut kinds: BTreeMap<&str, (usize, bool, i128)> = BTreeMap::new();
     for &i in found.as_slice() {
-        let kind = was[i].kind;
-        let (first, mixed, largest) = kinds.entry(&was[i].number).or_insert((kind, false, i));
-        *mixed |= *first != kind;
-        if at && ecad::pad_area(&was[i]) >= ecad::pad_area(&was[*largest]) {
-            *largest = i;
+        let area = before.pieces.area(before.board, i);
+        let (largest, mixed, most) = (kinds.entry(&pads[i].number)).or_insert((i, false, area));
+        *mixed |= kind(*largest) != kind(i);
+        if at && area > *most {
+            (*largest, *most) = (i, area);
         }
     }
     if at {
-        // There the largest is meant.
+        // There the largest is meant, on both faces when two are as large.
         found.retain(|&i| {
-            let (_, mixed, largest) = kinds[was[i].number.as_str()];
-            !mixed || largest == i
+            let (largest, mixed, most) = kinds[pads[i].number.as_str()];
+            let same = kind(largest) == kind(i);
+            !mixed || same && before.pieces.area(before.board, i) == most
         });
     } else if let Some((n, _)) = kinds.iter().find(|(_, (_, mixed, _))| *mixed) {
         return refuse(
@@ -825,22 +876,17 @@ fn resolve_mixed_pads(found: &mut Vec<usize>, was: &[Pad], at: bool) -> Result<(
 }
 
 /// Changes the pads that `e` names by the numbers and places that all of them had before.
-fn change_named(
-    board: &mut Board,
-    e: &PadEdit,
-    was: &[Pad],
-    known: &BTreeMap<&str, Vec<usize>>,
-    openings: &BTreeMap<usize, Vec<usize>>,
-) -> Result<(), EditError> {
+fn change_named(board: &mut Board, e: &PadEdit, before: &Before<'_>) -> Result<(), EditError> {
     if e.numbers.is_empty() {
         return refuse(EditReason::Blank, "say the numbers of the pads to change");
     }
+    let was = &before.board.pads;
     let mut found: Vec<usize> = if e.numbers.iter().any(|n| n == "*") {
-        (0..was.len())
-            .filter(|&i| !was[i].number.is_empty())
-            .collect()
+        let mut all: Vec<usize> = before.known.values().flatten().copied().collect();
+        all.sort_unstable();
+        all
     } else {
-        named_pads(known, &e.numbers)
+        named_pads(&before.known, &e.numbers)
     };
     if let Some(at) = e.at {
         found.retain(|&i| near(was[i].position, at));
@@ -852,7 +898,7 @@ fn change_named(
         );
     }
     if found.len() > 1 && (e.at.is_some() || e.changes_shape() || e.changes_hole()) {
-        resolve_mixed_pads(&mut found, was, e.at.is_some())?;
+        resolve_mixed_pads(&mut found, before, e.at.is_some())?;
     }
     if e.center.is_some() && found.len() > 1 {
         return refuse(
@@ -862,9 +908,9 @@ fn change_named(
     }
     for i in found {
         let pad = &mut board.pads[i];
-        change(pad, e)?;
-        if e.changes_shape() && openings.contains_key(&i) {
-            keeps_shape(&was[i], pad)?;
+        change(pad, e, before.areas_of(i))?;
+        if e.changes_shape() {
+            before.keeps_shape(i, pad)?;
         }
     }
     Ok(())
@@ -907,8 +953,13 @@ fn change_holes(board: &mut Board, edit: &FootprintEdit) -> Result<(), EditError
     Ok(())
 }
 
-fn change_drawings(board: &mut Board, edit: &FootprintEdit) -> Result<(), EditError> {
-    let count = board.graphics.len();
+/// Changes the drawings. Of the `count` that were there, those in `gone` go with their pads.
+fn change_drawings(
+    board: &mut Board,
+    edit: &FootprintEdit,
+    count: usize,
+    mut gone: BTreeSet<usize>,
+) -> Result<(), EditError> {
     let mut wanted = edit.remove_drawings.iter().enumerate();
     if let Some((n, i)) = wanted.find(|(_, i)| **i >= count) {
         let detail = format!(
@@ -917,7 +968,7 @@ fn change_drawings(board: &mut Board, edit: &FootprintEdit) -> Result<(), EditEr
         return refuse(EditReason::UnknownDrawing, detail)
             .map_err(EditError::item("remove_drawings", n));
     }
-    let gone: BTreeSet<usize> = edit.remove_drawings.iter().copied().collect();
+    gone.extend(&edit.remove_drawings);
     let cleared: Vec<_> = edit.clear_layers.iter().map(|l| l.board_layer()).collect();
     let mut index = 0..;
     board.graphics.retain(|g| {
@@ -1000,9 +1051,9 @@ pub fn apply_with_warnings(
             component.properties.insert(key.to_owned(), text.clone());
         }
     }
-    change_pads(&mut board, &before.pads, edit)?;
+    let gone = change_pads(&mut board, before, edit)?;
     change_holes(&mut board, edit)?;
-    change_drawings(&mut board, edit)?;
+    change_drawings(&mut board, edit, before.graphics.len(), gone)?;
     let mut warnings = Vec::new();
     if let Some(model) = &edit.model {
         change_model(&mut board, model, file, &mut warnings).map_err(|e| e.about("model", None))?;
@@ -1080,8 +1131,10 @@ fn change_model(
         let is_cleaned = e.remove_marks.as_ref().is_some_and(|m| !m.is_empty());
         let has_areas = e.areas.as_ref().is_some_and(|a| !a.is_empty());
         if !e.colors.is_empty() || is_finished || is_cleaned || has_areas {
-            let source = color(own, e, board, warnings)?;
-            board.components[0].models[of].source = source;
+            // A file of another format is a STEP file now.
+            let colored = color(own, e, board, warnings)?;
+            let model = &mut board.components[0].models[of];
+            (model.source, model.format) = (colored.source, colored.format);
         }
         let model = &mut board.components[0].models[of];
         model.scale = e.scale.unwrap_or(model.scale);
@@ -1150,7 +1203,7 @@ fn color(
     e: &ModelEdit,
     board: &Board,
     warnings: &mut Vec<Warning>,
-) -> Result<ModelSource, EditError> {
+) -> Result<Model3d, EditError> {
     let ModelSource::Embedded { name, data } = &model.source else {
         return refuse(
             EditReason::Model(ModelReason::NotEmbedded),
@@ -1167,8 +1220,7 @@ fn color(
         remove_marks: e.remove_marks.clone(),
         areas: e.areas.clone(),
     };
-    let (colored, _) = supplied(&spec, data, board, warnings)?;
-    Ok(colored.source)
+    supplied(&spec, data, board, warnings).map(|(colored, _)| colored)
 }
 
 #[cfg(not(feature = "models"))]
@@ -1190,21 +1242,16 @@ fn color(
     _: &ModelEdit,
     _: &Board,
     _: &mut Vec<Warning>,
-) -> Result<ModelSource, EditError> {
+) -> Result<Model3d, EditError> {
     refuse(
         EditReason::Model(ModelReason::FormatNotBuilt),
         "coloring a 3D model needs the feature `models`",
     )
 }
 
-/// The pads that a part's pins can belong to.
-fn numbered(board: &Board) -> impl Iterator<Item = &Pad> {
-    (board.pads.iter()).filter(|p| p.kind != PadKind::NonPlated && !p.number.is_empty())
-}
-
 /// A pad as a land about its hole, or about the middle of its copper.
-fn land(p: &Pad) -> Land {
-    let [lo, hi] = copper(p);
+/// `own` says that `[lo, hi]`, the box around it in its frame, is that of copper areas.
+fn land(p: &Pad, [lo, hi]: [[f64; 2]; 2], own: bool) -> Land {
     let middle = [f64::midpoint(lo[0], hi[0]), f64::midpoint(lo[1], hi[1])];
     let (s, c) = p.rotation.to_radians().sin_cos();
     let (center, at) = if let Some(d) = p.drill {
@@ -1242,8 +1289,8 @@ fn land(p: &Pad) -> Land {
                     .collect(),
             )
         }
-        PadShape::Circle => LandShape::Circle,
-        PadShape::Oval => LandShape::Oval,
+        PadShape::Circle if !own => LandShape::Circle,
+        PadShape::Oval if !own => LandShape::Oval,
         _ => LandShape::Rect,
     };
     Land {
@@ -1258,12 +1305,19 @@ fn land(p: &Pad) -> Land {
 /// their parts told apart. The center of a drilled land is that of its hole. A free-form pad is
 /// the box around its copper.
 pub fn outline(board: &Board) -> Footprint {
+    let pieces = Pieces::of(board);
+    let lands = (board.pads.iter().enumerate()).filter(|(_, p)| is_contact(p));
     let name = board.components.first().map(|c| c.footprint.clone());
     Footprint {
         name: name.unwrap_or_default(),
         description: String::new(),
         tags: Vec::new(),
-        lands: numbered(board).map(land).collect(),
+        lands: lands
+            .map(|(k, p)| {
+                let (copper, has_areas) = pieces.copper(board, k);
+                land(p, copper, has_areas)
+            })
+            .collect(),
         holes: board
             .pads
             .iter()

@@ -176,3 +176,109 @@ sharper. The picture itself has at most 4096 a side. `Document::with_limits` set
 - `edit::diff`: the differences of two footprints as data.
 - `Solid::joined`: one solid of several that overlap or touch.
 - `elements::Kind::{ALL, name}`.
+
+### Corrections
+
+- A row of `dims` that the note calls not used changes nothing. Some changed the lands, the body or the 3D model: `D` of a
+  box capacitor, `b` of a chip LED, `A2` and `E1` of a chip array and others. `Family::rows` lists more rows that are read:
+  those of a heat slug with narrow ends for quad flat packs, `F1` `j` `k` of a can with two pins, `D1` `D3` `E3` of `LEDM`, `L1` of `SOL`, `e1`
+  of round radial parts, and the exposed pad and slug of a gull wing with two leads.
+- `pins.numbers` and the `number` of a merged pin hold on the outlines `MO-247-…`, which named the pads `A1`, `A2` all the same.
+- Every row that a package reads is checked for its order and its least value, `h` and `h1` of an `LCC` and the rows of
+  standoffs too. `L2` of an axial or a radial part cannot be 0.
+- `paste_coverage`, `body.parting`, `footprint.ipc.fabrication`, `placement` and `ball_land_ratio`, the measures of `footprint.drawn` and the value
+  `tolerance`, are errors outside their range. They were replaced by another number without a note. A blank `tolerance` is the default.
+- `spec::schema()` names every row that a family reads, and takes tables in mil over 1000.
+- The default draft of a body with folded leads is at most 10 % of its shorter side, so that a high one has a top. Errors
+  about it no longer name `body.draft` when the spec has none, and a land without room beside the exposed pad names `D2` or `E2`.
+- Fused pins are one lead in every form: castellated terminals are joined and keep their half holes, and J-leads no longer
+  run into the next pin. Leads that cannot be one get the note `codes::LEADS_APART`.
+- `pins.overrides.<id>.lead_width` changes the land and the lead alike in every family with leads in rows. Elsewhere, and for a
+  `land_width` without a row, it gets the note `codes::UNUSED_KEY`.
+- A key of `pins` that names a position without a pad, or the number of another pad, gets the note `codes::NO_POSITION` or
+  `codes::OTHER_NUMBER`.
+- Thermal vias outside of the exposed pad get the note `codes::VIA_OUTSIDE`, and the note on narrowed lands tells the gap there is.
+- A `size` that a ring land cannot have is an error at `pins.overrides.<id>.size`, before any file is written.
+- The lands of a standoff or a spacer at a right angle are the same at every pick. The default hole for a peg, and the check of
+  a given one, go by the largest peg.
+- Molded parts whose terminals end about flush with the body keep them in STEP files.
+- Shielded inductors of any size are one piece within their outline. A core (`D1`) without room for its shield is drawn smaller, with
+  the note `codes::BODY_HELD`. A very narrow one no longer stops the generator.
+- A table whose nominal terminals touch each other, or lie outside the body of a `dfn`, is refused with the row that is
+  too large. Before, the lands were made narrower than the leads. The can of a capacitor may not be wider than its base.
+- The lands of three-terminal `dfn` parts cover their terminals: a land is only shortened for one that it faces.
+  `MO-340`, `MO-343` and some `MO-236` outlines have other lands.
+- `footprint.ipc.fabrication` and `placement` also enlarge the lands of J-leads, `dfn`, `LGA` and the tab of a power
+  package. Families without fillets get a note. `Ipc::pair_within` and `Ipc::around` take a `Dim` for it.
+- Lead lands that are shortened beside the land of a tab or a plate get the note `footprint.lands.shortened`.
+- Leads, exposed pads and tabs reach a body that stands higher than they are thick. Flat resistor arrays are as high as
+  `A`, the plating of a concave array is in its holes also with `b1`, and a cut flat lead leaves its stub.
+- Thick J-leads and folded leads, thin chips and cut corners beside a wide opening make closed solids. The leads of a
+  `CQFP` leave it where both slabs of ceramic stay whole, with the note `footprint.spec.lead-exit`.
+- A metal can (`round_can`, `TO`) with `pins` 2 or 3 has its pins on the places of four, so three are 90 degrees apart and
+  the tab is beside pin 1, as in the built-in outlines. They were spread over the whole circle and did not fit a TO-18.
+  A spec with `pins = 4` and one `missing` is as before.
+- A bridge rectifier (`round_can`, `BR`) needs its side `E` or its diameter `D`, not both. Its `e` is the diameter of the
+  pin circle, as it always was: the documentation called it the side of the square.
+- Errors in place of parts that cannot be: a can wider than its flange or with pins beside it, a `DIPS` or `OSC` narrower
+  than its rows, a dipped resistor array shorter than its row, and a right-angle header whose lowest row is in the board.
+- The slots of a pin socket are along the wide side of its contacts.
+- Leads of axial parts and jumpers end as far below the board as `L2` or `L` says. They were 0.2 mm shorter.
+- The shoulders of slanted DIP leads end level on the board, and round `ZIP` pins with a low standoff have bends that fit.
+- With `inside`: no lead touches metal of another pin in a TO-3P, a crystal with three leads or a can with little room, the
+  die of a DIP as wide as its rows is in its body, flat leads under a higher body go on in it, and the tab of a can is
+  one solid with its flange. A lead is always one solid.
+- `elements`: the shoulder of a DIP lead is out of reach of solder without an `inside` too, and a lead with the number of
+  another lead or of the exposed pad has its own kind and surfaces.
+- `edit::apply` treats a pad that an Altium library holds as several items (a small pad, copper areas, mask and paste
+  regions) as one: all of it moves, turns, is copied and goes. An edit that cannot be followed is refused.
+- An opening follows the pad on its own face, one with the number of its pad is no contact any more, and the largest
+  pad of a number is the one with the most copper.
+- A model of another format than STEP that gets colours in a footprint is a STEP model there.
+- `edit::changes` and `edit::diff` tell of copper areas, tracks, vias, holes, texts and other settings too:
+  `Change::Items` and `Change::Settings`.
+- The pin 1 mark of a part with its leads beside the body, such as a SIP, is on one side for every pick.
+- A free-form pad with a hole and a mask opening of its own opens only that, on both faces.
+- The plus sign of an electrolytic capacitor keeps clear of lands and holes; without a place it is left out, with the note
+  `footprint.silkscreen.polarity-left-out`.
+- A silkscreen pen wider than the body is no panic, and a courtyard is rounded outward also where the part lies on one side
+  of the origin.
+- `explicit::from_generated` refuses paste that is larger than its land; it was made as large as the land.
+- A supplied model whose file has Y or X up stands on its lands, where a standoff, a chip or a tower inductor could be laid on
+  its side.
+- A supplied through-hole model keeps the standoff that it has in its file, and a surface model the X and Y of its file when its
+  contacts are on the lands there.
+- The refusal of a supplied model names the rotation that was given.
+- `parts` gives a land to the lead that stands on it, not to a low body or the lead beside it.
+- A supplied model in a `.zip`, or with an extension that tells nothing, is known by its contents and gets the
+  extension of its format, also in the previewer. `.vrml` becomes `.wrl`.
+- KiCad libraries have a supplied STL model as STEP, with the note `footprint.library.model-converted`. The feature `kicad`
+  turns on `models`, and `library::Error::Model` is there with either library feature.
+- The `.wrl` files have no concave polygons, which KiCad drew with webs between the bends of leads.
+- In STEP files every product has an id of its own, and a hollow belongs to the piece that is around it.
+- `lookup::find` gives the outline of exactly that id or name: `STANDOFF-M3-15` is not 1.5 mm high and `TO-5-2` is no
+  `TO-52`.
+- It gives the tab the number of a name with `TabPin2`, and a note lists words with a number that were not read.
+- `LQFP-128_20x14mm_P0.5mm` and other names with the long side first are turned to the built-in outline.
+  `Note::SidesGuessed` is there for every guess of how contacts share four sides.
+- `SOIC-16W` gives the wide body first. `HTSSOP-16` and the like give the outlines with an exposed pad first, and
+  `Note::PadLeftOut` says which have none.
+- Leads of a body that is not built in reach as far as those of a built-in one of its width: a wide SOIC is 10.3 mm across.
+- `SOT-426` is an outline of its own, with the middle lead cut off and the tab as 3. It was a name of `TO-263-5`.
+- Names such as `SOT-23-5L`, `SOIC-16N` and `Package_SO:SOIC-8_3.9x4.9mm_P1.27mm` are read.
+- Dimension tables: numbers of notes no longer replace a size, and inches in brackets are not read as millimetres.
+  Ranges such as `4.80-5.00`, limits such as `+0.10 -0.05` and rows such as `D/E` are read. Rows that do not read or
+  make no sense are named in a note, and an unnamed unit always is.
+- A table with columns for several variants of a package says so (`codes::TABLE_VARIANTS`), and the first is read.
+- Words of a PDF: a lowered index belongs to its symbol, as in `D2`, and a raised footnote mark is no digit of a number.
+- A datasheet with several package drawings gives the first that reads, and names the others
+  (`codes::DRAWING_ELSEWHERE`). Tables and drawings that would take minutes are refused or read in seconds.
+- `drawing::draft_at` reads a page also when one behind it is unreadable (`codes::PAGE_UNREAD`).
+- `pdf::Document::file_bytes` gives `BadFile` for a file that is cut off or packed in an unknown way.
+- `datasheet::same_revision` knows `REV0` and `RevB`.
+- `fptool` refuses an empty `--model`, and a `--lib` that is empty or names a folder. `extract --out` makes the folder.
+- Unusual but possible sizes of parts with leads through the board make closed solids within the courtyard: a low standoff,
+  thick wires, short leads, a hole at the end of the plastic of a TO-220, a low lamp and a short socket. What no part can have is
+  refused by its row: an axial body thinner than its leads, a socket shorter than its contacts, a TO-3 wider than long, a `tab` with
+  a span (`E`) under that of its body, and metal in the top larger than the body.
+- The paste of a ring land that `pins.overrides.<id>.size` makes smaller stays on its copper.

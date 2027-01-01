@@ -220,20 +220,30 @@ pub fn build(
 ) -> Model {
     let leads = pkg.leads();
     let leads = leads.map(|(number, lead)| own_solid(number, lead, &pkg.body, palette));
-    build_on(pkg, leads.collect(), pin1, markings, values, palette)
+    let mirror = pin1_mirror(pkg, &pkg.body);
+    build_on(
+        pkg,
+        leads.collect(),
+        pin1,
+        mirror,
+        markings,
+        values,
+        palette,
+    )
 }
 
-/// Builds the model with the solids that [`leads`] made.
+/// Builds the model with the solids that [`leads`] made. `mirror` is the corner of pin 1 as [`pin1_mirror`]
+/// gives it.
 pub(crate) fn build_on(
     pkg: &Package,
     leads: Vec<Option<Solid>>,
     pin1: &Pin1Mark,
+    mirror: [f64; 2],
     markings: &[Marking],
     values: &BTreeMap<String, String>,
     palette: Palette,
 ) -> Model {
     let b = &pkg.body;
-    let mirror = pin1_mirror(pkg);
     let mut solids = body_solids(b, palette, mirror);
     for ((number, lead), own) in pkg.leads().zip(leads) {
         if let Lead::Formed { shapes, .. } = lead {
@@ -1097,7 +1107,7 @@ fn plan_sweep(
 }
 
 /// How far a lead goes into the bottom of a body that stands higher than the lead is thick.
-fn overlap(body: &Body) -> f64 {
+pub(crate) fn overlap(body: &Body) -> f64 {
     (0.5 * (body.z1 - body.z0)).min(0.05)
 }
 
@@ -1161,7 +1171,9 @@ fn lead_solid(name: &str, color: Rgba, lead: &Lead, body: &Body) -> Option<Solid
                 let s0 = s0.min(back);
                 let mut profile = vec![[s0, 0.0], [*tip, 0.0], [*tip, *thickness]];
                 profile.extend([[rise, *thickness], [rise, top], [back, top]]);
-                profile.extend([[back, *thickness], [s0, *thickness]]);
+                if s0 < back {
+                    profile.extend([[back, *thickness], [s0, *thickness]]);
+                }
                 return Some(plan_sweep(name, color, *side, *along, *width, &profile));
             }
             let Area { lo, hi } = plan_box(*side, [s0, *tip], *along, *width);

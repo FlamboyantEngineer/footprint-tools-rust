@@ -240,6 +240,24 @@ struct Bend {
     turn: f64,
 }
 
+/// Least radius of the inner side of a bend, mm: with a smaller one its points would be in one place.
+const LEAST_INNER: f64 = 1e-3;
+
+/// The corner that a bend rounds off, or both of one that turns back.
+fn corners(line: &[P3], runs: &[P3], bend: &Bend) -> Vec<P3> {
+    let (from, to) = (line[bend.first], line[bend.last]);
+    let (along, back) = (runs[bend.first - 1], runs[bend.last]);
+    let (chord, both) = (sub(to, from), add(along, back));
+    let size = |v: P3| dot(v, v).sqrt();
+    if size(both) < 1e-3 {
+        return vec![
+            add(from, scale(along, bend.radius)),
+            sub(to, scale(back, bend.radius)),
+        ];
+    }
+    vec![add(from, scale(along, size(chord) / size(both)))]
+}
+
 /// The bends of a line in the plane square to `across`: three or more runs of one length that turn by
 /// one angle, between two that they are tangent to.
 fn bends(line: &[P3], runs: &[P3], across: P3) -> Vec<Bend> {
@@ -980,8 +998,8 @@ impl Solid {
     /// A section that follows a line in an upright plane, with mitred joints. `across` is the
     /// level unit vector square to that plane; the section is a convex polygon,
     /// counter-clockwise, its first axis along `across`. A `round` one of this radius shades
-    /// smoothly, and so do the bends of either. Points on the same place count once; a
-    /// line without length gives no faces.
+    /// smoothly, and so do the bends of either. A bend too tight for the thickness of the section is a
+    /// plain corner. Points on the same place count once; a line without length gives no faces.
     pub fn tube(
         name: &str,
         color: Rgba,
@@ -1002,14 +1020,27 @@ impl Solid {
         if line.len() < 2 || section.len() < 3 {
             return s;
         }
-        let runs: Vec<P3> = line
-            .windows(2)
-            .map(|w| normalize(sub(w[1], w[0])))
-            .collect();
+        let half = section.iter().fold(0.0_f64, |m, q| m.max(q[1].abs()));
+        let directions = |line: &[P3]| -> Vec<P3> {
+            (line.windows(2))
+                .map(|w| normalize(sub(w[1], w[0])))
+                .collect()
+        };
+        let mut runs = directions(&line);
         let up = |run: P3| cross(run, across);
         let mut bends = bends(&line, &runs, across);
         // A round section does not turn about a line that it reaches over.
-        bends.retain(|bend| round.is_none_or(|r| bend.radius > 1.01 * r));
+        let least = round.map_or(half + LEAST_INNER, |r| 1.01 * r);
+        if bends.iter().any(|b| b.radius < least) {
+            for bend in bends.iter().rev() {
+                if bend.radius < least {
+                    let corner = corners(&line, &runs, bend);
+                    line.splice(bend.first..=bend.last, corner);
+                }
+            }
+            runs = directions(&line);
+            bends = self::bends(&line, &runs, across);
+        }
         for (i, p) in line.iter().enumerate() {
             let (a, b) = (
                 up(runs[i.saturating_sub(1)]),
@@ -1051,7 +1082,6 @@ impl Solid {
             }));
             return s;
         }
-        let half = section.iter().fold(0.0_f64, |m, q| m.max(q[1].abs()));
         for bend in &bends {
             for (radius, concave) in [(bend.radius + half, false), (bend.radius - half, true)] {
                 if radius > 1e-3 {
@@ -1685,7 +1715,7 @@ impl Solid {
     }
 
     /// Removes repeated vertices inside faces (a zero inset makes two sections coincide).
-    fn drop_degenerate(&mut self) {
+    pub(crate) fn drop_degenerate(&mut self) {
         let verts = &self.vertices;
         for f in &mut self.faces {
             // Exact equality: the vertices are copies of one computed point.

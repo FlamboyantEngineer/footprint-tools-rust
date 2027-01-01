@@ -4,6 +4,7 @@
 //! datasheet draws them, and do not depend on the pick. Leads and the body use the picked values,
 //! so the min, nominal and max models share one footprint.
 
+mod apart;
 mod castellated;
 mod cover;
 mod feedthrough;
@@ -86,8 +87,6 @@ pub struct Raw {
     pub reads_down: bool,
     /// Pitch.
     pub pitch: Option<f64>,
-    /// Nominal width of the leads in a row.
-    pub lead_width: Option<f64>,
     /// Whether the lead lands were shortened to keep clear of the exposed pad.
     pub shortened: bool,
     /// Unplated holes that belong to the package, such as that for the screw of a tab.
@@ -107,7 +106,6 @@ impl Raw {
             ipc_stem,
             reads_down: false,
             pitch: None,
-            lead_width: None,
             shortened: false,
             holes: Vec::new(),
             notes: Vec::new(),
@@ -121,15 +119,21 @@ pub struct Dims<'a> {
     pub table: &'a Table,
     /// Family symbol to datasheet symbol.
     pub aliases: &'a std::collections::BTreeMap<String, String>,
+    /// The family, which with the form of the body says which rows there are to read.
+    pub family: &'a Family,
+    /// The form of the body, when it is not the usual one.
+    pub form: Option<Form>,
 }
 
 impl Dims<'_> {
     fn key<'s>(&'s self, s: &'s str) -> &'s str {
         self.aliases.get(s).map_or(s, String::as_str)
     }
-    /// The row a family symbol reads.
+    /// The row a family symbol reads: none for a symbol that is not in the family's
+    /// [rows](Family::rows), so that the note on rows that are not used is true.
     pub fn get(&self, s: &str) -> Option<Dim> {
-        self.table.get(self.key(s)).copied()
+        let listed = self.family.reads(self.form).any(|row| row.symbol == s);
+        listed.then(|| self.table.get(self.key(s)).copied())?
     }
     fn need(&self, s: &str) -> Result<Dim, Error> {
         self.get(s)
@@ -164,6 +168,8 @@ pub struct Options<'a> {
     pub through: &'a Through,
     /// Whether pin 1 is marked, with a square pad on a through-hole part.
     pub polarized: bool,
+    /// Whether the family is that of a built-in outline, which has its pins where its rows say.
+    pub listed: bool,
 }
 
 /// The most colour bands a resistor has.
@@ -200,6 +206,7 @@ impl Options<'_> {
 /// # Errors
 /// When the table lacks a symbol the family needs, or the counts do not make sense.
 pub fn generate(family: &Family, d: &Dims, pick: Pick, o: &Options) -> Result<Raw, Error> {
+    apart::check(family, d)?;
     let mut raw = lay_out(family, d, pick, o)?;
     if o.drawn.is_none() {
         part_neighbours(&mut raw, o.settings.least_gap());
@@ -211,29 +218,41 @@ pub fn generate(family: &Family, d: &Dims, pick: Pick, o: &Options) -> Result<Ra
 /// happens at pitches of 0.4 mm.
 fn part_neighbours(raw: &mut Raw, least: f64) {
     let mut noted = false;
+    // The least gap in the rows that are narrowed.
+    let mut left = f64::INFINITY;
     for side in [Side::Left, Side::Bottom, Side::Right, Side::Top] {
         let k = usize::from(side.out()[0] != 0.0);
         let row: Vec<usize> = (0..raw.slots.len())
             .filter(|i| raw.slots[*i].land.side == Some(side))
             .collect();
-        let gap = |w: &[usize]| {
-            let (a, b) = (&raw.slots[w[0]].land, &raw.slots[w[1]].land);
-            (a.center[k] - b.center[k]).abs() - f64::midpoint(a.size[k], b.size[k])
+        let least_gap = |slots: &[Slot]| {
+            let gap = |w: &[usize]| {
+                let (a, b) = (&slots[w[0]].land, &slots[w[1]].land);
+                (a.center[k] - b.center[k]).abs() - f64::midpoint(a.size[k], b.size[k])
+            };
+            row.windows(2).map(gap).fold(f64::INFINITY, f64::min)
         };
-        let gap = row.windows(2).map(gap).fold(f64::INFINITY, f64::min);
-        let less = least - gap;
+        let less = least - least_gap(&raw.slots);
         if less > 1e-6 {
-            for i in row {
-                let width = &mut raw.slots[i].land.size[k];
+            for i in &row {
+                let width = &mut raw.slots[*i].land.size[k];
                 *width = (*width - less).max(0.5 * *width);
             }
+            left = left.min(least_gap(&raw.slots));
             noted = true;
         }
     }
     if noted {
-        raw.notes.push(shorter(format!(
-            "the lands are narrower than their fillets ask for, to keep {least} mm between neighbours"
-        )));
+        let text = "the lands are narrower than their fillets ask for";
+        raw.notes.push(shorter(if left > least - 1e-6 {
+            format!("{text}, to keep {least} mm between neighbours")
+        } else {
+            let left = (left * 1000.0).round() / 1000.0;
+            format!(
+                "{text}, and only {left} mm of the {least} mm between neighbours are kept: a land stays \
+                 at least half as wide"
+            )
+        }));
     }
 }
 
@@ -486,7 +505,8 @@ fn molded_body(d: &Dims, pick: Pick, o: &Options, x: f64, y: f64, z0: f64) -> Bo
     let draft = (o.body.draft).unwrap_or_else(|| slant([x, y], [z0, parting, top]));
     // Metal that shows in the top, for a heat sink.
     let metal = d.get("D3").zip(d.get("E3")).map(|(along, across)| {
-        let (hx, hy) = (across.pick(pick) / 2.0, along.pick(pick) / 2.0);
+        let hx = across.pick(pick).min(x) / 2.0;
+        let hy = along.pick(pick).min(y) / 2.0;
         let shape = forms::block(
             [-hx, -hy, top - (0.1 * (top - z0)).min(0.1)],
             [hx, hy, top + SHOWN],
@@ -502,6 +522,16 @@ fn molded_body(d: &Dims, pick: Pick, o: &Options, x: f64, y: f64, z0: f64) -> Bo
         pin1_chamfer: o.body.pin1_chamfer.unwrap_or(0.0),
         parts: metal.into_iter().collect(),
         ..Body::new([x, y], z0, top, BodyKind::Molded { parting, draft })
+    }
+}
+
+/// The top of metal on the board, `top` high: into the body where that stands higher, as the terminals
+/// beside it go.
+fn up_to(body: &Body, top: f64) -> f64 {
+    if top > body.z0 {
+        top
+    } else {
+        body.z0 + crate::model::overlap(body)
     }
 }
 
@@ -643,7 +673,6 @@ fn gull_wing(d: &Dims, pick: Pick, o: &Options, sides: &[(Side, usize)]) -> Resu
         exposed,
         reads_down: !quad && !diode,
         pitch: (!diode).then_some(pitch),
-        lead_width: Some(b.nominal()),
         shortened,
         ..Raw::new(slots, body, pair_x.courtyard, stem)
     })
@@ -786,12 +815,19 @@ fn no_lead(d: &Dims, pick: Pick, o: &Options, sides: &[(Side, usize)]) -> Result
         hundredths(height)
     );
     let exposed = exposed_pad(d, pick, o, &body, n, true)?;
+    if let Some([low, high]) = exposed.as_ref().and_then(|(_, m)| slug::reach(m, &body)) {
+        body.reach_to([low, high]);
+    }
+    for (side, count) in sides {
+        let outer = f64::midpoint((*count as f64 - 1.0) * pitch, b.pick(pick));
+        let far = side.along().map(|k| (k * outer).abs());
+        body.reach_to([far.map(|v| -v), far]);
+    }
     let reads_down = !quad && dy.nominal() > ex.nominal();
     Ok(Raw {
         exposed,
         reads_down,
         pitch: Some(pitch),
-        lead_width: Some(b.nominal()),
         shortened,
         notes,
         ..Raw::new(slots, body, pair_x.courtyard, stem)
@@ -940,7 +976,7 @@ fn exposed_pad(
         || opt.paste_size.is_some()
         || opt.paste_pitch.is_some()
         || opt.paste_coverage.is_some_and(|c| c < 1.0);
-    let coverage = opt.paste_coverage.unwrap_or(0.5).clamp(0.05, 1.0);
+    let coverage = opt.paste_coverage.unwrap_or(0.5);
     let k = coverage.sqrt();
     let window = |pitch: [f64; 2]| opt.paste_size.unwrap_or(pitch.map(|p| p * k));
     let grid = match (opt.paste_grid, opt.paste_pitch) {
@@ -1004,10 +1040,8 @@ fn exposed_pad(
     let (px, py) = (e2.pick(pick) / 2.0, d2.pick(pick) / 2.0);
     // Under a leaded body the metal is flush with the plastic, and stands out just enough to show.
     let (z0, z1) = if no_lead {
-        (
-            0.0,
-            d.or("A3", Dim::basic(0.2)).pick(pick).min(body.z1 * 0.9),
-        )
+        let top = d.or("A3", Dim::basic(0.2)).pick(pick).min(body.z1 * 0.9);
+        (0.0, up_to(body, top))
     } else {
         (
             (body.z0 - SHOWN).clamp(0.0, HIGHEST_PAD),
@@ -1230,7 +1264,8 @@ fn molded_flat(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Raw, E
     let mut exit = middle;
     if folded && !lamp && !powder {
         let parting = o.body.parting.unwrap_or(middle).min(body.z1).max(z0);
-        let draft = o.body.draft.unwrap_or(0.07 * (body.z1 - low));
+        let draft = (o.body.draft)
+            .unwrap_or_else(|| (0.07 * (body.z1 - low)).min(0.1 * body.x.min(body.y)));
         body.kind = BodyKind::Molded { parting, draft };
         exit = parting;
         let between = tip - foot.pick(pick);
@@ -1305,6 +1340,7 @@ fn molded_flat(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Raw, E
                 body_bottom: body.z0,
             }
         };
+        body.reach_to([[body.at[0], -width / 2.0], [body.at[0], width / 2.0]]);
         let place = place(width);
         let land = Land {
             center: place.at((pair.pitch() - more) / 2.0),

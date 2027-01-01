@@ -5,9 +5,11 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 
 use super::{Element, Kind};
+use crate::area::Area;
 use crate::boolean::{meet, uncovered};
+use crate::model::shape_solid;
 use crate::package::{BodyKind, Lead, Package, PlateAxis, Section, Shape, Side};
-use crate::solid::{Mesh, P3, Rgba, Solid, Tip, add, cross, dot, normalize, scale, sub};
+use crate::solid::{Material, Mesh, P3, Rgba, Solid, Tip, add, cross, dot, normalize, scale, sub};
 
 /// Areas under this, mm², are what rounding leaves.
 const LEAST: f64 = 1e-7;
@@ -266,9 +268,9 @@ pub fn wettable(elements: &[Element], package: Option<&Package>, flanks: Flanks)
     });
     // Once for all of them: a grid has thousands of pins.
     let boxes: Vec<(P3, P3)> = elements.iter().map(|e| e.solid.bounds()).collect();
-    let mut leads_of: HashMap<&str, Vec<&Lead>> = HashMap::new();
+    let mut leads_of: HashMap<&str, Vec<Placed>> = HashMap::new();
     for (n, lead) in package.into_iter().flat_map(Package::leads) {
-        leads_of.entry(n).or_default().push(lead);
+        leads_of.entry(n).or_default().push(Placed::new(lead));
     }
     let mut surfaces: Vec<Surface> = Vec::new();
     for ((i, e), own) in elements.iter().enumerate().zip(&boxes) {
@@ -284,7 +286,8 @@ pub fn wettable(elements: &[Element], package: Option<&Package>, flanks: Flanks)
         let through = own.0[2] < -THROUGH;
         let first = surfaces.len();
         for patch in patches(&e.solid, &others, walls.as_deref()) {
-            let lead = nearest(leads, patch.middle);
+            let placed = nearest(leads, patch.middle);
+            let lead = placed.map(|p| p.lead);
             let facing = facing(lead.and_then(side_of), patch.normal);
             let ends = package.zip(lead);
             let finish = if ends.is_some_and(|(p, l)| is_cut(p, l, flanks, &patch)) {
@@ -292,7 +295,9 @@ pub fn wettable(elements: &[Element], package: Option<&Package>, flanks: Flanks)
             } else {
                 Finish::Plated
             };
-            let limit = lead.map_or(f64::INFINITY, |l| highest_joint(l, through));
+            let limit = placed.map_or(f64::INFINITY, |p| {
+                highest_joint(p.lead, through || p.through)
+            });
             let parts = patch.triangles.iter().map(|t| split(*t, limit));
             let mut reached = [Vec::new(), Vec::new()];
             for [under, over] in parts {
@@ -450,34 +455,120 @@ fn along(plan: [f64; 2], p: P3) -> f64 {
     plan[0] * p[0] + plan[1] * p[1]
 }
 
-/// The lead of a pin that a point is on, where the pin has several.
-fn nearest<'a>(leads: &[&'a Lead], p: P3) -> Option<&'a Lead> {
-    let off = |lead: &Lead| {
-        let row = match lead {
-            Lead::GullWing { side, along, .. }
-            | Lead::Flat { side, along, .. }
-            | Lead::NoLead { side, along, .. } => Some((*side, *along)),
-            Lead::EndCap { side, .. } => Some((*side, 0.0)),
-            Lead::Formed {
-                side: Some(side),
-                seat,
-                ..
-            } => {
-                let [x, y] = seat.center;
-                Some((*side, along(side.along(), [x, y, 0.0])))
-            }
-            Lead::Formed { side: None, .. }
-            | Lead::Ball { .. }
-            | Lead::Box { .. }
-            | Lead::Prism { .. } => None,
+/// A lead and where it is.
+struct Placed<'a> {
+    lead: &'a Lead,
+    /// What it covers in plan where it is soldered, or the side it is at, its middle and half its width along
+    /// that, and where it starts out from the origin.
+    place: Place,
+    /// Whether it goes through the board.
+    through: bool,
+}
+
+#[derive(Clone, Copy)]
+enum Place {
+    At(Area),
+    Beside(Side, [f64; 2], f64),
+}
+
+impl<'a> Placed<'a> {
+    fn new(lead: &'a Lead) -> Self {
+        let through = match lead {
+            Lead::Formed { shapes, .. } => shapes.iter().any(|s| {
+                let solid = shape_solid("", [0.0; 4], Material::Metal, s, None);
+                solid.bounds().0[2] < -THROUGH
+            }),
+            _ => false,
         };
-        row.map_or(0.0, |(side, at)| {
-            let behind = (-along(side.out(), p)).max(0.0);
-            (along(side.along(), p) - at).abs() + behind
-        })
-    };
-    let nearest = leads.iter().min_by(|a, b| off(a).total_cmp(&off(b)));
-    nearest.copied()
+        Self {
+            lead,
+            place: place(lead),
+            through,
+        }
+    }
+
+    /// How far a point is from it in plan.
+    fn off(&self, p: P3) -> f64 {
+        match self.place {
+            Place::At(Area { lo, hi }) => {
+                let out = |k: usize| (lo[k] - p[k]).max(p[k] - hi[k]).max(0.0);
+                out(0).hypot(out(1))
+            }
+            Place::Beside(side, [at, half], start) => {
+                let beside = ((along(side.along(), p) - at).abs() - half).max(0.0);
+                beside + (start - along(side.out(), p)).max(0.0)
+            }
+        }
+    }
+}
+
+fn place(lead: &Lead) -> Place {
+    match lead {
+        Lead::GullWing {
+            side,
+            along,
+            width,
+            edge,
+            ..
+        } => Place::Beside(*side, [*along, width / 2.0], *edge),
+        Lead::Flat {
+            side,
+            along,
+            width,
+            tip,
+            foot,
+            edge,
+            ..
+        } => Place::Beside(*side, [*along, width / 2.0], edge.min(tip - foot)),
+        Lead::NoLead {
+            side,
+            along,
+            width,
+            length,
+            edge,
+            ..
+        } => Place::Beside(*side, [*along, width / 2.0], edge - length),
+        Lead::EndCap { min, max, .. } | Lead::Box { min, max } => {
+            Place::At(Area::under(*min, *max))
+        }
+        Lead::Formed { side, seat, .. } => {
+            let on = Area::about(seat.center, seat.size);
+            let Some(side) = side else {
+                return Place::At(on);
+            };
+            let [x, y] = seat.center;
+            let (o, a) = (side.out(), side.along());
+            let half = |way: [f64; 2]| {
+                (way[0] * seat.size[0]).abs() / 2.0 + (way[1] * seat.size[1]).abs() / 2.0
+            };
+            let at = along(a, [x, y, 0.0]);
+            Place::Beside(*side, [at, half(a)], along(o, [x, y, 0.0]) - half(o))
+        }
+        Lead::Ball { at, diameter, .. } => Place::At(Area::about(*at, [*diameter; 2])),
+        Lead::Prism { ring, .. } => {
+            Place::At(Area::around(ring).unwrap_or(Area::about([0.0; 2], [0.0; 2])))
+        }
+    }
+}
+
+/// Whether a solid is over or under the middle of a lead.
+pub(super) fn reaches(solid: &Solid, lead: &Lead) -> bool {
+    let (lo, hi) = solid.bounds();
+    match place(lead) {
+        Place::At(area) => {
+            let middle = area.center();
+            (0..2).all(|k| lo[k] <= middle[k] && middle[k] <= hi[k])
+        }
+        Place::Beside(..) => false,
+    }
+}
+
+/// The lead of a pin that a point is on, where the pin has several.
+fn nearest<'a>(leads: &'a [Placed<'a>], p: P3) -> Option<&'a Placed<'a>> {
+    match leads {
+        [one] => Some(one),
+        _ => leads.iter().min_by(|a, b| a.off(p).total_cmp(&b.off(p))),
+    }
 }
 
 /// How far up a lead a joint can get: to half a thickness under where a bent one leaves the body, so that

@@ -73,7 +73,8 @@ fptool extract <datasheet.pdf|table.txt> [--out spec.toml] [--page N] [--dump]
   that states its own level, gives one.
 - **FP-CLI-2.4** A supplied model is placed and reported on standard output with its rotation, offset
   and error, and a warning when it fits more than one way around. No generated model is written.
-- **FP-CLI-2.5** `--model` is relative to the current folder, `model.file` to the spec.
+- **FP-CLI-2.5** `--model` is relative to the current folder, `model.file` to the spec. An empty file name
+  after `--model` or `--analysis-model` is an error.
 - **FP-CLI-2.6** Existing files are overwritten without a question, but for those of 2.9.
 - **FP-CLI-2.7** An unknown `--format` is an error before anything is generated.
 - **FP-CLI-2.8** Everything is made before the first file is written, so a spec or model that is wrong
@@ -96,7 +97,7 @@ fptool extract <datasheet.pdf|table.txt> [--out spec.toml] [--page N] [--dump]
   `_max`, whatever `--pick` says.
 - **FP-CLI-3.2** The footprint refers to `${KIPRJMOD}/<lib>.3dshapes/<name>.step`. The library therefore
   works from the project's folder. `--model-dir` names another place, such as
-  `${MY_LIBS}/<lib>.3dshapes` for a library that several projects share; the files stay in `DIR`. A supplied model is copied there under its own file name, an IGES file as `.step`.
+  `${MY_LIBS}/<lib>.3dshapes` for a library that several projects share; the files stay in `DIR`. A supplied model is copied there under its own file name, an IGES or STL file as `.step`.
   If two supplied models in one run would write different bytes to the same KiCad model file
   (ignoring case), generation fails before writing anything and names both. Identical models can share
   a file.
@@ -111,6 +112,9 @@ fptool extract <datasheet.pdf|table.txt> [--out spec.toml] [--page N] [--dump]
   `--embed`, and only the other one is the 3D model of the footprint. An Altium library does not get
   it, which is said once.
 
+- **FP-CLI-3.7** The name after `--lib` is the start of file names: one that is empty, has a folder in it or
+  another character that file names cannot have is an error before anything is written.
+
 ## 4. `parts`
 
 - **FP-CLI-4.1** Prints the [parts](SUPPLIED-MODELS.md#3-parts-and-colours) of the 3D model: id, colour,
@@ -122,7 +126,7 @@ fptool extract <datasheet.pdf|table.txt> [--out spec.toml] [--page N] [--dump]
 - **FP-CLI-5.1** Drafts a spec from a PDF, or from text when the file does not start with `%PDF`. See
   [EXTRACTION.md](EXTRACTION.md). It takes one file, which `--out` may not replace.
 - **FP-CLI-5.2** It prints what was found and each row beside the text it came from. The draft goes to
-  `--out`, and the rest to standard output. Without `--out` the draft goes to standard output, and
+  `--out`, whose folder is made when missing, and the rest to standard output. Without `--out` the draft goes to standard output, and
   the rest, with the text of `--dump`, to standard error.
 - **FP-CLI-5.3** Every note stands in the draft as a comment, `# CHECK: ...`.
 - **FP-CLI-5.4** `--page N` reads one page only, counted from 1: no other page costs time or can fail. A page

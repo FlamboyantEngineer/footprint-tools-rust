@@ -14,6 +14,16 @@ pub(super) fn chip_height(width: f64) -> Dim {
     tol(h, (0.1 * h).max(0.03))
 }
 
+/// How far the leads on both sides of a body reach, tip to tip, when no outline says it: the long
+/// leads of a wide body add more than those of a narrow one.
+fn reach(body: f64, pitch: f64) -> f64 {
+    match body {
+        b if b < 2.7 => b + (0.5 * b).max(0.85),
+        b if b > 4.5 && pitch >= 0.6 => b + (0.5 * b).min(2.8),
+        b => b + 2.0,
+    }
+}
+
 /// The width of a gull-wing lead at a pitch.
 pub(super) fn lead_width(pitch: f64) -> Dim {
     match pitch {
@@ -108,7 +118,7 @@ pub(super) fn fill(n: &Named, t: &mut Table) {
             let pitch = f.get("e").unwrap_or(1.27);
             let span = f
                 .get("E")
-                .or_else(|| f.get("E1").map(|v| v + 2.0))
+                .or_else(|| f.get("E1").map(|v| reach(v, pitch)))
                 .unwrap_or(6.0);
             f.spread("E", 0.2);
             f.spread("E1", 0.1);

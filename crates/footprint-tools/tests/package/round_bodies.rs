@@ -428,8 +428,34 @@ fn leads_of_axial_parts_do_not_follow_the_body() {
             points.map(|p| p[2]).fold(f64::INFINITY, f64::min)
         });
         assert!((ends[0] - ends[1]).abs() < 1e-9, "{ends:?}");
-        assert!((ends[0] + 3.1).abs() < 1e-6, "{ends:?}");
+        assert!((ends[0] + 3.3).abs() < 1e-6, "{ends:?}");
     }
+}
+
+/// FP-BODY-2.8: leads end as far below the board as the table says.
+#[test]
+fn leads_end_at_their_length_below_the_board() {
+    for (family, dims) in [
+        ("type = 'axial', prefix = 'RESAD'", "L = 6.3, D = 2.5"),
+        (
+            "type = 'axial', prefix = 'DIOAD', vertical = true",
+            "L = 6.3, D = 2.5",
+        ),
+        ("type = 'radial', prefix = 'CAPRD'", "e = 2.5, D = 5, A = 8"),
+    ] {
+        let g = make(&format!(
+            "family = {{ {family} }}\ndims = {{ b = 0.6, L2 = 3, {dims} }}"
+        ));
+        for name in ["pin_1", "pin_2"] {
+            assert!(
+                (solid(&g, name).bounds().0[2] + 3.0).abs() < 1e-6,
+                "{family}"
+            );
+        }
+    }
+    let g =
+        make("family = { type = 'axial', prefix = 'JUMP' }\ndims = { b = 0.6, e = 7.62, L = 3 }");
+    assert!((solid(&g, "pin_1").bounds().0[2] + 3.0).abs() < 1e-6);
 }
 
 /// The middle and the size of a box around a solid.

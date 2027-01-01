@@ -18,7 +18,7 @@ use crate::parts;
 use crate::seat::{self, even, nm};
 use crate::solid::{Material, Mesh, P3, Rgba, Solid, add, cross, dot, normalize, sub};
 use crate::spec::MountingHole;
-use crate::supplied::{COPLANARITY, Triangle, Turn, fit, fits, pin_lands, standing};
+use crate::supplied::{COPLANARITY, Triangle, Turn, fit, fits, pin_lands, seat, standing};
 
 /// Most models of one component.
 pub const MAX_MODELS: usize = 32;
@@ -487,6 +487,7 @@ pub(super) fn placed(
         pinout,
         &footprint,
         (pose, orientation, alternatives),
+        matches!(placement, Placement::Given),
         notes,
     ))
 }
@@ -1148,6 +1149,7 @@ fn finish(
     pinout: &Pinout,
     footprint: &Footprint,
     (pose, orientation, alternatives): (Pose, Orientation, Vec<Pose>),
+    given: bool,
     notes: Vec<Diagnostic>,
 ) -> Supplied {
     let through = (pinout.contacts.iter()).all(|c| pinout.through.contains(&c.id));
@@ -1159,8 +1161,9 @@ fn finish(
     };
     let mut conflicts = Vec::new();
     let height = if through {
-        // The seat of a through-hole part is where its housing begins.
-        (fit(triangles, footprint, Some([0.0; 3])).ok()).map(|f| -f.offset[2])
+        // The seat of a through-hole part is where its housing begins. One that was fitted is there, or at
+        // the standoff of its file.
+        given.then(|| seat(triangles, footprint)).flatten()
     } else {
         lowest.is_finite().then_some(lowest)
     };

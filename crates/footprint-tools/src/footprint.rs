@@ -1,5 +1,6 @@
 //! The footprint: lands, silkscreen, fabrication drawing and courtyard.
 
+use ecad_model::Diagnostic;
 use ecad_model::board::Graphic;
 use ecad_model::geometry::{BBox, to_mm};
 use ecad_model::plane2d::distance;
@@ -7,6 +8,7 @@ use ecad_model::plane2d::distance;
 use serde::Serialize;
 
 use crate::area::joined;
+use crate::codes;
 use crate::package::{Body, BodyKind, Key, Land, LandShape, Outline, Package};
 use crate::shape::DrawingLayer;
 use crate::spec::{Automatic, MountingHole, Settings};
@@ -253,11 +255,12 @@ impl Default for DrawOptions<'_> {
 /// Lowest and highest corner of a rectangle in plan.
 type Bounds = [[f64; 2]; 2];
 
-fn round_out(v: f64, grid: f64) -> f64 {
-    (v.abs() / grid - 1e-9).ceil() * grid * v.signum()
+/// The next place on a grid at or above `v`.
+fn round_up(v: f64, grid: f64) -> f64 {
+    (v / grid - 1e-9).ceil() * grid
 }
 
-/// Builds the footprint of a package.
+/// Builds the footprint of a package, with notes on what is left out of it.
 pub(crate) fn build(
     name: &str,
     description: &str,
@@ -266,7 +269,8 @@ pub(crate) fn build(
     holes: &[MountingHole],
     body_max: &Body,
     opt: DrawOptions<'_>,
-) -> Footprint {
+) -> (Footprint, Vec<Diagnostic>) {
+    let mut notes = Vec::new();
     // The drawing keeps clear of holes as it does of lands.
     let boxes: Vec<Bounds> = (pkg.lands().map(Land::bounds))
         .chain(holes.iter().map(|h| hole_area(h).bounds()))
@@ -278,7 +282,7 @@ pub(crate) fn build(
     let first = pin1_land(pkg).filter(|_| pkg.removed_pin1.is_none());
     // The body corner that marks pin 1: the top left one, unless pin 1 is elsewhere. The corner
     // is drawn at the top left and mirrored to its place.
-    let mirror = pin1_mirror(pkg);
+    let mirror = pin1_mirror(pkg, body_max);
     let place = |p: [f64; 2]| [mid[0] + p[0] * mirror[0], mid[1] + p[1] * mirror[1]];
 
     // Fabrication outline: the body with the pin 1 corner chamfered.
@@ -385,7 +389,7 @@ pub(crate) fn build(
             }
         }
     }
-    if let Some(ring) = drawn.shape {
+    if let Some(ring) = drawn.shape.filter(|ring| !ring.is_empty()) {
         draws.extend(curved_silk(&ring, mid, w, &boxes, keep));
     }
     if let Some(band) = body_max.cathode {
@@ -395,7 +399,15 @@ pub(crate) fn build(
     }
     match opt.mark {
         _ if !opt.polarized => {}
-        Pin1Silk::Plus => draws.extend(plus(body_max, boxed.then_some(sx), w, opt.silk_clearance)),
+        Pin1Silk::Plus => {
+            let sign = plus(body_max, boxed.then_some(sx), w, opt.silk_clearance, &boxes);
+            if sign.is_none() {
+                let text = "the plus sign of the silkscreen is left out: lands or holes are all \
+                            around the side of pin 1";
+                notes.push(Diagnostic::warning(codes::POLARITY_LEFT_OUT, text));
+            }
+            draws.extend(sign.into_iter().flatten());
+        }
         Pin1Silk::Half => {
             let [x, y] = body_max.at;
             let r = body_max.x / 2.0;
@@ -492,8 +504,8 @@ pub(crate) fn build(
 
     // Courtyard: lands and body, plus the excess, on a 0.01 mm grid.
     let cy = [
-        [round_out(lo[0] - ex, 0.01), round_out(lo[1] - ex, 0.01)],
-        [round_out(hi[0] + ex, 0.01), round_out(hi[1] + ex, 0.01)],
+        lo.map(|v| 0.0 - round_up(ex - v, 0.01)),
+        hi.map(|v| round_up(v + ex, 0.01)),
     ];
     draws.push(Draw::Polygon {
         layer: Layer::Courtyard,
@@ -543,7 +555,7 @@ pub(crate) fn build(
             role: FieldRole::FabReference,
         },
     ];
-    Footprint {
+    let footprint = Footprint {
         name: name.into(),
         description: description.into(),
         tags: tags.to_vec(),
@@ -554,7 +566,8 @@ pub(crate) fn build(
         fields,
         courtyard: cy,
         height: body_max.z1,
-    }
+    };
+    (footprint, notes)
 }
 
 /// The middle of the pen's way around a package.
@@ -610,7 +623,7 @@ fn silk_outline(
         (half + out).min(room).max(0.0)
     });
     let out = (half[0] - body.x / 2.0).min(half[1] - body.y / 2.0);
-    let most = [body.x / 2.0 + out, body.y / 2.0 + out];
+    let most = [body.x, body.y].map(|side| (side / 2.0 + out).max(0.0));
     let shape = match &body.outline {
         Outline::Rect => None,
         Outline::Circle => Some(
@@ -621,6 +634,8 @@ fn silk_outline(
                 })
                 .collect(),
         ),
+        // The pen is wider than the body.
+        Outline::Ring(_) if most.contains(&0.0) => Some(Vec::new()),
         // Its corners would stand out further than its sides.
         Outline::Ring(ring) => Some(
             (crate::plan::grow(ring, out).iter())
@@ -754,17 +769,15 @@ fn pin1_land(pkg: &Package) -> Option<&Land> {
         .or_else(|| pkg.lands().next())
 }
 
-/// What the top left corner is multiplied by to get the corner of the body where pin 1 is.
-pub(crate) fn pin1_mirror(pkg: &Package) -> [f64; 2] {
+/// What the top left corner is multiplied by to get the corner of the body where pin 1 is. The middle of
+/// a body beside its leads moves with its size: `body` is the largest one for the footprint and for the
+/// model on it, whatever its size.
+pub(crate) fn pin1_mirror(pkg: &Package, body: &Body) -> [f64; 2] {
     let at = pkg.removed_pin1;
     match at.or_else(|| pin1_land(pkg).map(|l| l.center)) {
         Some(at) => [
-            if at[0] - pkg.body.at[0] > 1e-6 {
-                -1.0
-            } else {
-                1.0
-            },
-            if at[1] - pkg.body.at[1] < -1e-6 {
+            if at[0] - body.at[0] > 1e-6 { -1.0 } else { 1.0 },
+            if at[1] - body.at[1] < -1e-6 {
                 -1.0
             } else {
                 1.0
@@ -828,22 +841,52 @@ fn land_corner([lo, hi]: Bounds, mirror: [f64; 2], keep: f64) -> [([f64; 2], [f6
     [([x, middle[1]], [x, y]), ([x, y], [middle[0], y])]
 }
 
-/// A plus sign at the upper left of a round body, or beside the box around it, `out` from its middle.
-fn plus(body: &Body, out: Option<f64>, pen: f64, clearance: f64) -> [Draw; 2] {
+/// A plus sign at the upper left of a round body, or beside the box around it, `out` from its middle. Where
+/// it would come within the clearance of a land it is further along the left of the body. `None` when
+/// there is no place.
+fn plus(
+    body: &Body,
+    out: Option<f64>,
+    pen: f64,
+    clearance: f64,
+    lands: &[Bounds],
+) -> Option<[Draw; 2]> {
     /// Half its size, mm.
     const ARM: f64 = 0.5;
+    /// The places around the body, degrees from the upper left.
+    const PLACES: [f64; 11] = [
+        0.0, 15.0, -15.0, 30.0, -30.0, 45.0, 60.0, 75.0, 90.0, 105.0, 120.0,
+    ];
     let far = ARM + pen + clearance;
-    let [x, y] = match out {
-        Some(half) => [-half - far, 0.0],
-        None => [-1.0, 1.0].map(|k| k * (body.x / 2.0 + far) * std::f64::consts::FRAC_1_SQRT_2),
+    let round = || {
+        PLACES.into_iter().map(|turn| {
+            let (s, c) = turn.to_radians().sin_cos();
+            let r = (body.x / 2.0 + far) * std::f64::consts::FRAC_1_SQRT_2;
+            [-r * (c + s), r * (c - s)]
+        })
     };
-    let at = [body.at[0] + x, body.at[1] + y];
-    [[ARM, 0.0], [0.0, ARM]].map(|[u, v]| Draw::Line {
+    let beside = out.map(|half| [-half - far, 0.0]);
+    let clear = clearance + pen / 2.0 - 1e-9;
+    let lines = |[x, y]: [f64; 2]| {
+        let at = [body.at[0] + x, body.at[1] + y];
+        [[ARM, 0.0], [0.0, ARM]].map(|[u, v]| ([at[0] - u, at[1] - v], [at[0] + u, at[1] + v]))
+    };
+    let is_free = |sign: &[([f64; 2], [f64; 2]); 2]| {
+        sign.iter().all(|(a, b)| {
+            let left = clip_segment(*a, *b, lands, clear);
+            matches!(left.as_slice(), [(p, q)] if same(*p, *a) && same(*q, *b))
+        })
+    };
+    let places = beside
+        .into_iter()
+        .chain(round().filter(|_| beside.is_none()));
+    let sign = places.map(lines).find(is_free)?;
+    Some(sign.map(|(a, b)| Draw::Line {
         layer: Layer::Silk,
-        a: [at[0] - u, at[1] - v],
-        b: [at[0] + u, at[1] + v],
+        a,
+        b,
         width: pen,
-    })
+    }))
 }
 
 /// Lines along Y side by side that fill an area from one place along X to another. It reaches as far

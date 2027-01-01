@@ -79,6 +79,72 @@ fn brazed<'a>(number: &'a str, lead: &Lead, body: &Body) -> Option<Entry<'a>> {
     })
 }
 
+/// Least share of its thickness that a lead has under the body, to go on up in it.
+const LEAST_UNDER: f64 = 0.25;
+/// How high leads go into the body, as a share of its height: that of leads out of its sides.
+const LEVEL: f64 = 0.45;
+
+/// The metal that goes up in the body from a lead that stands under it, and where that meets the frame.
+/// `None` for a lead beside the body.
+fn risen<'a>(
+    number: &'a str,
+    lead: &Lead,
+    body: &Body,
+) -> Option<Result<(Entry<'a>, Solid), Error>> {
+    let Lead::Formed { shapes, .. } = lead else {
+        return None;
+    };
+    shapes.iter().find_map(|s| {
+        let Shape::Rod {
+            path,
+            section: Section::Flat { width, thickness },
+            ..
+        } = s
+        else {
+            return None;
+        };
+        let top = path.iter().max_by(|p, q| p[2].total_cmp(&q[2]))?;
+        let side = if top[0] < body.at[0] {
+            Side::Left
+        } else {
+            Side::Right
+        };
+        let from = side.out()[0] * (top[0] - body.at[0]);
+        let half = body.x / 2.0;
+        if from > half + thickness / 4.0 {
+            return None;
+        }
+        // From its inner face to its outer one, or to the side of the body.
+        let under = half - (from - thickness / 2.0);
+        if under < LEAST_UNDER * thickness {
+            return Some(Err(Error::Invalid(format!(
+                "lead {number} has only {under:.3} mm under the body, and nothing of it goes up in there"
+            ))));
+        }
+        let outer = (from + thickness / 2.0).min(half - WALL.min(under / 4.0));
+        let inner = (from - thickness / 2.0).min(outer - thickness);
+        let middle = body.z0 + LEVEL * (body.z1 - body.z0);
+        let z = [middle - thickness / 2.0, middle + thickness / 2.0];
+        let along = top[1] * side.along()[1];
+        let origin = side.out()[0] * body.at[0];
+        let [near, far] = [inner, outer].map(|s| origin + s);
+        let plan = Area::between(
+            side.at(near, along - width / 2.0),
+            side.at(far, along + width / 2.0),
+        );
+        let entry = Entry {
+            number,
+            side,
+            along,
+            width: *width,
+            z,
+            end: near,
+        };
+        let metal = plan.solid(&pin(&entry), colors::LEADFRAME, Material::Metal, [top[2], z[1]]);
+        Some(Ok((entry, metal)))
+    })
+}
+
 /// How high the die may go: up to the wall over it, or under a lid.
 fn ceiling(body: &Body, wall: f64) -> f64 {
     let lid = body.parts.iter().find(|p| p.name == "lid");
@@ -101,9 +167,19 @@ pub(super) fn build(asked: &Inside, pkg: &Package, all: &mut [Solid]) -> Result<
     let wall = WALL.min(0.05 * short).min(0.1 * (b.z1 - b.z0));
     let gap = (GAP * short).min(MOST_GAP);
     let room = outline.grown(-wall - b.inset());
-    let entries: Vec<Entry> = (pkg.leads())
-        .filter_map(|(n, l)| entry(n, l, outline, b).or_else(|| brazed(n, l, b)))
-        .collect();
+    let mut entries: Vec<Entry> = Vec::new();
+    let mut posts = Vec::new();
+    for (n, lead) in pkg.leads() {
+        if let Some(own) = entry(n, lead, outline, b) {
+            entries.push(own);
+        } else if let Some(own) = risen(n, lead, b) {
+            let (own, post) = own?;
+            entries.push(own);
+            posts.push(post);
+        } else {
+            entries.extend(brazed(n, lead, b));
+        }
+    }
 
     let die = die_in(room, asked, b.at, [DIE_SHARE * short; 2])?;
     let pad = die.grown(PAD_RIM * short).within(room);
@@ -127,6 +203,7 @@ pub(super) fn build(asked: &Inside, pkg: &Package, all: &mut [Solid]) -> Result<
             frame.along_body(side, pad);
         }
         solids = frame.solids;
+        solids.extend(posts);
     }
     if let BodyKind::Parts = b.kind {
         // The case of ceramic is hollow over the pad and the ends of the leads.

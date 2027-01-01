@@ -10,7 +10,9 @@ on triangles and needs no feature. Reading files needs `models`, and STEP and IG
 
 - **FP-SUP-1.1** STEP, IGES, VRML 2 and STL files are read, by their extension, STEP also with the triangles of AP242.
   Compressed files (`.stpz`, `.stepz`, `.stp.gz`, `.wrz`), in ZIP or gzip, are unpacked and renamed `.step` and `.wrl`. The files
-  of a STEP assembly (`.stpa`) become one `.step` file, and `.p21` is renamed `.step`.
+  of a STEP assembly (`.stpa`) become one `.step` file, `.p21` is renamed `.step` and `.vrml` is renamed `.wrl`.
+  A file with no extension or an unknown one, such as a `.zip` archive with one model in it, is told by its contents,
+  and its name gets the extension of its format: `part.zip` becomes `part.step`.
 - **FP-SUP-1.2** A STEP or IGES file without the feature `step` is an error that says so.
 - **FP-SUP-1.3** The file goes into the board and the libraries with its bytes unchanged, unless it
   was compressed, is an IGES file or the spec colours its parts, gives it finishes or takes marks off it.
@@ -45,22 +47,31 @@ on triangles and needs no feature. Reading files needs `models`, and STEP and IG
   up. Every piece of a cut must stand in a hole of its own, plated or not. Only where that fails may
   pieces share a hole: the prongs of a forked leg, which fit into it together and count as one. The
   highest cut with the most pieces gives the position, and the first level where something fits no hole is the seating
-  plane. Where the footprint also has lands without a hole, the contacts beside the pins begin at the
+  plane. Leads that fit their holes up to the body show no standoff. So the height of the file is kept when its Z = 0 lies
+  between that plane and the tips of the leads, more than 0.1 mm above these, with a pin in every plated hole there and
+  at most 0.25 mm from where it is found. This is not for contacts on lands beside the pins. Where the footprint also has lands without a hole, the contacts beside the pins begin at the
   seating plane, and count when every such land has one. A drilled land whose middle lies in a larger land of its number without a hole is a via, such
   as a thermal via of an exposed pad: it is no hole for a pin.
 - **FP-SUP-2.5** That fit needs a piece in every plated hole and at most 0.25 mm from any hole's centre.
   Of the ways to put the pieces into holes, the one that fills the most plated holes counts, then the
   one with the smallest error.
 - **FP-SUP-2.6** On a footprint without plated holes, and for a model without pegs in 2.9, the contacts within 0.1 mm of the lowest point
-  are centred on the lands as a whole. Every contact must lie on a land and every land must have one,
+  are centred on the lands as a whole. When the file's own X and Y differ from that by at most 0.25 mm and pass the
+  same check, they are kept: a tab and its leads have unequal goals, so the middle of their lands is not that of the part.
+  Where the lands are centred on the origin they are only kept when the error is not larger by more than 0.01 mm.
+  Every contact must lie on a land and every land must have one,
   except the vias of 2.4. A chip whose body and terminals
   lie in one plane is one piece on both of its two lands, and takes most of their width. A contact where lands overlap is on all of them. One contact may stand on several
   lands when all of the footprint's have one number.
-- **FP-SUP-2.7** The best fit has the most contacts, then the smallest error, but a model that fits
-  upright is not tipped over for a smaller one: metal on its top can look like terminals.
+- **FP-SUP-2.7** The best fit has the most contacts, then the smallest error with the contacts centred. A model that fits
+  both ways up along one axis of its file has the positive end of that axis up, whatever the errors: metal on
+  its top can look like terminals. Between two axes errors within 0.1 mm are equal. Then the one counts whose contacts
+  cover the most of the lands, by more than 15 %, as the side of a round part touches its land in a line. What is
+  still equal stands with Z up, else with Y up.
   `alternatives` counts the other turns that fit as well, within 0.01 mm, or better: check pin 1 when
   it is not 0. `Fit::warning` is the sentence for the user.
-- **FP-SUP-2.8** When no turn fits, the result is an error that asks for a rotation and an offset.
+- **FP-SUP-2.8** When no turn fits, the result is an error that asks for a rotation and an offset. With a given `rotation`
+  it names that one, and asks for the offset or for no rotation.
 - **FP-SUP-2.9** Pegs need `footprint.holes`, or nothing fits. On a footprint without plated holes, the
   pegs of a surface part are followed up from their tips as in 2.4 and give the position, at most
   0.25 mm from the centres of their holes. Where something that stands in no hole begins, every other
@@ -85,8 +96,10 @@ on triangles and needs no feature. Reading files needs `models`, and STEP and IG
   gives the same ids. All placements of a shared STEP solid have one id and take the same colour.
   To edit the colour of one generated pin, set it before export or write with `export::step::write_flat`.
 - **FP-SUP-3.3** A part belongs to a drilled pad when it reaches more than 0.1 mm below the board inside
-  its hole, or lies within the land seen from above. The land of a surface pad belongs to the smallest
-  part that comes within 0.1 mm of it.
+  its hole, or lies within the land seen from above. The land of a surface pad belongs to one part of those that come
+  within 0.1 mm of it: the one with the largest product of two shares, that of its underside up to that height which
+  is on the land and that of the land which this covers. So neither a low body nor the lead of the next land takes it.
+  Where no part has an underside there, as balls and round terminals may not, it is the smallest part.
 - **FP-SUP-3.4** `model.colors` maps ids to colours. A key that ends in `*` is for every id that starts
   with the rest. The exact id wins, then the longest key.
 - **FP-SUP-3.5** A key that names no part is an error that lists the ids. So is a colour that does not
@@ -123,6 +136,10 @@ What the finishes and marks are, how they are recommended and what changes in th
 - glTF, OBJ and native CAD files are not read.
 - A surface part whose body starts at the height of its contacts needs `rotation` and `offset`: the
   two are one piece in every cut.
+- A part that fits upside down and has the negative end of an axis up in its file is put on its head. It counts among the
+  `alternatives`.
+- A part of leads whose file has neither the board's height nor a wide section of the leads at Z = 0 stands with its body on the
+  board. Its standoff needs `offset`.
 - Only quarter turns are searched. Another angle needs `rotation`.
 - A supplied model is one size: it does not follow the pick.
 - A model is not scaled. A file in other units than it states does not fit.
