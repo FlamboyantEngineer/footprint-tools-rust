@@ -672,6 +672,8 @@ fn an_attached_file_that_is_cut_off_is_bad_however_it_is_packed() {
         ("/ASCIIHexDecode", b"0g>"),
         ("/ASCII85Decode", b"uuuuu~>"),
         ("/ASCII85Decode", b"87cUR!~>"),
+        ("/ASCII85Decode", b"87cUR~"),
+        ("/A85", b"87cUR~x>"),
     ] {
         assert_eq!(read_packed(filter, body), bad, "{filter}");
     }
