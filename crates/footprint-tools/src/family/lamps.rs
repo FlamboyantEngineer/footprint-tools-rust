@@ -118,7 +118,13 @@ pub(super) fn housing(
     pins: usize,
 ) -> Body {
     let small = x.min(y);
-    let cut = o.body.pin1_chamfer.unwrap_or(0.1 * small).min(0.4 * small);
+    let rectangle = d.get("E3").zip(d.get("D3")).map(|(across, along)| {
+        let within = |v: f64, size: f64| v.min(size - 0.1).max(0.1);
+        [within(across.pick(pick), x), within(along.pick(pick), y)]
+    });
+    // The cut of the corner leaves some of the wall around a wide opening.
+    let wall = rectangle.map_or(x + y, |[across, along]| (x - across + y - along) / 2.0);
+    let cut = (o.body.pin1_chamfer.unwrap_or(0.1 * small).min(0.4 * small)).min(0.8 * wall);
     let white = |name, shape| part(name, Some(colors::LED_HOUSING), Material::Body, shape);
     let high = top - z0;
     let (floor, ledge, full) = (z0 + 0.45 * high, z0 + 0.72 * high, top - 0.04 * high);
@@ -129,10 +135,6 @@ pub(super) fn housing(
         plate(outline.clone(), Vec::new(), [z0, floor]),
     )];
     let glass = resin(o, colors::PHOSPHOR);
-    let rectangle = d.get("E3").zip(d.get("D3")).map(|(across, along)| {
-        let within = |v: f64, size: f64| v.min(size - 0.1).max(0.1);
-        [within(across.pick(pick), x), within(along.pick(pick), y)]
-    });
     let reach = if let Some([across, along]) = rectangle {
         let (hx, hy) = (across / 2.0, along / 2.0);
         let walls = around_opening([x, y], [across, along], cut);
@@ -201,10 +203,12 @@ pub(super) fn array(
     recesses: &[Bite],
     o: &Options,
 ) -> Body {
+    let base = chip_base(high);
+    let metal = castellated::metal(base);
     let board = Shape::Prism {
         ring: castellated::outline([x, y], recesses, [0.0; 4]),
-        z0: castellated::METAL,
-        z1: chip_base(high) - castellated::METAL,
+        z0: metal,
+        z1: base - metal,
     };
     on_board(board, [x, y, high], length, pins, o)
 }

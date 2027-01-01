@@ -59,7 +59,7 @@ Main tests: the tests of [`src/model.rs`](../crates/footprint-tools/src/model.rs
   The bends of round leads and of square pins shade smoothly.
 - **FP-BODY-2.3** A no-lead terminal is a box from the body edge inward, `A3` thick, at most 90 % of the
   height. It stands out of the side by 0.005 mm so that it shows. It goes on up to a body that stands
-  higher than that.
+  higher than that, and so does the exposed pad.
 - **FP-BODY-2.4** A ball is a sphere that touches the board and is cut flat where it meets the body, at
   `A1`. One with `A1` above 0.985 `b` is wider so that it reaches the body, and one with `A1` above
   1.15 `b` is a column of the diameter `b`. In the mesh it has 8 sides and 3 bands, for packages with many
@@ -82,7 +82,8 @@ Main tests: the tests of [`src/model.rs`](../crates/footprint-tools/src/model.rs
 - **FP-BODY-2.10** A J-lead curls in under the body in a half circle about the line on which it stands. Its
   wide part ends 1 mm above the board, or at the curl where that is higher. On a carrier with four sides
   the curl ends 0.05 mm before the last lead of the side around the corner: with picks that bring it
-  nearer, the lead stands further out.
+  nearer, the lead stands further out. Beside each bend of a J-lead or an inward lead there are at least 1.1
+  thicknesses of it: a lead that is thick for its height or its span goes higher or further in for that.
 
 ## 3. Pin 1 mark
 
