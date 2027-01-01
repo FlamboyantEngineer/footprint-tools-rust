@@ -1154,9 +1154,9 @@ pub use crate::faceted::to_step;
 #[cfg(feature = "step")]
 pub(crate) use file::converted;
 #[cfg(feature = "models")]
-pub(crate) use file::plain_name;
-#[cfg(feature = "models")]
 pub use file::{CONVERTED, LEFT_OUT, ModelFile, place, place_on_board, triangles};
+#[cfg(feature = "models")]
+pub(crate) use file::{known, plain_name};
 
 #[cfg(feature = "models")]
 mod file {
@@ -1169,7 +1169,9 @@ mod file {
     use ecad_model::geometry::{Point3, mm};
     use pcb_scene3d::archive::unpack;
     use pcb_scene3d::gzip::MAX_INFLATED;
-    use pcb_scene3d::loaders::{ModelError as ModelError3d, model_format, read_bytes};
+    use pcb_scene3d::loaders::{
+        ModelError as ModelError3d, model_format, read_bytes, sniff_format,
+    };
     use pcb_scene3d::mesh::Mesh;
     use pcb_scene3d::refine::{self, Area, Choices, FinishKind, Pieces, RefineError, Survey};
 
@@ -1488,19 +1490,50 @@ mod file {
         };
         match name.rsplit_once('.') {
             Some((stem, end)) if step(end) => format!("{stem}.step").into(),
-            Some((stem, end)) if end.eq_ignore_ascii_case("wrz") => format!("{stem}.wrl").into(),
+            Some((stem, end)) if ["wrz", "vrml"].iter().any(|k| end.eq_ignore_ascii_case(k)) => {
+                format!("{stem}.wrl").into()
+            }
             _ => name.into(),
         }
     }
 
+    /// The format of an unpacked file and the name that programs know it by. What the extension does
+    /// not tell, as that of a ZIP archive, the contents do.
+    pub(crate) fn known(name: &str, bytes: &[u8]) -> (String, ModelFormat) {
+        let name = plain_name(name);
+        let format = model_format(&name);
+        if format != ModelFormat::Unknown {
+            return (name.into_owned(), format);
+        }
+        let format = sniff_format(bytes);
+        let end = match format {
+            ModelFormat::Step => "step",
+            ModelFormat::Iges => "igs",
+            ModelFormat::Wrl => "wrl",
+            ModelFormat::Stl => "stl",
+            _ => return (name.into_owned(), format),
+        };
+        // `1.27` at the end of a name is no extension.
+        let is_end = |end: &str| end.starts_with(|c: char| c.is_ascii_alphabetic());
+        let stem = match name.rsplit_once('.') {
+            Some((stem, end)) if !stem.is_empty() && is_end(end) => stem,
+            _ => &name,
+        };
+        let inner = plain_name(stem);
+        if model_format(&inner) == format {
+            return (inner.into_owned(), format);
+        }
+        (format!("{stem}.{end}"), format)
+    }
+
     impl ModelFile {
-        /// A file by its name or path, whose extension tells the format, and its contents. With the `step`
+        /// A file by its name or path, whose extension tells the format, and its contents, which tell it
+        /// where the extension is another one. With the `step`
         /// feature an IGES file is made a STEP file at once, and has the extension of one from then on.
         pub fn new(name: &str, bytes: &[u8]) -> Self {
             let name = name.rsplit(['/', '\\']).next().unwrap_or(name);
-            let name = plain_name(name).into_owned();
             let bytes = unpack(bytes, MAX_INFLATED).map_or_else(|_| Arc::from(bytes), Arc::from);
-            let format = model_format(&name);
+            let (name, format) = known(name, &bytes);
             // One that does not read stays as it is, and is refused where it is used.
             #[cfg(feature = "step")]
             if format == ModelFormat::Iges

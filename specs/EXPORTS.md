@@ -111,9 +111,13 @@ what it does not hold. They write nothing. `fptool` writes them, see [CLI.md](CL
   `${KIPRJMOD}/X.3dshapes` when nothing else is given. `embed` also stores the nominal model inside.
 - **FP-FILE-5.3** Two parts that need different files of one path, whatever its case, are an error. The
   same contents are one file. Every footprint linking to that file uses the spelling of the first
-  path, including its case.
+  path, including its case. An Altium library is one file that knows footprints by name. Two parts with one
+  name are both in it, also when they are the same, and the second is named `<name>~1`. A note with the code
+  `altium.lib.name-changed` says so.
 - **FP-FILE-5.4** A supplied model takes the place of the generated ones under its own file name. An Altium
-  library holds STEP models only, so another format is converted, with a diagnostic. A model for
+  library holds STEP models only, so another format is converted, with a diagnostic. KiCad reads STEP, IGES and
+  VRML files but no STL: such a model is converted for its libraries too, with the same diagnostic
+  (`footprint.library.model-converted`). A model for
   analysis goes into the KiCad footprint and not into an Altium library, which a diagnostic says once.
 
 ## Tested with

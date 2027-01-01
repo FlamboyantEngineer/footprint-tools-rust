@@ -19,7 +19,7 @@ use crate::model::Model;
 use crate::solid::{Material, P3, Rgba, Solid, cross, dot, scale, sub};
 #[cfg(feature = "step")]
 use crate::supplied::converted;
-use crate::supplied::{ModelError, ModelReason, plain_name};
+use crate::supplied::{ModelError, ModelReason, known, plain_name};
 
 /// How far a corner may lie off the plane of its face, mm: the rounding of the coordinates.
 const FLAT: f64 = 5e-6;
@@ -46,6 +46,26 @@ fn plain(model: &Model3d) -> Result<Model3d, ModelError> {
     Ok(out)
 }
 
+/// A model whose entry does not say its format, unpacked and with the format that its contents tell.
+fn of_known_format(model: &Model3d) -> Option<Model3d> {
+    let ModelSource::Embedded { name, data } = &model.source else {
+        return None;
+    };
+    if model.format != ModelFormat::Unknown {
+        return None;
+    }
+    let data = unpack(data, MAX_INFLATED).ok()?;
+    let (name, format) = known(name, &data);
+    Some(Model3d {
+        source: ModelSource::Embedded {
+            name,
+            data: data.into(),
+        },
+        format,
+        ..model.clone()
+    })
+}
+
 /// The model as an embedded STEP file with its place and colours. A model that is a STEP file
 /// stays as it is, unpacked when it was compressed, and one that is an IGES file keeps its exact surfaces (feature `step`).
 ///
@@ -59,6 +79,8 @@ fn plain(model: &Model3d) -> Result<Model3d, ModelError> {
 /// # Errors
 /// When the model is not embedded, or does not read as an IGES, VRML or STL model, or does not unpack.
 pub fn to_step(model: &Model3d) -> Result<(Model3d, Vec<Diagnostic>), ModelError> {
+    let known = of_known_format(model);
+    let model = known.as_ref().unwrap_or(model);
     if model.format == ModelFormat::Step {
         return Ok((plain(model)?, Vec::new()));
     }

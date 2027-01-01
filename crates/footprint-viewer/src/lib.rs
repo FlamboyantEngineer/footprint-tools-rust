@@ -47,7 +47,9 @@ use footprint_tools::supplied::ModelFile;
 use footprint_tools::{Generated, Pick, Settings, Spec, generate_with};
 use list::{Asked, List};
 use pcb_scene3d::Scene;
-use pcb_scene3d::loaders::{LoadedModel, ModelError, ModelLoader, read_bytes};
+use pcb_scene3d::archive::unpack;
+use pcb_scene3d::gzip::MAX_INFLATED;
+use pcb_scene3d::loaders::{LoadedModel, ModelError, ModelLoader, read_bytes, sniff_format};
 use rusty_components::{
     Banner, Button, Checkbox, DockPane, DockPaneUi, DockPanel, DockPosition, Glyph, Input,
     Orientation, Pane, PropertyPanel, PropertyRow, PropertySection, SegmentedChoice, Size,
@@ -121,12 +123,15 @@ type Opened = (String, Result<Vec<u8>, String>);
 /// Files read in the background.
 type Inbox = Arc<std::sync::Mutex<Vec<Opened>>>;
 
-/// Whether a file is a 3D model that the generated one can be replaced with, by its name.
-fn is_model(name: &str) -> bool {
-    !matches!(
-        ModelFormat::from_path(name),
-        ModelFormat::Unknown | ModelFormat::Gltf | ModelFormat::Obj
-    )
+/// Whether a file is a 3D model that the generated one can be replaced with, by its name, or by its
+/// contents where the name tells nothing, as that of a ZIP archive.
+fn is_model(name: &str, bytes: &[u8]) -> bool {
+    match ModelFormat::from_path(name) {
+        ModelFormat::Gltf | ModelFormat::Obj => false,
+        ModelFormat::Unknown => unpack(bytes, MAX_INFLATED)
+            .is_ok_and(|bytes| sniff_format(&bytes) != ModelFormat::Unknown),
+        _ => true,
+    }
 }
 
 /// How long typing has to pause before the footprint is made again, seconds.
@@ -674,7 +679,10 @@ impl ViewerApp {
 
     /// Opens files that came together. A spec takes the model shown away, so models come last.
     fn open_files(&mut self, mut files: Vec<Opened>) {
-        files.sort_by_key(|(name, _)| is_model(name));
+        files.sort_by_key(|(name, bytes)| {
+            let bytes = bytes.as_deref().unwrap_or_default();
+            is_model(name, bytes)
+        });
         let mut refused = Vec::new();
         for (name, bytes) in files {
             if let Err(e) = bytes.and_then(|b| self.open_file(&name, b)) {
@@ -693,7 +701,7 @@ impl ViewerApp {
     }
 
     fn open_file(&mut self, name: &str, bytes: Vec<u8>) -> Result<(), String> {
-        if is_model(name) {
+        if is_model(name, &bytes) {
             self.supplied = Some((name.to_owned(), ModelFile::new(name, &bytes)));
             self.refit = true;
             self.dirty = true;
@@ -2037,6 +2045,12 @@ mod tests {
             assert_eq!(app.source, "part.toml");
             assert_eq!(app.supplied.as_ref().expect("a model").0, "part.step");
         }
+        // FP-SUP-1.1: a ZIP archive is told by what is in it.
+        let packed = pcb_scene3d::archive::pack_step("part", b"ISO-10303-21;").expect("packs");
+        let mut app = ViewerApp::open(None);
+        app.open_files(vec![("part.zip".to_owned(), Ok(packed)), spec()]);
+        assert_eq!(app.source, "part.toml");
+        assert_eq!(app.supplied.as_ref().expect("a model").0, "part.zip");
         // One that cannot be read is said, and the others open.
         let mut app = ViewerApp::open(None);
         let lost = ("part.step".to_owned(), Err("gone".to_owned()));

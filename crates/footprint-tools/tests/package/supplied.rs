@@ -1059,6 +1059,54 @@ mod iges {
         }
     }
 
+    /// FP-SUP-1.1: an extension that is none of a model's leaves it to the contents.
+    #[test]
+    fn a_model_is_told_by_its_contents() {
+        use ecad_model::Diagnostic;
+
+        let made = make("jedec = '0603'");
+        let own = SuppliedModel::default();
+        let open = |name: &str, bytes: &[u8]| {
+            let mut file = ModelFile::new(name, bytes);
+            let notes = file
+                .notes()
+                .iter()
+                .map(|n| n.code.clone())
+                .collect::<Vec<_>>();
+            let (placed, _) = file.place(&own, &made.footprint).expect("fits");
+            let ModelSource::Embedded { name, data } = placed.source else {
+                panic!("not embedded");
+            };
+            (name, placed.format, data, notes)
+        };
+        let (_, _, step, _) = open("R0603.igs", chip().as_bytes());
+        let packed = pcb_scene3d::archive::pack_step("R0603", &step).expect("packs");
+        for (name, bytes, want) in [
+            ("R0603.zip", &packed[..], "R0603.step"),
+            ("R0603.stp.zip", &packed[..], "R0603.stp"),
+            ("R0603.txt", &step[..], "R0603.step"),
+            ("R-1.27", &step[..], "R-1.27.step"),
+            ("R0603", &step[..], "R0603.step"),
+        ] {
+            let (name, format, data, notes) = open(name, bytes);
+            assert_eq!((name.as_str(), format), (want, ModelFormat::Step));
+            assert!(data == step && notes.is_empty(), "{want}");
+            // One that is on a board already.
+            let placed = Model3d::embedded(want, ModelFormat::Unknown, bytes.into());
+            let (again, notes) = to_step(&placed).expect("a STEP file");
+            assert_eq!(notes, Vec::<Diagnostic>::new());
+            assert_eq!(again.format, ModelFormat::Step);
+            assert!(matches!(&again.source, ModelSource::Embedded { name, data }
+                if name == want && *data == step));
+        }
+        for name in ["R0603", "R0603.zip"] {
+            let (name, format, data, notes) = open(name, chip().as_bytes());
+            assert_eq!((name.as_str(), format), ("R0603.step", ModelFormat::Step));
+            assert_eq!(notes, [CONVERTED]);
+            assert!(data == step);
+        }
+    }
+
     /// FP-SUP-1.5, FP-SUP-1.8: a model that is on a board already.
     #[test]
     fn a_placed_iges_model_becomes_step() {

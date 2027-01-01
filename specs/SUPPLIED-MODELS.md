@@ -10,7 +10,9 @@ on triangles and needs no feature. Reading files needs `models`, and STEP and IG
 
 - **FP-SUP-1.1** STEP, IGES, VRML 2 and STL files are read, by their extension, STEP also with the triangles of AP242.
   Compressed files (`.stpz`, `.stepz`, `.stp.gz`, `.wrz`), in ZIP or gzip, are unpacked and renamed `.step` and `.wrl`. The files
-  of a STEP assembly (`.stpa`) become one `.step` file, and `.p21` is renamed `.step`.
+  of a STEP assembly (`.stpa`) become one `.step` file, `.p21` is renamed `.step` and `.vrml` is renamed `.wrl`.
+  A file with no extension or an unknown one, such as a `.zip` archive with one model in it, is told by its contents,
+  and its name gets the extension of its format: `part.zip` becomes `part.step`.
 - **FP-SUP-1.2** A STEP or IGES file without the feature `step` is an error that says so.
 - **FP-SUP-1.3** The file goes into the board and the libraries with its bytes unchanged, unless it
   was compressed, is an IGES file or the spec colours its parts, gives it finishes or takes marks off it.
