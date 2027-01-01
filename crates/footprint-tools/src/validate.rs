@@ -7,8 +7,8 @@ mod numbers;
 use crate::Error;
 use crate::dim::{Dim, Pick, Table};
 use crate::family::{Dims, Raw, Slot};
-use crate::package::{Body, BodyKind, LandShape, NO_RING, Pin};
-use crate::spec::{BodyOptions, Family, Pin1Mark, PinMap, Settings, Spec};
+use crate::package::{Body, BodyKind, Land, LandShape, NO_RING, Pin};
+use crate::spec::{BodyOptions, CustomPad, Family, Pin1Mark, PinMap, Settings, Spec};
 
 /// Most lead positions of a leaded or no-lead package: many times the largest one made.
 pub(crate) const MAX_PINS: usize = 4096;
@@ -503,6 +503,55 @@ pub(crate) fn parting(asked: &BodyOptions, largest: &Body) -> Result<(), Error> 
         ),
         _ => Ok(()),
     }
+}
+
+/// The pads that the outline places itself are under the body, and their lands beside all others: they
+/// keep their size on a body of another one.
+pub(crate) fn own_pads(
+    spec: &Spec,
+    body: &Body,
+    pick: Pick,
+    own: &[CustomPad],
+    pins: &[Pin],
+) -> Result<(), Error> {
+    let size = [body.x, body.y];
+    let row = |k: usize| path_of(spec, ["E", "D"][k]);
+    for pad in own {
+        for t in &pad.terminals {
+            let across = usize::from(t.edge.out()[0] == 0.0);
+            let wide = 2.0 * t.at.abs() + t.width.pick(pick);
+            for (k, needs) in [(across, t.length.pick(pick)), (1 - across, wide)] {
+                if needs > size[k] + 1e-6 {
+                    let message = format!(
+                        "pad {} of the outline needs a body of {} mm at least ({})",
+                        pad.number,
+                        short(needs),
+                        row(k)
+                    );
+                    return field(row(k), message);
+                }
+            }
+        }
+    }
+    // They stand behind the pads of the family and before the exposed one.
+    let lands: Vec<&Land> = pins.iter().flat_map(|p| &p.lands).collect();
+    let is_own = |land: &Land| own.iter().any(|pad| pad.number == land.number);
+    for (i, a) in lands.iter().enumerate().filter(|(_, land)| is_own(land)) {
+        let [a_low, a_high] = a.bounds();
+        for (j, b) in lands.iter().enumerate() {
+            let [low, high] = b.bounds();
+            let common = [0, 1].map(|k| a_high[k].min(high[k]) - a_low[k].max(low[k]));
+            if i != j && a.number != b.number && common.iter().all(|v| *v > 1e-6) {
+                let at = row(usize::from(common[1] < common[0]));
+                let message = format!(
+                    "the lands of pads {} and {} overlap ({at})",
+                    a.number, b.number
+                );
+                return field(at, message);
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Checks the body and the lands made for one pick.

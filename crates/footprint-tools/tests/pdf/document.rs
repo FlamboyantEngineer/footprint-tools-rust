@@ -1,5 +1,6 @@
 //! Reading chosen pages of a PDF, its text and pictures, and files that ask for too much.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::source::{FONT, X, at, bomb, document, file, file_of, soic_page, stream};
@@ -582,6 +583,102 @@ fn an_attached_file_that_is_cut_off_is_bad() {
     assert_eq!(read_packed("[/ASCIIHexDecode /FooDecode]", b"00>"), bad);
 }
 
+/// LZW data, whose codes get wider one code sooner when `early`.
+fn lzw(text: &[u8], early: bool) -> Vec<u8> {
+    let (mut out, mut bits, mut used) = (Vec::new(), 0_u64, 0_u32);
+    let mut codes: HashMap<Vec<u8>, u64> = HashMap::new();
+    let (mut next, mut string) = (258_u64, Vec::new());
+    let mut put = |code: u64, next: u64, out: &mut Vec<u8>| {
+        // The reader is one string behind.
+        let known = (next - 1).max(258) + u64::from(early);
+        let wide = (known.ilog2() + 1).min(12);
+        bits = (bits << wide) | code;
+        used += wide;
+        while used >= 8 {
+            used -= 8;
+            out.push((bits >> used) as u8);
+        }
+    };
+    let code_of = |codes: &HashMap<Vec<u8>, u64>, s: &[u8]| match s {
+        [one] => u64::from(*one),
+        more => codes[more],
+    };
+    put(256, 258, &mut out);
+    for &byte in text {
+        let mut longer = string.clone();
+        longer.push(byte);
+        if longer.len() == 1 || codes.contains_key(&longer) {
+            string = longer;
+            continue;
+        }
+        put(code_of(&codes, &string), next, &mut out);
+        string = vec![byte];
+        if next < 4_096 {
+            codes.insert(longer, next);
+            next += 1;
+        } else {
+            put(256, 4_097, &mut out);
+            codes.clear();
+            next = 258;
+        }
+    }
+    put(code_of(&codes, &string), next, &mut out);
+    put(257, next + 1, &mut out);
+    put(0, 258, &mut out);
+    out
+}
+
+fn hex(data: &[u8]) -> Vec<u8> {
+    let digit = |v: u8| b"0123456789abcdef"[usize::from(v)];
+    (data.iter())
+        .flat_map(|b| [digit(b >> 4), digit(b & 15), b' '])
+        .chain(*b">")
+        .collect()
+}
+
+/// FP-PDF-1.11: every way of packing has a mark at its end.
+#[test]
+fn an_attached_file_that_is_cut_off_is_bad_however_it_is_packed() {
+    let bad = Err(PdfError::BadFile {
+        name: "z.bin".to_owned(),
+    });
+    let text: Vec<u8> = (0..30_000_u32).map(|i| (i * i / 7 % 51) as u8).collect();
+    let late = "/LZWDecode /DecodeParms << /EarlyChange 0 >>";
+    let in_hex = "[/ASCIIHexDecode /LZWDecode] /DecodeParms [null << /EarlyChange 0 >>]";
+    let (early_codes, late_codes) = (lzw(&text, true), lzw(&text, false));
+    let runs = [&[2, 7, 8, 9, 254, 5, 1, 6, 6][..], &[128]].concat();
+    for (filter, body, size) in [
+        ("/LZWDecode", early_codes, text.len()),
+        (late, late_codes.clone(), text.len()),
+        (in_hex, hex(&late_codes), text.len()),
+        ("/RunLengthDecode", runs.clone(), 8),
+        ("[/AHx /RL]", hex(&runs), 8),
+        ("[/AHx /Fl]", hex(&zeros(40)), 40 * 258 + 1),
+        ("[/Crypt /AHx]", hex(b"solid"), 5),
+        ("/ASCII85Decode", b"87cUR D]i,\"Ebo7 z ~>".to_vec(), 15),
+    ] {
+        assert_eq!(read_packed(filter, &body), Ok(size), "{filter}");
+        // The last bytes can be filling.
+        for end in [0, 1, 4, body.len() / 2, body.len() - 8] {
+            assert_eq!(read_packed(filter, &body[..end]), bad, "{filter} {end}");
+        }
+    }
+    // The mark of a step is not missed when the one behind it has its own.
+    let open = hex(&zeros(40));
+    let open = &open[..open.len() - 1];
+    assert_eq!(read_packed("[/AHx /Fl]", open), Ok(40 * 258 + 1));
+    for (filter, body) in [
+        ("/LZWDecode", &[0x80, 0x7f, 0xff, 0xff][..]),
+        ("/ASCIIHexDecode", b"0g>"),
+        ("/ASCII85Decode", b"uuuuu~>"),
+        ("/ASCII85Decode", b"87cUR!~>"),
+        ("/ASCII85Decode", b"87cUR~"),
+        ("/A85", b"87cUR~x>"),
+    ] {
+        assert_eq!(read_packed(filter, body), bad, "{filter}");
+    }
+}
+
 /// FP-PDF-1.12
 #[test]
 fn an_attached_file_without_end_is_refused() {
@@ -595,6 +692,13 @@ fn an_attached_file_without_end_is_refused() {
     assert_eq!(read("/FlateDecode", &zeros(most / 258 + 1)), refused);
     // Packed twice, a small file can become any size.
     let twice = "[/FlateDecode /FlateDecode]";
-    assert_eq!(read(twice, &zeros(200)), refused);
+    assert_eq!(read(twice, &zeros(most / 258 + 1)), refused);
+    let long = zeros(most / 258 + 1);
+    assert_eq!(read("[/AHx /FlateDecode]", &hex(&long)), refused);
+    // A text form of more than the 65 kB that could become too much, and does not.
+    let fits = zeros(100_000);
+    assert_eq!(read("[/AHx /Fl]", &hex(&fits)), Ok(100_000 * 258 + 1));
+    let runs = [[129, 0].repeat(most / 128 + 1), vec![128]].concat();
+    assert_eq!(read("/RunLengthDecode", &runs), refused);
     assert_eq!(read("/ASCIIHexDecode", b"00 01>"), Ok(2));
 }

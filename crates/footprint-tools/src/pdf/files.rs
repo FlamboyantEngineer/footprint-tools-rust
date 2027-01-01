@@ -1,5 +1,6 @@
 //! The files a document carries: those that its catalog lists and those pinned to its pages.
 
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::fmt;
 use std::sync::Arc;
@@ -7,7 +8,7 @@ use std::sync::Arc;
 use hayro_interpret::hayro_syntax::Pdf;
 use hayro_interpret::hayro_syntax::object::dict::keys;
 use hayro_interpret::hayro_syntax::object::{
-    Array, Dict, Name, ObjectIdentifier, Stream, String as PdfString,
+    Array, Dict, Name, Object, ObjectIdentifier, Stream, String as PdfString,
 };
 
 use super::{Document, PdfError, guarded};
@@ -99,50 +100,246 @@ enum Packing {
     Broken,
 }
 
-/// Whether a stream unpacks to at most `most` bytes. The PDF reader unpacks to the end, whatever that is, so this is
-/// known before: by unpacking piece by piece what is packed once, as files are, and by the most that other
-/// filters can make of so many bytes.
+/// Whether a stream unpacks to its end, to at most `most` bytes at every step. The PDF reader unpacks what is
+/// there, whatever that is, so this is known before.
 fn packing(stream: &Stream<'_>, most: usize) -> Packing {
-    let raw = stream.raw_data();
-    let dict = stream.dict();
-    // The reader knows the short key too.
-    let named = [keys::FILTER, keys::F].into_iter().map(|key| {
+    let mut filters = filters(stream.dict());
+    // What is encrypted is decrypted already.
+    filters.retain(|(name, _)| name != b"Crypt");
+    let Some(((last, settings), before)) = filters.split_last() else {
+        return if stream.raw_data().len() <= most {
+            Packing::Whole
+        } else {
+            Packing::TooLarge
+        };
+    };
+    let mut data = stream.raw_data();
+    for (name, settings) in before {
+        // Rows of differences, which only the PDF reader turns back. No file is packed again behind them.
+        if settings.get::<i32>(keys::PREDICTOR).unwrap_or(1) > 1 {
+            return Packing::Broken;
+        }
+        match unpacked(name, settings, &data, most) {
+            // Where one step ends too early the next one does too.
+            Ok((next, _)) => data = Cow::Owned(next),
+            Err(packing) => return packing,
+        }
+    }
+    match unpacked(last, settings, &data, most) {
+        Ok((_, true)) => Packing::Whole,
+        Ok((_, false)) => Packing::Broken,
+        Err(packing) => packing,
+    }
+}
+
+/// The filters of a stream in the order in which they are undone, each with its settings.
+fn filters<'a>(dict: &Dict<'a>) -> Vec<(Vec<u8>, Dict<'a>)> {
+    // The reader knows the short keys too.
+    let names = [keys::F, keys::FILTER].into_iter().map(|key| {
         let one = dict.get::<Name<'_>>(key).into_iter();
         let all = dict.get::<Array<'_>>(key).into_iter();
         one.chain(all.flat_map(|all| all.iter::<Name<'_>>()))
             .map(|name| name.to_vec())
             .collect::<Vec<_>>()
     });
-    let filters = named
+    let names = names
         .into_iter()
         .find(|all| !all.is_empty())
         .unwrap_or_default();
-    if let [one] = filters.as_slice()
-        && matches!(one.as_slice(), b"FlateDecode" | b"Fl")
-    {
-        return inflated(&raw, most);
-    }
-    let grows = |filter: &Vec<u8>| match filter.as_slice() {
-        b"Crypt" | b"ASCIIHexDecode" | b"AHx" => Some(1),
-        b"ASCII85Decode" | b"A85" => Some(4),
-        b"RunLengthDecode" | b"RL" => Some(64),
-        b"FlateDecode" | b"Fl" => Some(1_032),
-        // A code of nine bits or more for a string of up to 4,096 bytes.
-        b"LZWDecode" | b"LZW" => Some(3_641),
+    let keys = [keys::DP, keys::DECODE_PARMS];
+    let one = keys.iter().find_map(|key| dict.get::<Dict<'a>>(*key));
+    let all = keys.iter().find_map(|key| dict.get::<Array<'a>>(*key));
+    let all = (all.into_iter()).flat_map(|all| all.iter::<Object<'a>>().map(Object::into_dict));
+    let settings = one.into_iter().map(Some).chain(all);
+    let settings = settings.map(Option::unwrap_or_default);
+    names
+        .into_iter()
+        .zip(settings.chain(std::iter::repeat_with(Dict::default)))
+        .collect()
+}
+
+/// What one filter makes of `data`, up to `most` bytes, and whether the mark of its end is there.
+type Unpacked = Result<(Vec<u8>, bool), Packing>;
+
+fn unpacked(filter: &[u8], settings: &Dict<'_>, data: &[u8], most: usize) -> Unpacked {
+    match filter {
+        b"ASCIIHexDecode" | b"AHx" => hexadecimal(data, most),
+        b"ASCII85Decode" | b"A85" => base_85(data, most),
+        b"RunLengthDecode" | b"RL" => runs(data, most),
+        b"FlateDecode" | b"Fl" => inflated(data, most),
+        b"LZWDecode" | b"LZW" => {
+            let early = settings.get::<i32>(keys::EARLY_CHANGE) != Some(0);
+            strings(data, early, most)
+        }
         // Pictures, which files are not packed as, and what no reader knows.
-        _ => None,
-    };
-    let times = (filters.iter().map(grows))
-        .try_fold(1_usize, |all, times| Some(all.saturating_mul(times?)));
-    match times {
-        None => Packing::Broken,
-        Some(times) if raw.len().saturating_mul(times) <= most => Packing::Whole,
-        Some(_) => Packing::TooLarge,
+        _ => Err(Packing::Broken),
     }
 }
 
-/// Whether zlib data unpacks to its end, within `most` bytes.
-fn inflated(data: &[u8], most: usize) -> Packing {
+fn is_blank(byte: u8) -> bool {
+    matches!(byte, 0 | b'\t' | b'\n' | 0x0c | b'\r' | b' ')
+}
+
+/// Two digits for a byte, up to `>`.
+fn hexadecimal(data: &[u8], most: usize) -> Unpacked {
+    let end = data.iter().position(|b| *b == b'>');
+    let text = &data[..end.unwrap_or(data.len())];
+    let digits: Option<Vec<u8>> = (text.iter().filter(|b| !is_blank(**b)))
+        .map(|b| char::from(*b).to_digit(16).map(|digit| digit as u8))
+        .collect();
+    let digits = digits.ok_or(Packing::Broken)?;
+    if digits.len().div_ceil(2) > most {
+        return Err(Packing::TooLarge);
+    }
+    let byte = |pair: &[u8]| (pair[0] << 4) | pair.get(1).copied().unwrap_or(0);
+    Ok((digits.chunks(2).map(byte).collect(), end.is_some()))
+}
+
+/// Five characters for four bytes, up to `~>`.
+fn base_85(data: &[u8], most: usize) -> Unpacked {
+    let end = data.iter().position(|b| *b == b'~');
+    let mut out = Vec::new();
+    let mut group = Vec::with_capacity(5);
+    let close = |group: &mut Vec<u8>, out: &mut Vec<u8>| {
+        // A short group is filled up with the highest digit, and gives one byte less than it has digits.
+        let bytes = match group.len() {
+            0 => return Ok(()),
+            1 => return Err(Packing::Broken),
+            digits => digits - 1,
+        };
+        group.resize(5, 84);
+        let value = (group.iter()).try_fold(0_u32, |all, digit| {
+            all.checked_mul(85)?.checked_add(u32::from(*digit))
+        });
+        let value = value.ok_or(Packing::Broken)?;
+        out.extend(&value.to_be_bytes()[..bytes]);
+        group.clear();
+        Ok(())
+    };
+    for byte in &data[..end.unwrap_or(data.len())] {
+        match byte {
+            b'!'..=b'u' => group.push(byte - b'!'),
+            b'z' => {
+                close(&mut group, &mut out)?;
+                out.extend([0; 4]);
+            }
+            byte if is_blank(*byte) => {}
+            _ => return Err(Packing::Broken),
+        }
+        if group.len() == 5 {
+            close(&mut group, &mut out)?;
+        }
+        if out.len() > most {
+            return Err(Packing::TooLarge);
+        }
+    }
+    close(&mut group, &mut out)?;
+    if out.len() > most {
+        return Err(Packing::TooLarge);
+    }
+    let complete = end.is_some_and(|i| data.get(i + 1) == Some(&b'>'));
+    Ok((out, complete))
+}
+
+/// Bytes that follow their count, or one that is repeated, up to a count of 128.
+fn runs(data: &[u8], most: usize) -> Unpacked {
+    let mut out = Vec::new();
+    let mut rest = data;
+    while let [count, more @ ..] = rest {
+        let count = usize::from(*count);
+        rest = match count {
+            128 => return Ok((out, true)),
+            0..=127 => {
+                let Some((bytes, more)) = more.split_at_checked(count + 1) else {
+                    break;
+                };
+                out.extend(bytes);
+                more
+            }
+            _ => {
+                let [byte, more @ ..] = more else {
+                    break;
+                };
+                out.resize(out.len() + 257 - count, *byte);
+                more
+            }
+        };
+        if out.len() > most {
+            return Err(Packing::TooLarge);
+        }
+    }
+    Ok((out, false))
+}
+
+/// LZW: codes of 9 to 12 bits for strings that came before, up to code 257. With `early` the codes get
+/// wider one code sooner.
+fn strings(data: &[u8], early: bool, most: usize) -> Unpacked {
+    const CLEAR: usize = 256;
+    const END: usize = 257;
+    /// The first code of a string, and how many codes there are.
+    const FIRST: usize = 258;
+    const CODES: usize = 4_096;
+
+    let mut out: Vec<u8> = Vec::new();
+    // Where the string of each code from `FIRST` on stands in `out`: the one before, and a byte more.
+    let mut table: Vec<(usize, usize)> = Vec::new();
+    let mut last: Option<(usize, usize)> = None;
+    let (mut bits, mut have) = (0_u32, 0_u32);
+    let mut bytes = data.iter();
+    loop {
+        let wide = match FIRST + table.len() + usize::from(early) {
+            2_048.. => 12,
+            1_024.. => 11,
+            512.. => 10,
+            _ => 9,
+        };
+        while have < wide {
+            let Some(byte) = bytes.next() else {
+                return Ok((out, false));
+            };
+            bits = (bits << 8) | u32::from(*byte);
+            have += 8;
+        }
+        have -= wide;
+        let code = (bits >> have) as usize & ((1 << wide) - 1);
+        let start = out.len();
+        match code {
+            CLEAR => {
+                table.clear();
+                last = None;
+                continue;
+            }
+            END => return Ok((out, true)),
+            0..CLEAR => out.push(code as u8),
+            _ => {
+                // The string of the newest code is not complete before this one.
+                let newest = || (code == FIRST + table.len()).then_some(last).flatten();
+                let known = table.get(code - FIRST).copied();
+                let Some((from, long)) =
+                    known.or_else(|| newest().map(|(from, long)| (from, long + 1)))
+                else {
+                    return Err(Packing::Broken);
+                };
+                // Byte by byte, as the newest string runs into its own copy.
+                for i in from..from + long {
+                    out.push(out[i]);
+                }
+            }
+        }
+        if out.len() > most {
+            return Err(Packing::TooLarge);
+        }
+        if let Some((from, long)) = last
+            && FIRST + table.len() < CODES
+        {
+            table.push((from, long + 1));
+        }
+        last = Some((start, out.len() - start));
+    }
+}
+
+/// What zlib data unpacks to.
+fn inflated(data: &[u8], most: usize) -> Unpacked {
     use miniz_oxide::inflate::stream::{InflateState, inflate};
     use miniz_oxide::{DataFormat, MZError, MZFlush, MZStatus};
 
@@ -158,19 +355,20 @@ fn inflated(data: &[u8], most: usize) -> Packing {
     };
     let mut state = InflateState::new_boxed(DataFormat::Raw);
     let mut piece = vec![0; 1 << 16];
-    let (mut rest, mut total) = (body, 0_usize);
+    let (mut rest, mut out) = (body, Vec::new());
     loop {
         let step = inflate(&mut state, rest, &mut piece, MZFlush::None);
-        total = total.saturating_add(step.bytes_written);
+        out.extend_from_slice(piece.get(..step.bytes_written).unwrap_or_default());
         rest = rest.get(step.bytes_consumed..).unwrap_or_default();
-        if total > most {
-            return Packing::TooLarge;
+        if out.len() > most {
+            return Err(Packing::TooLarge);
         }
         let moved = step.bytes_written > 0 || step.bytes_consumed > 0;
         match step.status {
-            Ok(MZStatus::StreamEnd) => return Packing::Whole,
+            Ok(MZStatus::StreamEnd) => return Ok((out, true)),
             Ok(MZStatus::Ok) | Err(MZError::Buf) if moved => {}
-            Ok(_) | Err(_) => return Packing::Broken,
+            Ok(_) | Err(MZError::Buf) => return Ok((out, false)),
+            Err(_) => return Err(Packing::Broken),
         }
     }
 }
@@ -297,5 +495,18 @@ fn text(bytes: &[u8]) -> String {
         [0xff, 0xfe, rest @ ..] => wide(rest, u16::from_le_bytes),
         [0xef, 0xbb, 0xbf, rest @ ..] => String::from_utf8_lossy(rest).into_owned(),
         _ => bytes.iter().map(|&byte| char::from(byte)).collect(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Packing, base_85};
+
+    #[test]
+    fn the_last_short_group_counts_towards_the_attachment_limit() {
+        // FP-PDF-1.12
+        let bytes = b"87cURDZ~>";
+        assert!(matches!(base_85(bytes, 4), Err(Packing::TooLarge)));
+        assert!(matches!(base_85(bytes, 5), Ok((data, true)) if data == b"Hello"));
     }
 }

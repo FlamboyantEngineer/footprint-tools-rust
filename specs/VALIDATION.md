@@ -85,6 +85,8 @@ anything is made from it, and what is made before it is drawn. For `explicit`, s
 - **FP-VAL-4.11** `body.parting` is not negative and not above the largest body.
 - **FP-VAL-4.12** An error about the room for a land beside the exposed pad names `D2` or `E2`, or
   `pins.exposed.size` when the spec gives it.
+- **FP-VAL-4.13** The pads that an outline places itself fit under the body, and their lands overlap no land with another
+  number. Otherwise the error is at `D` or `E`. Pads of the spec's own `pins.extra` are not checked for this.
 
 ## Known gaps
 

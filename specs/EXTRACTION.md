@@ -66,12 +66,14 @@ are read from `table::Page` values. These come from a PDF with the feature `pdf`
   description and the size that the PDF states. At most 10,000 files, 100,000 entries and 32 levels of the
   tree are read. When both names have their own stream, the bytes and size come from the chosen name's stream.
   `Document::file_bytes` unpacks one file, or gives `PdfError::BadFile` with its name if the file was
-  listed by a different open document or cannot be read: when its Flate data ends before its end or is
-  damaged, or when a filter is unknown. A stated size that differs is no error, as it is often wrong.
+  listed by a different open document or cannot be read: when it is damaged, when the filter that is
+  undone last does not find the mark of its end (the last block of Flate, code 257 of LZW, 128 of run lengths, `>` and `~>` of
+  the text forms), when a filter is unknown, or when a filter before the last has a predictor. A lone `~` leaves
+  an ASCII85 file incomplete. A stated size that differs is no error, as it is often wrong.
   An entry, a page or an annotation that cannot be read hides none of the others.
 - **FP-PDF-1.12** A file that unpacks to more than `MAX_FILE_BYTES`, 256 MiB, is `PdfError::FileTooLarge` with its name. This is
-  known before the file is in memory: data packed once is unpacked piece by piece and counted, and for other
-  filters the most that they can make of so many bytes counts.
+  known before the PDF reader unpacks it: every filter is undone with this limit, and what one that is not the last
+  makes may not be larger either. The limit includes bytes from the last partial ASCII85 group.
 
 ## 2. Tables
 

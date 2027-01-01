@@ -26,6 +26,9 @@ every outline at every pick, and [`tests/package/density.rs`](../crates/footprin
   and its source, which is an outline, a name or a spec in TOML. Each outline is in one entry of its own
   type, or stands behind the one it is a copy or a lying form of (`Entry::also`).
   `catalog::mounted` gives the outline of the same part that stands or lies.
+- **FP-OUT-1.9** Pads that the outline places itself (the second row of `MO-247-…` and `MO-257-…`, all pads of `MO-364-…` and
+  `TO-276-…`) keep their size and their distance from the edge they are at when the spec gives another `D` or `E`,
+  the land as the metal. A pad in a corner keeps both distances.
 
 ## 2. The outlines
 
