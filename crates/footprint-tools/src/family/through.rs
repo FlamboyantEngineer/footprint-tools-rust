@@ -520,6 +520,8 @@ pub(super) fn radial(
     let (l, w) = match (round, d.get("D")) {
         (Some(dia), _) => (dia, dia),
         (None, Some(dia)) => (dia, d.need("W")?),
+        // A round lamp can be a block instead.
+        _ if prefix.ends_with("RD") && !prefix.starts_with("LED") => (d.need("D")?, d.need("D")?),
         _ => (d.need("L")?, d.need("W")?),
     };
     let (lp, wp) = (l.pick(pick), w.pick(pick));

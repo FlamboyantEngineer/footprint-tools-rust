@@ -169,6 +169,10 @@ fn every_row_of_a_family_is_checked() {
         ("jedec = 'DO-41'\ndims.L2 = 0", "dims.L2"),
         ("jedec = 'CAP-RADIAL-5x11'\ndims.L2 = 0", "dims.L2"),
         (
+            "family = { type = 'radial', prefix = 'CAPRD' }\ndims = { L = 5, W = 3, A = 9, b = 0.5, e = 5 }",
+            "dims.D",
+        ),
+        (
             "family.type = 'standoff'\ndims = { M = 3, D = 6, A = 5, g = 0 }",
             "dims.g",
         ),
