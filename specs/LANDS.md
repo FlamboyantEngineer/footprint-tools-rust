@@ -177,7 +177,8 @@ No standard has lands for these parts. The rows of the drawing are those of the 
 - **FP-LAND-7.3** Around a pin, a peg under 0.3 of the diameter of the body, the paste is in two halves with bars
   of 0.14 `Z`, and begins 0.1 mm outside of the ring's inner edge.
 - **FP-LAND-7.4** Every part of the paste lies on the copper and clear of the hole. `footprint.paste_margin`
-  widens or narrows the ring of paste, not the bars.
+  widens or narrows the ring of paste, not the bars. With a smaller `size` in `pins.overrides` the outer edge of
+  the paste moves in with that of the copper, and a size that leaves no more than 0.1 mm of it is an error.
 - **FP-LAND-7.5** The four lands of a block reach 0.175 / 0.075 / 0.025 mm over its foot at the levels A / B / C, and
   each has one opening.
 - **FP-LAND-7.6** The one land of a block with pins has the outline of its foot, 0.1 mm wider at the level A and 0.05 mm narrower at C.

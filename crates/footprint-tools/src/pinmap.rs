@@ -8,8 +8,8 @@ use crate::area;
 use crate::dim::Pick;
 use crate::family::{Raw, Slot, bga_row_index, corners, shape_of};
 use crate::package::{
-    APART, Aperture, Body, HoleSlot, Land, LandShape, Lead, NO_RING, Package, Pin, Shape, Side,
-    half_width,
+    APART, Aperture, Body, HoleSlot, LEAST_PASTE, Land, LandShape, Lead, NO_RING, Package, Pin,
+    Shape, Side, half_width,
 };
 use crate::plan;
 use crate::spec::{
@@ -257,6 +257,15 @@ pub fn apply(
             for l in &mut p.lands {
                 if let Some(s) = o.size {
                     fits_shape(&p.id, l, s, o.shape.is_some())?;
+                    let less = l.size[0].min(l.size[1]) - s[0].min(s[1]);
+                    if less > 1e-6 && !draw_in_paste(l, less / 2.0) {
+                        let key = format!("pins.overrides.{}.size", p.id);
+                        let text = format!(
+                            "{key} of {} x {} mm leaves no room for the paste",
+                            s[0], s[1]
+                        );
+                        return Err(Error::field(key, text));
+                    }
                     l.size = s;
                 }
                 let across = match l.side {
@@ -368,6 +377,57 @@ fn fits_shape(id: &str, land: &Land, size: [f64; 2], reshaped: bool) -> Result<(
         _ => return Ok(()),
     };
     Err(Error::field(key, message))
+}
+
+/// Keeps the parts of the paste on a round land as far from its edge when that moves in by `by`. Whether
+/// enough of them is left.
+fn draw_in_paste(land: &mut Land, by: f64) -> bool {
+    if !matches!(land.shape, LandShape::Ring(_) | LandShape::Circle) {
+        return true;
+    }
+    let radius = |p: &[f64; 2]| p[0].hypot(p[1]);
+    for part in land.paste.iter_mut().flatten() {
+        let LandShape::Polygon(outline) = &part.shape else {
+            continue;
+        };
+        let [x, y] = part.center;
+        let about: plan::Ring = outline.iter().map(|p| [p[0] + x, p[1] + y]).collect();
+        let (from, to) = (about.iter().map(radius))
+            .fold((f64::INFINITY, 0.0_f64), |(a, b), r| (a.min(r), b.max(r)));
+        let to = to - by;
+        // As much as a ring of paste has at least.
+        if to - from < LEAST_PASTE {
+            return false;
+        }
+        let edge = plan::circle([0.0; 2], to, 96);
+        let Some(left) = plan::common(&about, &edge).into_iter().next() else {
+            return false;
+        };
+        let middle = f64::midpoint(from, to) / radius(&part.center);
+        let at = [x * middle, y * middle];
+        // A square about there that is within the part.
+        let next = left.iter().cycle().skip(1);
+        let free = (left.iter().zip(next))
+            .map(|(a, b)| from_line(at, *a, *b))
+            .fold(f64::INFINITY, f64::min);
+        part.center = at;
+        part.size = [0.9 * std::f64::consts::SQRT_2 * free; 2];
+        part.shape =
+            LandShape::Polygon(left.iter().map(|p| [p[0] - at[0], p[1] - at[1]]).collect());
+    }
+    true
+}
+
+/// How far a point is from the line between two others.
+fn from_line(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
+    let (u, v) = ([b[0] - a[0], b[1] - a[1]], [p[0] - a[0], p[1] - a[1]]);
+    let long = u[0] * u[0] + u[1] * u[1];
+    let k = if long > 0.0 {
+        ((u[0] * v[0] + u[1] * v[1]) / long).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    (v[0] - k * u[0]).hypot(v[1] - k * u[1])
 }
 
 /// What the keys of `own`, the pin map as the spec has it, name that its author may not have meant:

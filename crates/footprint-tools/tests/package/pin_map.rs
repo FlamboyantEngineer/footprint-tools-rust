@@ -1,7 +1,7 @@
 //! What the keys of `pins` do to lands and leads, and what its notes say (spec PIN-MAP).
 
 use crate::common::{Filled, bounds, make, make_at, near, points, try_make, try_make_with};
-use footprint_tools::package::{Land, Lead};
+use footprint_tools::package::{Land, LandShape, Lead};
 use footprint_tools::solid::Solid;
 use footprint_tools::{Error, Generated, Pick, Settings, codes};
 
@@ -250,6 +250,55 @@ fn a_ring_takes_only_the_size_of_a_ring() {
         wide.expect("a ring").footprint.lands[0].size[0],
         usual + 1.0
     ));
+}
+
+/// FP-LAND-7.4 and FP-PIN-2.9: the paste moves in with the edge of a smaller ring, and its bars stay.
+#[test]
+fn the_paste_of_a_smaller_ring_stays_on_it() {
+    for part in ["SPACER-2.7-3", "STANDOFF-M3-3"] {
+        let usual = make(&format!("jedec = '{part}'"));
+        let size = usual.footprint.lands[0].size[0];
+        let sized = |to: f64| {
+            try_make(&format!(
+                "jedec = '{part}'\n[pins.overrides.1]\nsize = [{to}, {to}]"
+            ))
+        };
+        // The edges of the paste, and how far its parts keep from the axes.
+        let paste = |land: &Land| {
+            let parts = land.paste.as_ref().expect("openings");
+            let mut all = (f64::INFINITY, 0.0_f64, f64::INFINITY);
+            for part in parts {
+                let LandShape::Polygon(ring) = &part.shape else {
+                    panic!("{:?}", part.shape)
+                };
+                for p in ring {
+                    let p = [p[0] + part.center[0], p[1] + part.center[1]];
+                    let r = p[0].hypot(p[1]);
+                    all = (all.0.min(r), all.1.max(r), all.2.min(p[0].abs()));
+                }
+            }
+            (parts.len(), all)
+        };
+        let (count, (from, to, bar)) = paste(&usual.footprint.lands[0]);
+        let g = sized(size - 0.6).expect(part);
+        let (left, (inner, outer, between)) = paste(&g.footprint.lands[0]);
+        assert_eq!(left, count, "{part}");
+        assert!(
+            (inner - from).abs() < 1e-3 && (between - bar).abs() < 1e-3,
+            "{part}"
+        );
+        assert!(
+            outer <= to - 0.3 + 1e-6 && outer > to - 0.3 - 0.01,
+            "{part}: {outer} of {to}"
+        );
+        // Too little is left of the paste.
+        let error = sized(2.0 * from + 0.1).expect_err(part);
+        assert_eq!(
+            error.at().as_deref(),
+            Some("pins.overrides.1.size"),
+            "{error}"
+        );
+    }
 }
 
 /// FP-PIN-1.7: a key that names no position with a pad, or the number of another pad, gets a note with

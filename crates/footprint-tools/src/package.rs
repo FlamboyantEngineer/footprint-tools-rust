@@ -13,6 +13,9 @@ use crate::spec::Face;
 /// Copper around a hole of at most this much is no ring, mm: half a step of the nanometre grid.
 pub(crate) const NO_RING: f64 = 5e-7;
 
+/// A ring of paste is wider than this, mm.
+pub(crate) const LEAST_PASTE: f64 = 0.1;
+
 /// Side of the body a lead leaves from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

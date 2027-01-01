@@ -10,7 +10,8 @@ use crate::Error;
 use crate::dim::{Dim, Pick};
 use crate::ipc::Density;
 use crate::package::{
-    Aperture, Body, BodyKind, Bore, Land, LandShape, Lead, Outline, PlateAxis, Seat, Shape, Thread,
+    Aperture, Body, BodyKind, Bore, LEAST_PASTE, Land, LandShape, Lead, Outline, PlateAxis, Seat,
+    Shape, Thread,
 };
 use crate::solid::Turn;
 use crate::spec::MountingHole;
@@ -370,7 +371,7 @@ impl Ring {
             ));
         }
         let [from, to] = self.paste;
-        if !(from >= self.inner.unwrap_or(0.0) && to <= self.outer && to - from > 0.1) {
+        if !(from >= self.inner.unwrap_or(0.0) && to <= self.outer && to - from > LEAST_PASTE) {
             return invalid(format!(
                 "paste from {from:.3} mm (Gp) to {to:.3} mm (Zp) does not lie on a ring from {} mm to \
                  {} mm",
