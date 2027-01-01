@@ -217,6 +217,11 @@ pub(super) fn invalid<T>(text: impl Into<String>) -> Result<T, Error> {
     Err(Error::Invalid(text.into()))
 }
 
+/// Refuses the row that the table calls by this symbol or its alias.
+pub(super) fn refuse<T>(d: &Dims, symbol: &str, message: String) -> Result<T, Error> {
+    Err(Error::field(format!("dims.{}", d.key(symbol)), message))
+}
+
 /// The usual length of leads below the board's surface, mm.
 const BELOW: f64 = 3.3;
 
@@ -271,12 +276,11 @@ pub(super) fn axial(
     let wire = b.pick(pick);
     // `L` is the body of all but a jumper.
     let jumper = prefix.starts_with("JUMP");
-    let down = 0.2
-        - if jumper {
-            below(d, pick)
-        } else {
-            tails(d, pick)
-        };
+    let down = if jumper {
+        -below(d, pick)
+    } else {
+        -tails(d, pick)
+    };
     let round = Section::Round(wire);
     let (width, code) = (hundredths(b.nominal()), |v: Dim| hundredths(v.nominal()));
     let mut notes = Vec::new();
@@ -981,6 +985,20 @@ pub(super) fn dual_in_line(
         .or_else(|| (!can).then(|| Dim::range(0.20, 0.36)));
     let pin = Pin::of(b, c);
     let thick = c.map_or(b.pick(pick), |c| c.pick(pick));
+    // Straight pins stand under the body.
+    let covered = row + c.unwrap_or(b).nominal();
+    if (can || socket) && bx.nominal() < covered - 1e-6 {
+        let symbol = d.key("E1");
+        return refuse(
+            d,
+            "E1",
+            format!(
+                "{symbol} is {:.3} mm, and the pins of {prefix} are under the body: with rows {row} mm \
+                 apart (eA) it is at least {covered:.3} mm wide",
+                bx.nominal()
+            ),
+        );
+    }
     let z0 = d
         .or("A1", Dim::basic(if can { 0.0 } else { 0.51 }))
         .pick(pick);
@@ -1049,6 +1067,16 @@ pub(super) fn dual_in_line(
     // A bend that goes straight on says nothing.
     if aside < 1e-9 && path.len() > 1 {
         path.pop();
+    }
+    // A shoulder that steps in to its hole is upright again before the board, by as much as the
+    // corner of its end would reach below it.
+    if let Some([_, knee]) = path.last().copied().filter(|_| aside > 1e-3) {
+        let half = thick / 2.0;
+        let lean = aside.atan2((knee - half).max(0.0));
+        let upright = (half * (lean / 2.0).tan()).min(0.5 * knee);
+        if upright > 1e-3 {
+            path.push([row / 2.0, upright]);
+        }
     }
     path.push([row / 2.0, 0.0]);
     let mut slots = Vec::new();
@@ -1183,6 +1211,18 @@ pub(super) fn single_in_line(
     package.at = [0.0, y / 2.0 - front];
     let dipped = prefix.starts_with("RES");
     if dipped {
+        let (least, span) = (bx.minimum(), (pins - 1) as f64 * e);
+        if least < span - 1e-6 {
+            let symbol = d.key("D");
+            return refuse(
+                d,
+                "D",
+                format!(
+                    "the outer pins are {span:.3} mm apart along {symbol}, and the body is only \
+                     {least:.3} mm long there"
+                ),
+            );
+        }
         dip(&mut package, pins, e);
     } else if half_round {
         let ring = if thin {
@@ -1250,12 +1290,20 @@ pub(super) fn single_in_line(
             )];
         }
         // Bent out from the row of the body to its own hole.
-        let (z, top) = (0.3 * z0, z0 + 0.05);
+        // Where the standoff is low, the bends still are as far over the board and from the end as
+        // the pin is thick there.
+        let half = match section {
+            Section::Round(d) => d / 2.0,
+            Section::Flat { thickness, .. } => thickness / 2.0,
+        };
+        let z = (0.3 * z0).max(half);
+        let over = (z + far).min(0.8 * z0).max(z + 0.1 * z0);
+        let bend = half * (far.atan2(over - z) / 2.0).tan();
         let line = vec![
             [0.0, down],
             [0.0, z],
-            [far, (z + far).min(0.8 * z0).max(z + 0.1 * z0)],
-            [far, top],
+            [far, over],
+            [far, (z0 + 0.05).max(over + 1.05 * bend)],
         ];
         // The wide side of a flat pin lies along the row, whichever way it is bent.
         let section = match section {
@@ -1554,20 +1602,61 @@ pub(super) fn round_can(
     if !(2..=16).contains(&pins) {
         return invalid(format!("a round can has 2 to 16 positions, not {pins}"));
     }
+    let metal = prefix.starts_with("TO");
+    // The side of a square bridge rectifier.
+    let square = d.get("E").filter(|_| !metal);
+    if let (Some(d1), Some(dia)) = (d.get("D1").filter(|_| metal), d.get("D"))
+        && (d1.nominal() > dia.nominal() + 1e-6 || d1.maximum() > dia.maximum() + 1e-6)
+    {
+        let message = format!(
+            "the can {} is up to {:.3} mm wide, and its flange {} only {:.3} mm",
+            d.key("D1"),
+            d1.maximum(),
+            d.key("D"),
+            dia.maximum()
+        );
+        return refuse(d, "D1", message);
+    }
     if let (Some(e), 2) = (d.get("E"), pins) {
         return rhombic(d, pick, o, prefix, e);
     }
-    let (dia, b, a) = (d.need("D")?, d.need("b")?, d.need("A")?);
+    let dia = match square {
+        Some(side) => side,
+        None => d.need("D")?,
+    };
+    let (b, a) = (d.need("b")?, d.need("A")?);
     let circle = d.need("e")?.nominal();
+    // Across the corners of a square body there is more room.
+    let wide = if square.is_some() {
+        dia.nominal() * std::f64::consts::SQRT_2
+    } else {
+        dia.nominal()
+    };
+    if circle + b.nominal() > wide + 1e-6 {
+        let message = format!(
+            "pins of {:.3} mm on a circle {} of {circle} mm are not under the body, which is \
+             {wide:.3} mm wide there",
+            b.nominal(),
+            d.key("e")
+        );
+        return refuse(d, "e", message);
+    }
+    // A metal can of two or three pins has the places of four, two of them across from each other. The
+    // built-in outlines give the circle that puts their pins where the drawing has them.
+    let (places, apart_by) = match pins {
+        2 if metal && !o.listed => (4, 2.0),
+        3 if metal && !o.listed => (4, 1.0),
+        _ => (pins, 1.0),
+    };
     let upper = d.or("D1", Dim::basic(0.88 * dia.nominal()));
     let pin = Pin::Round(b);
-    let step = std::f64::consts::TAU / pins as f64;
+    let step = std::f64::consts::TAU / places as f64;
     // The tab is at the top. With few pins it stands between two of them, with many over the last.
-    let first = if pins <= 4 { step / 2.0 } else { step };
+    let first = if places <= 4 { step / 2.0 } else { step };
     let apart = circle * (step / 2.0).sin();
     let mut notes = Vec::new();
     // With many pins the corner of the square first pad points at its neighbours.
-    let room = if pins > 4 { 0.86 * apart } else { apart };
+    let room = if places > 4 { 0.86 * apart } else { apart };
     let hole = plated(o, pin, [room; 2], &mut notes);
     let z0 = d.or("A1", Dim::basic(0.4)).pick(pick).max(0.0);
     let (r, top) = (dia.pick(pick) / 2.0, a.pick(pick));
@@ -1575,7 +1664,7 @@ pub(super) fn round_can(
     let slots = (0..pins)
         .map(|k| {
             let id = (k + 1).to_string();
-            let turn = std::f64::consts::FRAC_PI_2 + first + k as f64 * step;
+            let turn = std::f64::consts::FRAC_PI_2 + first + k as f64 * apart_by * step;
             let (s, c) = turn.sin_cos();
             let at = [circle / 2.0 * c, circle / 2.0 * s];
             let wire = bar(
@@ -1593,7 +1682,7 @@ pub(super) fn round_can(
     let mut package = Body::new([2.0 * r; 2], z0, top, PARTS);
     package.outline = Outline::Circle;
     let mut panels = Vec::new();
-    if prefix.starts_with("TO") {
+    if metal {
         let cap = upper.pick(pick) / 2.0;
         let flange = d.get("F1").map(|v| v.pick(pick));
         let [rim, shoulder] = can_side(o.form, flange, [z0, top], cap);
@@ -1611,7 +1700,7 @@ pub(super) fn round_can(
             panels.push(Panel::flat(Face::Top, [0.0, 0.0, top], size));
         }
         panels.extend(sides);
-    } else if let Some(side) = d.get("E").map(|v| v.pick(pick)) {
+    } else if let Some(side) = square.map(|v| v.pick(pick)) {
         // A square bridge rectifier: the corner at the positive pin is cut, and a screw can hold
         // it down.
         let (x, cut) = (side / 2.0, 0.16 * side);

@@ -284,14 +284,16 @@ is `L2` for `axial` and `radial`, whose `L` is the length of the body.
   A `CDIP` is two halves with a seam where the leads leave. A `DIPC` has gold leads flat against its
   sides and a gold lid, which its height includes. `DIPS` is a socket, an open
   frame with a contact for each pin, and `OSC` a metal can with rounded edges on a plate, whose corner
-  at pin 1 is sharper than the others.
+  at pin 1 is sharper than the others. Both have straight pins under them: an `E1` less than `eA` and the
+  thickness of a pin is an error. A shoulder that steps in to its hole ends upright and level on the board.
 - **FP-FAM-8.4** `single_in_line` has its pins along X, 1 on the left, behind the front of the body by
   `Q`, half its depth by default. `e1` sets every second pin back. In a `ZIP` the odd pins go to the front and
   the even ones to the back, half of `e1` each. `e2` is the pitch
   where the pins leave the body, when they are bent apart to `e` below it. `TO` is the half-round body
   of a TO-92, or, less than 0.45 as deep as wide, one that narrows to its front as a TO-92S.
   A prefix that starts with `RES` is a resistor array dipped in resin, with a round lobe over each pin
-  and pins that are `b1` wide where they stand on the board. Its pin 1 dot is on the front.
+  and pins that are `b1` wide where they stand on the board. Its pin 1 dot is on the front. A `D` less than
+  the distance between its outer pins is an error.
 - **FP-FAM-8.5** `flange` is a transistor with a hole in its flange, standing, or with `lying` on its
   back with the leads bent down. `H` is the length of body and flange, `H1` that of the bare flange, `Q`
   from the back of the flange to the near side of the leads, `L1` the lead between the body and the board, or the bend.
@@ -305,12 +307,16 @@ is `L2` for `axial` and `radial`, whose `L` is the length of the body.
   metal back wider than 12 mm has a round notch in either side at the hole, with the radius `R` or 0.16
   of the width, and none with 0. `R1` is the radius of a second pair, `Q2` nearer to the leads.
 - **FP-FAM-8.6** `round_can` has its pins on a circle of the diameter `e`, counter-clockwise from the
-  tab at the top. Cans of two and three pins have 4 positions with two or one missing, so that the tab is
-  45 degrees from pin 1. `A` is measured from the board, `A1` is what the can stands above it, `F1` the
-  thickness of its flange, and `j` and `k` the width and the length of the tab. With two pins and `E` it is a TO-3:
-  `E` long, screws `Q` apart with holes of `P`, and the pins off the middle by `F`. The prefix `BR`
-  is a bridge rectifier: a molded body, square with `E` and an optional screw hole `P`, or round with
-  `D`, on four pins in a square of the side `e`.
+  tab at the top. Metal cans (`TO`) of two and three pins have the places of 4, whether `pins` is 2 or 3 or
+  some of 4 are `missing`: three pins are 90 degrees apart, two are across from each other, and the tab is 45
+  degrees from pin 1. They are numbered in order. Only the built-in `TO-8-2` and `TO-38-2` have
+  their two pins level, 90 degrees from the tab. A can `D1` wider than its flange `D`, and a circle that
+  with `b` is wider than the body, are errors. `A` is measured from the board, `A1` is what the can stands
+  above it, `F1` the thickness of its flange, and `j` and `k` the width and the length of the tab. With two
+  pins and `E` it is a TO-3: `E` long, screws `Q` apart with holes of `P`, and the pins off the middle by `F`.
+  The prefix `BR` is a bridge rectifier: a molded body, square with `E` and an optional screw hole `P`, or
+  round with `D`, of which one is enough. Its `e` is the diameter of the pin circle too: 1.414 times the side
+  of the square that its four pins are in.
 - **FP-FAM-8.7** `header` has square pins with a slight chamfer at their free ends, gold unless
   `body.lead_color` says otherwise. They are numbered across the rows first, so that a two-row header
   has 1 and 2 at the top. `HDRRA` has its housing beside the last row, `F` from it, and mating ends of
@@ -318,9 +324,11 @@ is `L2` for `axial` and `radial`, whose `L` is the length of the body.
   each pin; `pins.missing` takes out any pin of a header, and closes its opening. They are numbered as the header that goes into them, seen from the other side: pin 1 at
   the top right, and the housing of `HDRSRA` on the left. `L` is the length of the pins below the
   board. The pins of a socket are strips, 0.42 mm thick for a header's pin of 0.64 mm and in proportion for
-  others, `b` wide along the row and narrower along it at their tails. Their holes are those of a square pin. `body.spacers` puts 0 to 8 spacers, `A3` high each and by default one pitch, between the board
-  and the housing of an upright header or socket. `A` and `A2` are measured without them, and the
-  pins keep their length below the board.
+  others, `b` wide along the row and narrower along it at their tails. Their holes are those of a square pin,
+  and their slots are along the row. An `A` of a right-angle one that leaves its lowest row no room over the
+  board is an error. `body.spacers` puts 0 to 8 spacers, `A3` high each and by default one pitch, between the
+  board and the housing of an upright header or socket. `A` and `A2` are measured without them, and the pins
+  keep their length below the board.
 - **FP-FAM-8.8** `test_point` is one lead under a round (`TPC`) or square (`TPR`) body.
 - **FP-FAM-8.9** `HDRBV` and `HDRBRA` are box headers: a wall of the thickness `T`, 0.85 mm unless given, around the pins,
   open over `N` on the side of pin 1 for the key of the plug, on a floor `A2` thick. `A3` is from the

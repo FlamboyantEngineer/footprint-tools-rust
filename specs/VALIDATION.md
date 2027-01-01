@@ -67,7 +67,10 @@ anything is made from it, and what is made before it is drawn. For `explicit`, s
 - **FP-VAL-4.9** The outer contacts of a row or a grid are beside or under the body: from the first to the
   last centre a row is no longer than its side at the pick, without the positions that are missing. This does
   not hold for lands that the spec [draws](LANDS.md#5-drawn-lands), headers, wires that may be bent apart
-  (`single_in_line`, `radial` and round cans) and `custom`.
+  (`single_in_line` and `radial`) and `custom`.
+- **FP-VAL-4.10** Sizes of through-hole parts that exclude each other are an error at the row that is too
+  small or too large: `E1` of a socket or an oscillator, `D` of a dipped array, `A` of a right-angle header,
+  and `D1` and `e` of a round can, see [FAMILIES.md](FAMILIES.md#8-through-hole-forms).
 
 ## Known gaps
 

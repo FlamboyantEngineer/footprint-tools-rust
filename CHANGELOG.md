@@ -176,3 +176,16 @@ sharper. The picture itself has at most 4096 a side. `Document::with_limits` set
 - `edit::diff`: the differences of two footprints as data.
 - `Solid::joined`: one solid of several that overlap or touch.
 - `elements::Kind::{ALL, name}`.
+
+### Corrections
+
+- A metal can (`round_can`, `TO`) with `pins` 2 or 3 has its pins on the places of four, so three are 90 degrees apart and
+  the tab is beside pin 1, as in the built-in outlines. They were spread over the whole circle and did not fit a TO-18.
+  A spec with `pins = 4` and one `missing` is as before.
+- A bridge rectifier (`round_can`, `BR`) needs its side `E` or its diameter `D`, not both. Its `e` is the diameter of the
+  pin circle, as it always was: the documentation called it the side of the square.
+- Errors in place of parts that cannot be: a can wider than its flange or with pins beside it, a `DIPS` or `OSC` narrower
+  than its rows, a dipped resistor array shorter than its row, and a right-angle header whose lowest row is in the board.
+- The slots of a pin socket are along the wide side of its contacts.
+- Leads of axial parts and jumpers end as far below the board as `L2` or `L` says. They were 0.2 mm shorter.
+- The shoulders of slanted DIP leads end level on the board, and round `ZIP` pins with a low standoff have bends that fit.
