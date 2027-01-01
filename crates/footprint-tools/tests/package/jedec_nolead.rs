@@ -381,3 +381,90 @@ fn soj_and_carriers_of_registrations_follow_their_tables() {
     let frame = bounds(&g, "pin_1");
     assert!(frame[0][0] < -1.99 && g.package.leads().count() == 24);
 }
+
+/// Every land of an own pad and the metal over it, by number, as distances from the nearest edges.
+fn from_edges(spec: &Spec) -> Vec<(String, [f64; 2])> {
+    let g = made(spec, Pick::Nom);
+    let body = [g.package.body.x, g.package.body.y];
+    (g.footprint.lands.iter())
+        .map(|l| {
+            let b = l.bounds();
+            let gap = |k: usize| (body[k] / 2.0 - b[1][k]).min(body[k] / 2.0 + b[0][k]);
+            (l.number.clone(), [gap(0), gap(1)])
+        })
+        .collect()
+}
+
+#[test]
+fn own_pads_of_an_outline_follow_the_edges_of_its_body() {
+    // FP-OUT-1.9
+    for (id, e) in [
+        ("TO-276-AA", 10.4),
+        ("TO-276-AB", 15.7),
+        ("TO-276-AC", 17.9),
+        ("MO-364-A", 6.3),
+        ("MO-364-B", 5.8),
+    ] {
+        let usual = built_in(id);
+        let mut other = usual.clone();
+        other.dims.set("E", Dim::basic(e));
+        for ((number, a), (_, b)) in from_edges(&usual).iter().zip(from_edges(&other)) {
+            assert!((a[0] - b[0]).abs() < 2e-3, "{id} {number}: {a:?} {b:?}");
+            assert!((a[1] - b[1]).abs() < 2e-3, "{id} {number}: {a:?} {b:?}");
+        }
+        // The metal is where the land is.
+        let g = made(&other, Pick::Nom);
+        for l in &g.footprint.lands {
+            let [lo, hi] = bounds(&g, &format!("pin_{}", l.number));
+            let b = l.bounds();
+            assert!(lo[0] > b[0][0] - 0.01 && hi[0] < b[1][0] + 0.01, "{id}");
+        }
+    }
+    // Under another symbol of the datasheet too.
+    let text = "jedec = 'TO-276-AA'\naliases = { E = 'A_len' }\ndims = { A_len = 10.4 }";
+    let named = Spec::from_toml(text).unwrap();
+    let mut plain = built_in("TO-276-AA");
+    plain.dims.set("E", Dim::basic(10.4));
+    assert_eq!(
+        made(&named, Pick::Nom).footprint.lands,
+        made(&plain, Pick::Nom).footprint.lands
+    );
+    // The second row and the corners of a quad, on a body that is 0.1 mm larger.
+    let mut quad = built_in("MO-247-AVLLB");
+    let before = from_edges(&quad);
+    for row in ["D", "E"] {
+        quad.dims.set(row, Dim::basic(7.1));
+    }
+    for ((number, a), (_, b)) in before.iter().zip(from_edges(&quad)) {
+        let same = [0, 1].map(|k| (a[k] - b[k]).abs() < 2e-3);
+        let corner = number.starts_with('D');
+        let ok = if corner {
+            same == [true; 2]
+        } else {
+            same[0] || same[1]
+        };
+        assert!(ok || number == "EP", "{number}: {a:?} {b:?}");
+    }
+}
+
+#[test]
+fn a_body_too_small_for_the_own_pads_of_its_outline_is_refused() {
+    // FP-VAL-4.13
+    for (id, row, size) in [
+        ("TO-276-AB", "E", 4.0),
+        ("TO-276-AA", "E", 9.0),
+        ("TO-276-AC", "D", 9.0),
+        ("MO-364-A", "E", 4.6),
+        ("MO-364-B", "D", 7.0),
+        ("MO-247-AVLLB", "E", 6.4),
+    ] {
+        let mut spec = built_in(id);
+        spec.dims.set(row, Dim::basic(size));
+        let error = generate(&spec, Pick::Nom, &BTreeMap::new()).expect_err(id);
+        assert_eq!(
+            error.at().as_deref(),
+            Some(&*format!("dims.{row}")),
+            "{id}: {error}"
+        );
+    }
+}

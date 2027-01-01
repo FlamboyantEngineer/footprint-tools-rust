@@ -404,7 +404,9 @@ const CHIPS: &[(&str, &str)] = &[
     ("R", "RESC"),
     ("RES", "RESC"),
     ("RESISTOR", "RESC"),
+    ("RC", "RESC"),
     ("C", "CAPC"),
+    ("CC", "CAPC"),
     ("CAP", "CAPC"),
     ("CAPACITOR", "CAPC"),
     ("CP", "CAPPC"),
@@ -853,8 +855,8 @@ fn grid(p: &Parts, balls: usize) -> Result<[usize; 2], Error> {
 }
 
 /// A chip size with or without the kind of part and its other code: `0603`, `C0603`, `1608M`,
-/// `R_0603_1608Metric`, also with the size of longer lands behind it. `None` when the text is
-/// none.
+/// `R_0603_1608Metric`, also with the size of longer lands behind it or with the letter of a series,
+/// as in `C0603C`. `None` when the text is none.
 fn chips(text: &str) -> Option<Result<Vec<Candidate>, Error>> {
     let pad = |w: &str| {
         w.strip_prefix("PAD")
@@ -879,10 +881,16 @@ fn chips(text: &str) -> Option<Result<Vec<Candidate>, Error>> {
     let end = (code.find(|c: char| !c.is_ascii_digit())).unwrap_or(code.len());
     let (digits, unit) = code.split_at(end);
     // KiCad joins both codes: `0603` and `1608Metric`, `01005` and `0402Metric`.
+    let mut series = false;
     let (code, metric) = match (digits.len(), unit) {
         (4..=6, "") => (digits, None),
         (4, "M" | "METRIC") => (digits, Some(true)),
         (8..=10, "METRIC") => (&digits[..digits.len() - 4], Some(false)),
+        // The letter of a series, which stands right behind the size of a part whose kind is known.
+        (4 | 5, _) if prefix.is_some() && unit.len() == 1 && text.ends_with(code) => {
+            series = true;
+            (digits, None)
+        }
         _ => return None,
     };
     let prefixes: &[&str] = match &prefix {
@@ -915,10 +923,18 @@ fn chips(text: &str) -> Option<Result<Vec<Candidate>, Error>> {
             if is_for_hand {
                 n.notes.push(Note::HandSoldering);
             }
+            if series {
+                n.notes.push(Note::NotRead {
+                    words: vec![unit.to_owned()],
+                });
+            }
             found.push(standard(o, &n));
         }
     }
     if found.is_empty() {
+        if series {
+            return None;
+        }
         return Some(unknown(format!("no chip size {code} is built in")));
     }
     Some(Ok(found))
