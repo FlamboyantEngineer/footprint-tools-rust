@@ -451,7 +451,7 @@ fn wide_tabs() -> Vec<Outline> {
         Rows,
     );
     let common = "Common use (typical)";
-    let all: [Tab; 5] = [
+    let all: [Tab; 6] = [
         (
             "TO-263-4",
             "JEDEC TO-263-BB",
@@ -460,6 +460,15 @@ fn wide_tabs() -> Vec<Outline> {
             5,
             &["1", "2", "", "3", "4", "5"],
             d2pak(1.702, r(0.51, 0.99)),
+        ),
+        (
+            "SOT-426",
+            common,
+            "D2PAK with five leads, 1.7 mm pitch, middle lead cut off",
+            &[],
+            5,
+            &["1", "2", "", "4", "5", "3"],
+            d2pak(1.702, r(0.60, 0.85)),
         ),
         (
             "TO-263-9",
