@@ -765,7 +765,7 @@ pub fn generate_with(
             Error::Invalid(message)
         });
     }
-    let mut fp = footprint::build(
+    let (mut fp, left_out) = footprint::build(
         &name,
         &description,
         &tags,
@@ -774,6 +774,7 @@ pub fn generate_with(
         &largest.body,
         draw,
     );
+    notes.extend(left_out);
     let artwork = shape::graphics(&spec.footprint.drawings, "footprint.drawings")?;
     if !(artwork.is_empty() && spec.footprint.omit_drawings.is_empty()) {
         fp.draw(artwork, &spec.footprint.omit_drawings);
@@ -842,7 +843,9 @@ pub fn generate_with(
     }
     let mut fields = all_values.clone();
     fields.extend(code.map(|c| ("resistance_code".into(), c)));
-    let mut model = model::build_on(&package, leads, &pin1, &markings, &fields, palette);
+    // The same corner as on the footprint.
+    let mirror = footprint::pin1_mirror(&package, &largest.body);
+    let mut model = model::build_on(&package, leads, &pin1, mirror, &markings, &fields, palette);
     if let Some(asked) = &spec.inside {
         notes.extend(inside::add(asked, &family, &package, &mut model.solids)?);
     }

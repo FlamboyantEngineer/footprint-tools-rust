@@ -97,7 +97,8 @@ The limits are constants of `explicit::limits`:
   allow for the package's. The first contact is `1` or `A1`, and is marked when the part has a polarity.
 - **FP-EXP-5.3** The mask opening is as large as the land where the spec gives no margin. Turned, free-form
   and mask-defined pads are kept. Angled corners become a polygon.
-- **FP-EXP-5.4** Thermal vias and mask openings of another shape than their land are refused. So is
+- **FP-EXP-5.4** Thermal vias, mask openings of another shape than their land and paste that is larger than its
+  land are refused. So is
   a pad on several lands, as that of a block at a right angle, and everything else that breaks a limit of this
   profile, by `build`.
 - **FP-EXP-5.5** The origin is that of the [component](COMPONENT.md#7-from-a-generated-package) of the package and of

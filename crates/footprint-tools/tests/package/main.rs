@@ -39,6 +39,7 @@ mod outlines;
 mod round_bodies;
 mod rules;
 mod settings;
+mod silkscreen;
 mod slots;
 mod sockets;
 mod solid_body;

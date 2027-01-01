@@ -176,3 +176,12 @@ sharper. The picture itself has at most 4096 a side. `Document::with_limits` set
 - `edit::diff`: the differences of two footprints as data.
 - `Solid::joined`: one solid of several that overlap or touch.
 - `elements::Kind::{ALL, name}`.
+
+### Corrections
+
+- The pin 1 mark of a part with its leads beside the body, such as a SIP, is on one side for every pick.
+- The plus sign of an electrolytic capacitor keeps clear of lands and holes; without a place it is left out, with the note
+  `footprint.silkscreen.polarity-left-out`.
+- A silkscreen pen wider than the body is no panic, and a courtyard is rounded outward also where the part lies on one side
+  of the origin.
+- `explicit::from_generated` refuses paste that is larger than its land; it was made as large as the land.

@@ -20,6 +20,8 @@ pub const UNKNOWN_PREFIX: &str = "footprint.spec.unknown-prefix";
 pub const JOINED_THROUGH: &str = "footprint.pins.joined-through";
 /// Pads of different numbers overlap; the items are the numbers.
 pub const PADS_OVERLAP: &str = "footprint.lands.overlap";
+/// The sign of the polarity has no place on the silkscreen.
+pub const POLARITY_LEFT_OUT: &str = "footprint.silkscreen.polarity-left-out";
 /// The package has no room for the usual die, so nothing is drawn inside.
 pub const NO_ROOM_INSIDE: &str = "footprint.inside.no-room";
 /// What is drawn inside the package differs from what was asked, or is a guess.
