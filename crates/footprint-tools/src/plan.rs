@@ -73,6 +73,12 @@ pub(crate) fn common(a: &Ring, b: &Ring) -> Vec<Ring> {
         .collect()
 }
 
+/// What is left of a counter-clockwise ring without the area of another: each piece as its outline, with
+/// the hole after it where it goes around the other.
+pub(crate) fn without(a: &Ring, b: &Ring) -> Vec<Vec<Ring>> {
+    vec![a.clone()].overlay(&vec![b.clone()], OverlayRule::Difference, FillRule::NonZero)
+}
+
 /// Whether a counter-clockwise ring has no corner that turns inward.
 pub(crate) fn is_convex(ring: &[[f64; 2]]) -> bool {
     let next = |i: usize| ring[(i + 1) % ring.len()];

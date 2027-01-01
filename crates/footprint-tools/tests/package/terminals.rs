@@ -447,6 +447,48 @@ fn a_sealed_package_keeps_both_slabs() {
     }
 }
 
+/// Scales one row of each table at a time. Every solid is to be closed, face outward and be within the
+/// courtyard, or the table is refused for one of its rows.
+fn expect_whole(specs: &[(&str, Spec)]) {
+    let wrong = Mutex::new(Vec::new());
+    outlines::each(specs, |(name, own)| {
+        let (family, table) = match own.jedec.as_deref() {
+            Some(id) => {
+                let listed = jedec::find(id).unwrap_or_else(|| panic!("no {id}"));
+                (listed.family(), listed.table())
+            }
+            None => (own.family.clone().expect("a family"), own.dims.clone()),
+        };
+        for row in family.rows() {
+            let Some(d) = table.get(row.symbol).copied() else {
+                continue;
+            };
+            for k in [0.25, 0.5, 0.75, 1.25, 1.5, 2.0] {
+                let mut spec = own.clone();
+                spec.dims.set(row.symbol, d.scaled(k));
+                for pick in Pick::ALL {
+                    let Ok(g) = generate(&spec, pick, &BTreeMap::new()) else {
+                        continue;
+                    };
+                    let mut all = faults(&g);
+                    let [from, to] = g.footprint.courtyard;
+                    let (lo, hi) = g.model.bounds();
+                    if (0..2).any(|k| lo[k] < from[k] || hi[k] > to[k]) {
+                        all.push("out of the courtyard".into());
+                    }
+                    if !all.is_empty() {
+                        let text =
+                            format!("{name} {} x {k} {pick:?}: {}", row.symbol, all.join(", "));
+                        wrong.lock().expect("no other failed").push(text);
+                    }
+                }
+            }
+        }
+    });
+    let wrong = wrong.into_inner().expect("none failed");
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// FP-BODY-1.1 and FP-ART-1.6: whatever size a row of a surface-mount form has, every solid is closed,
 /// faces outward and is within the courtyard, or the table is refused.
 #[test]
@@ -472,37 +514,11 @@ fn solids_of_unusual_tables_are_whole() {
         "FUSE-1206-LAMINATE",
         "MO-084-AC",
     ];
-    let wrong = Mutex::new(Vec::new());
-    outlines::each(&ids, |id| {
-        let own = jedec::find(id).unwrap_or_else(|| panic!("no {id}"));
-        for row in own.family().rows() {
-            let Some(d) = own.table().get(row.symbol).copied() else {
-                continue;
-            };
-            for k in [0.25, 0.5, 0.75, 1.25, 1.5, 2.0] {
-                let mut spec = Spec::from_toml(&format!("jedec = '{id}'")).expect("a spec");
-                spec.dims.set(row.symbol, d.scaled(k));
-                for pick in Pick::ALL {
-                    let Ok(g) = generate(&spec, pick, &BTreeMap::new()) else {
-                        continue;
-                    };
-                    let mut all = faults(&g);
-                    let [from, to] = g.footprint.courtyard;
-                    let (lo, hi) = g.model.bounds();
-                    if (0..2).any(|k| lo[k] < from[k] || hi[k] > to[k]) {
-                        all.push("out of the courtyard".into());
-                    }
-                    if !all.is_empty() {
-                        let text =
-                            format!("{id} {} x {k} {pick:?}: {}", row.symbol, all.join(", "));
-                        wrong.lock().expect("no other failed").push(text);
-                    }
-                }
-            }
-        }
+    let specs = ids.map(|id| {
+        let spec = Spec::from_toml(&format!("jedec = '{id}'")).expect("a spec");
+        (id, spec)
     });
-    let wrong = wrong.into_inner().expect("none failed");
-    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    expect_whole(&specs);
     // Lengths of nothing where a length of metal or room for a bend is needed.
     for (id, row, at) in [
         ("LCC-16", "L1", "dims.L1"),
@@ -511,5 +527,152 @@ fn solids_of_unusual_tables_are_whole() {
     ] {
         let error = try_make(&format!("jedec = '{id}'\ndims = {{ {row} = 0 }}")).expect_err(id);
         assert_eq!(error.at().as_deref(), Some(at), "{id}: {error}");
+    }
+}
+
+/// The same for parts with leads through the board, those without an outline of their own too.
+#[test]
+fn solids_of_unusual_tables_of_leaded_parts_are_whole() {
+    let ids = [
+        "MS-030-AF",
+        "MO-095-AA",
+        "CDIP-14",
+        "DIN0204",
+        "DO-34",
+        "DO-204AM",
+        "RESISTOR-SIP-5",
+        "ZIP-16",
+        "TO-92",
+        "TO-220-3",
+        "TO-220-3-LYING",
+        "TO-220F-4",
+        "TO-218-3",
+        "TO-126-3",
+        "TO-126-3-FACE-DOWN",
+        "TO-247-3",
+        "TO-264-3-LYING",
+        "TO-254-3",
+        "TO-254-3-FACE-DOWN",
+        "TO-274-3",
+        "MO-048-AA",
+        "MO-168-AA",
+        "GBL",
+        "TO-3",
+        "TO-39-3",
+        "LED-2MM-TOWER",
+        "LED-3MM",
+        "LED-SIDE-4.5X1.6",
+        "LED-SUPERFLUX-3MM",
+        "INDUCTOR-BASE-6028",
+    ];
+    let listed = ids.map(|id| {
+        let spec = Spec::from_toml(&format!("jedec = '{id}'")).expect("a spec");
+        (id, spec)
+    });
+    let headers = [
+        ("HDRSV", "A = 8.5, E = 5.08"),
+        ("HDRSRA", "A = 5.08, E = 8.5, F = 1.5"),
+        ("HDRRA", "A = 5.08, E = 2.54, F = 1.5, L1 = 6"),
+        (
+            "HDRBV",
+            "A = 8.8, E = 8.84, A2 = 2.35, A3 = 8.2, T = 0.85, N = 4.5",
+        ),
+        (
+            "SMHDRV",
+            "A = 9.26, E = 5.08, A1 = 0.76, S = 8.18, Lp = 1.92",
+        ),
+        (
+            "SMHDRSV",
+            "A = 9.26, E = 5.08, A1 = 0.76, S = 8.18, Lp = 1.92",
+        ),
+    ]
+    .map(|(prefix, more)| {
+        let long = if prefix == "HDRBV" { 20.3 } else { 12.7 };
+        let text = format!(
+            "family = {{ type = 'header', prefix = '{prefix}', rows = 2, pins = 5 }}\n\
+             dims = {{ e = 2.54, e1 = 2.54, b = 0.64, D = {long}, {more} }}"
+        );
+        (prefix, Spec::from_toml(&text).expect("a spec"))
+    });
+    let named = crate::common::IPC_NAMES.iter().filter_map(|name| {
+        let found = footprint_tools::lookup::find(name).expect("a name");
+        let spec = found.into_iter().next()?.spec;
+        let leaded = matches!(
+            spec.family,
+            Some(
+                Family::Axial { .. }
+                    | Family::Radial { .. }
+                    | Family::DualInLine { .. }
+                    | Family::SingleInLine { .. }
+                    | Family::RoundCan { .. }
+                    | Family::Header { .. }
+                    | Family::TestPoint { .. }
+            )
+        );
+        leaded.then_some((*name, spec))
+    });
+    let all: Vec<(&str, Spec)> = (listed.into_iter().chain(headers)).chain(named).collect();
+    expect_whole(&all);
+}
+
+/// FP-VAL-4.10: sizes of parts with leads through the board that no part can have, each by its row.
+#[test]
+fn leaded_parts_that_cannot_exist_are_refused_by_the_row() {
+    let socket = |prefix: &str, more: &str| {
+        format!(
+            "family = {{ type = 'header', prefix = '{prefix}', rows = 2, pins = 5 }}\n\
+             dims = {{ e = 2.54, b = 0.64, A = 8.5, {more} }}"
+        )
+    };
+    for (text, at) in [
+        ("jedec = 'DO-41'\ndims = { D = 0.6 }".to_owned(), "dims.D"),
+        (
+            "family = { type = 'axial', prefix = 'CAPAR' }\ndims = { b = 0.6, L = 6, W = 2.5, T = 0.5 }"
+                .to_owned(),
+            "dims.T",
+        ),
+        ("jedec = 'TO-3'\ndims = { Q = 8 }".to_owned(), "dims.Q"),
+        ("jedec = 'TO-3'\ndims = { D = 50 }".to_owned(), "dims.D"),
+        (socket("HDRSV", "D = 10"), "dims.D"),
+        (socket("HDRSV", "E = 3"), "dims.E"),
+        (socket("SMHDRV", "S = 3"), "dims.S"),
+        ("jedec = 'TO-252-3'\ndims = { E = 5 }".to_owned(), "dims.E"),
+        (
+            "family = { type = 'gull_wing_dual', pins = 8 }\n\
+             dims = { e = 1.27, b = 0.4, L = 0.6, E = 6, E1 = 3.9, D = 4.9, A = 1.7, D3 = 5.5, E3 = 2 }"
+                .to_owned(),
+            "dims.D3",
+        ),
+    ] {
+        let error = try_make(&text).expect_err(&text);
+        assert_eq!(error.at().as_deref(), Some(at), "{text}: {error}");
+    }
+}
+
+/// FP-FAM-8.5: a hole that the end of the plastic or a notch runs through is open there, as the
+/// plastic is.
+#[test]
+fn a_hole_at_the_edge_of_the_plastic_is_a_notch() {
+    let g = make("jedec = 'TO-220-3'\ndims = { H1 = 3.2 }");
+    let (body, flange) = (solid(&g, "body"), solid(&g, "flange"));
+    assert!(faults(&g).is_empty(), "{:?}", faults(&g));
+    let end = body.bounds().1[2];
+    // The end of the plastic is open in the middle, and the hole of the metal goes on in it.
+    let points = body.vertices.iter().filter(|v| near(v[2], end));
+    let nearest = points.map(|v| v[0].abs()).fold(f64::INFINITY, f64::min);
+    assert!(nearest > 1.0, "{nearest}");
+    assert!(flange.holes.iter().any(|h| !h.is_empty()));
+}
+
+/// FP-BODY-6.4: a lamp too low for a cup and its posts has none, and a note says so.
+#[test]
+fn a_lamp_too_low_for_its_metal_gets_a_note() {
+    for (high, noted) in [(5.3, false), (0.4, true)] {
+        let g = make(&format!(
+            "jedec = 'LED-3MM'\ndims = {{ A = {high}, A1 = 0 }}"
+        ));
+        assert_eq!(has_note(&g, codes::NO_ROOM_INSIDE), noted, "{high}");
+        assert_eq!(g.model.solids.iter().any(|s| s.name == "cup"), !noted);
+        assert!(faults(&g).is_empty(), "{:?}", faults(&g));
     }
 }

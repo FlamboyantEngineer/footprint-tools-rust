@@ -16,6 +16,7 @@ pub(super) const NOISE: f64 = 1e-6;
 pub(super) fn check(family: &Family, d: &Dims) -> Result<(), Error> {
     let row = |count: usize| Row { d, count };
     let value = |symbol: &str| d.get(symbol).map(|v| v.nominal());
+    metal_in_top(family, d)?;
     match family {
         Family::Chip { .. } => ends(d, ["t", "t"], "L"),
         Family::MoldedFlat { prefix } => {
@@ -95,6 +96,30 @@ pub(super) fn check(family: &Family, d: &Dims) -> Result<(), Error> {
         | Family::Standoff { .. }
         | Family::Custom { .. } => Ok(()),
     }
+}
+
+/// Metal in the top of a molded body, for a heat sink, is not larger than that.
+fn metal_in_top(family: &Family, d: &Dims) -> Result<(), Error> {
+    let across = match family {
+        Family::GullWingDual { .. } | Family::GullWingQuad { .. } => "E1",
+        Family::NoLeadDual { .. } | Family::NoLeadQuad { .. } => "E",
+        _ => return Ok(()),
+    };
+    for (metal, body) in [("D3", "D"), ("E3", across)] {
+        let (Some(size), Some(room)) = (d.get(metal), d.get(body)) else {
+            continue;
+        };
+        let (size, room) = (size.nominal(), room.nominal());
+        if size > room + NOISE {
+            let (name, side) = (d.key(metal), d.key(body));
+            let text = format!(
+                "the metal in the top, {size:.3} mm ({name}), is larger than the body, {room:.3} mm \
+                 ({side})"
+            );
+            return too_large(d, metal, text);
+        }
+    }
+    Ok(())
 }
 
 /// The rows of the lengths of the first terminal, which can have its own, and of the `other` one.

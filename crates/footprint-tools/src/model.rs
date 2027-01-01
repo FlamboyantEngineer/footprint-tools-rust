@@ -1171,7 +1171,9 @@ fn lead_solid(name: &str, color: Rgba, lead: &Lead, body: &Body) -> Option<Solid
                 let s0 = s0.min(back);
                 let mut profile = vec![[s0, 0.0], [*tip, 0.0], [*tip, *thickness]];
                 profile.extend([[rise, *thickness], [rise, top], [back, top]]);
-                profile.extend([[back, *thickness], [s0, *thickness]]);
+                if s0 < back {
+                    profile.extend([[back, *thickness], [s0, *thickness]]);
+                }
                 return Some(plan_sweep(name, color, *side, *along, *width, &profile));
             }
             let Area { lo, hi } = plan_box(*side, [s0, *tip], *along, *width);

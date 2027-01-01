@@ -77,7 +77,10 @@ anything is made from it, and what is made before it is drawn. For `explicit`, s
   (`single_in_line` and `radial`) and `custom`.
 - **FP-VAL-4.10** Sizes of through-hole parts that exclude each other are an error at the row that is too
   small or too large: `E1` of a socket or an oscillator, `D` of a dipped array, `A` of a right-angle header,
-  and `D1` and `e` of a round can, see [FAMILIES.md](FAMILIES.md#8-through-hole-forms).
+  `D1` and `e` of a round can, `D`, `W` or `T` of an axial part thinner than its leads, `D` or `Q` of a can on a
+  rhombic flange, `D` and `E` of a header socket that does not cover its contacts, and `S` of a header whose leads
+  end beside its pins, see [FAMILIES.md](FAMILIES.md#8-through-hole-forms). The same holds for `E` of a `tab` shorter than its
+  body with the tab, and for metal in the top, `D3` and `E3`, larger than the body. Nominal values decide.
 
 - **FP-VAL-4.11** `body.parting` is not negative and not above the largest body.
 - **FP-VAL-4.12** An error about the room for a land beside the exposed pad names `D2` or `E2`, or

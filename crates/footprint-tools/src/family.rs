@@ -505,7 +505,8 @@ fn molded_body(d: &Dims, pick: Pick, o: &Options, x: f64, y: f64, z0: f64) -> Bo
     let draft = (o.body.draft).unwrap_or_else(|| slant([x, y], [z0, parting, top]));
     // Metal that shows in the top, for a heat sink.
     let metal = d.get("D3").zip(d.get("E3")).map(|(along, across)| {
-        let (hx, hy) = (across.pick(pick) / 2.0, along.pick(pick) / 2.0);
+        let hx = across.pick(pick).min(x) / 2.0;
+        let hy = along.pick(pick).min(y) / 2.0;
         let shape = forms::block(
             [-hx, -hy, top - (0.1 * (top - z0)).min(0.1)],
             [hx, hy, top + SHOWN],
@@ -814,6 +815,14 @@ fn no_lead(d: &Dims, pick: Pick, o: &Options, sides: &[(Side, usize)]) -> Result
         hundredths(height)
     );
     let exposed = exposed_pad(d, pick, o, &body, n, true)?;
+    if let Some([low, high]) = exposed.as_ref().and_then(|(_, m)| slug::reach(m, &body)) {
+        body.reach_to([low, high]);
+    }
+    for (side, count) in sides {
+        let outer = f64::midpoint((*count as f64 - 1.0) * pitch, b.pick(pick));
+        let far = side.along().map(|k| (k * outer).abs());
+        body.reach_to([far.map(|v| -v), far]);
+    }
     let reads_down = !quad && dy.nominal() > ex.nominal();
     Ok(Raw {
         exposed,
@@ -1331,6 +1340,7 @@ fn molded_flat(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Raw, E
                 body_bottom: body.z0,
             }
         };
+        body.reach_to([[body.at[0], -width / 2.0], [body.at[0], width / 2.0]]);
         let place = place(width);
         let land = Land {
             center: place.at((pair.pitch() - more) / 2.0),

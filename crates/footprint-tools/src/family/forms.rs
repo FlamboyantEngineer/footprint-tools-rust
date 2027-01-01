@@ -31,7 +31,13 @@ pub(super) fn stepped(place: Place, ends: [f64; 3], halves: [f64; 2], thickness:
         (inner, near),
     ];
     let at = |(s, w)| place.side.at(s, w + place.along);
-    let mut ring: Vec<[f64; 2]> = line.into_iter().map(at).collect();
+    // All of it can have the outer width.
+    let all = if shoulder > inner + 1e-6 {
+        &line[..]
+    } else {
+        &line[2..6]
+    };
+    let mut ring: Vec<[f64; 2]> = all.iter().copied().map(at).collect();
     ring.dedup();
     Shape::Prism {
         ring,

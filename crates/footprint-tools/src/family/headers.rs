@@ -373,6 +373,35 @@ pub(super) fn header(
         );
         return refuse(d, "A", message);
     }
+    if kind.socket {
+        // Its contacts are in openings of the housing.
+        let along = ("D", (pins - 1) as f64 * e);
+        let beside = ("E", (rows - 1) as f64 * across);
+        for (symbol, span) in [Some(along), (!kind.right_angle).then_some(beside)]
+            .into_iter()
+            .flatten()
+        {
+            let (room, least) = (sizes.get(symbol).nominal(), span + b.nominal());
+            if room < least - 1e-6 {
+                let message = format!(
+                    "{} is {room:.3} mm, and the contacts take {least:.3} mm there",
+                    d.key(symbol)
+                );
+                return refuse(d, symbol, message);
+            }
+        }
+    }
+    if kind.on_board {
+        // Beside the pins there is room for the bend.
+        let (span, least) = (sizes.get("S").nominal(), 2.0 * (last + b.nominal()));
+        if span < least - 1e-6 {
+            let message = format!(
+                "{} is {span:.3} mm, and the leads end beside the pins only from {least:.3} mm on",
+                d.key("S")
+            );
+            return refuse(d, "S", message);
+        }
+    }
     let mut package = house.body()?;
     // Where the pins of a header begin and end, at each height or depth.
     let ends = house.ends();
@@ -637,7 +666,7 @@ impl House<'_> {
         let last = self.sizes.count[1] as f64 / 2.0 * e - e;
         let gaps = along_positions(self.sizes.count[1] - 1, e);
         let mut side = vec![[hx - cut, -hy], [hx, cut - hy]];
-        for g in gaps.filter(|_| last < hy - cut) {
+        for g in gaps.filter(|_| last < hy - 2.0 * cut) {
             side.extend([[hx, g - cut], [hx - cut, g], [hx, g + cut]]);
         }
         side.extend([[hx, hy - cut], [hx - cut, hy]]);
@@ -671,12 +700,17 @@ impl House<'_> {
             )
             .collect();
         let deep = if right { x } else { top - base };
+        // The openings leave a wall around and between them.
+        let (rows, pins) = (self.last, (self.sizes.count[1] as f64 - 1.0) / 2.0 * e);
+        let wall = if right { (top - base) / 2.0 } else { x / 2.0 } - rows;
+        let room = (1.8 * wall.min(y / 2.0 - pins)).min(0.9 * e.min(across));
+        let openings = if room > 0.0 { openings } else { Vec::new() };
         Shape::Socket {
             min: [-x / 2.0, -y / 2.0, base],
             max: [x / 2.0, y / 2.0, top],
             front: right.then_some(self.way),
             openings,
-            wide: [0.6 * e.min(across), 1.35 * self.sizes.get("b").nominal()],
+            wide: [0.6 * e.min(across), 1.35 * self.sizes.get("b").nominal()].map(|w| w.min(room)),
             deep: [0.2 * e, 0.8 * deep],
             // Those of the usual header, whatever the tails of the socket are.
             mating: Some(Mating {

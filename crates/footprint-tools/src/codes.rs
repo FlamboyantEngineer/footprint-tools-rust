@@ -34,7 +34,7 @@ pub const BODY_HELD: &str = "footprint.body.held";
 pub const PADS_OVERLAP: &str = "footprint.lands.overlap";
 /// The sign of the polarity has no place on the silkscreen.
 pub const POLARITY_LEFT_OUT: &str = "footprint.silkscreen.polarity-left-out";
-/// The package has no room for the usual die, so nothing is drawn inside.
+/// The package has no room for the usual die or the metal of a lamp, so nothing is drawn inside.
 pub const NO_ROOM_INSIDE: &str = "footprint.inside.no-room";
 /// What is drawn inside the package differs from what was asked, or is a guess.
 pub const INSIDE: &str = "footprint.inside.note";

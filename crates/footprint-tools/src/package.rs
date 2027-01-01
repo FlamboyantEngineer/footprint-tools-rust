@@ -1268,6 +1268,18 @@ impl Body {
         [lo, hi]
     }
 
+    /// Counts a part that lies between two corners in plan to what sticks out of the body, if it does.
+    pub(crate) fn reach_to(&mut self, [low, high]: [[f64; 2]; 2]) {
+        let [from, to] = self.envelope();
+        if (0..2).any(|k| low[k] < from[k] - 1e-6 || high[k] > to[k] + 1e-6) {
+            let all = self.reach.unwrap_or([low, high]);
+            self.reach = Some([
+                [all[0][0].min(low[0]), all[0][1].min(low[1])],
+                [all[1][0].max(high[0]), all[1][1].max(high[1])],
+            ]);
+        }
+    }
+
     /// The bounds in plan of the body and what sticks out of it.
     pub fn envelope(&self) -> [[f64; 2]; 2] {
         let half = [self.x / 2.0, self.y / 2.0];

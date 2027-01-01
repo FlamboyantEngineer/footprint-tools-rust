@@ -1750,6 +1750,16 @@ pub(super) fn tab(
     };
     let (tx, ty) = (d.need("E2")?, d.need("D2")?);
     let out = d.or("L3", Dim::basic(0.0));
+    if bx.nominal() + out.nominal() > e.nominal() + NOISE {
+        let message = format!(
+            "{} is {:.3} mm, less than the body with its tab, {:.3} mm long ({})",
+            d.key("E"),
+            e.nominal(),
+            bx.nominal() + out.nominal(),
+            d.key("E1")
+        );
+        return too_large(d, "E", message);
+    }
     let c = d.or("c", Dim::range(0.4, 0.6));
     let gull = Ipc::new(LeadFamily::GullWing, o.ipc);
     // The tab: its solderable metal all around by the lug's margin.
@@ -1794,6 +1804,9 @@ pub(super) fn tab(
         return Err(Error::Invalid("a tabbed package is molded".into()));
     };
     let shoulder = (d.get("b2").zip(d.get("L2"))).map(|(w, l)| [w.pick(pick), l.pick(pick)]);
+    let wide = shoulder.map_or(0.0, |[w, _]| w).max(b.pick(pick));
+    let row = f64::midpoint((pins - 1) as f64 * pitch, wide);
+    body.reach_to([[body.at[0], -row], [body.at[0], row]]);
     let mut slots = Vec::new();
     for along in along_positions(pins, pitch) {
         let id = (slots.len() + 1).to_string();

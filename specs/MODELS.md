@@ -193,7 +193,8 @@ files have the true surfaces: cylinders, balls and tori.
   through show the lead frame, `frame_1` onwards. In a through-hole lamp of any lens shape the light is in the
   middle of a round reflecting `cup`, on its axis: `chip_1`, or one chip for each colour. The cup is on
   the lead of pin 1, the cathode, or on pin 2 of a lamp with 3 or 4 leads in a row, and touches no other
-  lead. Where the lamp shines to the side, so does the cup.
+  lead. Where the lamp shines to the side, so does the cup. A lamp too low for them is drawn without, with
+  the note `codes::NO_ROOM_INSIDE`.
 - **FP-BODY-6.5** `CAPPRD` has a sleeve rolled in around the seal, a metal `top` inside its edge, with
   the score lines of a `vent` above 6 mm, and a stripe with minus signs, `minus_1` onwards, over pin 2.
   The can of a `CAPAE` is bare. Discs have rounded edges and a `coating` down their leads,

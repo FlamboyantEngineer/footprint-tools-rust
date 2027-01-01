@@ -277,3 +277,7 @@ sharper. The picture itself has at most 4096 a side. `Document::with_limits` set
 - `pdf::Document::file_bytes` gives `BadFile` for a file that is cut off or packed in an unknown way.
 - `datasheet::same_revision` knows `REV0` and `RevB`.
 - `fptool` refuses an empty `--model`, and a `--lib` that is empty or names a folder. `extract --out` makes the folder.
+- Unusual but possible sizes of parts with leads through the board make closed solids within the courtyard: a low standoff,
+  thick wires, short leads, a hole at the end of the plastic of a TO-220, a low lamp and a short socket. What no part can have is
+  refused by its row: an axial body thinner than its leads, a socket shorter than its contacts, a TO-3 wider than long, a `tab` with
+  a span (`E`) under that of its body, and metal in the top larger than the body.

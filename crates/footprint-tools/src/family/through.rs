@@ -323,6 +323,22 @@ pub(super) fn axial(
         None => (d.need("W")?, d.need("T")?),
     };
     let is_round = d.get("D").is_some();
+    for (symbol, v) in if is_round {
+        vec![("D", w)]
+    } else {
+        vec![("W", w), ("T", t)]
+    } {
+        if v.nominal() < b.nominal() - 1e-6 {
+            let message = format!(
+                "the body, {} {:.3} mm, is thinner than its leads of {:.3} mm ({})",
+                d.key(symbol),
+                v.nominal(),
+                b.nominal(),
+                d.key("b")
+            );
+            return refuse(d, symbol, message);
+        }
+    }
     let [straight, radius] = bend(b.maximum());
     let needed = if vertical {
         w.maximum() / 2.0 + 1.5 * b.maximum() + 0.2
@@ -428,6 +444,8 @@ pub(super) fn axial(
         let turn = (radius + wire / 2.0)
             .min(0.9 * (half - lp / 2.0))
             .min(0.9 * z.max(0.1));
+        // Far enough in for the bend to go around the wire.
+        let into = into.min(half - 0.6 * wire);
         let leads = [-1.0, 1.0].map(|k| {
             let line = bent(&[[into, z], [half, z], [half, down]], turn);
             let shape = rod([0.0; 2], [k, 0.0], &line, round);
@@ -497,6 +515,9 @@ fn lamp_foot(d: &Dims, pick: Pick, dia: f64) -> Foot {
     }
 }
 
+/// A lamp that leaves less height than this for the metal inside of it is drawn without, mm.
+const LEAST_FRAME: f64 = 0.2;
+
 /// How high the stops on the leads of a lamp are.
 const STOP: f64 = 0.5;
 
@@ -510,6 +531,7 @@ pub(super) fn radial(
     if !(2..=4).contains(&pins) {
         return invalid(format!("a radial part has 2 to 4 leads, not {pins}"));
     }
+    let mut notes = Vec::new();
     let (b, e, a) = (d.need("b")?, d.need("e")?, d.need("A")?);
     let s = e.nominal();
     let pin = Pin::of(b, d.get("c"));
@@ -668,8 +690,11 @@ pub(super) fn radial(
             let from = z0 + (0.25 * low).max(0.05);
             if let Some(a) = across {
                 parts.extend(lamps::square_frame([s, a], [enter, enter + 0.4]));
-            } else {
+            } else if up - from > LEAST_FRAME {
                 parts.extend(rounds::lead_frame(&at, thick, [from, up], 0.5 * lp));
+            } else {
+                let text = "the lamp is too low for the metal inside of it, which is left out";
+                notes.push(Diagnostic::warning(codes::NO_ROOM_INSIDE, text));
             }
         }
     } else if round.is_some() {
@@ -744,7 +769,6 @@ pub(super) fn radial(
         far if z0 >= 1.0 && far > within + 0.1 => within / far,
         _ => 1.0,
     };
-    let mut notes = Vec::new();
     let hole = plated(o, pin, [s, across.unwrap_or(f64::INFINITY)], &mut notes);
     // Where the leads were cut from their frame they are wider, and stop above the board.
     let stop = d
@@ -765,7 +789,7 @@ pub(super) fn radial(
             )
         })
         .collect();
-    let body = Body {
+    let mut body = Body {
         parts,
         panels: Some(panels),
         outline: look,
@@ -774,6 +798,10 @@ pub(super) fn radial(
         sides: (!lamp).then_some([12, 24]),
         ..Body::new(size, z0, top, PARTS)
     };
+    if let Some(wide) = stop {
+        let far = [s.max(2.0 * places[pins - 1]) / 2.0 + wide / 2.0, 0.0];
+        body.reach_to([far.map(|v| -v), far]);
+    }
     let size = if round.is_some() {
         format!("D{}", hundredths(l.nominal()))
     } else {
@@ -825,10 +853,16 @@ pub(super) fn boxed(x: f64, y: f64, z0: f64, z1: f64) -> Body {
 /// each row of `count`, and bars between the two.
 fn open_frame(body: &mut Body, [row, e]: [f64; 2], count: usize) {
     let (hx, hy) = (body.x / 2.0, body.y / 2.0);
+    let last = (count as f64 - 1.0) / 2.0 * e;
     // A rail reaches as far inside its row as outside it.
     let inner = row - hx;
     let deep = 0.7 * (body.z1 - body.z0);
     if hx <= row / 2.0 + 0.3 || inner < 0.5 {
+        return;
+    }
+    // The openings leave a wall on all sides.
+    let room = 1.8 * (hx - row / 2.0).min(hy - last);
+    if room <= 0.0 {
         return;
     }
     let mut parts = Vec::new();
@@ -842,7 +876,7 @@ fn open_frame(body: &mut Body, [row, e]: [f64; 2], count: usize) {
             openings: along_positions(count, e)
                 .map(|y| [k * row / 2.0, k * y])
                 .collect(),
-            wide: [0.6 * e, 0.3 * e],
+            wide: [0.6 * e, 0.3 * e].map(|w| w.min(room)),
             deep: [0.2 * e, deep],
             mating: None,
         };
@@ -867,7 +901,7 @@ fn open_frame(body: &mut Body, [row, e]: [f64; 2], count: usize) {
     let sides = body.panels_first(Face::Right).into_iter();
     body.panels = Some(sides.filter(|p| p.face != Face::Top).collect());
     // On the rail, between its end and the first opening.
-    body.mark = Some([-(row / 2.0 + inner) / 2.0, hy - 0.2 * e]);
+    body.mark = Some([-(row / 2.0 + inner) / 2.0, hy - (0.2 * e).max(0.5)]);
 }
 
 /// Makes a box the metal case of an oscillator: a can with rounded edges on a plate that stands out
@@ -1066,6 +1100,10 @@ pub(super) fn dual_in_line(
         }
         Exit::Shouldered | Exit::Plain => vec![[line, z0 + 0.05]],
     };
+    // Where the standoff is too low for the step, the shoulder stands on the board beside the hole.
+    let low = exit == Exit::Bent && 0.95 * z0 < 1.1 * thick;
+    let end_at = if low { line } else { row / 2.0 };
+    let aside = if low { 0.0 } else { aside };
     // A bend that goes straight on says nothing.
     if aside < 1e-9 && path.len() > 1 {
         path.pop();
@@ -1080,7 +1118,7 @@ pub(super) fn dual_in_line(
             path.push([row / 2.0, upright]);
         }
     }
-    path.push([row / 2.0, 0.0]);
+    path.push([end_at, 0.0]);
     let mut slots = Vec::new();
     for k in [-1.0, 1.0] {
         for (i, along) in along_positions(pins / 2, e).enumerate() {
@@ -1296,21 +1334,12 @@ pub(super) fn single_in_line(
             )];
         }
         // Bent out from the row of the body to its own hole.
-        // Where the standoff is low, the bends still are as far over the board and from the end as
-        // the pin is thick there.
         let half = match section {
             Section::Round(d) => d / 2.0,
             Section::Flat { thickness, .. } => thickness / 2.0,
         };
         let z = (0.3 * z0).max(half);
-        let over = (z + far).min(0.8 * z0).max(z + 0.1 * z0);
-        let bend = half * (far.atan2(over - z) / 2.0).tan();
-        let line = vec![
-            [0.0, down],
-            [0.0, z],
-            [far, over],
-            [far, (z0 + 0.05).max(over + 1.05 * bend)],
-        ];
+        let line = stepped_out([down, z, (z + far).min(0.8 * z0), z0], far, half);
         // The wide side of a flat pin lies along the row, whichever way it is bent.
         let section = match section {
             Section::Flat { width, thickness } if to[0].abs() > to[1].abs() => Section::Flat {
@@ -1333,6 +1362,21 @@ pub(super) fn single_in_line(
         notes,
         ..Raw::new(slots, package, courtyard(o), stem)
     })
+}
+
+/// The line of a pin from its tip up to the height `low`, out by `far` to the height `high`, and up into
+/// its body, which begins at `start`. Where that is low, the bends still are as far over the board and
+/// from the end as `half` the thickness of the pin needs.
+pub(super) fn stepped_out(
+    [down, low, high, start]: [f64; 4],
+    far: f64,
+    half: f64,
+) -> [[f64; 2]; 4] {
+    let low = low.max(half);
+    let high = high.max(low + 0.1 * start);
+    let bend = half * (far.atan2(high - low) / 2.0).tan();
+    let top = (start + 0.05).max(high + 1.05 * bend);
+    [[0.0, down], [0.0, low], [far, high], [far, top]]
 }
 
 /// Makes the body of a single in line package one dipped in resin, which runs down over the
@@ -1496,6 +1540,31 @@ fn rhombic(d: &Dims, pick: Pick, o: &Options, prefix: &str, e: Dim) -> Result<Ra
     if half <= 0.0 || end <= hole.maximum() / 2.0 || top <= z0 {
         return invalid("the flange E does not reach past the screws Q, or A is not above A1");
     }
+    // It is narrower around the screws than in its middle.
+    if dia.nominal() > e.nominal() + 1e-6 {
+        let message = format!(
+            "the flange is {:.3} mm wide ({}) and only {:.3} mm long ({})",
+            dia.nominal(),
+            d.key("D"),
+            e.nominal(),
+            d.key("E")
+        );
+        return refuse(d, "D", message);
+    }
+    let rounding = e.nominal() - screws.nominal();
+    if rounding > dia.nominal() + 1e-6 {
+        let message = format!(
+            "the ends of the flange, {:.3} mm long ({}), are {rounding:.3} mm wide around screws \
+             {:.3} mm apart ({}), and its middle is only {:.3} mm wide ({})",
+            e.nominal(),
+            d.key("E"),
+            screws.nominal(),
+            d.key("Q"),
+            dia.nominal(),
+            d.key("D")
+        );
+        return refuse(d, "Q", message);
+    }
     let ring = around_circles(&[
         ([0.0; 2], wide / 2.0),
         ([half, 0.0], end),
@@ -1527,11 +1596,12 @@ fn rhombic(d: &Dims, pick: Pick, o: &Options, prefix: &str, e: Dim) -> Result<Ra
     let can = can.min(wide);
     let mut panels = vec![Panel::flat(Face::Top, at(top), [0.75 * can, 0.5 * can])];
     panels.extend(Panel::around([0.0; 2], can / 2.0, [rim, top]));
+    let broad = wide.max(2.0 * end);
     let package = Body {
         parts,
         panels: Some(panels),
         outline: Outline::Ring(ring),
-        ..Body::new([long, wide], z0, top, PARTS)
+        ..Body::new([long.max(wide), broad], z0, top, PARTS)
     };
     let stem = format!(
         "{prefix}{}P{}X{}X{}-{{n}}{{f}}",

@@ -998,7 +998,7 @@ impl Solid {
     /// A section that follows a line in an upright plane, with mitred joints. `across` is the
     /// level unit vector square to that plane; the section is a convex polygon,
     /// counter-clockwise, its first axis along `across`. A `round` one of this radius shades
-    /// smoothly, and so do the bends of either. A bend too tight for the thickness of a flat one is a
+    /// smoothly, and so do the bends of either. A bend too tight for the thickness of the section is a
     /// plain corner. Points on the same place count once; a line without length gives no faces.
     pub fn tube(
         name: &str,
@@ -1029,9 +1029,11 @@ impl Solid {
         let mut runs = directions(&line);
         let up = |run: P3| cross(run, across);
         let mut bends = bends(&line, &runs, across);
-        if round.is_none() && bends.iter().any(|b| b.radius < half + LEAST_INNER) {
+        // A round section does not turn about a line that it reaches over.
+        let least = round.map_or(half + LEAST_INNER, |r| 1.01 * r);
+        if bends.iter().any(|b| b.radius < least) {
             for bend in bends.iter().rev() {
-                if bend.radius < half + LEAST_INNER {
+                if bend.radius < least {
                     let corner = corners(&line, &runs, bend);
                     line.splice(bend.first..=bend.last, corner);
                 }
@@ -1039,8 +1041,6 @@ impl Solid {
             runs = directions(&line);
             bends = self::bends(&line, &runs, across);
         }
-        // A round section does not turn about a line that it reaches over.
-        bends.retain(|bend| round.is_none_or(|r| bend.radius > 1.01 * r));
         for (i, p) in line.iter().enumerate() {
             let (a, b) = (
                 up(runs[i.saturating_sub(1)]),
