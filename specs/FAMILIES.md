@@ -55,6 +55,10 @@ rows with a label for a form.
 - **FP-FAM-1.8** `custom` has no positions. Its pads are those of [`pins.extra`](PIN-MAP.md#3-extra-pads).
   Without extra pads or an exposed pad, the mechanical body retains its artwork, mounting holes
   and model. It has no pin 1 mark on the footprint or model.
+- **FP-FAM-1.9** The nominal terminals of a part do not touch: `b` is less than the pitch, and two terminals across
+  from each other are shorter together than the part. The corners of an `LCC` count too, and its terminals end
+  before them. A table that breaks this is an error that names the row. The largest values may meet: then the lands
+  and the model give way.
 
 ## 2. Bodies
 

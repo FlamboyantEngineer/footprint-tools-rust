@@ -407,6 +407,7 @@ pub(super) fn flange(
     // To the faces of the leads that are nearer to the back, and from those to their middle.
     let near = d.or("Q", Dim::basic(0.55 * a.nominal() - 0.5 * c.nominal()));
     let lying = mount != Mount::Standing;
+    super::apart::not_zero(d, "L1")?;
     let lead = d.or("L1", Dim::basic(if lying { 3.8 } else { 2.5 }));
     let stagger = ["e2", "e1"].map(|s| -d.get(s).map_or(0.0, |v| v.nominal()));
     let frame = Frame {

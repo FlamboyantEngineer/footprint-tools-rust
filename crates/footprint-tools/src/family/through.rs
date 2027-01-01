@@ -1167,6 +1167,10 @@ pub(super) fn single_in_line(
         return invalid("the height A is not above the standoff A1");
     }
     let stagger = d.get("e1").map_or(0.0, |v| v.nominal());
+    if stagger > 0.0 || d.get("e2").is_some() {
+        // The pins need some height for their bends.
+        super::apart::not_zero(d, "A1")?;
+    }
     // From the flat front to the pins as they leave the body.
     let depth = by.nominal();
     // A flat one narrows to its front, where it is marked, and has its pins near its back.

@@ -31,7 +31,8 @@ anything is made from it, and what is made before it is drawn. For `explicit`, s
 - **FP-VAL-2.1** Every number of a spec is finite and at most 1000 in size, millimetres or degrees.
 - **FP-VAL-2.2** The rows a family can read ascend from minimum over nominal to maximum and are at least
   0.001 mm. `A1` may be 0, except on a BGA, and so may the offsets `Q`, `F`, `e1` and `e2`
-  and the reach `t1` of a terminal over a chip.
+  and the reach `t1` of a terminal over a chip. The `L1` of a `flange` and of an `LCC` is a length of metal, and the
+  `A1` of a `single_in_line` whose pins are bent the room for the bends: those are at least 0.001 mm.
 - **FP-VAL-2.3** Drills, lead heights and widths, marking heights, the pin 1 dot, paste windows and
   bottom terminals are at least 0.001 mm.
 - **FP-VAL-2.4** Radii, chamfers, `mask_defined`, `silk_width`, `silk_clearance` and `draft` are not
@@ -73,5 +74,5 @@ anything is made from it, and what is made before it is drawn. For `explicit`, s
 
 - Pads with the same number are not reported.
 - A row that no family reads is checked for its size only, not for its order.
-- Whether dimensions suit each other otherwise (a pitch wider than the lead, a foot longer than the
-  lead stands out) is not checked.
+- Whether dimensions suit each other otherwise (a foot longer than the lead stands out) is not checked. For terminals
+  that touch, see [FAMILIES.md](FAMILIES.md#1-positions).

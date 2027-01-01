@@ -4,6 +4,7 @@
 //! datasheet draws them, and do not depend on the pick. Leads and the body use the picked values,
 //! so the min, nominal and max models share one footprint.
 
+mod apart;
 mod castellated;
 mod cover;
 mod feedthrough;
@@ -200,6 +201,7 @@ impl Options<'_> {
 /// # Errors
 /// When the table lacks a symbol the family needs, or the counts do not make sense.
 pub fn generate(family: &Family, d: &Dims, pick: Pick, o: &Options) -> Result<Raw, Error> {
+    apart::check(family, d)?;
     let mut raw = lay_out(family, d, pick, o)?;
     if o.drawn.is_none() {
         part_neighbours(&mut raw, o.settings.least_gap());
@@ -502,6 +504,16 @@ fn molded_body(d: &Dims, pick: Pick, o: &Options, x: f64, y: f64, z0: f64) -> Bo
         pin1_chamfer: o.body.pin1_chamfer.unwrap_or(0.0),
         parts: metal.into_iter().collect(),
         ..Body::new([x, y], z0, top, BodyKind::Molded { parting, draft })
+    }
+}
+
+/// The top of metal on the board, `top` high: into the body where that stands higher, as the terminals
+/// beside it go.
+fn up_to(body: &Body, top: f64) -> f64 {
+    if top > body.z0 {
+        top
+    } else {
+        body.z0 + crate::model::overlap(body)
     }
 }
 
@@ -1004,10 +1016,8 @@ fn exposed_pad(
     let (px, py) = (e2.pick(pick) / 2.0, d2.pick(pick) / 2.0);
     // Under a leaded body the metal is flush with the plastic, and stands out just enough to show.
     let (z0, z1) = if no_lead {
-        (
-            0.0,
-            d.or("A3", Dim::basic(0.2)).pick(pick).min(body.z1 * 0.9),
-        )
+        let top = d.or("A3", Dim::basic(0.2)).pick(pick).min(body.z1 * 0.9);
+        (0.0, up_to(body, top))
     } else {
         (
             (body.z0 - SHOWN).clamp(0.0, HIGHEST_PAD),
