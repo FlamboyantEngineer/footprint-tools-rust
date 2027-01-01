@@ -8,11 +8,12 @@ use crate::area;
 use crate::dim::Pick;
 use crate::family::{Raw, Slot, bga_row_index, corners, shape_of};
 use crate::package::{
-    APART, Aperture, Body, HoleSlot, Land, LandShape, Lead, NO_RING, Package, Pin, Side,
+    APART, Aperture, Body, HoleSlot, Land, LandShape, Lead, NO_RING, Package, Pin, Shape, Side,
+    half_width,
 };
 use crate::plan;
 use crate::spec::{
-    Corners, CustomPad, Family, LeadJoin, PadJoin, PinMap, Settings, Terminal, ViaGrid, Vias,
+    Corners, CustomPad, Family, LeadJoin, Merge, PadJoin, PinMap, Settings, Terminal, ViaGrid, Vias,
 };
 use crate::validate::MAX_PER_PAD;
 use crate::{Error, codes};
@@ -88,18 +89,8 @@ pub(crate) fn present<'a>(
     })
 }
 
-/// Builds the pins from the family's positions. `thickness` is that of bottom terminals. The diagnostics
-/// are notes for the author of the spec.
-///
-/// # Errors
-/// When the pin map names positions that do not exist or `numbers` has the wrong length.
-pub fn apply(
-    raw: &Raw,
-    map: &PinMap,
-    pick: Pick,
-    thickness: f64,
-    settings: &Settings,
-) -> Result<(Vec<Pin>, Vec<Diagnostic>), Error> {
+/// The pins of the family's positions, numbered and merged, and notes for the author of the spec.
+fn joined_pins(raw: &Raw, map: &PinMap) -> Result<(Vec<Pin>, Vec<Diagnostic>), Error> {
     let ids: HashSet<&str> = raw.slots.iter().map(|s| s.id.as_str()).collect();
     let check = |id: &str, what: &str| {
         if ids.contains(id) {
@@ -213,7 +204,10 @@ pub fn apply(
         };
         let leads: Vec<Lead> = match m.leads {
             LeadJoin::Separate => members.iter().map(|x| x.lead.clone()).collect(),
-            LeadJoin::Fused => fuse(&members),
+            LeadJoin::Fused => fuse(&members).unwrap_or_else(|| {
+                notes.push(kept_apart(&members));
+                members.iter().map(|x| x.lead.clone()).collect()
+            }),
         };
         pins.push(Pin {
             id: first.id.clone(),
@@ -221,6 +215,28 @@ pub fn apply(
             leads,
         });
     }
+    Ok((pins, notes))
+}
+
+/// Builds the pins from the family's positions. `usual` has them at their nominal sizes, for a map that
+/// changes the width of a lead. `thickness` is that of bottom terminals. The diagnostics are notes for
+/// the author of the spec.
+///
+/// # Errors
+/// When the pin map names positions that do not exist or `numbers` has the wrong length.
+pub fn apply(
+    raw: &Raw,
+    usual: Option<&Raw>,
+    map: &PinMap,
+    pick: Pick,
+    thickness: f64,
+    settings: &Settings,
+) -> Result<(Vec<Pin>, Vec<Diagnostic>), Error> {
+    let (mut pins, mut notes) = joined_pins(raw, map)?;
+    let usual = match usual {
+        Some(usual) => joined_pins(usual, map)?.0,
+        None => Vec::new(),
+    };
     for p in &mut pins {
         if let Some(n) = map.rename.get(&p.id) {
             for l in &mut p.lands {
@@ -228,8 +244,19 @@ pub fn apply(
             }
         }
         if let Some(o) = map.overrides.get(&p.id) {
+            let own = usual.iter().find(|u| u.id == p.id);
+            let nominal = own.and_then(|u| u.leads.iter().find(|l| l.has_width())?.along_width());
+            let lead_width = o.lead_width.filter(|_| nominal.is_some());
+            if o.lead_width.is_some() && lead_width.is_none() {
+                let why = "its lead has no width along a row";
+                notes.push(not_used(&p.id, "lead_width", why));
+            }
+            if o.land_width.is_some() && p.lands.iter().all(|l| l.side.is_none()) {
+                notes.push(not_used(&p.id, "land_width", "its land is in no row"));
+            }
             for l in &mut p.lands {
                 if let Some(s) = o.size {
+                    fits_shape(&p.id, l, s, o.shape.is_some())?;
                     l.size = s;
                 }
                 let across = match l.side {
@@ -240,10 +267,9 @@ pub fn apply(
                 if let Some(k) = across {
                     if let Some(w) = o.land_width {
                         l.size[k] = w;
-                    } else if let (Some(w), Some(usual), None) =
-                        (o.lead_width, raw.lead_width, o.size)
+                    } else if let (Some(w), Some((_, usual)), None) = (lead_width, nominal, o.size)
                     {
-                        // The same side fillets as the other leads.
+                        // The same side fillets as before.
                         l.size[k] += w - usual;
                     }
                 }
@@ -262,13 +288,13 @@ pub fn apply(
             for l in &mut p.leads {
                 l.shift(o.offset.unwrap_or_default());
             }
-            if o.lead_width.is_some() || o.lead_offset.is_some() {
+            if lead_width.is_some() || o.lead_offset.is_some() {
                 let turned = |l: &Lead| {
                     let sign = l.side().map_or(1.0, |s| s.along()[0] + s.along()[1]);
                     let by = o.lead_offset.unwrap_or(0.0) * sign;
                     l.along_width().map_or_else(
                         || l.clone(),
-                        |(a, w)| l.with_along_width(a + by, o.lead_width.unwrap_or(w)),
+                        |(a, w)| l.with_along_width(a + by, lead_width.unwrap_or(w)),
                     )
                 };
                 p.leads = p.leads.iter().map(turned).collect();
@@ -293,6 +319,7 @@ pub fn apply(
         let mut lands = vec![land.clone()];
         if let Some(v) = vias(map.exposed.vias.as_ref(), settings)? {
             lands.extend(thermal_vias(&land, &v)?);
+            notes.extend(stray_vias(&land, &v));
         }
         pins.push(Pin {
             id: "EP".into(),
@@ -304,6 +331,110 @@ pub fn apply(
         own_paste(l, settings.paste);
     }
     Ok((pins, notes))
+}
+
+/// A note on a key of an override that changes nothing.
+fn not_used(id: &str, key: &str, why: &str) -> Diagnostic {
+    let key = format!("pins.overrides.{id}.{key}");
+    Diagnostic::warning(codes::UNUSED_KEY, format!("{key} is not used: {why}")).about(key)
+}
+
+/// A note on leads that were to be one and are not.
+fn kept_apart(members: &[&Slot]) -> Diagnostic {
+    let ids: Vec<&str> = members.iter().map(|x| x.id.as_str()).collect();
+    let text = format!(
+        "pins {} keep a lead each: only flat leads of one form on one side of the body are made one",
+        ids.join(", ")
+    );
+    let note = Diagnostic::warning(codes::LEADS_APART, text);
+    ids.into_iter().fold(note, Diagnostic::about)
+}
+
+/// Whether a land takes another `size`: a ring has to stay one around its hole, and an outline of its own
+/// has no other. `reshaped` when it also gets another shape.
+fn fits_shape(id: &str, land: &Land, size: [f64; 2], reshaped: bool) -> Result<(), Error> {
+    let key = format!("pins.overrides.{id}.size");
+    let [x, y] = size;
+    let message = match &land.shape {
+        LandShape::Ring(hole) if x.min(y) <= hole + 2.0 * NO_RING => {
+            format!("{key} of {x} x {y} mm leaves no copper around the hole of {hole} mm")
+        }
+        LandShape::Ring(_) if !reshaped && (x - y).abs() > 1e-6 => {
+            format!("{key} of {x} x {y} mm is for a ring, which is as wide as it is long")
+        }
+        LandShape::Polygon(_) if !reshaped => {
+            format!("{key} is for a land whose outline goes around holes: it has no other size")
+        }
+        _ => return Ok(()),
+    };
+    Err(Error::field(key, message))
+}
+
+/// What the keys of `own`, the pin map as the spec has it, name that its author may not have meant:
+/// positions without a pad, and the number of another pad than the one that changes. `map` is the one
+/// with what the built-in outline adds.
+pub(crate) fn misnamed(raw: &Raw, map: &PinMap, own: &PinMap) -> Vec<Diagnostic> {
+    // The printed number of each position that is there.
+    let pads: BTreeMap<&str, &str> = (present(raw, map))
+        .map(|(i, s)| {
+            (
+                s.id.as_str(),
+                map.numbers.get(i).map_or(s.id.as_str(), |n| n.trim()),
+            )
+        })
+        .collect();
+    let first = |m: &Merge| {
+        (m.pins.iter())
+            .find(|p| pads.contains_key(p.as_str()))
+            .cloned()
+    };
+    let joined = |id: &str| {
+        let group = map.merge.iter().find(|m| m.pins.iter().any(|p| p == id));
+        group.and_then(first).filter(|f| f != id)
+    };
+    let mut keys: Vec<(String, &str, bool)> = Vec::new();
+    keys.extend(
+        own.rename
+            .keys()
+            .map(|k| (format!("pins.rename.{k}"), k.as_str(), true)),
+    );
+    keys.extend(
+        own.overrides
+            .keys()
+            .map(|k| (format!("pins.overrides.{k}"), k.as_str(), true)),
+    );
+    keys.extend(
+        own.no_lead
+            .iter()
+            .map(|k| ("pins.no_lead".to_owned(), k.as_str(), true)),
+    );
+    for (i, m) in own.merge.iter().enumerate() {
+        keys.extend((m.pins.iter()).map(|k| (format!("pins.merge[{i}].pins"), k.as_str(), false)));
+    }
+    let mut notes = Vec::new();
+    for (path, id, of_pin) in keys {
+        let other = pads.iter().find(|(at, pad)| **at != id && **pad == id);
+        let meant = other.map_or_else(String::new, |(at, _)| {
+            format!(", and the pad with the number {id} is position {at}")
+        });
+        let (code, text) = match (pads.get(id), joined(id).filter(|_| of_pin)) {
+            (None, _) => (
+                codes::NO_POSITION,
+                format!("{path} has no effect: position {id} has no pad{meant}"),
+            ),
+            (Some(_), Some(first)) => (
+                codes::NO_POSITION,
+                format!("{path} has no effect: position {id} is joined into {first}{meant}"),
+            ),
+            (Some(pad), None) if other.is_some() && *pad != id => (
+                codes::OTHER_NUMBER,
+                format!("{path} is for position {id}, whose pad has the number {pad}{meant}"),
+            ),
+            _ => continue,
+        };
+        notes.push(Diagnostic::warning(code, text).about(path));
+    }
+    notes
 }
 
 /// How many pairs of overlapping pads a note names.
@@ -409,6 +540,24 @@ fn vias(own: Option<&ViaGrid>, settings: &Settings) -> Result<Option<ViaGrid>, E
     Ok(Some(v))
 }
 
+/// A note on the vias whose hole is not within the exposed pad.
+fn stray_vias(ep: &Land, v: &ViaGrid) -> Option<Diagnostic> {
+    let out = |p: &[f64; 2]| (0..2).any(|k| p[k].abs() + v.drill / 2.0 > ep.size[k] / 2.0 + 1e-6);
+    let stray: Vec<String> = (v.positions.iter().enumerate())
+        .filter(|(_, p)| out(p))
+        .map(|(i, _)| format!("pins.exposed.vias.positions[{i}]"))
+        .collect();
+    let [x, y] = ep.size;
+    let text = format!(
+        "{} of {} thermal vias are not within the exposed pad of {x} x {y} mm: their positions count from \
+         its centre",
+        stray.len(),
+        v.positions.len()
+    );
+    let note = Diagnostic::warning(codes::VIA_OUTSIDE, text);
+    (!stray.is_empty()).then(|| stray.into_iter().fold(note, Diagnostic::about))
+}
+
 /// Plated holes inside the exposed pad, at the given positions or on a grid, sharing its number, without paste.
 fn thermal_vias(ep: &Land, v: &ViaGrid) -> Result<Vec<Land>, Error> {
     let via = |x: f64, y: f64| Land {
@@ -455,24 +604,94 @@ pub(crate) fn grid_in(area: [f64; 2], size: [f64; 2], pitch: [f64; 2]) -> Option
     (x * y <= MAX_PER_PAD as f64).then_some([x as usize, y as usize])
 }
 
-/// One wide lead spanning the group of row leads on the same side.
-fn fuse(members: &[&Slot]) -> Vec<Lead> {
+/// One wide lead over the group of row leads, unless they are of different sides or forms or have no
+/// width to change.
+fn fuse(members: &[&Slot]) -> Option<Vec<Lead>> {
     let leads: Vec<&Lead> = members.iter().map(|m| &m.lead).collect();
-    let Some(first) = leads.first() else {
-        return Vec::new();
-    };
-    let side = first.side();
-    if side.is_none() || leads.iter().any(|l| l.side() != side) {
-        return leads.into_iter().cloned().collect();
+    let (first, others) = leads.split_first()?;
+    if others.is_empty() {
+        return Some(vec![(*first).clone()]);
     }
-    let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
-    for l in &leads {
-        if let Some((a, w)) = l.along_width() {
-            lo = lo.min(a - w / 2.0);
-            hi = hi.max(a + w / 2.0);
+    let side = first.side()?;
+    let mut spans = Vec::new();
+    for lead in leads
+        .iter()
+        .filter(|l| l.has_width() && l.side() == Some(side))
+    {
+        let (at, wide) = lead.along_width()?;
+        spans.push(([at - wide / 2.0, at + wide / 2.0], *lead));
+    }
+    if spans.len() < leads.len() {
+        return None;
+    }
+    spans.sort_by(|a, b| a.0[0].total_cmp(&b.0[0]));
+    let lo = spans.first()?.0[0];
+    let hi = spans.iter().fold(lo, |m, s| m.max(s.0[1]));
+    let mut whole = first.with_along_width(f64::midpoint(lo, hi), hi - lo);
+    if let Lead::Formed { shapes, .. } = &mut whole
+        && !shapes.iter().all(|s| matches!(s, Shape::Rod { .. }))
+    {
+        *shapes = bridged(side, &spans)?;
+    }
+    Some(vec![whole])
+}
+
+/// The metal of leads that are more than strips, such as terminals with half holes: all of it where it
+/// was, as the body has recesses for it, and joined between their sides. `spans` are the two sides of
+/// each, in order.
+fn bridged(side: Side, spans: &[([f64; 2], &Lead)]) -> Option<Vec<Shape>> {
+    let way = side.along();
+    let mut layers: Vec<Vec<([f64; 2], &Shape)>> = Vec::new();
+    for (span, lead) in spans {
+        let Lead::Formed { shapes, .. } = lead else {
+            return None;
+        };
+        layers.resize(layers.len().max(shapes.len()), Vec::new());
+        for (layer, shape) in layers.iter_mut().zip(shapes) {
+            layer.push((*span, shape));
         }
     }
-    vec![first.with_along_width(f64::midpoint(lo, hi), hi - lo)]
+    let mut out = Vec::new();
+    for layer in layers {
+        let mut rings: Vec<plan::Ring> = Vec::new();
+        let mut level = None;
+        for ([from, to], shape) in &layer {
+            // Only what is as wide as its terminal goes on to the next one.
+            if let Shape::Prism { ring, z0, z1 } = shape
+                && half_width(ring, way, f64::midpoint(*from, *to)) > (to - from) / 2.0 - 1e-6
+                && (level.get_or_insert([*z0, *z1]).iter().zip([z0, z1]))
+                    .all(|(a, b)| (a - b).abs() < 1e-9)
+            {
+                rings.push(ring.clone());
+            }
+        }
+        let (Some([z0, z1]), true) = (level, rings.len() == layer.len()) else {
+            out.extend(layer.into_iter().map(|(_, shape)| shape.clone()));
+            continue;
+        };
+        let deep = |ring: &plan::Ring| {
+            let o = side.out();
+            let all = ring.iter().map(|p| p[0] * o[0] + p[1] * o[1]);
+            all.fold([f64::INFINITY, f64::NEG_INFINITY], |[a, b], v| {
+                [a.min(v), b.max(v)]
+            })
+        };
+        let mut all = rings.clone();
+        for (two, ring) in layer.windows(2).zip(rings.windows(2)) {
+            let (from, to) = (two[0].0[1], two[1].0[0]);
+            let [[a, b], [c, d]] = [deep(&ring[0]), deep(&ring[1])];
+            let (near, far) = (a.max(c), b.min(d));
+            if to > from && far > near {
+                all.push(side.ring([[near, from], [far, from], [far, to], [near, to]]));
+            }
+        }
+        let outlines = plan::union(&all).into_iter();
+        out.extend(outlines.filter_map(|shape| {
+            let ring = shape.into_iter().next()?;
+            Some(Shape::Prism { ring, z0, z1 })
+        }));
+    }
+    Some(out)
 }
 
 fn custom_pin(

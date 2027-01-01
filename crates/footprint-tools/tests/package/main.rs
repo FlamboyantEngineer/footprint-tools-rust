@@ -37,6 +37,7 @@ mod lookup;
 mod markings;
 mod metal_covers;
 mod outlines;
+mod pin_map;
 mod round_bodies;
 mod rules;
 mod settings;

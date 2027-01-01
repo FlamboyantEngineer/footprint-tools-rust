@@ -973,7 +973,6 @@ pub(super) fn chip_array(
     };
     Ok(Raw {
         pitch: (pins > 2).then_some(pitch),
-        lead_width: Some(b.nominal()),
         notes: [
             narrow.then(|| {
                 shorter(format!(
@@ -1279,7 +1278,6 @@ pub(super) fn small_outline(
     Ok(Raw {
         reads_down: by.nominal() > bx.nominal(),
         pitch: Some(pitch),
-        lead_width: Some(b.nominal()),
         ..Raw::new(slots, body, ipc.goals.courtyard, stem)
     })
 }
@@ -1508,7 +1506,6 @@ pub(super) fn chip_carrier(
     );
     Ok(Raw {
         pitch: Some(pitch),
-        lead_width: Some(b.nominal()),
         notes,
         ..Raw::new(slots, body, ipc.goals.courtyard, stem)
     })
@@ -1710,7 +1707,6 @@ pub(super) fn tab(
     Ok(Raw {
         reads_down: true,
         pitch: (pins > 1).then_some(pitch),
-        lead_width: Some(b.nominal()),
         ..Raw::new(slots, body, gull.goals.courtyard, stem)
     })
 }

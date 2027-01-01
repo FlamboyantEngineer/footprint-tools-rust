@@ -86,8 +86,6 @@ pub struct Raw {
     pub reads_down: bool,
     /// Pitch.
     pub pitch: Option<f64>,
-    /// Nominal width of the leads in a row.
-    pub lead_width: Option<f64>,
     /// Whether the lead lands were shortened to keep clear of the exposed pad.
     pub shortened: bool,
     /// Unplated holes that belong to the package, such as that for the screw of a tab.
@@ -107,7 +105,6 @@ impl Raw {
             ipc_stem,
             reads_down: false,
             pitch: None,
-            lead_width: None,
             shortened: false,
             holes: Vec::new(),
             notes: Vec::new(),
@@ -655,7 +652,6 @@ fn gull_wing(d: &Dims, pick: Pick, o: &Options, sides: &[(Side, usize)]) -> Resu
         exposed,
         reads_down: !quad && !diode,
         pitch: (!diode).then_some(pitch),
-        lead_width: Some(b.nominal()),
         shortened,
         ..Raw::new(slots, body, pair_x.courtyard, stem)
     })
@@ -803,7 +799,6 @@ fn no_lead(d: &Dims, pick: Pick, o: &Options, sides: &[(Side, usize)]) -> Result
         exposed,
         reads_down,
         pitch: Some(pitch),
-        lead_width: Some(b.nominal()),
         shortened,
         notes,
         ..Raw::new(slots, body, pair_x.courtyard, stem)
