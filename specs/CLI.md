@@ -96,7 +96,7 @@ fptool extract <datasheet.pdf|table.txt> [--out spec.toml] [--page N] [--dump]
   `_max`, whatever `--pick` says.
 - **FP-CLI-3.2** The footprint refers to `${KIPRJMOD}/<lib>.3dshapes/<name>.step`. The library therefore
   works from the project's folder. `--model-dir` names another place, such as
-  `${MY_LIBS}/<lib>.3dshapes` for a library that several projects share; the files stay in `DIR`. A supplied model is copied there under its own file name, an IGES file as `.step`.
+  `${MY_LIBS}/<lib>.3dshapes` for a library that several projects share; the files stay in `DIR`. A supplied model is copied there under its own file name, an IGES or STL file as `.step`.
   If two supplied models in one run would write different bytes to the same KiCad model file
   (ignoring case), generation fails before writing anything and names both. Identical models can share
   a file.

@@ -117,3 +117,48 @@ fn characters_xml_forbids_are_replaced_in_the_drawing() {
         "{s}"
     );
 }
+
+/// FP-FILE-1.4: KiCad splits every polygon into a fan from its first corner, which has to fill the face.
+#[test]
+fn a_vrml_polygon_is_a_fan_from_its_first_corner() {
+    use footprint_tools::export::wrl;
+    use footprint_tools::solid::{P3, add, cross, dot, sub};
+
+    let size = |v: P3| dot(v, v).sqrt();
+    let marked = "jedec = \"LCC-24\"\n[[markings]]\ntext = \"AB4\"\n";
+    for text in [
+        "jedec = \"MS-012-AA\"",
+        "jedec = \"RESISTOR-SIP-6\"",
+        marked,
+    ] {
+        let g = make(text);
+        let file = wrl::write(&g.model);
+        let numbers = |s: &str| -> Vec<f64> {
+            let words = s.split(|c: char| c == ',' || c.is_whitespace());
+            words.filter_map(|n| n.parse().ok()).collect()
+        };
+        let mut drawn = 0;
+        for shape in file.split("point [").skip(1) {
+            let (points, rest) = shape.split_once(']').expect("points");
+            let points = numbers(points);
+            let at = |i: f64| {
+                let i = i as usize * 3;
+                [points[i], points[i + 1], points[i + 2]].map(|v| v * wrl::UNIT_MM)
+            };
+            let (_, index) = rest.split_once("coordIndex [").expect("faces");
+            let index = numbers(index.split(']').next().expect("faces"));
+            for face in index.split(|i| *i < 0.0).filter(|f| !f.is_empty()) {
+                let corners: Vec<P3> = face.iter().map(|i| at(*i)).collect();
+                let fan: Vec<P3> = (corners[1..].windows(2))
+                    .map(|w| cross(sub(w[0], corners[0]), sub(w[1], corners[0])))
+                    .collect();
+                let whole = size(fan.iter().copied().fold([0.0; 3], add));
+                let parts: f64 = fan.iter().map(|n| size(*n)).sum();
+                // The coordinates are rounded to 0.00003 mm.
+                assert!((parts - whole).abs() < 1e-3, "{text}: {parts} not {whole}");
+                drawn += 1;
+            }
+        }
+        assert!(drawn > 50, "{text}: {drawn}");
+    }
+}

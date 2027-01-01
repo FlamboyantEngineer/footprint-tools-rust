@@ -88,6 +88,14 @@ fn two_files_of_one_path_are_an_error() {
         part("0603", "A", &[Pick::Nom]),
         part("0805", "a", &[Pick::Nom]),
     ];
+    // An Altium library has both, the second under another name, and says so.
+    let files = library::altium(&same, "house").expect("one library");
+    let renamed = files.diagnostics.iter();
+    let renamed: Vec<_> = renamed
+        .filter(|d| d.code == "altium.lib.name-changed")
+        .collect();
+    assert_eq!(renamed.len(), 1, "{:?}", files.diagnostics);
+    assert!(renamed[0].message.contains("A~1"), "{:?}", renamed[0]);
     for made in [
         library::kicad(&other, &options),
         library::altium(&other, "house"),
@@ -149,4 +157,41 @@ fn a_supplied_model_takes_the_place_of_the_generated_ones() {
     let codes: Vec<&str> = altium.diagnostics.iter().map(|d| d.code.as_str()).collect();
     assert!(codes.contains(&library::MODEL_CONVERTED), "{codes:?}");
     assert!(codes.contains(&library::ANALYSIS_LEFT_OUT), "{codes:?}");
+}
+
+/// FP-FILE-5.4: KiCad has no reader of STL files, and knows VRML files as `.wrl` only.
+#[test]
+fn a_kicad_library_has_models_that_kicad_reads() {
+    use footprint_tools::export;
+    use footprint_tools::spec::SuppliedModel;
+    use footprint_tools::supplied::ModelFile;
+
+    let spec = Spec::from_toml("jedec = '0603'").expect("a spec");
+    let made = generate(&spec, Pick::Nom, &BTreeMap::new()).expect("a part");
+    let library = |name: &str, bytes: &[u8]| {
+        let own = SuppliedModel::default();
+        let mut file = ModelFile::new(name, bytes);
+        let (model, _) = file.place(&own, &made.footprint).expect("fits");
+        let parts = [part("0603", "A", &[Pick::Nom]).with_model(model)];
+        let files = library::kicad(&parts, &KicadOptions::new("house")).expect("a library");
+        let codes = files.diagnostics.iter().map(|d| d.code.as_str());
+        let converted = codes.filter(|c| *c == library::MODEL_CONVERTED).count();
+        (files, converted)
+    };
+    let (files, converted) = library("own.stl", &export::stl::write(&made.model, "own"));
+    assert_eq!(converted, 1);
+    assert_eq!(
+        paths(&files),
+        ["house.3dshapes/own.step", "house.pretty/A.kicad_mod"]
+    );
+    assert!(read(&files, "own.step").starts_with("ISO-10303-21;"));
+    let text = read(&files, "A.kicad_mod");
+    assert!(text.contains("house.3dshapes/own.step\""), "{text}");
+
+    let wrl = export::wrl::write(&made.model);
+    let (files, converted) = library("own.VRML", wrl.as_bytes());
+    assert_eq!(converted, 0);
+    assert_eq!(read(&files, "own.wrl"), wrl);
+    let text = read(&files, "A.kicad_mod");
+    assert!(text.contains("house.3dshapes/own.wrl\""), "{text}");
 }

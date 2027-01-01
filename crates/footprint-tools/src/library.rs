@@ -68,7 +68,6 @@ pub enum Error {
         footprint: String,
     },
     /// A supplied model cannot be turned into a STEP file.
-    #[cfg(feature = "altium")]
     Model {
         /// The name of its file.
         file: String,
@@ -100,7 +99,6 @@ impl fmt::Display for Error {
             Self::NotEmbedded { footprint } => {
                 write!(f, "{footprint}: the supplied model is not embedded")
             }
-            #[cfg(feature = "altium")]
             Self::Model { file, source } => write!(f, "{file}: {source}"),
             #[cfg(feature = "kicad")]
             Self::Footprint { footprint, source } => write!(f, "{footprint}: {source}"),
@@ -112,7 +110,6 @@ impl std::error::Error for Error {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::SameFile { .. } | Self::NoNominal { .. } | Self::NotEmbedded { .. } => None,
-            #[cfg(feature = "altium")]
             Self::Model { source, .. } => Some(source),
             #[cfg(feature = "kicad")]
             Self::Footprint { source, .. } => Some(source),
@@ -194,6 +191,16 @@ impl Part {
         }
     }
 
+    /// The name and the contents of the file of a supplied model.
+    fn embedded<'a>(&self, model: &'a Model3d) -> Result<(&'a String, &'a Arc<[u8]>), Error> {
+        let ModelSource::Embedded { name, data } = &model.source else {
+            return Err(Error::NotEmbedded {
+                footprint: self.name().to_owned(),
+            });
+        };
+        Ok((name, data))
+    }
+
     /// The nominal one of its [`Self::steps`].
     fn nominal<'a>(&self, steps: Vec<Step<'a>>) -> Result<Step<'a>, Error> {
         let nominal = steps.into_iter().find(|s| s.of.pick == Pick::Nom);
@@ -207,13 +214,30 @@ impl Part {
             return Ok(None);
         };
         let first = self.picks().next().ok_or_else(|| self.no_nominal())?;
-        let ModelSource::Embedded { name, data } = &model.source else {
-            return Err(Error::NotEmbedded {
-                footprint: self.name().to_owned(),
-            });
-        };
+        let (name, data) = self.embedded(model)?;
         Ok(Some((&first.footprint, model, name, data)))
     }
+}
+
+/// A supplied model as a STEP file, for a library that cannot have it as it is, and what to say about
+/// that.
+fn as_step(
+    own: &Model3d,
+    file: &str,
+    why: &str,
+    said: &mut Vec<Diagnostic>,
+) -> Result<Model3d, Error> {
+    if own.format != ModelFormat::Step {
+        let message = format!("{file}: written as STEP surfaces, {why}");
+        said.push(Diagnostic::info(MODEL_CONVERTED, message).in_file(file));
+    }
+    let (step, notes) = crate::supplied::to_step(own).map_err(|source| Error::Model {
+        file: file.to_owned(),
+        source,
+    })?;
+    let lost = notes.into_iter();
+    said.extend(lost.filter(|n| n.code == crate::supplied::LEFT_OUT));
+    Ok(step)
 }
 
 type OwnModel<'a> = (&'a Footprint, &'a Model3d, &'a String, &'a Arc<[u8]>);
@@ -288,11 +312,13 @@ impl KicadOptions {
 }
 
 /// The files of a KiCad library: a footprint for each part, and for each of its picks a STEP and a
-/// VRML model. A supplied model is there as it was given. A part with a model for analysis has both
+/// VRML model. A supplied model is there as it was given, but for an STL file, which KiCad does not read:
+/// it is written as STEP surfaces, with a note. A part with a model for analysis has both
 /// of its models inside the footprint.
 ///
 /// # Errors
-/// When two parts need one path, or a footprint cannot be written.
+/// When two parts need one path, a footprint cannot be written, or an STL model does not become a STEP
+/// file.
 #[cfg(feature = "kicad")]
 pub fn kicad(parts: &[Part], options: &KicadOptions) -> Result<Files, Error> {
     let mut files = Builder::default();
@@ -301,21 +327,27 @@ pub fn kicad(parts: &[Part], options: &KicadOptions) -> Result<Files, Error> {
     for part in parts {
         // A detailed model can only be inside the footprint, and the other goes with it.
         let embed = options.embed || part.analysis.is_some();
-        let (footprint, model, file) =
-            if let Some((footprint, own, name, data)) = part.own_model()? {
-                let file = files.model(&shapes, name, data.clone())?;
-                (footprint, own.clone(), file)
+        let (footprint, model, file) = if let Some((footprint, own, name, _)) = part.own_model()? {
+            let own = if own.format == ModelFormat::Stl {
+                let why = "as KiCad reads no STL";
+                as_step(own, name, why, &mut files.files.diagnostics)?
             } else {
-                let steps = part.steps(&mut files, &shapes)?;
-                for step in &steps {
-                    let path = shapes.join(&step.file).with_extension("wrl");
-                    files.add(path, export::wrl::write(&step.of.model).into_bytes())?;
-                }
-                let Step { of, file, data } = part.nominal(steps)?;
-                let data = if embed { data } else { Arc::default() };
-                let model = Model3d::embedded(&file, ModelFormat::Step, data);
-                (&of.footprint, model, file)
+                own.clone()
             };
+            let (name, data) = part.embedded(&own)?;
+            let file = files.model(&shapes, name, data.clone())?;
+            (footprint, own, file)
+        } else {
+            let steps = part.steps(&mut files, &shapes)?;
+            for step in &steps {
+                let path = shapes.join(&step.file).with_extension("wrl");
+                files.add(path, export::wrl::write(&step.of.model).into_bytes())?;
+            }
+            let Step { of, file, data } = part.nominal(steps)?;
+            let data = if embed { data } else { Arc::default() };
+            let model = Model3d::embedded(&file, ModelFormat::Step, data);
+            (&of.footprint, model, file)
+        };
         let mut board = ecad::to_board(footprint, vec![model]);
         if let (Some(analysis), Some(component)) = (&part.analysis, board.components.first_mut()) {
             component.analysis_models.push(analysis.clone());
@@ -341,7 +373,9 @@ pub fn kicad(parts: &[Part], options: &KicadOptions) -> Result<Files, Error> {
 
 /// The files of an Altium library `<name>.PcbLib`: every footprint with its nominal STEP model
 /// inside, and the STEP files of all picks in `<name>.3dshapes`. A supplied model of another format is
-/// written as STEP surfaces. Models for analysis are left out.
+/// written as STEP surfaces. Models for analysis are left out. The library knows footprints by their
+/// names: of two with one name the second gets another, such as `name~1`, which a note says
+/// (`altium.lib.name-changed`).
 ///
 /// # Errors
 /// When two parts need one path, or a supplied model does not become a STEP file.
@@ -362,21 +396,8 @@ pub fn altium(parts: &[Part], name: &str) -> Result<Files, Error> {
     }
     for part in parts {
         let (footprint, model) = if let Some((footprint, own, file, _)) = part.own_model()? {
-            if own.format != ModelFormat::Step {
-                let message =
-                    format!("{file}: written as STEP surfaces, the format of Altium libraries");
-                let said = Diagnostic::info(MODEL_CONVERTED, message).in_file(file);
-                files.files.diagnostics.push(said);
-            }
-            let (step, notes) = crate::supplied::to_step(own).map_err(|source| Error::Model {
-                file: file.clone(),
-                source,
-            })?;
-            files.files.diagnostics.extend(
-                notes
-                    .into_iter()
-                    .filter(|n| n.code == crate::supplied::LEFT_OUT),
-            );
+            let why = "the format of Altium libraries";
+            let step = as_step(own, file, why, &mut files.files.diagnostics)?;
             (footprint, step)
         } else {
             let steps = part.steps(&mut files, &shapes)?;

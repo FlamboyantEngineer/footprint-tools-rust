@@ -1119,6 +1119,10 @@ fn read_spec(path: &Path) -> Result<Spec, String> {
 fn kicad_library(plan: &mut Plan, files: Files, dir: &Path) {
     let mut height_left_out = false;
     for left in &files.diagnostics {
+        if left.code == library::MODEL_CONVERTED {
+            plan.lines.push(left.message.clone());
+            continue;
+        }
         // Nearly every footprint has a height, so it is said once for all of them.
         if left.code == HEIGHT && std::mem::replace(&mut height_left_out, true) {
             continue;

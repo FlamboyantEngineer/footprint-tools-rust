@@ -244,3 +244,15 @@ sharper. The picture itself has at most 4096 a side. `Document::with_limits` set
 - A silkscreen pen wider than the body is no panic, and a courtyard is rounded outward also where the part lies on one side
   of the origin.
 - `explicit::from_generated` refuses paste that is larger than its land; it was made as large as the land.
+- A supplied model whose file has Y or X up stands on its lands, where a standoff, a chip or a tower inductor could be laid on
+  its side.
+- A supplied through-hole model keeps the standoff that it has in its file, and a surface model the X and Y of its file when its
+  contacts are on the lands there.
+- The refusal of a supplied model names the rotation that was given.
+- `parts` gives a land to the lead that stands on it, not to a low body or the lead beside it.
+- A supplied model in a `.zip`, or with an extension that tells nothing, is known by its contents and gets the
+  extension of its format, also in the previewer. `.vrml` becomes `.wrl`.
+- KiCad libraries have a supplied STL model as STEP, with the note `footprint.library.model-converted`. The feature `kicad`
+  turns on `models`, and `library::Error::Model` is there with either library feature.
+- The `.wrl` files have no concave polygons, which KiCad drew with webs between the bends of leads.
+- In STEP files every product has an id of its own, and a hollow belongs to the piece that is around it.

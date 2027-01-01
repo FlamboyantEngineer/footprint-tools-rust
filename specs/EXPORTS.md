@@ -19,7 +19,8 @@ All writers return bytes or text and cannot fail. Heights are measured from the 
 ## 1. 3D models
 
 - **FP-FILE-1.1** STEP: every closed shell is a `MANIFOLD_SOLID_BREP`, or a
-  `BREP_WITH_VOIDS` with the shells of the hollows in it, with the name of its solid. Flat,
+  `BREP_WITH_VOIDS` with the shells of the hollows in it, with the name of its solid. A hollow belongs to the
+  innermost piece that is around it. Flat,
   cylindrical and spherical faces are exact, not faceted. The core of a tower inductor, which goes from round to
   square, is written as flat facets.
 - **FP-FILE-1.2** STEP: marking ink is a surface, not a solid. Colours are on the items, with
@@ -30,7 +31,8 @@ All writers return bytes or text and cannot fail. Heights are measured from the 
   the solids: `\X2\00E4\X0\` for one of the basic plane and `\X4\0001F600\X0\` for one above it.
   Control characters become `_`.
 - **FP-FILE-1.4** VRML: one unit is 0.1 inch, as KiCad reads it. Every solid is a named shape. Curved
-  ones carry normals.
+  ones carry normals. KiCad draws a polygon as a fan of triangles from its first corner, so a face that is not
+  convex is written as triangles.
 - **FP-FILE-1.5** glTF: one node and mesh per solid, one material per colour and plating. Leads are metallic. The
   root node turns the model to Y up.
 - **FP-FILE-1.6** STL: all solids in one mesh, without names and colours.
@@ -47,7 +49,8 @@ All writers return bytes or text and cannot fail. Heights are measured from the 
   a quarter turn, half turn or three-quarter turn about Z. Shape, colour, opacity and plating must
   match. The body, markings and any unmatched pins stay together. Without repeated pins the file
   stays flat. `export::step::write_flat` always writes separate solids in model order for tools
-  that need an independent solid id for each pin.
+  that need an independent solid id for each pin. Every product has an id of its own: where several
+  shapes have one name, those after the first get `_2`, `_3` and so on behind it, and keep the name.
 
 ## 2. Footprint drawing
 
@@ -108,9 +111,13 @@ what it does not hold. They write nothing. `fptool` writes them, see [CLI.md](CL
   `${KIPRJMOD}/X.3dshapes` when nothing else is given. `embed` also stores the nominal model inside.
 - **FP-FILE-5.3** Two parts that need different files of one path, whatever its case, are an error. The
   same contents are one file. Every footprint linking to that file uses the spelling of the first
-  path, including its case.
+  path, including its case. An Altium library is one file that knows footprints by name. Two parts with one
+  name are both in it, also when they are the same, and the second is named `<name>~1`. A note with the code
+  `altium.lib.name-changed` says so.
 - **FP-FILE-5.4** A supplied model takes the place of the generated ones under its own file name. An Altium
-  library holds STEP models only, so another format is converted, with a diagnostic. A model for
+  library holds STEP models only, so another format is converted, with a diagnostic. KiCad reads STEP, IGES and
+  VRML files but no STL: such a model is converted for its libraries too, with the same diagnostic
+  (`footprint.library.model-converted`). A model for
   analysis goes into the KiCad footprint and not into an Altium library, which a diagnostic says once.
 
 ## Tested with

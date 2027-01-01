@@ -5,11 +5,13 @@ use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 
 use crate::model::Model;
-use crate::solid::Material;
+use crate::solid::{Material, P3, add, cross, dot, sub};
 use crate::visible::visible;
 
 /// Millimetres per VRML unit in KiCad models.
 pub const UNIT_MM: f64 = 2.54;
+/// Twice the area that a triangle of a fan may have on the wrong side, mm2: the rounding of its corners.
+const FLAT: f64 = 1e-9;
 
 fn def_name(name: &str) -> String {
     let mut s: String = name
@@ -26,6 +28,22 @@ fn def_name(name: &str) -> String {
         s.insert(0, '_');
     }
     s
+}
+
+/// Whether a flat face is a fan of triangles from its first corner that all face the same way.
+fn is_convex(face: &[u32], vertices: &[P3]) -> bool {
+    let Some((first, rest)) = face.split_first() else {
+        return true;
+    };
+    let from = vertices[*first as usize];
+    let across = |pair: &[u32]| {
+        let [b, c] = [pair[0], pair[1]].map(|i| sub(vertices[i as usize], from));
+        cross(b, c)
+    };
+    let sum = rest.windows(2).map(across).fold([0.0; 3], add);
+    let size = dot(sum, sum).sqrt();
+    // A corner on the line between two others makes a triangle without area.
+    (rest.windows(2)).all(|pair| dot(across(pair), sum) >= -FLAT * size)
 }
 
 /// Writes the model as VRML 2, without the faces that nothing outside can see.
@@ -85,8 +103,9 @@ pub fn write(model: &Model) -> String {
         let mut count = 0;
         for (fi, f) in s.faces.iter().enumerate() {
             let normal = s.shading(fi);
-            // VRML faces have no inner loops: a face with holes goes as triangles.
-            let polys = if s.face_holes(fi).is_empty() {
+            // VRML faces have no inner loops, and KiCad draws each as a fan from its first corner,
+            // which a face with a notch does not fill: only a convex one goes whole.
+            let polys = if s.face_holes(fi).is_empty() && is_convex(f, &s.vertices) {
                 vec![f.clone()]
             } else {
                 s.face_triangles(fi).into_iter().map(Vec::from).collect()

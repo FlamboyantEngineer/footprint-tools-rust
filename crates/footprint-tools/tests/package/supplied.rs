@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-use crate::common::{block, make};
+use crate::common::{block, make, outline};
 use crate::outlines;
 use footprint_tools::footprint::Footprint;
 use footprint_tools::spec::Family;
@@ -190,6 +190,25 @@ fn a_part_that_fits_both_ways_says_so() {
     assert_eq!((f.rotation, f.matched, f.alternatives), ([0.0; 3], 4, 1));
 }
 
+/// FP-SUP-2.7: pins that go into the holes both ways, and better one way.
+#[test]
+fn pins_go_in_where_they_are_closest() {
+    let spec = header_spec().replace("holes", "tags = []\nholes = []\n#");
+    let fp = make(&spec.replace("at = [-2.0, -1.5]", "at = [-2.0, -1.38]")).footprint;
+    let r = 0.3;
+    let mut t: Vec<Triangle> = (PINS.iter())
+        .map(|[x, y]| [*x, if *x < 0.0 && *y < 0.0 { -1.38 } else { *y }])
+        .flat_map(|[x, y]| block([x - r, y - r, -3.0], [x + r, y + r, 0.0], 0.0))
+        .collect();
+    t.extend(block([-5.0, -4.0, 0.0], [5.0, 4.0, 6.0], 0.0));
+    let turned = moved(&t, |[x, y, z]| [-x, -y, z]);
+    for (file, z) in [(t, 0.0), (turned, 180.0)] {
+        let f = fit(&file, &fp, None).expect("fits");
+        assert_eq!((f.rotation, f.matched), ([0.0, 0.0, z], 4), "{f:?}");
+        assert!(f.error < 1e-6, "{f:?}");
+    }
+}
+
 /// FP-SUP-2.12: every way around that fits as well is there to choose from, the best first.
 #[test]
 fn a_part_that_fits_both_ways_can_be_turned_around() {
@@ -206,7 +225,7 @@ fn a_part_that_fits_both_ways_can_be_turned_around() {
     assert!(all.iter().all(|f| f.matched == first.matched));
 }
 
-/// Surface parts: every generated model stands on its own footprint without being moved.
+/// FP-SUP-2.4, 2.6: every generated model stands on its own footprint without being moved.
 #[test]
 fn generated_models_fit_their_footprints() {
     outlines::each_outline(|o| {
@@ -214,7 +233,6 @@ fn generated_models_fit_their_footprints() {
         let t = crate::common::triangles(&g);
         let f = fit(&t, &g.footprint, None).unwrap_or_else(|e| panic!("{}: {e}", o.id));
         assert!(unturned(&f), "{}: {f:?}", o.id);
-        // Straight pins do not show how far their body stands off the board.
         let off = g.package.body.z0;
         let [x, y, z] = f.offset;
         // Where both rows of leads are bent to the front, all of them lean the same way at the
@@ -222,7 +240,7 @@ fn generated_models_fit_their_footprints() {
         let table = o.table();
         let both = matches!(o.family(), Family::Flange { .. })
             && ["e1", "e2"].iter().all(|r| table.get(r).is_some());
-        let room = if both { 0.3 } else { 0.2 };
+        let room = if both { 0.3 } else { 0.1 };
         assert!(x.abs().max(y.abs()) < room, "{}: {f:?}", o.id);
         // Leads that are bent on their way to the board show their bend: those of some transistors,
         // and those of an LED with three or four, which spread below the lens.
@@ -236,9 +254,182 @@ fn generated_models_fit_their_footprints() {
         if bent {
             assert!((-off..=0.0).contains(&z), "{}: {f:?}", o.id);
         } else {
-            assert!(z.abs().min((z + off).abs()) < 0.2, "{}: {f:?}", o.id);
+            assert!(z.abs() < 0.02, "{}: {f:?}", o.id);
         }
     });
+}
+
+/// The bounds of a model after a fit.
+fn placed_bounds(t: &[Triangle], f: &Fit) -> [[f64; 3]; 2] {
+    let mut out = [[f64::INFINITY; 3], [f64::NEG_INFINITY; 3]];
+    for p in t.iter().flatten().map(|p| put(f, *p)) {
+        for k in 0..3 {
+            out[0][k] = out[0][k].min(p[k]);
+            out[1][k] = out[1][k].max(p[k]);
+        }
+    }
+    out
+}
+
+/// A fit that leaves everything where it is.
+const UNMOVED: Fit = Fit {
+    rotation: [0.0; 3],
+    offset: [0.0; 3],
+    matched: 0,
+    error: 0.0,
+    alternatives: 0,
+};
+
+/// FP-SUP-2.7: whichever way up a file is, a part that could lie on its side stands.
+#[test]
+fn a_part_stands_from_any_quarter_turn() {
+    for id in [
+        "STANDOFF-M2.5-3",
+        "STANDOFF-M3-4",
+        "STANDOFF-BLIND-M1.6-4",
+        "STANDOFF-REVERSE-M3-4.6",
+        "SPACER-REVERSE-3.2-6.6",
+        "0504",
+        "0805",
+        "LED-0603",
+        "INDUCTOR-TOWER-3015",
+        "INDUCTOR-TOWER-5040",
+    ] {
+        let g = outline(id);
+        let model = crate::common::triangles(&g);
+        let want = placed_bounds(&model, &UNMOVED);
+        for x in [0.0, 90.0, 180.0, 270.0, 1.0, 2.0] {
+            for z in [0.0, 90.0, 180.0, 270.0] {
+                // The last two lay the part on its left and on its right side.
+                let rotation = match x {
+                    1.0 => [0.0, 90.0, z],
+                    2.0 => [0.0, 270.0, z],
+                    _ => [x, 0.0, z],
+                };
+                let frame = Fit {
+                    rotation,
+                    offset: [3.0, -7.0, 0.5],
+                    ..UNMOVED
+                };
+                let file = moved(&model, |p| put(&frame, p));
+                let f = fit(&file, &g.footprint, None).expect("fits");
+                let got = placed_bounds(&file, &f);
+                let same = (want.iter().flatten().zip(got.iter().flatten()))
+                    .all(|(a, b)| (a - b).abs() < 0.17);
+                assert!(
+                    same,
+                    "{id} from {rotation:?}: {got:?} not {want:?} by {f:?}"
+                );
+            }
+        }
+    }
+}
+
+/// FP-SUP-2.7: a part that fits on its head as well stands with the Z axis of its file up, else with Y.
+#[test]
+fn a_part_that_fits_on_its_head_stands() {
+    let g = outline("INDUCTOR-CORNER-5D28");
+    let model = crate::common::triangles(&g);
+    let y_up = moved(&model, |[x, y, z]| [x, z, -y]);
+    for (file, rotation) in [(model, [0.0; 3]), (y_up, [90.0, 0.0, 0.0])] {
+        let f = fit(&file, &g.footprint, None).expect("fits");
+        assert_eq!(f.rotation, rotation, "{f:?}");
+        assert!(f.alternatives > 0, "{f:?}");
+    }
+}
+
+/// FP-SUP-2.4: leads that fit their holes up to the body do not show the standoff. The file does.
+#[test]
+fn a_part_on_leads_keeps_the_height_of_its_file() {
+    for id in ["TO-92", "TO-220-3", "MS-017-AA", "SIP-4", "MS-019-AA"] {
+        let g = outline(id);
+        let model = crate::common::triangles(&g);
+        let at = |dz: f64| {
+            let file = moved(&model, |[x, y, z]| [x, y, z + dz]);
+            let f = fit(&file, &g.footprint, None).expect("fits");
+            assert!(unturned(&f), "{id}: {f:?}");
+            f.offset[2] + dz
+        };
+        assert!(at(0.0).abs() < 1e-9, "{id}: {}", at(0.0));
+        // With the origin below the leads or above the body, the body is the stop.
+        let seat = at(20.0);
+        assert!(
+            (-g.package.body.z0 - 0.01..0.0).contains(&seat),
+            "{id}: {seat}"
+        );
+        assert!((at(-20.0) - seat).abs() < 1e-9, "{id}: {seat}");
+    }
+}
+
+/// FP-SUP-2.6: the middle of a tab and its leads is not that of their lands.
+#[test]
+fn a_surface_part_keeps_the_origin_of_its_file() {
+    for id in ["TO-252-3", "TO-263-7", "SOT-89", "LFPAK-56", "TO-277A"] {
+        let g = outline(id);
+        let model = crate::common::triangles(&g);
+        let f = fit(&model, &g.footprint, None).expect("fits");
+        assert!(f.offset.iter().all(|v| v.abs() < 0.01), "{id}: {f:?}");
+        // One with another origin is centred.
+        let file = moved(&model, |[x, y, z]| [x + 5.0, y, z]);
+        let f = fit(&file, &g.footprint, None).expect("fits");
+        let off = f.offset[0] + 5.0;
+        assert!(off.abs() > 0.1 && off.abs() < 0.2, "{id}: {f:?}");
+    }
+}
+
+/// FP-SUP-2.8: who gave a rotation is not asked for one.
+#[test]
+fn a_refusal_names_the_rotation_that_was_given() {
+    let g = outline("0603");
+    let model = crate::common::triangles(&g);
+    let given = fit(&model, &g.footprint, Some([0.0, 0.0, 45.0])).expect_err("is askew");
+    let text = given.to_string();
+    assert!(text.contains("turned by [0, 0, 45] degrees"), "{text}");
+    assert!(!text.contains("any quarter turn"), "{text}");
+    let small = moved(&model, |p| p.map(|v| v * 9.0));
+    let found = fit(&small, &g.footprint, None).expect_err("is too large");
+    assert!(found.to_string().contains("in any quarter turn"), "{found}");
+}
+
+/// FP-SUP-3.3: a low body and the lead beside reach a land too, but do not stand on it.
+#[test]
+fn lands_belong_to_the_leads_that_stand_on_them() {
+    outlines::each_outline(|o| {
+        let g = make(&format!("jedec = \"{}\"", o.id));
+        let listed = parts::of_model(&g.model, &g.footprint);
+        for land in g.footprint.lands.iter().filter(|l| l.drill.is_none()) {
+            let pin = format!("pin_{}", land.number);
+            let mut own = listed.iter().filter(|p| p.id == pin).peekable();
+            assert!(
+                own.peek().is_none() || own.any(|p| p.pads.contains(&land.number)),
+                "{}: {pin}",
+                o.id
+            );
+        }
+    });
+}
+
+/// FP-SUP-3.3, of a file.
+#[cfg(feature = "step")]
+#[test]
+fn lands_belong_to_the_terminals_of_a_file() {
+    use footprint_tools::export::step::{StepInfo, write_flat};
+    use footprint_tools::spec::SuppliedModel;
+    use footprint_tools::supplied;
+
+    for id in ["EIA-3216-18", "SOT-89"] {
+        let g = outline(id);
+        let file = write_flat(&g.model, &StepInfo::default());
+        let own = SuppliedModel {
+            file: "part.step".into(),
+            ..SuppliedModel::default()
+        };
+        let (placed, _) = supplied::place(&own, file.as_bytes(), &g.footprint).expect("fits");
+        for part in parts::of_supplied(&placed, &g.footprint).expect("lists") {
+            let number = part.name.strip_prefix("pin_");
+            assert_eq!(part.pads, Vec::from_iter(number), "{id}: {part:?}");
+        }
+    }
 }
 
 /// Pin 1 of a free arrangement can be at any corner; the marks go there.
@@ -529,7 +720,7 @@ fn shared_pins_take_one_color_and_can_be_picked_separately() {
     use footprint_tools::supplied::ModelFile;
 
     for id in ["SOT-23", "BGA-64-5x5-0.5"] {
-        let made = crate::common::outline(id);
+        let made = outline(id);
         let step = step::write(&made.model, &step::StepInfo::default());
         let mut file = ModelFile::new("part.step", step.as_bytes());
         let mut spec = SuppliedModel::default();
@@ -1056,6 +1247,54 @@ mod iges {
             assert_eq!(notes, []);
             assert!(matches!(&step.source, ModelSource::Embedded { name, data }
                 if name == "R0603.step" && *data == plain.1));
+        }
+    }
+
+    /// FP-SUP-1.1: an extension that is none of a model's leaves it to the contents.
+    #[test]
+    fn a_model_is_told_by_its_contents() {
+        use ecad_model::Diagnostic;
+
+        let made = make("jedec = '0603'");
+        let own = SuppliedModel::default();
+        let open = |name: &str, bytes: &[u8]| {
+            let mut file = ModelFile::new(name, bytes);
+            let notes = file
+                .notes()
+                .iter()
+                .map(|n| n.code.clone())
+                .collect::<Vec<_>>();
+            let (placed, _) = file.place(&own, &made.footprint).expect("fits");
+            let ModelSource::Embedded { name, data } = placed.source else {
+                panic!("not embedded");
+            };
+            (name, placed.format, data, notes)
+        };
+        let (_, _, step, _) = open("R0603.igs", chip().as_bytes());
+        let packed = pcb_scene3d::archive::pack_step("R0603", &step).expect("packs");
+        for (name, bytes, want) in [
+            ("R0603.zip", &packed[..], "R0603.step"),
+            ("R0603.stp.zip", &packed[..], "R0603.stp"),
+            ("R0603.txt", &step[..], "R0603.step"),
+            ("R-1.27", &step[..], "R-1.27.step"),
+            ("R0603", &step[..], "R0603.step"),
+        ] {
+            let (name, format, data, notes) = open(name, bytes);
+            assert_eq!((name.as_str(), format), (want, ModelFormat::Step));
+            assert!(data == step && notes.is_empty(), "{want}");
+            // One that is on a board already.
+            let placed = Model3d::embedded(want, ModelFormat::Unknown, bytes.into());
+            let (again, notes) = to_step(&placed).expect("a STEP file");
+            assert_eq!(notes, Vec::<Diagnostic>::new());
+            assert_eq!(again.format, ModelFormat::Step);
+            assert!(matches!(&again.source, ModelSource::Embedded { name, data }
+                if name == want && *data == step));
+        }
+        for name in ["R0603", "R0603.zip"] {
+            let (name, format, data, notes) = open(name, chip().as_bytes());
+            assert_eq!((name.as_str(), format), ("R0603.step", ModelFormat::Step));
+            assert_eq!(notes, [CONVERTED]);
+            assert!(data == step);
         }
     }
 

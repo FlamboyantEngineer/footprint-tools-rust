@@ -32,6 +32,8 @@ pub struct StepInfo {
 }
 
 struct Writer {
+    /// The ids of the products so far: programs that keep parts by their id need one each.
+    products: HashSet<String>,
     out: String,
     next: usize,
 }
@@ -133,15 +135,52 @@ fn hollows(s: &Solid, shells: Vec<Vec<usize>>) -> Vec<(Vec<usize>, Vec<Vec<usize
     let mut all: Vec<_> = (outer.into_iter())
         .map(|f| (bounds(&f), f, Vec::new()))
         .collect();
+    let mut alone = Vec::new();
     for hollow in inner {
         let [lo, hi] = bounds(&hollow);
-        let around =
-            |([a, b], _, _): &&mut ([P3; 2], _, _)| (0..3).all(|k| a[k] <= lo[k] && hi[k] <= b[k]);
-        if let Some((_, _, voids)) = all.iter_mut().find(around) {
-            voids.push(hollow);
+        let mut around: Vec<usize> = (0..all.len())
+            .filter(|&i| {
+                let [a, b] = all[i].0;
+                (0..3).all(|k| a[k] <= lo[k] && hi[k] <= b[k])
+            })
+            .collect();
+        // The box of a frame is around what is in its opening too.
+        if around.len() > 1
+            && let Some(&corner) = hollow.first().and_then(|f| s.faces[*f].first())
+        {
+            let p = s.vertices[corner as usize];
+            around.retain(|&i| turns_around(s, &all[i].1, p) > 0.5);
+        }
+        // Of pieces within each other's hollows, the innermost.
+        let size = |i: usize| {
+            let [a, b] = all[i].0;
+            (0..3).map(|k| b[k] - a[k]).product::<f64>()
+        };
+        let holder = (around.into_iter()).min_by(|&i, &j| size(i).total_cmp(&size(j)));
+        match holder {
+            Some(i) => all[i].2.push(hollow),
+            None => alone.push(hollow),
         }
     }
-    all.into_iter().map(|(_, f, voids)| (f, voids)).collect()
+    let whole = all.into_iter().map(|(_, f, voids)| (f, voids));
+    whole
+        .chain(alone.into_iter().map(|f| (f, Vec::new())))
+        .collect()
+}
+
+/// How many times a closed shell goes around a point: 1 inside and 0 outside, by the angle that its
+/// triangles take as seen from there.
+fn turns_around(s: &Solid, faces: &[usize], p: P3) -> f64 {
+    let length = |v: P3| dot(v, v).sqrt();
+    let angle = |t: [u32; 3]| {
+        let [a, b, c] = t.map(|k| sub(s.vertices[k as usize], p));
+        let [l, m, n] = [a, b, c].map(length);
+        let over = dot(a, cross(b, c));
+        let under = l * m * n + dot(a, b) * n + dot(b, c) * l + dot(c, a) * m;
+        2.0 * over.atan2(under)
+    };
+    let triangles = faces.iter().flat_map(|f| s.face_triangles(*f));
+    triangles.map(angle).sum::<f64>() / (4.0 * std::f64::consts::PI)
 }
 
 /// Writes the model as a STEP file. Repeated pins share a solid, with a named placement for
@@ -172,6 +211,7 @@ fn file(
     name_of: impl Fn(Rgba) -> &'static str,
 ) -> String {
     let mut w = Writer {
+        products: HashSet::new(),
         out: String::new(),
         next: 1,
     };
@@ -308,7 +348,17 @@ impl Product {
 }
 
 fn product(w: &mut Writer, name: &str, app: usize, pctx: usize) -> Product {
-    let product = w.add(format_args!("PRODUCT({0},{0},'',(#{pctx}))", text(name)));
+    let mut id = name.to_owned();
+    let mut n = 2;
+    while !w.products.insert(id.clone()) {
+        id = format!("{name}_{n}");
+        n += 1;
+    }
+    let product = w.add(format_args!(
+        "PRODUCT({},{},'',(#{pctx}))",
+        text(&id),
+        text(name)
+    ));
     w.add(format_args!(
         "PRODUCT_RELATED_PRODUCT_CATEGORY('part',$,(#{product}))"
     ));
@@ -1125,5 +1175,83 @@ mod tests {
         };
         let text = write(&model, &StepInfo::default());
         assert!(text.contains("(1.,-2.,0.)"), "{text}");
+    }
+
+    /// FP-FILE-1.1: the box of a frame is also around a block in its opening, whose hollow is the block's.
+    #[test]
+    fn a_hollow_is_in_the_piece_that_is_around_it() {
+        use crate::model::append;
+
+        let ring = [
+            [0.0, 0.0],
+            [10.0, 0.0],
+            [10.0, 10.0],
+            [8.0, 10.0],
+            [8.0, 2.0],
+            [2.0, 2.0],
+            [2.0, 10.0],
+            [0.0, 10.0],
+        ];
+        let body = Material::Body;
+        let cube = |lo: f64, hi: f64, z: f64| {
+            let min = [lo, lo, z];
+            Solid::cuboid(
+                "body",
+                [0.1, 0.1, 0.1, 1.0],
+                body,
+                min,
+                [hi, hi, z + hi - lo],
+            )
+        };
+        let mut hollow = cube(5.0, 6.0, 2.0);
+        for f in &mut hollow.faces {
+            f.reverse();
+        }
+        let mut solid = Solid::prism("body", [0.1, 0.1, 0.1, 1.0], body, &ring, 0.0, 5.0);
+        append(&mut solid, cube(4.0, 7.0, 1.0));
+        append(&mut solid, hollow.clone());
+        let sorted = |s: &Solid| {
+            let found = hollows(s, shells(s));
+            let volume = |faces: &[usize]| s.volume_in(loops(s, faces)).round();
+            let mut all: Vec<(f64, usize)> = (found.iter())
+                .map(|(outer, voids)| (volume(outer), voids.len()))
+                .collect();
+            all.sort_by(|a, b| a.0.total_cmp(&b.0));
+            all
+        };
+        assert_eq!(sorted(&solid), [(27.0, 1), (260.0, 0)]);
+        // One that is in nothing is not lost.
+        let mut loose = cube(20.0, 22.0, 0.0);
+        append(&mut loose, hollow);
+        assert_eq!(sorted(&loose), [(-1.0, 0), (8.0, 0)]);
+    }
+
+    /// FP-FILE-1.9
+    #[test]
+    fn products_have_ids_of_their_own() {
+        use crate::{Pick, Spec, generate};
+
+        for (id, name) in [
+            ("XTAL-5032-2", ""),
+            ("XTAL-5032-2", "body"),
+            ("SOT-23", "pin_1"),
+        ] {
+            let spec = Spec {
+                jedec: Some(id.to_owned()),
+                ..Spec::default()
+            };
+            let made = generate(&spec, Pick::Nom, &std::collections::BTreeMap::new());
+            let info = StepInfo {
+                name: name.to_owned(),
+                ..StepInfo::default()
+            };
+            let text = write(&made.expect("generates").model, &info);
+            let ids: Vec<&str> = (text.split("PRODUCT('").skip(1))
+                .filter_map(|p| p.split('\'').next())
+                .collect();
+            let different: HashSet<&&str> = ids.iter().collect();
+            assert!(ids.len() > 2, "{ids:?}");
+            assert_eq!(different.len(), ids.len(), "{id} {name}: {ids:?}");
+        }
     }
 }
