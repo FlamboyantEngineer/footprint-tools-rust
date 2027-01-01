@@ -185,3 +185,4 @@ sharper. The picture itself has at most 4096 a side. `Document::with_limits` set
 - A silkscreen pen wider than the body is no panic, and a courtyard is rounded outward also where the part lies on one side
   of the origin.
 - `explicit::from_generated` refuses paste that is larger than its land; it was made as large as the land.
+- A free-form pad with a hole and a mask opening of its own opens only that, on both faces.

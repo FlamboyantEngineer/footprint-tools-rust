@@ -101,10 +101,7 @@ pub fn pads(l: &Land) -> Vec<Pad> {
         } else {
             LayerSpan::on(Layer::TOP_COPPER)
         }),
-        mask: match (through, &l.mask) {
-            (true, _) => [true, true],
-            (false, mask) => [mask.is_none(), false],
-        },
+        mask: [l.mask.is_none(), through && l.mask.is_none()],
         paste: [!through && l.paste.is_none(), false],
         mask_margin: l.mask_margin.map(mm),
         paste_margin: (l.paste_margin != 0.0 && l.paste.is_none()).then(|| mm(l.paste_margin)),
@@ -125,7 +122,8 @@ pub fn pads(l: &Land) -> Vec<Pad> {
             shape: pad_shape(&o),
             size: size(o.size),
             copper: None,
-            mask: [mask, false],
+            // A hole opens the mask on both faces.
+            mask: [mask, mask && through],
             paste: [paste, false],
             mask_margin: mask.then_some(0),
             ..Pad::default()

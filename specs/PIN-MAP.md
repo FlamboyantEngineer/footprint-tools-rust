@@ -67,7 +67,7 @@ Main tests: [`tests/package/rules.rs`](../crates/footprint-tools/tests/package/r
   before they are joined, so that the copper closes a slit up to `2 m` wide. Copper that closes around
   a hole is an error.
 - **FP-PIN-3.7** `metal` gives the copper of a mask-defined free-form pad as its own union of boxes. It
-  needs `boxes`, and then `mask_defined` is not used.
+  needs `boxes`, and then `mask_defined` is not used. With a `drill` the mask opens so on both faces.
 - **FP-PIN-3.8** `no_paste` leaves the paste out.
 - **FP-PIN-3.9** `terminals` draws bottom terminals in the 3D model, joined into one piece: a body
   `edge` (`left`, `bottom`, `right`, `top`), the centre `at` along it, `width` and `length` as
