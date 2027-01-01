@@ -1,6 +1,7 @@
 # Package names
 
-Main tests: [`tests/package/lookup.rs`](../crates/footprint-tools/tests/package/lookup.rs).
+Main tests: [`tests/package/lookup.rs`](../crates/footprint-tools/tests/package/lookup.rs) and
+[`lookup_likeliest.rs`](../crates/footprint-tools/tests/package/lookup_likeliest.rs).
 
 `lookup::find` turns the name of a package into specs with every dimension filled in, to be changed
 where the datasheet differs and generated. It needs no feature.
@@ -52,10 +53,13 @@ where the datasheet differs and generated. It needs no feature.
 ## 3. Other names
 
 - **FP-NAME-3.1** The id and the other names of a built-in outline (`SOT-323` is `SC-70`), without regard
-  to separators.
+  to separators. The point of a number stays, so that 1.5 is not 15. When two outlines differ in their
+  separators alone, as `TO-5-2` and `TO-52`, the one that is written as in the name is given.
 - **FP-NAME-3.2** A kind, a pin count and optionally the body, the pitch and the exposed pad, as in
   `LQFP48 7x7 0.5` and in the names of the KiCad libraries. With a body and a pitch the package need not
-  be built in.
+  be built in: its leads then reach as far, and it is as high, as the built-in outline of that kind with nearly the
+  same body, or by a usual value for its width. An `L` behind the pin count is for leads (`SOT-23-5L`), a `W` or `N`
+  asks for the wide or the narrow body (`SOIC-16W`), which comes first.
 - **FP-NAME-3.4** Names of the KiCad libraries for passive and through-hole parts, such as
   `CP_Radial_D8.0mm_P3.50mm`, `C_Disc_D5.0mm_W2.5mm_P5.00mm`, `R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm`,
   `PinHeader_2x05_P2.54mm_Vertical`, `IDC-Header_2x05_P2.54mm_Vertical`, `DIP-8_W7.62mm`, `SDIP-24_W7.62mm` for leads closer than 2 mm,
@@ -70,12 +74,16 @@ where the datasheet differs and generated. It needs no feature.
   of the usual size, which a note says.
 - **FP-NAME-3.5** The two sizes of a body may stand long side first. When the row of contacts is longer
   than its side and fits the other one, the sizes are turned, with a note. When it fits neither, no
-  package can be made from the name.
+  package can be made from the name. A package with contacts on four sides that is built in only the other way round
+  (`LQFP-128_20x14mm_P0.5mm`) is turned to that outline, with the same note, and what the name says as it is written comes
+  last. Without an outline, how the contacts share the four sides is a guess, which a note says.
 - **FP-NAME-3.6** A KiCad name of a no-lead package without `EP` has no exposed pad, because those names
   mention every one. A short name such as `QFN-32 5x5` keeps the pad, and a note says that it is assumed.
+  The `H` of a package with gull-wing leads, as in `HTSSOP-16`, is its heat sink: the outlines with a pad come first, and
+  a note says which have none.
 - **FP-NAME-3.7** Words that change neither the package nor its lands are skipped. A note lists any
-  other word that was not understood.
-- **FP-NAME-3.8** The name of a maker in front (`Texas_`, `Infineon_PG-`) is skipped, and so is text in
+  other word that was not understood, also one with a number. `TabPin2` is the number of the tab.
+- **FP-NAME-3.8** The name of a KiCad library in front (`Package_SO:`) and that of a maker (`Texas_`, `Infineon_PG-`) are skipped, and so is text in
   parentheses but for a body width (`8-SOIC (0.154", 3.90mm Width)`). Where the name says nothing, the text in
   parentheses is read as another name. A standard without its variation, such as `MO-187`, gives all
   its outlines.

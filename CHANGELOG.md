@@ -176,3 +176,16 @@ sharper. The picture itself has at most 4096 a side. `Document::with_limits` set
 - `edit::diff`: the differences of two footprints as data.
 - `Solid::joined`: one solid of several that overlap or touch.
 - `elements::Kind::{ALL, name}`.
+
+### Corrections
+
+- `lookup::find` gives the outline of exactly that id or name: `STANDOFF-M3-15` is not 1.5 mm high and `TO-5-2` is no
+  `TO-52`.
+- It gives the tab the number of a name with `TabPin2`, and a note lists words with a number that were not read.
+- `LQFP-128_20x14mm_P0.5mm` and other names with the long side first are turned to the built-in outline.
+  `Note::SidesGuessed` is there for every guess of how contacts share four sides.
+- `SOIC-16W` gives the wide body first. `HTSSOP-16` and the like give the outlines with an exposed pad first, and
+  `Note::PadLeftOut` says which have none.
+- Leads of a body that is not built in reach as far as those of a built-in one of its width: a wide SOIC is 10.3 mm across.
+- `SOT-426` is an outline of its own, with the middle lead cut off and the tab as 3. It was a name of `TO-263-5`.
+- Names such as `SOT-23-5L`, `SOIC-16N` and `Package_SO:SOIC-8_3.9x4.9mm_P1.27mm` are read.

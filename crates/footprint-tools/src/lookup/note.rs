@@ -35,7 +35,8 @@ pub enum Note {
     },
     /// The name counts the tab as a pin, and leads can be cut off.
     TabCounted,
-    /// The outline has an exposed pad and the name does not: it is left out.
+    /// It has no exposed pad: the name does not mention that of the outline, or the name tells of one
+    /// and the outline has none.
     PadLeftOut,
     /// The package has an exposed pad that the name does not mention.
     PadAssumed,
@@ -110,7 +111,7 @@ impl fmt::Display for Note {
                 "the name counts the tab as a pin: check which leads are cut off in pins.missing",
             ),
             Self::PadLeftOut => {
-                f.write_str("the name has no exposed pad: give D2 and E2 if the part has one")
+                f.write_str("it is made without an exposed pad: give D2 and E2 if the part has one")
             }
             Self::PadAssumed => f.write_str(
                 "an exposed pad is assumed: the name does not mention one, so check that the part \
@@ -123,6 +124,10 @@ impl fmt::Display for Note {
             Self::MetricCode { code, outline } => {
                 write!(f, "{code} read as a metric code, which is {outline}")
             }
+            Self::Turned { across, along, row } if row + 1e-6 < *across => write!(
+                f,
+                "read as {across} mm across and {along} mm along, as the built-in outline lies"
+            ),
             Self::Turned { across, along, row } => write!(
                 f,
                 "read as {across} mm across the terminals and {along} mm along them: a row of \

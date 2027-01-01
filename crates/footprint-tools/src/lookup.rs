@@ -87,11 +87,12 @@ pub struct Candidate {
 /// [`Error::UnknownName`] with the reason, when no package can be made from the name.
 pub fn find(name: &str) -> Result<Vec<Candidate>, Error> {
     let name = name.trim();
-    if name.is_empty() {
-        return unknown("it is empty");
-    }
     if name.len() > MAX_NAME {
         return unknown(format!("it is longer than {MAX_NAME} characters"));
+    }
+    let name = common::without_library(name);
+    if name.is_empty() {
+        return unknown("it is empty");
     }
     let text = name.to_uppercase().replace('×', "X").replace(',', ".");
     if !text.is_ascii() {
@@ -100,10 +101,18 @@ pub fn find(name: &str) -> Result<Vec<Candidate>, Error> {
         ));
     }
     common::with_aside(&text, |text| {
-        let text = common::without_maker(text);
-        let named = common::outlines(text)?;
-        if !named.is_empty() {
-            return Ok(named);
+        let whole = common::without_maker(text);
+        // `PG-HSOF-8-1` is another name of its outline, and `PG-TDSON-8` has Infineon's letters in front.
+        let text = whole.strip_prefix("PG-").unwrap_or(whole);
+        let leads = common::without_leads(text);
+        for name in [Some(whole), Some(text), leads.as_deref()]
+            .into_iter()
+            .flatten()
+        {
+            let named = common::outlines(name)?;
+            if !named.is_empty() {
+                return Ok(named);
+            }
         }
         if let Some(found) = by_own_pads(text) {
             return Ok(found);
@@ -334,6 +343,35 @@ impl Named {
         });
         Ok(self)
     }
+
+    /// A package with contacts on four sides with its two sizes exchanged, and how many contacts each
+    /// side has. `None` for another package and for a square one.
+    fn turned(&self) -> Option<Self> {
+        let mut n = self.clone();
+        let (Family::NoLeadQuad { pins_x, pins_y }
+        | Family::GullWingQuad { pins_x, pins_y }
+        | Family::ChipCarrier { pins_x, pins_y, .. }) = &mut n.family
+        else {
+            return None;
+        };
+        std::mem::swap(pins_x, pins_y);
+        let size = |symbol: &str| self.get(&format!("{symbol}1")).or_else(|| self.get(symbol));
+        let (e, d) = (size("E")?, size("D")?);
+        if (e - d).abs() < EXACT {
+            return None;
+        }
+        for (a, b) in [("E", "D"), ("E1", "D1"), ("E2", "D2")] {
+            n.swap(a, b);
+        }
+        // A pad that is given for the body as it lies.
+        let fits =
+            |n: &Self| n.get("E2").is_none_or(|v| v < d) && n.get("D2").is_none_or(|v| v < e);
+        if !fits(&n) {
+            n.swap("E2", "D2");
+        }
+        (n.notes).retain(|note| !matches!(note, Note::SidesGuessed { .. }));
+        Some(n)
+    }
 }
 
 /// The kinds of part that the prefix of a family can tell.
@@ -420,9 +458,78 @@ fn slack(family: &Family) -> f64 {
 /// # Errors
 /// When its contacts do not fit the body.
 fn complete(n: Named, fits: impl Fn(&Outline) -> bool) -> Result<Vec<Candidate>, Error> {
-    let n = &n.fitted()?;
+    let n = n.fitted()?;
+    let found = built_in(&n, &fits);
+    if !found.is_empty() {
+        return Ok(found.iter().map(|o| standard(o, &n)).collect());
+    }
+    let as_written = assumed(&n, like_body(&n, &fits));
+    // With the longer size first, the same package lies on its side.
+    if let Some(mut n) = n.turned()
+        && let found = built_in(&n, &fits)
+        && let Some(first) = found.first()
+    {
+        n.notes.push(turned_to(first));
+        let mut all: Vec<Candidate> = found.iter().map(|o| standard(o, &n)).collect();
+        all.push(as_written);
+        return Ok(all);
+    }
+    Ok(vec![as_written])
+}
+
+/// The note that a name is read the way a built-in outline with contacts on four sides lies.
+fn turned_to(o: &Outline) -> Note {
+    let t = o.table();
+    let size = |symbols: [&str; 2]| {
+        (symbols.iter())
+            .find_map(|s| t.get(s))
+            .map_or(0.0, Dim::nominal)
+    };
+    let left = match o.family() {
+        Family::NoLeadQuad { pins_x, .. }
+        | Family::GullWingQuad { pins_x, .. }
+        | Family::ChipCarrier { pins_x, .. } => pins_x,
+        _ => 1,
+    };
+    Note::Turned {
+        across: size(["E1", "E"]),
+        along: size(["D1", "D"]),
+        row: t.get("e").map_or(0.0, Dim::nominal) * left.saturating_sub(1) as f64,
+    }
+}
+
+/// The built-in outline of this kind with gull-wing leads whose body is nearly as wide, the one with
+/// the nearest pitch and pin count: it says how far the leads reach and how high the body is.
+fn like_body<'a>(n: &Named, fits: &impl Fn(&Outline) -> bool) -> Option<&'a Outline> {
+    if !matches!(
+        n.family,
+        Family::GullWingDual { .. } | Family::GullWingQuad { .. }
+    ) {
+        return None;
+    }
+    let (body, None) = (n.get("E1")?, n.get("E")) else {
+        return None;
+    };
+    let off = |o: &Outline| {
+        let t = o.table();
+        let by = (t.get("E1")?.nominal() - body).abs();
+        let pitch = n
+            .get("e")
+            .zip(t.get("e"))
+            .map_or(0.0, |(v, e)| (e.nominal() - v).abs());
+        (by <= 0.1 * body).then(|| [by, pitch, o.pin_count().abs_diff(n.pins) as f64])
+    };
+    (jedec::outlines().iter())
+        .filter(|o| alike(&o.family, &n.family) && fits(o))
+        .filter_map(|o| Some((off(o)?, o)))
+        .min_by(|(a, _), (b, _)| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal))
+        .map(|(_, o)| o)
+}
+
+/// The built-in outlines that fit, the nearest first.
+fn built_in(n: &Named, fits: &impl Fn(&Outline) -> bool) -> Vec<&'static Outline> {
     let slack = slack(&n.family);
-    let mut found: Vec<(f64, &Outline)> = jedec::outlines()
+    let mut found: Vec<(f64, &'static Outline)> = jedec::outlines()
         .iter()
         .filter(|o| {
             let any_grid = !n.grid && same_contacts(&o.family, &n.family);
@@ -463,10 +570,7 @@ fn complete(n: Named, fits: impl Fn(&Outline) -> bool) -> Result<Vec<Candidate>,
     if given && found.first().is_some_and(|f| f.0 < EXACT) {
         found.retain(|f| f.0 < EXACT);
     }
-    if found.is_empty() {
-        return Ok(vec![assumed(n)]);
-    }
-    Ok(found.iter().map(|(_, o)| standard(o, n)).collect())
+    found.into_iter().map(|(_, o)| o).collect()
 }
 
 /// Whether both are grids of the same contacts, whatever their rows and columns.
@@ -666,8 +770,9 @@ fn chip_description(o: &Outline, family: &Family) -> String {
     }
 }
 
-/// A package that no outline fits: what the name says, and usual values for the rest.
-fn assumed(n: &Named) -> Candidate {
+/// A package that no outline fits: what the name says, how far the leads reach and how high the body is
+/// on an outline `like` it, and usual values for the rest.
+fn assumed(n: &Named, like: Option<&Outline>) -> Candidate {
     let mut table = Table::default();
     let mut origins = BTreeMap::new();
     for (symbol, v) in &n.given {
@@ -677,6 +782,19 @@ fn assumed(n: &Named) -> Candidate {
     if let (Some(h), Some(symbol)) = (n.height, height_symbol(&n.family)) {
         table.set(symbol, Dim::max_only(h));
         origins.insert(symbol.to_owned(), Origin::Name);
+    }
+    if let Some(like) = like.map(Outline::table) {
+        for (span, body) in [("E", "E1"), ("D", "D1")] {
+            if let (Some(own), Some(d), Some(b)) = (n.get(body), like.get(span), like.get(body)) {
+                table.set(
+                    span,
+                    moved(d, assume::neat(own + d.nominal() - b.nominal()), 0.006),
+                );
+            }
+        }
+        if let (false, Some(a)) = (table.0.contains_key("A"), like.get("A")) {
+            table.set("A", *a);
+        }
     }
     assume::fill(n, &mut table);
     for k in table.0.keys() {
