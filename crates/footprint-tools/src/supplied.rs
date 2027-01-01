@@ -113,6 +113,16 @@ pub(crate) const COPLANARITY: f64 = 0.1;
 /// How far pins and pegs may stand off the centres of their holes, which leave about this much
 /// room around them.
 const CLEARANCE: f64 = 0.25;
+/// How far the contacts may be from the middle of the lands where the file's own X and Y put them.
+const OWN_PLACE: f64 = 0.25;
+/// Errors of a part that stands and of one that lies on its side closer than this tell nothing: the
+/// contacts of a model are not drawn more exactly.
+const SAME_ERROR: f64 = 0.1;
+/// Nor do covers of the lands that differ by less than this factor: a chip can be a little higher than
+/// wide.
+const SAME_COVER: f64 = 1.15;
+/// The height of the end of an axis of length 1 that stands upright.
+const UPRIGHT: f64 = 1.0 - 1e-9;
 /// Heights closer than this are one level.
 const LEVEL: f64 = 1e-3;
 /// Points of a cut closer than this belong together.
@@ -217,11 +227,11 @@ fn check_geometry(triangles: &[Triangle]) -> Result<(), ModelError> {
 fn search(
     triangles: &[Triangle],
     footprint: &Footprint,
-    rotation: Option<[f64; 3]>,
+    given: Option<[f64; 3]>,
     work: &mut Work,
 ) -> Result<(Fit, Vec<Fit>), ModelError> {
     check_geometry(triangles)?;
-    if let Some(r) = rotation {
+    if let Some(r) = given {
         possible("rotation", r)?;
     }
     let holes = Holes::new(footprint);
@@ -230,9 +240,9 @@ fn search(
         .map(Area::of)
         .collect();
     let through = holes.needed > 0;
-    let mut found = Vec::new();
+    let mut found: Vec<Pose> = Vec::new();
     let (mut tipped, mut levels) = (None, Vec::new());
-    for rotation in rotation.map_or_else(quarter_turns, |r| vec![r]) {
+    for rotation in given.map_or_else(quarter_turns, |r| vec![r]) {
         // Turning, and sorting by height.
         work.spend(20 * triangles.len())?;
         let turn = Turn::new(rotation);
@@ -249,49 +259,97 @@ fn search(
         } else {
             on_lands(&turned, &levels, &lands, &holes, work)?
         };
-        found.extend(place.map(|m| Fit {
-            rotation,
-            offset: [m.shift[0], m.shift[1], -m.seat],
-            matched: m.count,
-            error: m.error,
-            alternatives: 0,
-        }));
+        found.extend(place.map(|m| Pose::new(rotation, &m)));
     }
     equal(&found).ok_or_else(|| {
+        let on = if through { "holes" } else { "lands" };
+        let turned = given.map_or_else(
+            || "in any quarter turn; give its rotation and offset".to_owned(),
+            |[x, y, z]| {
+                format!(
+                    "turned by [{x}, {y}, {z}] degrees; give its offset too, or leave the \
+                     rotation out"
+                )
+            },
+        );
         ModelError::new(
             ModelReason::DoesNotFit,
-            format!(
-                "the 3D model's contacts do not match the footprint's {} in any quarter turn; \
-                 give its rotation and offset",
-                if through { "holes" } else { "lands" }
-            ),
+            format!("the 3D model's contacts do not match the footprint's {on} {turned}"),
         )
     })
 }
 
-/// The best of the placements found, and those that are as good.
-fn equal(all: &[Fit]) -> Option<(Fit, Vec<Fit>)> {
-    let most = all.iter().map(|f| f.matched).max()?;
-    let all = all.iter().filter(|f| f.matched == most);
-    // Parts can have metal on top that looks like their terminals: one that stands as it is
-    // is not tipped over.
-    let tipped = |f: &Fit| f.rotation[0] != 0.0 || f.rotation[1] != 0.0;
-    let as_good = |f: &Fit, best: &Fit| {
-        (f.error - best.error).abs() < JOIN || tipped(f) && !tipped(best) && f.error < best.error
-    };
-    let best = (all.clone()).reduce(|best, f| {
-        if f.error < best.error && !as_good(f, best) {
-            f
-        } else {
-            best
+/// A placement found, with what it is compared by.
+struct Pose {
+    fit: Fit,
+    /// The error with the contacts centred on the lands, wherever the file has its origin.
+    centred: f64,
+    /// How much of the lands the contacts cover, from 0 to 1.
+    covered: f64,
+    /// How high the far end of each axis of the file is: one of them stands upright, at 1 or -1,
+    /// after quarter turns.
+    up: [f64; 3],
+}
+
+impl Pose {
+    fn new(rotation: [f64; 3], m: &Match) -> Self {
+        let turn = Turn::new(rotation);
+        let axes = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+        Self {
+            fit: Fit {
+                rotation,
+                offset: [m.shift[0], m.shift[1], -m.seat],
+                matched: m.count,
+                error: m.error,
+                alternatives: 0,
+            },
+            centred: m.centred,
+            covered: m.covered,
+            up: axes.map(|axis| turn.apply(axis)[2]),
         }
-    })?;
-    let others: Vec<&Fit> = (all.filter(|f| !std::ptr::eq(*f, best) && as_good(f, best))).collect();
-    let counted = |f: &Fit| Fit {
-        alternatives: others.len(),
-        ..*f
+    }
+}
+
+/// The best of the placements found, and those that are as good.
+///
+/// Ways around that leave the same axis of the file upright go by their error. A part can have metal
+/// on top that looks like its terminals, so it stands on its head only where nothing else fits. Which
+/// axis is upright goes by the error too, then by how much of the lands the contacts cover, as the side
+/// of a round part touches its land in a line, and last by custom: Z, else Y.
+fn equal(all: &[Pose]) -> Option<(Fit, Vec<Fit>)> {
+    let most = all.iter().map(|p| p.fit.matched).max()?;
+    let all = || all.iter().filter(|p| p.fit.matched == most);
+    let best_of = |upright: &dyn Fn(&Pose) -> bool| {
+        (all().filter(|p| upright(p))).reduce(|best, p| {
+            if p.centred <= best.centred - JOIN {
+                p
+            } else {
+                best
+            }
+        })
     };
-    Some((counted(best), others.iter().map(|f| counted(f)).collect()))
+    let ways: Vec<&Pose> = [2, 1, 0]
+        .into_iter()
+        .filter_map(|axis: usize| {
+            best_of(&|p| p.up[axis] > UPRIGHT).or_else(|| best_of(&|p| p.up[axis] < -UPRIGHT))
+        })
+        .collect();
+    let error = ways.iter().map(|p| p.centred).fold(f64::INFINITY, f64::min);
+    let close = || ways.iter().filter(|p| p.centred <= error + SAME_ERROR);
+    let covered = close().map(|p| p.covered).fold(0.0, f64::max);
+    let best = match close().find(|p| p.covered * SAME_COVER >= covered) {
+        Some(best) => *best,
+        // A given turn that is no quarter turn is the only one.
+        None => all().next()?,
+    };
+    let others: Vec<&Pose> = all()
+        .filter(|p| !std::ptr::eq(*p, best) && p.centred < best.centred + JOIN)
+        .collect();
+    let counted = |p: &Pose| Fit {
+        alternatives: others.len(),
+        ..p.fit
+    };
+    Some((counted(best), others.iter().map(|p| counted(p)).collect()))
 }
 
 /// Refuses a rotation or an offset that is not a number or out of reach.
@@ -602,6 +660,10 @@ struct Match {
     /// Plated holes with a piece in them.
     filled: usize,
     error: f64,
+    /// The error where the contacts are centred on the lands, which `shift` need not do.
+    centred: f64,
+    /// How much of the lands the contacts cover, from 0 to 1.
+    covered: f64,
 }
 
 impl Match {
@@ -730,8 +792,47 @@ fn in_holes(
             let standing = stand(triangles, heights, lands, Some((&pins, holes)), work)?;
             Ok(Some(standing.unwrap_or(pins)))
         }
-        pins => Ok(pins),
+        Some(pins) => at_own_height(triangles, heights, holes, pins, work).map(Some),
+        None => Ok(None),
     }
+}
+
+/// The height at which the housing of a through-hole part begins that is already turned the right way; `None`
+/// when its pins do not fit the holes.
+pub(crate) fn seat(triangles: &[Triangle], footprint: &Footprint) -> Option<f64> {
+    check_geometry(triangles).ok()?;
+    let holes = Holes::new(footprint);
+    let beside = footprint.lands.iter().any(|l| l.drill.is_none());
+    let levels = heights(triangles);
+    let pins = follow(triangles, &levels, &holes, beside, &mut Work(MAX_WORK)).ok()??;
+    (pins.filled == holes.needed).then_some(pins.seat)
+}
+
+/// Thin leads fit their holes up to the body, and do not show how far it stands off the board. The
+/// height of the file does, where it has the board between the tips of the leads and the seat, with
+/// every pin in its hole.
+fn at_own_height(
+    triangles: &[Triangle],
+    heights: &[f64],
+    holes: &Holes,
+    pins: Match,
+    work: &mut Work,
+) -> Result<Match, ModelError> {
+    // A file with its origin at the tips or at the body says nothing else than these do.
+    let between = heights.first().is_some_and(|tips| *tips < -COPLANARITY);
+    if !between || pins.seat <= 0.0 {
+        return Ok(pins);
+    }
+    let own = align(&cut(triangles, 0.0, work)?, holes, work)?;
+    let in_place = own.is_some_and(|own| {
+        own.filled == holes.needed
+            && own.error <= CLEARANCE
+            && distance(own.shift, pins.shift) <= CLEARANCE
+    });
+    Ok(Match {
+        seat: if in_place { 0.0 } else { pins.seat },
+        ..pins
+    })
 }
 
 /// Sets a surface part on the lands: by its pegs when it has some that go into the holes, or
@@ -798,24 +899,64 @@ fn stand(
                 None => continue,
             },
         };
-        let error = match flush(&pieces, lands, shift) {
-            Some(error) => Some(error),
-            None => match spans(&pieces, lands, shift) {
-                Some(error) => Some(error),
-                None => cover(&pieces, lands, shift, work)?,
-            },
+        let Some(centred) = standing_error(&pieces, lands, shift, work)? else {
+            continue;
         };
-        if let Some(error) = error {
-            return Ok(Some(Match {
-                shift,
-                seat,
-                count: pieces.len() + pegs.map_or(0, |(p, _)| p.count),
-                filled: 0,
-                error: pegs.map_or(error, |(p, _)| p.error.max(error)),
-            }));
-        }
+        // Most files have the footprint's origin, which lands of unequal goals are not centred on.
+        let own = if pegs.is_none() && shift[0].hypot(shift[1]) <= OWN_PLACE {
+            standing_error(&pieces, lands, [0.0; 2], work)?
+        } else {
+            None
+        };
+        let (shift, error) = own.map_or((shift, centred), |error| ([0.0; 2], error));
+        let with_pegs = |error: f64| pegs.map_or(error, |(p, _)| p.error.max(error));
+        return Ok(Some(Match {
+            shift,
+            seat,
+            count: pieces.len() + pegs.map_or(0, |(p, _)| p.count),
+            filled: 0,
+            error: with_pegs(error),
+            centred: with_pegs(centred),
+            covered: covered(&pieces, lands, shift),
+        }));
     }
     Ok(None)
+}
+
+/// How far contacts that stand on the lands are from the middles of these; `None` where a contact
+/// is beside them or a land has none.
+fn standing_error(
+    pieces: &[Piece],
+    lands: &[Area],
+    shift: [f64; 2],
+    work: &mut Work,
+) -> Result<Option<f64>, ModelError> {
+    match flush(pieces, lands, shift).or_else(|| spans(pieces, lands, shift)) {
+        Some(error) => Ok(Some(error)),
+        None => cover(pieces, lands, shift, work),
+    }
+}
+
+/// The part of the lands that the boxes of the pieces cover, from 0 to 1.
+fn covered(pieces: &[Piece], lands: &[Area], shift: [f64; 2]) -> f64 {
+    let mut on = 0.0;
+    let mut all = 0.0;
+    for l in lands {
+        let [lo, hi] = l.bounds;
+        let size = (hi[0] - lo[0]) * (hi[1] - lo[1]);
+        let taken: f64 = (pieces.iter())
+            .map(|p| {
+                let side = |k: usize| {
+                    let [from, to] = [0, 1].map(|end| p.0[end][k] + shift[k]);
+                    (to.min(hi[k]) - from.max(lo[k])).max(0.0)
+                };
+                side(0) * side(1)
+            })
+            .sum();
+        on += taken.min(size);
+        all += size;
+    }
+    if all > 0.0 { on / all } else { 0.0 }
 }
 
 /// The shift that centres the pieces on the lands.
@@ -1010,12 +1151,15 @@ fn align_from(
         if !gaps().all(held) {
             continue;
         }
+        let error = (gaps().map(|(g, _)| distance(g, mean))).fold(0.0, f64::max);
         let found = Match {
             shift: [shift[0] + mean[0], shift[1] + mean[1]],
             seat: 0.0,
             count: legs.len(),
             filled: legs.iter().filter(|(i, _)| *i < holes.needed).count(),
-            error: gaps().map(|(g, _)| distance(g, mean)).fold(0.0, f64::max),
+            error,
+            centred: error,
+            covered: 0.0,
         };
         if best.as_ref().is_none_or(|b| found.beats(b)) {
             best = Some(found);

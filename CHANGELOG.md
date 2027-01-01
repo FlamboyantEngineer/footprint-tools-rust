@@ -176,3 +176,18 @@ sharper. The picture itself has at most 4096 a side. `Document::with_limits` set
 - `edit::diff`: the differences of two footprints as data.
 - `Solid::joined`: one solid of several that overlap or touch.
 - `elements::Kind::{ALL, name}`.
+
+### Corrections
+
+- A supplied model whose file has Y or X up stands on its lands, where a standoff, a chip or a tower inductor could be laid on
+  its side.
+- A supplied through-hole model keeps the standoff that it has in its file, and a surface model the X and Y of its file when its
+  contacts are on the lands there.
+- The refusal of a supplied model names the rotation that was given.
+- `parts` gives a land to the lead that stands on it, not to a low body or the lead beside it.
+- A supplied model in a `.zip`, or with an extension that tells nothing, is known by its contents and gets the
+  extension of its format, also in the previewer. `.vrml` becomes `.wrl`.
+- KiCad libraries have a supplied STL model as STEP, with the note `footprint.library.model-converted`. The feature `kicad`
+  turns on `models`, and `library::Error::Model` is there with either library feature.
+- The `.wrl` files have no concave polygons, which KiCad drew with webs between the bends of leads.
+- In STEP files every product has an id of its own, and a hollow belongs to the piece that is around it.

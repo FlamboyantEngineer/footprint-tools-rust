@@ -423,6 +423,13 @@ fn a_bad_given_pose_is_reported() {
     assert!((height(&s) - 1.0).abs() < 1e-9);
     let s = place(&posts, &entry(), &p, Placement::Given).expect("places");
     assert_eq!(s.check(true), Ok(()));
+    // FP-COMP-4.7: a standoff that a fitted model has in its file is none of the conflicts.
+    let how = Placement::Inferred {
+        turn: None,
+        polarized: false,
+    };
+    let s = place(&posts, &e, &p, how).expect("places");
+    assert_eq!(s.diagnostics.conflicts, []);
 }
 
 #[test]
