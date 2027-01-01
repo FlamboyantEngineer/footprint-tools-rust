@@ -444,6 +444,34 @@ fn an_exposed_pad_is_there_when_the_name_has_it() {
     }
 }
 
+/// FP-NAME-3.3: makers put the letter of a series behind a chip size, and distributors list it so.
+#[test]
+fn the_letter_of_a_series_behind_a_chip_size_is_not_read() {
+    for (name, id, prefix, letter) in [
+        ("C0402C", "0402", "CAPC", "C"),
+        ("c0603c", "0603", "CAPC", "C"),
+        ("C1206X", "1206", "CAPC", "X"),
+        ("C01005C", "01005", "CAPC", "C"),
+        ("R_0402F", "0402", "RESC", "F"),
+        ("RC0603", "0603", "RESC", ""),
+        ("CC0805", "0805", "CAPC", ""),
+    ] {
+        let c = first(name);
+        assert_eq!(c.name, id, "{name}");
+        assert_eq!(c.spec.family.as_ref().unwrap().prefix(), Some(prefix));
+        let unread = c.notes.iter().find_map(|n| match n {
+            Note::NotRead { words } => Some(words.join(" ")),
+            _ => None,
+        });
+        assert_eq!(unread.unwrap_or_default(), letter, "{name}");
+    }
+    // The mark of a metric code is none.
+    assert_eq!(first("C1608M").name, "0603");
+    for name in ["0402C", "C0402CX", "C0402_X", "C0999C"] {
+        assert!(find(name).is_err(), "{name}");
+    }
+}
+
 /// FP-NAME-3.3: what a chip candidate is, and lands for hand soldering.
 #[test]
 fn a_chip_says_what_it_is() {

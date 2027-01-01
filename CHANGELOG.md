@@ -179,6 +179,11 @@ sharper. The picture itself has at most 4096 a side. `Document::with_limits` set
 
 ### Corrections
 
+- The lands of `TO-276-…` and `MO-364-…`, and of the second row of `MO-247-…` and `MO-257-…`, follow a changed `D` or `E` as their
+  metal does. A body that is too small for them is an error at that row.
+- `pdf::Document::file_bytes` refuses a file whose LZW, run length, hexadecimal or base 85 data is cut off, also behind another
+  filter. Files in a text form over Flate of more than 65 kB are read, which were refused as too large.
+- `lookup::find` reads `C0402C`, `R0603F` and other chip sizes with the letter of a series, and `RC0603` and `CC0603`.
 - A row of `dims` that the note calls not used changes nothing. Some changed the lands, the body or the 3D model: `D` of a
   box capacitor, `b` of a chip LED, `A2` and `E1` of a chip array and others. `Family::rows` lists more rows that are read:
   those of a heat slug with narrow ends for quad flat packs, `F1` `j` `k` of a can with two pins, `D1` `D3` `E3` of `LEDM`, `L1` of `SOL`, `e1`

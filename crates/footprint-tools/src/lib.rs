@@ -347,7 +347,11 @@ impl Spec {
                 }
                 pins.exposed.number = pins.exposed.number.or(base.exposed.number);
                 if pins.extra.is_empty() {
-                    pins.extra = base.extra;
+                    let row = |symbol: &str| {
+                        let name = self.aliases.get(symbol).map_or(symbol, String::as_str);
+                        table.get(name).copied()
+                    };
+                    pins.extra = o.own_pads([row("E"), row("D")]);
                 }
                 for (k, v) in base.overrides {
                     let own = pins.overrides.entry(k).or_default();
@@ -654,6 +658,9 @@ pub fn generate_with(
     // A mechanical body has no first contact to distinguish on the silk or the model.
     let polarized = polarized && !pins.is_empty();
     validate::made(spec, &raw, &pins)?;
+    if spec.pins.extra.is_empty() {
+        validate::own_pads(spec, &raw.body, pick, &pinmap.extra, &pins)?;
+    }
     if !drawn {
         let kept = pinmap::present(&raw, &pinmap).map(|(_, slot)| slot);
         validate::contacts_on_body(&family, &raw.body, kept)?;

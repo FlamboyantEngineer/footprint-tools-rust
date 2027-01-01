@@ -66,7 +66,9 @@ where the datasheet differs and generated. It needs no feature.
   `TO-220-3_Horizontal` and `Crystal_SMD_3225-4Pin_3.2x2.5mm`. The sizes in the name replace those of
   the outline. `TabUp` and `TabDown` say how a flange lies, `P3.4x3.7mm_StaggerOdd` how its leads are
   bent, `Lead3.8mm` how long they are, and `Window` and `Lens` what is in the top of a can.
-- **FP-NAME-3.3** Chip sizes: `0603`, `C0603`, `1608M` and `R_0603_1608Metric`. A size without a kind
+- **FP-NAME-3.3** Chip sizes: `0603`, `C0603`, `1608M` and `R_0603_1608Metric`, also `RC0603` and `CC0603`. One
+  letter right behind the size of a known kind of part, as in `C0603C`, is that of a maker's series: a note says that it is not
+  read. `M` stays the mark of a metric code. A size without a kind
   gives a resistor, a capacitor and an inductor, and after them the same as a metric code. The height of
   a chip other than a resistor is assumed. The description says the kind of part and both codes, as in
   "Chip capacitor 0402 (1005 metric)", and `Family::part` gives the kind. The KiCad names of chips for

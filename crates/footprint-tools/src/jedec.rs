@@ -187,6 +187,33 @@ impl Outline {
         !self.extra.is_empty()
     }
 
+    /// The pads that its family does not place, on a body of this size along X and Y: each keeps its
+    /// distance from the edge that it is at, and one in a corner from both.
+    pub(crate) fn own_pads(&self, body: [Option<Dim>; 2]) -> Vec<CustomPad> {
+        let mut pads = self.extra.clone();
+        let table = self.table();
+        let usual = ["E", "D"].map(|row| table.get(row).map_or(0.0, Dim::nominal));
+        // How far the right and the top edge are from their usual places.
+        let by = [0, 1].map(|k| body[k].map_or(0.0, |d| (d.nominal() - usual[k]) / 2.0));
+        if by.iter().all(|v| v.abs() < 1e-9) {
+            return pads;
+        }
+        for pad in &mut pads {
+            let Some(edge) = pad.terminals.first().map(|t| t.edge) else {
+                continue;
+            };
+            let deep = [0, 1].map(|k| usual[k] / 2.0 - pad.at[k].abs());
+            let in_corner = pad.boxes.is_empty() && (deep[0] - deep[1]).abs() < 1e-6;
+            let way = if in_corner {
+                pad.at.map(f64::signum)
+            } else {
+                edge.out()
+            };
+            pad.shift([way[0] * by[0], way[1] * by[1]]);
+        }
+        pads
+    }
+
     /// The outline's pin map defaults (SOT-23 numbering, the SOT-223 tab).
     pub fn pins(&self) -> PinMap {
         PinMap {

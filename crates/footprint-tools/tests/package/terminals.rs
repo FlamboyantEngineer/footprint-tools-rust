@@ -513,6 +513,12 @@ fn solids_of_unusual_tables_are_whole() {
         "XTAL-5032-2",
         "FUSE-1206-LAMINATE",
         "MO-084-AC",
+        "TO-276-AA",
+        "TO-276-AB",
+        "TO-276-AC",
+        "MO-364-A",
+        "MO-364-B",
+        "MO-247-AVLLB",
     ];
     let specs = ids.map(|id| {
         let spec = Spec::from_toml(&format!("jedec = '{id}'")).expect("a spec");

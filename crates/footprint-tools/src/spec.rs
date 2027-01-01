@@ -1006,6 +1006,29 @@ pub struct CustomPad {
     pub lead_height: Option<f64>,
 }
 
+impl CustomPad {
+    /// Moves the land and the terminals, but for their distance from the edges of the body.
+    pub(crate) fn shift(&mut self, by: [f64; 2]) {
+        let add = |at: f64, by: f64| ((at + by) * 1e6).round() / 1e6;
+        self.at = [add(self.at[0], by[0]), add(self.at[1], by[1])];
+        for b in self.boxes.iter_mut().chain(&mut self.metal) {
+            *b = [
+                add(b[0], by[0]),
+                add(b[1], by[1]),
+                add(b[2], by[0]),
+                add(b[3], by[1]),
+            ];
+        }
+        for corner in &mut self.corner_radii {
+            *corner = [add(corner[0], by[0]), add(corner[1], by[1]), corner[2]];
+        }
+        for t in &mut self.terminals {
+            let along = if t.edge.out()[0] == 0.0 { by[0] } else { by[1] };
+            t.at = add(t.at, along);
+        }
+    }
+}
+
 /// A flat terminal on the package bottom, running in from a body edge.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
