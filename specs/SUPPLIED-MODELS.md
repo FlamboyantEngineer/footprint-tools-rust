@@ -58,6 +58,7 @@ on triangles and needs no feature. Reading files needs `models`, and STEP and IG
 - **FP-SUP-2.6** On a footprint without plated holes, and for a model without pegs in 2.9, the contacts within 0.1 mm of the lowest point
   are centred on the lands as a whole. When the file's own X and Y differ from that by at most 0.25 mm and pass the
   same check, they are kept: a tab and its leads have unequal goals, so the middle of their lands is not that of the part.
+  Where the lands are centred on the origin they are only kept when the error is not larger by more than 0.01 mm.
   Every contact must lie on a land and every land must have one,
   except the vias of 2.4. A chip whose body and terminals
   lie in one plane is one piece on both of its two lands, and takes most of their width. A contact where lands overlap is on all of them. One contact may stand on several

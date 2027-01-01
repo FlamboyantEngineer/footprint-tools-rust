@@ -291,8 +291,12 @@ fn holder_of(holders: &[Holder], board: &Board, o: &Opening<'_>) -> Option<usize
     let around: Vec<_> = of()
         .filter(|(_, h)| !h.bounds.is_empty() && own.contains_box(&h.bounds))
         .collect();
-    let flat = around.iter().any(|(_, h)| !h.drilled);
-    let mut around = around.iter().filter(|(_, h)| !(flat && h.drilled));
+    // The vias of a pad are not pads beside it.
+    let is_via = |via: &Holder| {
+        let mut flat = around.iter().filter(|(_, h)| !h.drilled);
+        via.drilled && flat.any(|(_, h)| h.bounds.contains_box(&via.bounds))
+    };
+    let mut around = around.iter().filter(|(_, h)| !is_via(h));
     match (around.next(), around.next()) {
         (Some((k, _)), None) => Some(*k),
         _ => None,

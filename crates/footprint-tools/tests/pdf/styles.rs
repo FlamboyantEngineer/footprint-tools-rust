@@ -628,3 +628,59 @@ fn a_raised_mark_is_not_part_of_a_number() {
         assert_eq!(notes(&found, codes::TABLE_ROW), NONE, "{up}");
     }
 }
+
+/// FP-PDF-2.4, 2.15: the words behind MAX are still its title, and the column is as wide as they are.
+#[test]
+fn a_title_of_several_words_keeps_its_column() {
+    for (min, nom, max) in [
+        ("Min Value (mm)", "Nom Value (mm)", "Max Value (mm)"),
+        ("Min. Value", "Nom. Value", "Max. Value"),
+        (
+            "Min Dimension (mm)",
+            "Nom Dimension (mm)",
+            "Max Dimension (mm)",
+        ),
+        ("MIN", "NOM", "MAX / REMARK"),
+    ] {
+        let line = |cells: [&str; 4]| {
+            let [symbol, a, b, c] = cells;
+            format!("{symbol:<9}{a:^22}{b:^22}{c:^22}\n")
+        };
+        let text = [
+            "SOIC-8 millimeters\n".to_owned(),
+            line(["Symbol", min, nom, max]),
+            line(["A", "1.35", "", "1.75"]),
+            line(["D", "4.80", "4.90", "5"]),
+            line(["E", "5.80", "6.00", "6.20"]),
+            line(["E1", "3.80", "3.90", "4"]),
+            line(["L", "0.40", "", "1.27"]),
+        ]
+        .concat();
+        let found = read(&text);
+        for (symbol, dim) in [
+            ("A", range(1.35, 1.75)),
+            ("D", all(4.80, 4.90, 5.0)),
+            ("E", all(5.80, 6.00, 6.20)),
+            ("E1", all(3.80, 3.90, 4.0)),
+            ("L", range(0.40, 1.27)),
+        ] {
+            assert_eq!(row(&found, symbol), dim, "{max}: {symbol}");
+        }
+    }
+}
+
+/// FP-PDF-2.4: a description that begins with a size.
+#[test]
+fn a_size_at_the_start_of_a_description_is_no_cell() {
+    let found = read(
+        "\
+SOIC-8 MM
+DESCRIPTION              SYMBOL   MIN    NOM    MAX
+Height                   A        1.35          1.75
+1.27-mm pitch            e               1.27
+Span                     E        5.80   6.00   6.20
+",
+    );
+    assert_eq!(row(&found, "e"), nominal(1.27));
+    assert_eq!(found.rows.len(), 3);
+}

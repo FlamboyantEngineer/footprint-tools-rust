@@ -76,7 +76,7 @@ Main tests: the tests of [`src/edit.rs`](../crates/footprint-tools/src/edit.rs),
   A hole on mask layers stays independent of any surrounding pad. An opening belongs
   to the smallest numbered pad that contains it, to 0.1 mm, a pad without a hole first, or else to the only
   pad that it surrounds. The pad has copper on a face that it opens, and its number where the opening has one.
-  An opening over several pads is of none of them. It moves, turns,
+  An opening over several pads is of none of them, where the vias within a pad do not count. It moves, turns,
   is copied, gets the new number and is removed with that pad. When several edits move the pad, the opening follows
   from the original position and rotation to the final ones without intermediate rounding.
   A new size or shape for a pad with such openings is an error.

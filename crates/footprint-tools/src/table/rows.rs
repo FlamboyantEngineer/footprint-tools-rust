@@ -211,15 +211,28 @@ pub(super) fn header(lines: &[Vec<&Word>]) -> Option<Header> {
         _ => (f64::INFINITY, false),
     };
     let edge = last.last().copied().unwrap_or(end);
-    let behind = (line.iter())
-        .find(|w| w.x0 > edge && col_of(&w.text).is_none() && unit_of(&w.text).is_none());
-    if let Some(w) = behind {
-        (end, is_closed) = (end.min(f64::midpoint(edge, w.x0)), true);
+    // The title of the last column goes on as far as its words are close, as in `Max Value (mm)`.
+    let mut title: Option<&Word> = None;
+    for w in line.iter().filter(|w| w.x1 > edge) {
+        if title.is_none_or(|t| close(t, w)) {
+            title = Some(w);
+        } else if col_of(&w.text).is_none() && unit_of(&w.text).is_none() {
+            let edge = title.map_or(edge, |t| t.x1);
+            (end, is_closed) = (end.min(f64::midpoint(edge, w.x0)).max(edge), true);
+            break;
+        } else {
+            title = Some(w);
+        }
     }
     let near = || above.iter().rev().take(3);
     // A line above can also be a sentence with that word.
     let titles = near().flatten().filter(|w| w.x0 > edge).chain(line);
-    let notes = (titles.filter(|w| is_notes_title(&w.text)))
+    // `MAX / REMARK` is one column, of values.
+    let shared = |w: &Word| {
+        line.windows(2)
+            .any(|p| p[0].text == "/" && std::ptr::eq(p[1], w))
+    };
+    let notes = (titles.filter(|w| is_notes_title(&w.text) && !shared(w)))
         .map(|w| [w.x0, w.x1])
         .collect();
 
@@ -529,14 +542,12 @@ fn symbols_of(t: &str) -> Vec<String> {
 /// The place of the first cell, behind the row's symbol: that in front of the first number, or a
 /// known one behind a description with numbers in it, as in `Pin 1 to end D 4.80`.
 fn first_cell(line: &[Word], header: &Header) -> Option<usize> {
-    let first = line
-        .iter()
-        .position(|w| is_cell(&w.text))
-        .filter(|k| *k > 0)?;
-    let mut known = (first..line.len()).filter(|&k| {
+    // A description can begin with a size, as `1.27-mm pitch` does.
+    let first = line.iter().position(|w| is_cell(&w.text))?;
+    let mut known = (first.max(1)..line.len()).filter(|&k| {
         is_cell(&line[k].text) && symbols_of(&line[k - 1].text).iter().any(|s| is_known(s))
     });
-    let plain = Some(first).filter(|k| !symbols_of(&line[k - 1].text).is_empty());
+    let plain = Some(first).filter(|&k| k > 0 && !symbols_of(&line[k - 1].text).is_empty());
     match header.groups.first() {
         Some(g) => {
             let column = g.span()[0];

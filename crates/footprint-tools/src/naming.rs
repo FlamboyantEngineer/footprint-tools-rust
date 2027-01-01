@@ -363,7 +363,14 @@ pub fn kicad(spec: &Spec, family: &Family, d: &Dims, pkg: &Package, pins: usize)
         }
         Family::Tab { prefix, .. } | Family::RoundCan { prefix, .. } => match &outline {
             Some(id) => id.clone(),
-            None => format!("{prefix}-{pins}_{}mm", num(nom("D"))),
+            None => {
+                // A square bridge rectifier has a side, and no diameter.
+                let size = Some(nom("D")).filter(|d| *d > 0.0);
+                format!(
+                    "{prefix}-{pins}_{}mm",
+                    num(size.unwrap_or_else(|| nom("E")))
+                )
+            }
         },
         Family::SingleInLine { prefix, .. } => match &outline {
             Some(id) => id.clone(),

@@ -377,6 +377,24 @@ fn a_surface_part_keeps_the_origin_of_its_file() {
     }
 }
 
+/// FP-SUP-2.6: a small offset of the file is no reason to leave a symmetric part off its lands.
+#[test]
+fn a_file_that_is_a_little_off_is_centred() {
+    for (id, by) in [
+        ("SOT-23", [0.2, 0.1]),
+        ("0402", [0.2, 0.1]),
+        ("QFN-16-3x3-0.4", [0.1, 0.0]),
+    ] {
+        let g = outline(id);
+        let file = moved(&crate::common::triangles(&g), |[x, y, z]| {
+            [x + by[0], y + by[1], z]
+        });
+        let f = fit(&file, &g.footprint, None).expect("fits");
+        let off = (0..2).all(|k| (f.offset[k] + by[k]).abs() < 0.08);
+        assert!(off, "{id}: {f:?}");
+    }
+}
+
 /// FP-SUP-2.8: who gave a rotation is not asked for one.
 #[test]
 fn a_refusal_names_the_rotation_that_was_given() {

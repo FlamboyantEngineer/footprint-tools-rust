@@ -1729,7 +1729,7 @@ pub(super) fn round_can(
     let step = std::f64::consts::TAU / places as f64;
     // The tab is at the top. With few pins it stands between two of them, with many over the last.
     let first = if places <= 4 { step / 2.0 } else { step };
-    let apart = circle * (step / 2.0).sin();
+    let apart = circle * (apart_by * step / 2.0).sin();
     let mut notes = Vec::new();
     // With many pins the corner of the square first pad points at its neighbours.
     let room = if places > 4 { 0.86 * apart } else { apart };

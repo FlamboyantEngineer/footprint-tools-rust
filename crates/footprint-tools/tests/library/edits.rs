@@ -416,3 +416,40 @@ fn every_list_of_a_footprint_is_in_the_differences() {
     }
     assert_eq!(changes(&full, &full.clone()), [""; 0]);
 }
+
+/// FP-EDIT-2.10: an area over several pads is of none of them, also when some have holes. Vias within a
+/// pad are part of it.
+#[test]
+fn an_area_over_pads_with_and_without_holes_stays() {
+    let read = |pads: &str, area: &str| {
+        let text = format!(
+            "(footprint \"a\" (version 20240108) (generator \"test\") (layer \"F.Cu\")\n\
+             (pad \"1\" smd rect (at 0 0) (size 2 2) (layers \"F.Cu\" \"F.Paste\"))\n{pads}\n\
+             (fp_poly (pts {area}) (stroke (width 0) (type solid)) (fill solid) (layer \"F.Mask\")))"
+        );
+        kicad_tools::pcb::read_footprint("a.kicad_mod", &text)
+            .expect("a footprint")
+            .footprints
+            .remove(0)
+    };
+    let through = |n: u8, x: f64, y: f64| {
+        format!(
+            "(pad \"{n}\" thru_hole circle (at {x} {y}) (size 0.8 0.8) (drill 0.4) (layers \"*.Cu\"))"
+        )
+    };
+    let mask = |b: &Board| on(b, Layer::SolderMask(Side::Top));
+    let shift = edit_of(r#"{"pads":[{"numbers":["1"],"shift":[0.5,0]}]}"#);
+    let beside = [through(2, 0.0, 3.0), through(3, 3.0, 0.0)].concat();
+    let board = read(&beside, "(xy -1.5 -1.5) (xy 4 -1.5) (xy 4 4) (xy -1.5 4)");
+    for edit in [&shift, &edit_of(r#"{"remove_pads":["1"]}"#)] {
+        let after = apply(&board, edit, None).expect("an edit");
+        assert_eq!(mask(&after), mask(&board));
+    }
+    let within = [through(1, 0.5, 0.0), through(1, -0.5, 0.0)].concat();
+    let board = read(
+        &within,
+        "(xy -1.5 -1.5) (xy 1.5 -1.5) (xy 1.5 1.5) (xy -1.5 1.5)",
+    );
+    let after = apply(&board, &shift, None).expect("an edit");
+    assert_ne!(mask(&after), mask(&board));
+}

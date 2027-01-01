@@ -903,8 +903,16 @@ fn stand(
             continue;
         };
         // Most files have the footprint's origin, which lands of unequal goals are not centred on.
+        // Where the lands are, a file that fits better in their middle has its origin elsewhere.
+        let even = (0..2).all(|k| {
+            let low = lands.iter().map(|l| l.bounds[0][k]);
+            let high = lands.iter().map(|l| l.bounds[1][k]);
+            let middle = low.fold(f64::MAX, f64::min) + high.fold(f64::MIN, f64::max);
+            middle.abs() / 2.0 <= JOIN
+        });
         let own = if pegs.is_none() && shift[0].hypot(shift[1]) <= OWN_PLACE {
             standing_error(&pieces, lands, [0.0; 2], work)?
+                .filter(|own| !even || *own <= centred + JOIN)
         } else {
             None
         };

@@ -318,3 +318,29 @@ fn leads_as_far_back_as_a_flange_have_pockets_in_it() {
         assert!((0.05..4.0).contains(&less), "{form} {pick:?}: {less}");
     }
 }
+
+/// FP-FAM-7.15, FP-FAM-8.6, FP-BODY-7.22: a flange with two screws is one under any prefix.
+#[test]
+fn a_rhombic_flange_has_its_rows_under_any_prefix() {
+    let made = |prefix: &str| {
+        make(&format!(
+            "family = {{ type = 'round_can', prefix = '{prefix}', pins = 2 }}\n\
+             dims = {{ D = 26, A = 8, b = 1, e = 10.9, E = 39, Q = 30, P = 4, F = 1.6 }}"
+        ))
+    };
+    assert_eq!(made("DIO").footprint.lands, made("TO").footprint.lands);
+}
+
+/// FP-FAM-8.6: two pins across from each other have the room of the whole circle.
+#[test]
+fn two_pins_of_a_can_have_room_for_their_pads() {
+    let g = make(
+        "family = { type = 'round_can', prefix = 'TO', pins = 2 }\n\
+         dims = { D = 5.5, A = 5, b = 0.45, e = 1.5 }",
+    );
+    assert!(
+        g.footprint.lands[0].size[0] > 1.25,
+        "{:?}",
+        g.footprint.lands[0].size
+    );
+}
