@@ -234,7 +234,11 @@ fn base_85(data: &[u8], most: usize) -> Unpacked {
         }
     }
     close(&mut group, &mut out)?;
-    Ok((out, end.is_some()))
+    if out.len() > most {
+        return Err(Packing::TooLarge);
+    }
+    let complete = end.is_some_and(|i| data.get(i + 1) == Some(&b'>'));
+    Ok((out, complete))
 }
 
 /// Bytes that follow their count, or one that is repeated, up to a count of 128.
@@ -491,5 +495,18 @@ fn text(bytes: &[u8]) -> String {
         [0xff, 0xfe, rest @ ..] => wide(rest, u16::from_le_bytes),
         [0xef, 0xbb, 0xbf, rest @ ..] => String::from_utf8_lossy(rest).into_owned(),
         _ => bytes.iter().map(|&byte| char::from(byte)).collect(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Packing, base_85};
+
+    #[test]
+    fn the_last_short_group_counts_towards_the_attachment_limit() {
+        // FP-PDF-1.12
+        let bytes = b"87cURDZ~>";
+        assert!(matches!(base_85(bytes, 4), Err(Packing::TooLarge)));
+        assert!(matches!(base_85(bytes, 5), Ok((data, true)) if data == b"Hello"));
     }
 }
