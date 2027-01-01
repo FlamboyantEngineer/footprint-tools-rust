@@ -30,7 +30,8 @@ All writers return bytes or text and cannot fail. Heights are measured from the 
   the solids: `\X2\00E4\X0\` for one of the basic plane and `\X4\0001F600\X0\` for one above it.
   Control characters become `_`.
 - **FP-FILE-1.4** VRML: one unit is 0.1 inch, as KiCad reads it. Every solid is a named shape. Curved
-  ones carry normals.
+  ones carry normals. KiCad draws a polygon as a fan of triangles from its first corner, so a face that is not
+  convex is written as triangles.
 - **FP-FILE-1.5** glTF: one node and mesh per solid, one material per colour and plating. Leads are metallic. The
   root node turns the model to Y up.
 - **FP-FILE-1.6** STL: all solids in one mesh, without names and colours.
