@@ -80,7 +80,7 @@ pub(super) fn grid_array(d: &Dims, pick: Pick, o: &Options, g: Grid) -> Result<R
     let ball = Ipc::new(LeadFamily::NoLead { wall: 0.0 }, o.ipc);
     let (size, courtyard) = if lands {
         let ipc = Ipc::new(LeadFamily::Underbody, o.ipc);
-        (ipc.around(b.maximum()), ipc.goals.courtyard)
+        (ipc.around(&b), ipc.goals.courtyard)
     } else {
         let own = crate::ipc::IpcOverrides {
             non_collapsible_balls: !balls || o.ipc.non_collapsible_balls || keeps_shape(&b, &a1),

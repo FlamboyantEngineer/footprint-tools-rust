@@ -1097,7 +1097,7 @@ fn plan_sweep(
 }
 
 /// How far a lead goes into the bottom of a body that stands higher than the lead is thick.
-fn overlap(body: &Body) -> f64 {
+pub(crate) fn overlap(body: &Body) -> f64 {
     (0.5 * (body.z1 - body.z0)).min(0.05)
 }
 

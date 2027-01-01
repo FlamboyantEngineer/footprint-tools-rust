@@ -498,6 +498,15 @@ fn notes(
     if !family.takes_drawn_lands() && spec.footprint.drawn.is_some() {
         unused("footprint.drawn");
     }
+    if !family.takes_board_tolerances() {
+        let ipc = &spec.footprint.ipc;
+        if ipc.fabrication.is_some() {
+            unused("footprint.ipc.fabrication");
+        }
+        if ipc.placement.is_some() {
+            unused("footprint.ipc.placement");
+        }
+    }
     let asked = spec::ExposedPad {
         omit: false,
         ..spec.pins.exposed.clone()

@@ -372,7 +372,7 @@ impl Ipc {
     }
 
     /// What the fabrication and placement tolerances add to a tolerance `c`.
-    fn extra(&self, c: f64) -> f64 {
+    pub(crate) fn extra(&self, c: f64) -> f64 {
         (c * c + self.f * self.f + self.p * self.p).sqrt() - c
     }
 
@@ -420,23 +420,23 @@ impl Ipc {
         }
     }
 
-    /// A pair of lands for J-leads, from the outer span of the leads and the least span between
-    /// the lines on which they touch the board. The toe of a J-lead is its tip under the body, so
-    /// that its fillet is the inner one.
-    pub fn pair_within(&self, outer: &Dim, inner: f64, width: &Dim) -> LandPair {
+    /// A pair of lands for J-leads, from the outer span of the leads and the span between the lines
+    /// on which they touch the board. The toe of a J-lead is its tip under the body, so that its
+    /// fillet is the inner one.
+    pub fn pair_within(&self, outer: &Dim, inner: &Dim, width: &Dim) -> LandPair {
         let g = &self.goals;
+        let gap = inner.minimum() - 2.0 * g.toe - self.extra(inner.tolerance());
         LandPair {
-            z: self.up(outer.maximum() + 2.0 * g.heel),
-            g: self.down((inner - 2.0 * g.toe).max(0.0)),
-            x: self.up(width.maximum() + 2.0 * g.side),
+            z: self.up(outer.maximum() + 2.0 * g.heel + self.extra(outer.tolerance())),
+            g: self.down(gap.max(0.0)),
+            x: self.up(width.maximum() + 2.0 * g.side + self.extra(width.tolerance())),
             courtyard: g.courtyard,
         }
     }
 
-    /// The size of a land around a terminal of the greatest size `most`, with the same margin on
-    /// every side.
-    pub fn around(&self, most: f64) -> f64 {
-        self.up(most + 2.0 * self.goals.toe)
+    /// The size of a land around a terminal of this size, with the same margin on every side.
+    pub fn around(&self, size: &Dim) -> f64 {
+        self.up(size.maximum() + 2.0 * self.goals.toe + self.extra(size.tolerance()))
     }
 
     /// Land diameter for a BGA ball.

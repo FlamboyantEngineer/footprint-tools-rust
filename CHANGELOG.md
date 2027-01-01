@@ -204,3 +204,14 @@ sharper. The picture itself has at most 4096 a side. `Document::with_limits` set
 - Molded parts whose terminals end about flush with the body keep them in STEP files.
 - Shielded inductors of any size are one piece within their outline. A core (`D1`) without room for its shield is drawn smaller, with
   the note `codes::BODY_HELD`. A very narrow one no longer stops the generator.
+- A table whose nominal terminals touch each other, or lie outside the body of a `dfn`, is refused with the row that is
+  too large. Before, the lands were made narrower than the leads. The can of a capacitor may not be wider than its base.
+- The lands of three-terminal `dfn` parts cover their terminals: a land is only shortened for one that it faces.
+  `MO-340`, `MO-343` and some `MO-236` outlines have other lands.
+- `footprint.ipc.fabrication` and `placement` also enlarge the lands of J-leads, `dfn`, `LGA` and the tab of a power
+  package. Families without fillets get a note. `Ipc::pair_within` and `Ipc::around` take a `Dim` for it.
+- Lead lands that are shortened beside the land of a tab or a plate get the note `footprint.lands.shortened`.
+- Leads, exposed pads and tabs reach a body that stands higher than they are thick. Flat resistor arrays are as high as
+  `A`, the plating of a concave array is in its holes also with `b1`, and a cut flat lead leaves its stub.
+- Thick J-leads and folded leads, thin chips and cut corners beside a wide opening make closed solids. The leads of a
+  `CQFP` leave it where both slabs of ceramic stay whole, with the note `footprint.spec.lead-exit`.

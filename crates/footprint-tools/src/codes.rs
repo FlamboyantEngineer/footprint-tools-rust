@@ -16,6 +16,8 @@ pub const UNUSED_KEY: &str = "footprint.spec.unused-key";
 pub const PAD_WITHOUT_CONTACT: &str = "footprint.spec.pad-without-contact";
 /// The family does not know the prefix of its name; the item is the prefix.
 pub const UNKNOWN_PREFIX: &str = "footprint.spec.unknown-prefix";
+/// The leads leave the body at another height than the spec asks for, which leaves no room for it.
+pub const LEAD_EXIT: &str = "footprint.spec.lead-exit";
 /// Joined pins that go through the board keep a hole and a pad each; the items are the pins.
 pub const JOINED_THROUGH: &str = "footprint.pins.joined-through";
 /// Leads that were to be fused stay separate; the items are the pins.

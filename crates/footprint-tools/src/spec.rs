@@ -732,6 +732,19 @@ impl Family {
         }
     }
 
+    /// Whether its lands are made for terminals on the board, with fillets: balls, holes and rings are
+    /// not, and do not grow with the tolerances of the board and of its assembly.
+    pub(crate) fn takes_board_tolerances(&self) -> bool {
+        match self {
+            Family::Dfn { .. }
+            | Family::ChipFeedthrough { .. }
+            | Family::CornerConcave { .. }
+            | Family::Tab { .. } => true,
+            Family::GridArray { prefix, .. } => prefix.starts_with("LGA"),
+            _ => self.takes_drawn_lands(),
+        }
+    }
+
     /// Whether its lands come in opposite pairs, which a drawing can give by three measures.
     pub(crate) fn takes_drawn_lands(&self) -> bool {
         matches!(

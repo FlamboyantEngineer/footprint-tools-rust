@@ -124,6 +124,9 @@ const MIDDLE: f64 = 0.02;
 pub(super) fn foot_end(tip: f64, foot: f64, thickness: f64) -> f64 {
     (tip - foot).min((tip - 1.1 * thickness).max(MIDDLE))
 }
+/// The least straight length beside a bend for each thickness of a lead: a bend takes half of it, and
+/// its inner side needs a radius.
+const TURN: f64 = 1.1;
 
 /// A terminal at the left end of a part and one at the right, `width` wide, on their lands.
 pub(super) fn two_ends(
@@ -209,10 +212,13 @@ impl Place {
         let t = thickness;
         let line = outer - t / 2.0;
         let inner = (2.0 * contact - outer).min(line - 1.5 * t);
-        let radius = ((line - inner) / 2.0).min(0.6 * exit - t).max(0.0);
+        let radius = ((line - inner) / 2.0).min((0.6 * exit - t).max(TURN * t / 2.0));
         // The curl, and the narrow part of the lead, end here.
         let round = t / 2.0 + radius + 0.02;
-        let bend = round.max(NARROW).min(0.7 * exit).max(round);
+        // Above it the lead turns into the body, for which it needs its thickness.
+        let exit = exit.max(round + TURN * t);
+        let most = (0.7 * exit).min(exit - TURN * t);
+        let bend = round.max(NARROW).min(most).max(round);
         // With ends so long that the curl is round, which are then cut.
         let far = bend + radius + t;
         let mut foot = bent(
@@ -223,7 +229,7 @@ impl Place {
             (first[1], last[1]) = (bend, round);
         }
         // Far enough in for the bend to go around the thickness.
-        let start = (edge - 0.2).min(line - 1.1 * t);
+        let start = (edge - 0.2).min(line - TURN * t);
         let top = bent(&[[start, exit], [line, exit], [line, bend]], 1.5 * t);
         let shapes = if let Some(width) = shoulder {
             let wide = Place { width, ..self };

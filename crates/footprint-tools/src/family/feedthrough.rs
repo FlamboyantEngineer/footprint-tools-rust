@@ -1,7 +1,7 @@
 //! Chips with a terminal at each end and one more around the middle of each long side: feedthrough
 //! capacitors with three terminals.
 
-use super::castellated::{Bite, METAL};
+use super::castellated::{Bite, METAL, metal};
 use super::forms::{PARTS, Place, block, body};
 use super::surface::{keep_apart, part_terminals};
 use super::{Dims, Options, Raw, Slot, hundredths, shorter};
@@ -88,9 +88,10 @@ pub(super) fn chip(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Ra
     // The metal stands out from the ceramic. Caps over all of the ends have none of it inside.
     let inset = if narrow.is_some() { METAL } else { long };
     let (x, y) = (lp / 2.0 - inset, wp / 2.0 - METAL);
-    let ceramic = block([-x, -y, METAL], [x, y, tp - METAL]);
+    let thin = metal(tp);
+    let ceramic = block([-x, -y, thin], [x, y, tp - thin]);
     let free = [lp - 2.0 * long, wp - 2.0 * deep];
-    let top = [0.0, 0.0, tp - METAL];
+    let top = [0.0, 0.0, tp - thin];
     let body = Body {
         parts: body(ceramic),
         panels: Some(vec![Panel::flat(Face::Top, top, free)]),
@@ -156,10 +157,11 @@ fn around(place: Place, [edge, deep]: [f64; 2], high: f64) -> Lead {
         z0,
         z1,
     };
+    let thin = metal(high);
     let shapes = vec![
-        prism(&plate, 0.0, METAL),
-        prism(&wall, METAL, high - METAL),
-        prism(&plate, high - METAL, high),
+        prism(&plate, 0.0, thin),
+        prism(&wall, thin, high - thin),
+        prism(&plate, high - thin, high),
     ];
     place.lead(edge - deep, edge, shapes)
 }

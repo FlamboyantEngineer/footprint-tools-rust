@@ -55,5 +55,6 @@ mod solid_step;
 mod standoffs;
 mod supplied;
 mod table_rows;
+mod terminals;
 mod two_leads;
 mod wettable;
