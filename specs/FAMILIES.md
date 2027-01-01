@@ -212,7 +212,10 @@ rows with a label for a form.
   their corners. The plates have metal on their ends, and two wires that leave the core on one side
   and go down to the terminals; `corner` is a shield with cut corners and the terminals bent over
   it, within the height `A`; `base` is a round shield on a square base with a box of solder on the wire at two corners.
-  `D1` gives the core another diameter. Another form for either, or one of these for another family,
+  `D1` gives the core another diameter, up to 95% of the smaller side in a `tower` and 87% in the others, which
+  need room for the shield: a larger one is drawn at that, with a note. The feet of a square shield are under it, and
+  left out where the terminals leave no room for them. Terminals with a span `L` over `E` reach past the body and hold on
+  to it. Their metal is at most a tenth of `A` and of `E` thick. Another form for either, or one of these for another family,
   is an error.
 
 - **FP-FAM-7.14** The top of a `PLCC` has a bevel along the side of pin 1, as wide as its cut corner. An

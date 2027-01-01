@@ -18,6 +18,7 @@ mod feedthrough;
 mod file_names;
 mod generated;
 mod handovers;
+mod inductor_sizes;
 mod inside;
 mod invalid_specs;
 mod jedec_bga;
