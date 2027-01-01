@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
-use ecad_model::board::{Board, Pad, PadKind};
+use ecad_model::board::{Board, BoardText, Pad, PadKind, TextRole};
 use ecad_model::geometry::{Coord, NM_PER_MM, degrees_apart, normalize_degrees, to_mm};
 use ecad_model::layer::Layer;
 use serde::{Deserialize, Serialize};
@@ -593,7 +593,9 @@ fn rest(board: &Board) -> Board {
         own.analysis_models.clear();
         let text = own.description().to_owned();
         let tells = |key: &str| key.to_ascii_lowercase().ends_with("description");
-        (own.properties).retain(|key, value| !(tells(key) && *value == text));
+        // Many files have the text in one place and another that is empty. An edit fills both.
+        let said = |value: &String| value.is_empty() || *value == text;
+        (own.properties).retain(|key, value| !(tells(key) && said(value)));
     }
     Board {
         components,
@@ -618,13 +620,37 @@ fn count<T: PartialEq>(
     [before, after]: [&[T]; 2],
     layer: impl Fn(&T) -> Option<Layer>,
 ) {
-    let (gone, added) = unmatched(before, after, &layer, PartialEq::eq);
+    let changed = unmatched(before, after, &layer, PartialEq::eq);
+    tally(found, kind, changed, layer);
+}
+
+/// Adds up the items that went and those that came.
+fn tally<T>(
+    found: &mut Counts,
+    kind: ItemKind,
+    (gone, added): (Vec<&T>, Vec<&T>),
+    layer: impl Fn(&T) -> Option<Layer>,
+) {
     for (k, items) in [added, gone].into_iter().enumerate() {
         for item in items {
             let key = (kind, layer(item).map(Layer::key));
             found.entry(key).or_default()[k] += 1;
         }
     }
+}
+
+/// Whether a text of `own` is the hidden one of a property that `other` has with another value.
+fn follows(text: &BoardText, own: &Board, other: &Board) -> bool {
+    let (Some(own), Some(other)) = (own.components.first(), other.components.first()) else {
+        return false;
+    };
+    let changed = |(key, value): (&String, &String)| {
+        *value == text.text.text && other.properties.get(key) != Some(value)
+    };
+    !text.text.visible
+        && text.role == TextRole::Plain
+        && text.component == Some(0)
+        && own.properties.iter().any(changed)
 }
 
 /// The copper areas, tracks, vias, holes and texts that came and went.
@@ -638,7 +664,11 @@ fn items(before: &Board, after: &Board) -> Vec<Change> {
     });
     count(f, ItemKind::Vias, [&b.vias, &a.vias], |_| None);
     count(f, ItemKind::Holes, [&b.holes, &a.holes], |_| None);
-    count(f, ItemKind::Texts, [&b.texts, &a.texts], |t| Some(t.layer));
+    // The hidden text of a property follows it, and the change of the property has a line already.
+    let (mut gone, mut added) = unmatched(&b.texts, &a.texts, |t| t.layer, PartialEq::eq);
+    gone.retain(|t| !follows(t, b, a));
+    added.retain(|t| !follows(t, a, b));
+    tally(f, ItemKind::Texts, (gone, added), |t| Some(t.layer));
     (found.into_iter())
         .map(|((kind, layer), [added, removed])| Change::Items {
             kind,

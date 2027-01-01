@@ -4,7 +4,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use ecad_model::board::{Board, Graphic, Pad, PadKind, PadShape, Zone};
-use ecad_model::geometry::{BBox, Coord, Point, Polygon, Size, normalize_degrees, to_mm};
+use ecad_model::geometry::{
+    BBox, Contour, Coord, PathSegment, Point, Polygon, Shape, Size, normalize_degrees, to_mm,
+};
 use ecad_model::layer::{Layer, Side};
 
 use super::{EditError, EditReason, refuse};
@@ -503,6 +505,65 @@ impl Motion {
             *piece = piece.mapped(at, false);
         }
     }
+}
+
+/// `g` as the paste opening of `after`, which is the rectangular pad `before` in another size. A rectangle in the middle
+/// of the pad keeps its part of the width and height, which is how KiCad gives a paste ratio. `None` for any other
+/// opening, whose place on the new pad nothing tells. It stays where `before` is.
+pub(super) fn resized(g: &Graphic, before: &Pad, after: &Pad) -> Option<Graphic> {
+    let (Layer::SolderPaste(_), Shape::Polygon(polygon)) = (g.layer, &g.shape) else {
+        return None;
+    };
+    if !matches!(
+        (&before.shape, &after.shape),
+        (PadShape::Rect, PadShape::Rect)
+    ) || !polygon.holes.is_empty()
+        || g.stroke.width > 0
+    {
+        return None;
+    }
+    let mut corners = vec![polygon.outline.start];
+    for segment in &polygon.outline.segments {
+        match segment {
+            PathSegment::Line { to } => corners.push(*to),
+            PathSegment::Arc { .. } => return None,
+        }
+    }
+    corners.dedup();
+    if corners.len() > 1 && corners.first() == corners.last() {
+        corners.pop();
+    }
+    for p in &mut corners {
+        *p = (*p - before.position).rotated(Point::ZERO, -before.rotation);
+    }
+    let [a, b, c, d] = corners.as_slice() else {
+        return None;
+    };
+    let near = |p: Point, q: Point| p.distance(q) <= TOUCHING;
+    let flipped = Point::new(-a.x, a.y);
+    let is_centered = near(*c, Point::ZERO - *a)
+        && (near(*b, flipped) && near(*d, Point::ZERO - flipped)
+            || near(*d, flipped) && near(*b, Point::ZERO - flipped));
+    let (from, to) = (before.size, after.size);
+    if !is_centered || 2 * a.x.abs() > from.width || 2 * a.y.abs() > from.height {
+        return None;
+    }
+    let part = |v: Coord, from: Coord, to: Coord| {
+        (from > 0).then(|| (v as f64 * to as f64 / from as f64).round() as Coord)
+    };
+    let corner = Point::new(
+        part(a.x, from.width, to.width)?,
+        part(a.y, from.height, to.height)?,
+    );
+    let half = Point::new(corner.x.abs(), corner.y.abs());
+    let outline = Contour::rect(Point::ZERO - half, half).mapped(
+        |p| before.position + p.rotated(Point::ZERO, before.rotation),
+        false,
+    );
+    Some(Graphic {
+        shape: Shape::Polygon(Polygon::simple(outline)),
+        ..g.clone()
+    })
 }
 
 /// How the pads of a group moved, when as one piece; `None` when all of them are gone.

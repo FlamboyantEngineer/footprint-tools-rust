@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 
 use altium_tools::library::{put_footprint, read_footprint, update_footprint};
 use altium_tools::write::LibraryOptions;
-use ecad_model::board::{Board, Model3d};
-use ecad_model::geometry::{Point, Polygon};
+use ecad_model::board::{Board, BoardText, Graphic, Model3d, PadShape};
+use ecad_model::geometry::{Point, Polygon, Text, TextStyle};
 use ecad_model::layer::{Layer, Side};
 use footprint_tools::edit::{self, EditReason, apply, changes, describe, outline};
 use footprint_tools::{Pick, Settings, Spec, ecad, generate_with};
@@ -274,6 +274,45 @@ fn windows_follow_in_the_library() {
     assert_eq!(e.reason, EditReason::HasOpenings, "{e}");
 }
 
+/// FP-EDIT-2.10: Altium has the paste of a pad with a ratio as a region. It follows the size of its pad.
+#[test]
+fn paste_with_a_ratio_follows_a_new_size() {
+    let mut direct = board(&custom("at = [-2, 1]\nsize = [2, 1]"));
+    for p in &mut direct.pads {
+        (p.shape, p.rotation) = (PadShape::Rect, 30.0);
+    }
+    direct.pads[0].paste_margin_ratio = Some(-0.125);
+    let (library, read) = stored(&direct);
+    let paste = |g: &&Graphic| matches!(g.layer, Layer::SolderPaste(_));
+    assert_eq!(read.graphics.iter().filter(paste).count(), 1);
+    for json in [
+        r#"{"pads":[{"numbers":["1"],"size":[1.2,1.4]}]}"#,
+        r#"{"pads":[{"numbers":["*"],"size":[0.6,2],"rotation":75}]}"#,
+        r#"{"pads":[{"numbers":["1"],"size":[1.2,1.4],"shift":[1,-2]}]}"#,
+        r#"{"add_pads":[{"number":"3","like":"1","center":[0,-3],"size":[3,0.8]}]}"#,
+    ] {
+        let wanted = apply(&direct, &edit_of(json), None).expect(json);
+        let got = apply(&read, &edit_of(json), None).expect(json);
+        same_picture(&wanted, &got, json);
+        let changed = update_footprint(&library, name(&direct), &got).expect(json);
+        same_picture(&wanted, &changed.item, json);
+    }
+    // Its corners would have to change too.
+    let round = r#"{"pads":[{"numbers":["1"],"shape":"oval"}]}"#;
+    let e = apply(&read, &edit_of(round), None).expect_err(round);
+    assert_eq!(e.reason, EditReason::HasOpenings, "{e}");
+    // A mask margin is a length and not a part of the size.
+    let mut mask = read;
+    for g in &mut mask.graphics {
+        if let Layer::SolderPaste(side) = g.layer {
+            g.layer = Layer::SolderMask(side);
+        }
+    }
+    let size = r#"{"pads":[{"numbers":["1"],"size":[1,1]}]}"#;
+    let e = apply(&mask, &edit_of(size), None).expect_err(size);
+    assert_eq!(e.reason, EditReason::HasOpenings, "{e}");
+}
+
 /// FP-EDIT-2.13: pads on one piece of copper move and go together.
 #[test]
 fn a_shared_area_takes_only_edits_of_all_its_pads() {
@@ -452,4 +491,47 @@ fn an_area_over_pads_with_and_without_holes_stays() {
     );
     let after = apply(&board, &shift, None).expect("an edit");
     assert_ne!(mask(&after), mask(&board));
+}
+
+/// FP-EDIT-4.2: the hidden text of a property goes with it and is no line of its own.
+#[test]
+fn a_new_description_is_one_change() {
+    let hidden = |text: &str, y: i64| {
+        let style = TextStyle::default();
+        BoardText {
+            component: Some(0),
+            ..BoardText::new(
+                Layer::Fabrication(Side::Top),
+                Text {
+                    text: text.into(),
+                    position: Point::new(0, y),
+                    rotation: 0.0,
+                    style,
+                    visible: false,
+                },
+            )
+        }
+    };
+    let with = |description: &str| {
+        let mut b = board(WINDOWS);
+        let properties = &mut b.components[0].properties;
+        properties.insert("description".into(), description.into());
+        properties.insert("Description".into(), description.into());
+        properties.insert("Comment".into(), "Old".into());
+        b.texts.extend([hidden(description, 0), hidden("Old", 1)]);
+        b
+    };
+    let lines = changes(&with("Old"), &with("New"));
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].starts_with("Description"), "{lines:?}");
+    // Most files have the text in one place and an empty property beside it.
+    let mut old = with("");
+    let properties = &mut old.components[0].properties;
+    properties.insert("description".into(), "Old".into());
+    let lines = changes(&old, &with("New"));
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    // One that nobody changed a property for is told.
+    let mut after = with("Old");
+    after.texts.push(hidden("More", 2));
+    assert_eq!(changes(&with("Old"), &after).len(), 1);
 }

@@ -30,7 +30,7 @@ use crate::validate::MIN_LENGTH;
 use crate::{Error, ecad, export};
 
 pub(crate) use pieces::Pieces;
-use pieces::{Motion, copper as copper_of, is_contact};
+use pieces::{Group, Motion, copper as copper_of, is_contact};
 
 pub use changes::{Change, HoleShape, ItemKind, PadChange, changes, diff};
 pub use describe::{
@@ -602,10 +602,20 @@ fn keeps_shape(before: &Pad, after: &Pad, has_areas: bool) -> Result<(), EditErr
         (
             EditReason::HasOpenings,
             "it has mask or paste openings of a shape of their own, which would not follow another \
-             size or shape",
+             size or shape. Only a rectangular paste opening in the middle of a rectangular pad \
+             follows a new size",
         )
     };
     refuse(reason, format!("pad {}: {why}", before.number))
+}
+
+/// The drawing of an opening for a pad that may have another size, still at the place of `before`. Openings that do not
+/// follow a size were refused with the edit.
+fn with_size(opening: &Graphic, before: &Pad, after: &Pad) -> Graphic {
+    (before.size != after.size)
+        .then(|| pieces::resized(opening, before, after))
+        .flatten()
+        .unwrap_or_else(|| opening.clone())
 }
 
 /// The board before the edit, with what belongs to its pads.
@@ -640,10 +650,18 @@ impl<'a> Before<'a> {
 
     /// Checks that what belongs to pad `i` still fits `after`.
     fn keeps_shape(&self, i: usize, after: &Pad) -> Result<(), EditError> {
-        if self.pieces.groups_of(i).next().is_none() {
+        let old = &self.board.pads[i];
+        let follows = |g: &Group| {
+            g.openings.is_empty()
+                && g.zones.is_empty()
+                && g.graphics
+                    .iter()
+                    .all(|&k| pieces::resized(&self.board.graphics[k], old, after).is_some())
+        };
+        if self.pieces.groups_of(i).all(follows) {
             return Ok(());
         }
-        keeps_shape(&self.board.pads[i], after, self.pieces.has_areas(i))
+        keeps_shape(old, after, self.pieces.has_areas(i))
     }
 }
 
@@ -711,6 +729,10 @@ fn change_pads(
             motion.pad(&mut board.pads[k]);
         }
         for &k in &group.graphics {
+            board.graphics[k] = match group.pads.as_slice() {
+                [i] => with_size(&was.graphics[k], &was.pads[*i], &board.pads[*i]),
+                _ => was.graphics[k].clone(),
+            };
             motion.graphic(&mut board.graphics[k]);
         }
         for &k in &group.zones {
@@ -788,6 +810,7 @@ fn add_pad(added: &mut Board, new: &NewPad, before: &Before<'_>) -> Result<(), E
     if drilled.is_none() {
         before.keeps_shape(like, &pad)?;
         let motion = Motion::of(old, &pad);
+        let resized = pad.clone();
         added.pads.push(pad);
         for group in before.pieces.groups_of(like) {
             added.pads.extend(group.openings.iter().map(|&k| {
@@ -804,7 +827,7 @@ fn add_pad(added: &mut Board, new: &NewPad, before: &Before<'_>) -> Result<(), E
                 let mut drawing = Graphic {
                     id: None,
                     net: None,
-                    ..was.graphics[k].clone()
+                    ..with_size(&was.graphics[k], old, &resized)
                 };
                 motion.graphic(&mut drawing);
                 drawing

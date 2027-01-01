@@ -79,7 +79,9 @@ Main tests: the tests of [`src/edit.rs`](../crates/footprint-tools/src/edit.rs),
   An opening over several pads is of none of them, where the vias within a pad do not count. It moves, turns,
   is copied, gets the new number and is removed with that pad. When several edits move the pad, the opening follows
   from the original position and rotation to the final ones without intermediate rounding.
-  A new size or shape for a pad with such openings is an error.
+  A rectangular paste opening in the middle of a rectangular pad, not larger than it, keeps its part of the width and
+  height when the pad gets a new size: an Altium library has a pad with a paste ratio like that.
+  Otherwise a new size or shape for a pad with such openings is an error.
 - **FP-EDIT-2.12** `remove_holes` takes out the unplated holes within 0.005 mm of each place, which is an
   error where there is none. The center includes any drill offset rotated with the pad.
   `add_holes` comes after it, so that a hole can be changed.
@@ -129,7 +131,9 @@ Main tests: the tests of [`src/edit.rs`](../crates/footprint-tools/src/edit.rs),
   A slot is told by its width, length and axis on the footprint, including the turn of the pad.
   Opposite turns of the pad and slot leave the axis unchanged. A pad turn is told from where to
   where, and a whole turn makes no difference. Layers, mask, paste and nets are
-  `other settings`. Copper areas, tracks and texts that came or went have a line for each layer, and vias and holes
+  `other settings`. A description has one line, also when the file keeps it in two places or had one of them
+  empty. Copper areas, tracks and texts that came or went have a line for each layer, except the hidden
+  text of a property that changed, and vias and holes
   without a pad one each. What else differs, such as the height, is one line, so that the list is
   empty only where nothing differs but turns and order.
 - **FP-EDIT-4.3** `edit::describe` gives the name, the description, the pads, the drawings and the models of a footprint
