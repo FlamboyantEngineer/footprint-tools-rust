@@ -19,7 +19,8 @@ All writers return bytes or text and cannot fail. Heights are measured from the 
 ## 1. 3D models
 
 - **FP-FILE-1.1** STEP: every closed shell is a `MANIFOLD_SOLID_BREP`, or a
-  `BREP_WITH_VOIDS` with the shells of the hollows in it, with the name of its solid. Flat,
+  `BREP_WITH_VOIDS` with the shells of the hollows in it, with the name of its solid. A hollow belongs to the
+  innermost piece that is around it. Flat,
   cylindrical and spherical faces are exact, not faceted. The core of a tower inductor, which goes from round to
   square, is written as flat facets.
 - **FP-FILE-1.2** STEP: marking ink is a surface, not a solid. Colours are on the items, with
@@ -48,7 +49,8 @@ All writers return bytes or text and cannot fail. Heights are measured from the 
   a quarter turn, half turn or three-quarter turn about Z. Shape, colour, opacity and plating must
   match. The body, markings and any unmatched pins stay together. Without repeated pins the file
   stays flat. `export::step::write_flat` always writes separate solids in model order for tools
-  that need an independent solid id for each pin.
+  that need an independent solid id for each pin. Every product has an id of its own: where several
+  shapes have one name, those after the first get `_2`, `_3` and so on behind it, and keep the name.
 
 ## 2. Footprint drawing
 
