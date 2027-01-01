@@ -85,8 +85,10 @@ on triangles and needs no feature. Reading files needs `models`, and STEP and IG
   gives the same ids. All placements of a shared STEP solid have one id and take the same colour.
   To edit the colour of one generated pin, set it before export or write with `export::step::write_flat`.
 - **FP-SUP-3.3** A part belongs to a drilled pad when it reaches more than 0.1 mm below the board inside
-  its hole, or lies within the land seen from above. The land of a surface pad belongs to the smallest
-  part that comes within 0.1 mm of it.
+  its hole, or lies within the land seen from above. The land of a surface pad belongs to one part of those that come
+  within 0.1 mm of it: the one with the largest product of two shares, that of its underside up to that height which
+  is on the land and that of the land which this covers. So neither a low body nor the lead of the next land takes it.
+  Where no part has an underside there, as balls and round terminals may not, it is the smallest part.
 - **FP-SUP-3.4** `model.colors` maps ids to colours. A key that ends in `*` is for every id that starts
   with the rest. The exact id wins, then the longest key.
 - **FP-SUP-3.5** A key that names no part is an error that lists the ids. So is a colour that does not
