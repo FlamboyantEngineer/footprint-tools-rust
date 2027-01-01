@@ -541,30 +541,52 @@ fn zeros(count: usize) -> Vec<u8> {
     out
 }
 
+/// A document that carries the file `z.bin`, packed like this.
+fn packed(filter: &str, body: &[u8]) -> Document {
+    let mut packed = format!(
+        "<< /Type /EmbeddedFile /Filter {filter} /Length {} >>\nstream\n",
+        body.len()
+    )
+    .into_bytes();
+    packed.extend(body);
+    packed.extend(b"\nendstream");
+    Document::open(file_of(&[
+        b"<< /Type /Catalog /Pages 2 0 R /Names << /EmbeddedFiles 4 0 R >> >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 90 90] >>",
+        b"<< /Names [(z) << /F (z.bin) /EF << /F 5 0 R >> >>] >>",
+        &packed,
+    ]))
+    .unwrap()
+}
+
+/// How many bytes that file has, when it reads.
+fn read_packed(filter: &str, body: &[u8]) -> Result<usize, PdfError> {
+    let document = packed(filter, body);
+    let files = document.files();
+    assert_eq!(files.len(), 1);
+    document.file_bytes(&files[0]).map(|bytes| bytes.len())
+}
+
+/// FP-PDF-1.11: a part of a file is not handed out as the file.
+#[test]
+fn an_attached_file_that_is_cut_off_is_bad() {
+    let whole = zeros(40);
+    assert_eq!(read_packed("/FlateDecode", &whole), Ok(40 * 258 + 1));
+    let name = "z.bin".to_owned();
+    let bad = Err(PdfError::BadFile { name });
+    for end in [0, 1, 2, 3, 10, whole.len() - 2] {
+        assert_eq!(read_packed("/FlateDecode", &whole[..end]), bad, "{end}");
+    }
+    assert_eq!(read_packed("/FooDecode", b"abc"), bad);
+    assert_eq!(read_packed("[/ASCIIHexDecode /FooDecode]", b"00>"), bad);
+}
+
 /// FP-PDF-1.12
 #[test]
 fn an_attached_file_without_end_is_refused() {
     let most = pdf::MAX_FILE_BYTES;
-    let read = |filter: &str, body: &[u8]| {
-        let mut packed = format!(
-            "<< /Type /EmbeddedFile /Filter {filter} /Length {} >>\nstream\n",
-            body.len()
-        )
-        .into_bytes();
-        packed.extend(body);
-        packed.extend(b"\nendstream");
-        let document = Document::open(file_of(&[
-            b"<< /Type /Catalog /Pages 2 0 R /Names << /EmbeddedFiles 4 0 R >> >>",
-            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 90 90] >>",
-            b"<< /Names [(z) << /F (z.bin) /EF << /F 5 0 R >> >>] >>",
-            &packed,
-        ]))
-        .unwrap();
-        let files = document.files();
-        assert_eq!(files.len(), 1);
-        document.file_bytes(&files[0]).map(|bytes| bytes.len())
-    };
+    let read = read_packed;
     // One that could be too large but is not, and one that is.
     let near = most / 258 / 8;
     assert_eq!(read("/FlateDecode", &zeros(near)), Ok(near * 258 + 1));

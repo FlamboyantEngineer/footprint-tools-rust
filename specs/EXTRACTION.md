@@ -66,7 +66,8 @@ are read from `table::Page` values. These come from a PDF with the feature `pdf`
   description and the size that the PDF states. At most 10,000 files, 100,000 entries and 32 levels of the
   tree are read. When both names have their own stream, the bytes and size come from the chosen name's stream.
   `Document::file_bytes` unpacks one file, or gives `PdfError::BadFile` with its name if the file was
-  listed by a different open document or cannot be read.
+  listed by a different open document or cannot be read: when its Flate data ends before its end or is
+  damaged, or when a filter is unknown. A stated size that differs is no error, as it is often wrong.
   An entry, a page or an annotation that cannot be read hides none of the others.
 - **FP-PDF-1.12** A file that unpacks to more than `MAX_FILE_BYTES`, 256 MiB, is `PdfError::FileTooLarge` with its name. This is
   known before the file is in memory: data packed once is unpacked piece by piece and counted, and for other
@@ -100,7 +101,6 @@ are read from `table::Page` values. These come from a PDF with the feature `pdf`
 - **FP-PDF-2.8** The table with the most well-known symbols on any page wins, the first page of those with as
   many. `draft_at` prefers a table on its first page. Another page with at least half as many is noted.
 - **FP-PDF-2.9** Values are converted to millimetres. Each row keeps the text it was read from.
-
 - **FP-PDF-2.10** A value in brackets right behind another is the same dimension in the other unit, when the
   header names two units so, as in `MILLIMETERS (INCHES)`, or the two are 25.4 or 1000/25.4 apart. The
   millimetres are read, whichever of them that is. One that does not fit the value in front of it is noted,
@@ -116,6 +116,7 @@ are read from `table::Page` values. These come from a PDF with the feature `pdf`
   numbers in a column titled `NOTES` or `REMARKS`, and whole numbers of one or two digits, also several as in
   `1,2`, right of the last column, behind `BSC` or `REF`, or in a column that has its value, when the row's
   values have decimal points. Otherwise the first value in a column stays, and a second one is noted.
+
 ## 3. The draft from a table
 
 - **FP-PDF-3.1** The family comes from the first keyword on the page, else in the document: SOT-223,
@@ -158,12 +159,12 @@ are read from `table::Page` values. These come from a PDF with the feature `pdf`
 - **FP-PDF-4.10** A draft has what the document gives. It has no markings and no values: what is printed on
   a part is up to the caller.
 - **FP-PDF-4.11** Every note has a code of the module `codes`, and names the rows or the page it is about.
-
 - **FP-PDF-4.12** The first drawing that reads is taken, of at most 8 that are tried. A note names the codes
   and pages of the others, and another why one in front of it was not read.
 - **FP-PDF-4.13** A page with more than 20,000 pieces of coloured lines of one kind, 100,000 places where
   they can cross, 1000 numbers, 500 tolerances or 64 ways to fit the bottom view is no drawing that is read:
   the error is `DraftError::Unreadable`.
+
 ## Known gaps
 
 - Scanned pages have no words and cannot be read. There is no text recognition.

@@ -72,8 +72,10 @@ impl Document {
                 return None;
             }
             let stream = self.pdf.xref().get::<Stream<'_>>(file.stream)?;
-            if !fits(&stream, MAX_FILE_BYTES) {
-                return Some(None);
+            match packing(&stream, MAX_FILE_BYTES) {
+                Packing::Whole => {}
+                Packing::TooLarge => return Some(None),
+                Packing::Broken => return None,
             }
             Some(Some(stream.decoded().ok()?.into_owned()))
         });
@@ -86,10 +88,21 @@ impl Document {
     }
 }
 
+/// What a stream is found to be before it is unpacked. Its own reader takes what it gets of a
+/// stream that is cut off.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Packing {
+    Whole,
+    /// It unpacks to too many bytes, or could.
+    TooLarge,
+    /// It ends too early, is damaged, or is packed in an unknown way.
+    Broken,
+}
+
 /// Whether a stream unpacks to at most `most` bytes. The PDF reader unpacks to the end, whatever that is, so this is
 /// known before: by unpacking piece by piece what is packed once, as files are, and by the most that other
 /// filters can make of so many bytes.
-fn fits(stream: &Stream<'_>, most: usize) -> bool {
+fn packing(stream: &Stream<'_>, most: usize) -> Packing {
     let raw = stream.raw_data();
     let dict = stream.dict();
     // The reader knows the short key too.
@@ -107,54 +120,57 @@ fn fits(stream: &Stream<'_>, most: usize) -> bool {
     if let [one] = filters.as_slice()
         && matches!(one.as_slice(), b"FlateDecode" | b"Fl")
     {
-        return raw.len().saturating_mul(1_032) <= most || unpacks_within(&raw, most);
+        return inflated(&raw, most);
     }
     let grows = |filter: &Vec<u8>| match filter.as_slice() {
-        b"Crypt" | b"ASCIIHexDecode" | b"AHx" => 1,
-        b"ASCII85Decode" | b"A85" => 4,
-        b"RunLengthDecode" | b"RL" => 64,
-        b"FlateDecode" | b"Fl" => 1_032,
+        b"Crypt" | b"ASCIIHexDecode" | b"AHx" => Some(1),
+        b"ASCII85Decode" | b"A85" => Some(4),
+        b"RunLengthDecode" | b"RL" => Some(64),
+        b"FlateDecode" | b"Fl" => Some(1_032),
         // A code of nine bits or more for a string of up to 4,096 bytes.
-        b"LZWDecode" | b"LZW" => 3_641,
-        // Pictures, which files are not packed as.
-        _ => usize::MAX,
+        b"LZWDecode" | b"LZW" => Some(3_641),
+        // Pictures, which files are not packed as, and what no reader knows.
+        _ => None,
     };
-    let times = filters.iter().map(grows).fold(1, usize::saturating_mul);
-    raw.len().saturating_mul(times) <= most
+    let times = (filters.iter().map(grows))
+        .try_fold(1_usize, |all, times| Some(all.saturating_mul(times?)));
+    match times {
+        None => Packing::Broken,
+        Some(times) if raw.len().saturating_mul(times) <= most => Packing::Whole,
+        Some(_) => Packing::TooLarge,
+    }
 }
 
-/// Whether zlib data, or as much of it as reads, unpacks to at most `most` bytes.
-fn unpacks_within(data: &[u8], most: usize) -> bool {
+/// Whether zlib data unpacks to its end, within `most` bytes.
+fn inflated(data: &[u8], most: usize) -> Packing {
     use miniz_oxide::inflate::stream::{InflateState, inflate};
-    use miniz_oxide::{DataFormat, MZError, MZFlush};
+    use miniz_oxide::{DataFormat, MZError, MZFlush, MZStatus};
 
-    let [cmf, flags, ..] = data else {
-        return true;
+    // Some writers leave out the header of zlib or the checksum at the end, and the PDF reader takes
+    // both: what counts is the end of the packed data itself.
+    let body = match data {
+        [cmf, flags, body @ ..]
+            if cmf & 0x0f == 8 && u16::from_be_bytes([*cmf, *flags]).is_multiple_of(31) =>
+        {
+            body
+        }
+        _ => data,
     };
-    // The PDF reader also takes data without the header of zlib.
-    let has_header = cmf & 0x0f == 8 && u16::from_be_bytes([*cmf, *flags]).is_multiple_of(31);
-    let format = if has_header {
-        DataFormat::ZLibIgnoreChecksum
-    } else {
-        DataFormat::Raw
-    };
-    let mut state = InflateState::new_boxed(format);
+    let mut state = InflateState::new_boxed(DataFormat::Raw);
     let mut piece = vec![0; 1 << 16];
-    let (mut rest, mut total) = (data, 0_usize);
+    let (mut rest, mut total) = (body, 0_usize);
     loop {
         let step = inflate(&mut state, rest, &mut piece, MZFlush::None);
         total = total.saturating_add(step.bytes_written);
         rest = rest.get(step.bytes_consumed..).unwrap_or_default();
         if total > most {
-            return false;
+            return Packing::TooLarge;
         }
         let moved = step.bytes_written > 0 || step.bytes_consumed > 0;
-        let goes_on = matches!(
-            step.status,
-            Ok(miniz_oxide::MZStatus::Ok) | Err(MZError::Buf)
-        );
-        if !(moved && goes_on) {
-            return true;
+        match step.status {
+            Ok(MZStatus::StreamEnd) => return Packing::Whole,
+            Ok(MZStatus::Ok) | Err(MZError::Buf) if moved => {}
+            Ok(_) | Err(_) => return Packing::Broken,
         }
     }
 }
