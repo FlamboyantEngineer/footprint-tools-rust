@@ -429,3 +429,49 @@ fn an_output_that_cannot_be_written_is_an_error() {
     assert_eq!(out.status.code(), Some(1), "{out:?}");
     assert!(said(&out).contains("standard output"), "{out:?}");
 }
+
+/// FP-CLI-3.7: the name of a library is no path.
+#[test]
+fn a_library_name_stays_in_its_folder() {
+    let dir = folder("library-names");
+    for name in ["", " ", "../../up", "sub/name", "..\\up", "/up"] {
+        let args = [
+            "generate", "--jedec", "0603", "--kicad", "k/in", "--altium", "k/in",
+        ];
+        refused(&dir, &[&args[..], &["--lib", name]].concat(), "--lib");
+    }
+    assert!(!dir.join("k").exists());
+}
+
+/// FP-CLI-2.5: an empty file name is a mistake, not the choice of no file.
+#[test]
+fn a_model_needs_a_name() {
+    let dir = folder("model-names");
+    for option in ["--model", "--analysis-model"] {
+        refused(&dir, &["generate", "--jedec", "0603", option, ""], option);
+    }
+    refused(
+        &dir,
+        &["parts", "--jedec", "0603", "--model", ""],
+        "--model",
+    );
+}
+
+/// FP-CLI-5.2
+#[test]
+fn a_draft_goes_into_a_new_folder() {
+    let dir = folder("new-folder");
+    let table = "SOIC-8 MM\nDIM   MIN   MAX\nA     1.35  1.75\nE     5.80  6.20\n";
+    std::fs::write(dir.join("t.txt"), table).expect("writes");
+    let out = fptool(&dir, &["extract", "t.txt", "--out", "new/dir/x.toml"]);
+    assert!(out.status.success(), "{out:?}");
+    assert!(dir.join("new/dir/x.toml").is_file());
+    // Without a draft there is no folder.
+    std::fs::write(dir.join("none.txt"), "nothing").expect("writes");
+    refused(
+        &dir,
+        &["extract", "none.txt", "--out", "other/x.toml"],
+        "no dimension table",
+    );
+    assert!(!dir.join("other").exists());
+}

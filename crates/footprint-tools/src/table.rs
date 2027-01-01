@@ -9,9 +9,10 @@
 //! 1. Words are grouped into lines by baseline.
 //! 2. A header line holds at least two of `MIN`, `NOM`, `MAX`; repeated groups are unit columns,
 //!    named by `MILLIMETERS`/`mm`/`INCHES`/`mils` words on that line or the lines above.
+//!    Values in brackets behind others are the same ones in another unit.
 //! 3. Each following line whose cells are numbers (or dashes, `BSC`, `REF`, `MAX`, …) becomes a
 //!    row of the symbol just before its first cell. Cells go to the header column nearest in x,
-//!    so blank cells need not be printed.
+//!    so blank cells need not be printed. Numbers of notes are left out.
 //! 4. The page with the most known symbols wins, the first of equal ones; the millimetre group is preferred.
 //!
 //! The package family and pin count are guessed from the page text (`SOIC`, `QFN`, `32-PIN`,
@@ -22,10 +23,15 @@ use ecad_model::Diagnostic;
 #[cfg(feature = "serde")]
 use serde::Serialize;
 
+mod rows;
+
+use std::collections::HashSet;
+
 use crate::codes;
 use crate::dim::{Dim, Qualifier, Table, Unit};
 use crate::spec::{Family, Source, Spec};
 use crate::validate::{MAX_PINS, MAX_ROWS};
+use rows::{Cell, Group, Header, Line, Qual, RawRow};
 
 /// A word with its place on the page: x from the left, y from the top, in points (or in
 /// character cells for text).
@@ -217,346 +223,25 @@ fn is_symbol(t: &str) -> bool {
         .collect();
     let rest: String = t[letters.len()..].to_owned();
     (1..=3).contains(&letters.len()) && rest.len() <= 2 && rest.chars().all(|c| c.is_ascii_digit())
-        || matches!(t, "θ" | "Θ" | "φ" | "α" | "β")
+        || (t.strip_prefix(['θ', 'Θ', 'φ', 'α', 'β']))
+            .is_some_and(|rest| rest.len() <= 2 && rest.bytes().all(|c| c.is_ascii_digit()))
 }
 
-/// Kinds of value columns.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Col {
-    Min,
-    Nom,
-    Max,
-}
-
-#[derive(Debug, Clone)]
-struct Group {
-    unit: Option<Unit>,
-    cols: Vec<(Col, f64)>,
-}
-
-fn col_of(t: &str) -> Option<Col> {
-    match t.to_ascii_uppercase().trim_end_matches('.') {
-        "MIN" | "MINIMUM" => Some(Col::Min),
-        "NOM" | "NOMINAL" | "TYP" => Some(Col::Nom),
-        "MAX" | "MAXIMUM" => Some(Col::Max),
-        _ => None,
-    }
-}
-
-fn unit_of(t: &str) -> Option<Unit> {
-    let u = t.to_ascii_uppercase();
-    let u = u.trim_matches(|c: char| !c.is_ascii_alphabetic());
-    match u {
-        "MM" | "MILLIMETERS" | "MILLIMETER" | "MILLIMETRES" | "MILLIMETRE" => Some(Unit::Mm),
-        "INCH" | "INCHES" => Some(Unit::In),
-        "MIL" | "MILS" => Some(Unit::Mil),
-        _ => None,
-    }
-}
-
-/// Whether word `i` of a line is `IN` for inches: in brackets, or alone in its column. In running
-/// text, as in `DIMENSIONS IN MILLIMETERS`, it is the preposition.
-fn is_inches(line: &[&Word], i: usize) -> bool {
-    let t = line[i].text.to_ascii_uppercase();
-    if t.trim_matches(|c: char| !c.is_ascii_alphabetic()) != "IN" {
-        return false;
-    }
-    // Words of one phrase are about a character apart.
-    let close = |a: &Word, b: &Word| {
-        let of = |w: &Word| (w.x1 - w.x0) / w.text.chars().count().max(1) as f64;
-        b.x0 - a.x1 <= 1.6 * of(a).max(of(b))
-    };
-    let before = (i > 0 && close(line[i - 1], line[i])).then(|| line[i - 1].text.as_str());
-    let after = (line.get(i + 1))
-        .filter(|w| close(line[i], w))
-        .map(|w| w.text.as_str());
-    if after.is_some_and(|w| unit_of(w).is_some()) {
-        return false;
-    }
-    let bracketed = t.starts_with(['(', '[']) && t.ends_with([')', ']']);
-    bracketed
-        || before.is_none_or(|w| {
-            let label = w.ends_with([':', '=']) || w.to_ascii_uppercase().starts_with("UNIT");
-            label || col_of(w).is_some() || unit_of(w).is_some()
-        }) && after.is_none_or(|w| col_of(w).is_some())
-}
-
-/// Splits a header line's MIN/NOM/MAX words into groups: a group ends when a kind repeats.
-fn header_groups(line: &[&Word]) -> Vec<Group> {
-    let mut groups: Vec<Group> = Vec::new();
-    for w in line {
-        let Some(col) = col_of(&w.text) else { continue };
-        match groups.last_mut() {
-            Some(g) if !g.cols.iter().any(|(c, _)| *c == col) => g.cols.push((col, w.center())),
-            _ => groups.push(Group {
-                unit: None,
-                cols: vec![(col, w.center())],
-            }),
-        }
-    }
-    groups.retain(|g| g.cols.len() >= 2);
-    groups
-}
-
-/// A cell without the marks of its footnotes: `0.25⁴`, `0.25*`, `0.25(4)`.
-fn without_footnote(t: &str) -> &str {
-    let marks = [
-        '*', '†', '‡', '§', '⁰', '¹', '²', '³', '⁴', '⁵', '⁶', '⁷', '⁸', '⁹',
-    ];
-    let t = t.trim_end_matches(marks);
-    let note = t.strip_suffix(')').and_then(|r| r.rsplit_once('('));
-    match note {
-        Some((value, n))
-            if !value.is_empty()
-                && (1..=2).contains(&n.len())
-                && n.chars().all(|c| c.is_ascii_digit()) =>
-        {
-            value.trim_end_matches(marks)
-        }
-        _ => t,
-    }
-}
-
-fn number(t: &str) -> Option<f64> {
-    let t = without_footnote(t);
-    let t = t.trim_end_matches(['.', ')', ',']).trim_start_matches('(');
-    let t = if let Some(r) = t.strip_prefix('.') {
-        format!("0.{r}")
-    } else {
-        t.replace(',', ".")
-    };
-    t.parse::<f64>().ok().filter(|v| v.is_finite())
-}
-
-fn is_dash(t: &str) -> bool {
-    matches!(
-        t,
-        "-" | "--" | "---" | "–" | "—" | "−" | "N/A" | "n/a" | "N.A."
-    )
-}
-
-/// A value and a tolerance written as one word, `0.90±0.10`; the value is absent in `±0.10`.
-/// `None` for a word without a tolerance, and `Some((_, None))` when its number does not read or
-/// follows as the next word.
-fn tolerance(t: &str) -> Option<(Option<&str>, Option<f64>)> {
-    let (value, tol) = t.split_once('±').or_else(|| t.split_once("+/-"))?;
-    let tol = number(tol).filter(|v| *v >= 0.0);
-    Some(((!value.is_empty()).then_some(value), tol))
-}
-
-/// A word that is meant as a number, such as `0.3O` with a letter for the zero: digits, a decimal
-/// point or comma, and at most two other characters.
-fn like_number(t: &str) -> bool {
-    let digits = t.chars().filter(char::is_ascii_digit).count();
-    let points = t.chars().filter(|c| matches!(c, '.' | ',')).count();
-    t.starts_with(|c: char| c.is_ascii_digit())
-        && points == 1
-        && t.chars().count() - digits - points <= 2
-}
-
-#[derive(Debug, Clone, Copy)]
-enum Qual {
-    Basic,
-    Reference,
-    MaxOnly,
-    MinOnly,
-}
-
-fn qual_of(t: &str) -> Option<Qual> {
-    match t.to_ascii_uppercase().trim_end_matches('.') {
-        "BSC" | "BASIC" | "TYP" => Some(Qual::Basic),
-        "REF" => Some(Qual::Reference),
-        "MAX" => Some(Qual::MaxOnly),
-        "MIN" => Some(Qual::MinOnly),
-        _ => None,
-    }
-}
-
-/// A parsed row before the group is chosen: per group, its cells.
-struct RawRow {
-    symbol: String,
-    groups: Vec<Dim>,
-    text: String,
-    angle: bool,
-    /// Words among the cells that are no values.
-    unread: Vec<String>,
-}
-
-/// A value of a row.
-#[derive(Debug, Clone, Copy)]
-struct Cell {
-    value: f64,
-    x: f64,
-    qual: Option<Qual>,
-    /// Symmetric tolerance.
-    tolerance: Option<f64>,
-}
-
-fn parse_row(line: &[&Word], groups: &[Group]) -> Option<RawRow> {
-    let first_cell = line.iter().position(|w| {
-        let value = tolerance(&w.text)
-            .and_then(|t| t.0)
-            .unwrap_or(w.text.as_str());
-        number(value).is_some() || is_dash(value) || like_number(value)
-    })?;
-    if first_cell == 0 {
-        return None;
-    }
-    let symbol = line[first_cell - 1]
-        .text
-        .trim_end_matches([':', '§', '*'])
-        .to_owned();
-    if !is_symbol(&symbol) {
-        return None;
-    }
-    let text = line
-        .iter()
-        .map(|w| w.text.as_str())
-        .collect::<Vec<_>>()
-        .join(" ");
-    // Words right of the last column are remarks: the half of a column's width after it is still
-    // its own.
-    let end = groups.last().map_or(f64::NEG_INFINITY, |g| {
-        let mut x: Vec<f64> = g.cols.iter().map(|c| c.1).collect();
-        x.sort_by(f64::total_cmp);
-        match x.as_slice() {
-            [.., a, b] => b + (b - a) / 2.0,
-            _ => f64::NEG_INFINITY,
-        }
-    });
-    let mut cells: Vec<Cell> = Vec::new();
-    let mut unread: Vec<String> = Vec::new();
-    let mut angle = false;
-    let mut words = line[first_cell..].iter().peekable();
-    while let Some(w) = words.next() {
-        let t = w.text.trim_end_matches('°');
-        if w.text.contains('°') {
-            angle = true;
-        }
-        let mut cell = |t: &str, tolerance| {
-            let value = number(t)?;
-            cells.push(Cell {
-                value,
-                x: w.center(),
-                qual: None,
-                tolerance,
-            });
-            Some(())
-        };
-        if cell(t, None).is_some() || is_dash(t) || unit_of(t).is_some() {
-        } else if let Some((value, tol)) = tolerance(t) {
-            // `0.90 ± 0.10` is three words.
-            let tol = tol.or_else(|| {
-                let next = words.next_if(|_| t.ends_with(['±', '-']))?;
-                number(&next.text).filter(|v| *v >= 0.0)
-            });
-            let read = match (value, tol) {
-                (_, None) => None,
-                (Some(v), Some(_)) => cell(v, tol),
-                (None, Some(_)) => (cells.last_mut())
-                    .filter(|c| c.tolerance.is_none())
-                    .map(|c| c.tolerance = tol),
-            };
-            if read.is_none() {
-                unread.push(w.text.clone());
-            }
-        } else if let Some(q) = qual_of(t) {
-            if let Some(last) = cells.last_mut() {
-                last.qual = Some(q);
-            }
-        } else if t.starts_with('(') || t.chars().all(|c| c.is_ascii_digit()) {
-            // A note reference.
-        } else if like_number(t) || w.x0 < end {
-            unread.push(w.text.clone());
-        } else {
-            break;
-        }
-    }
-    if cells.is_empty() && unread.is_empty() {
-        return None;
-    }
-    let dims = if groups.is_empty() {
-        // Without a header, cells are read in order: three per group, or the qualified ones.
-        let dim = dim_from_sequence(&cells);
-        if dim.is_empty() && unread.is_empty() {
-            unread.push(text.clone());
-        }
-        vec![dim]
-    } else {
-        groups
-            .iter()
-            .enumerate()
-            .map(|(gi, g)| {
-                let mine: Vec<&Cell> = cells
-                    .iter()
-                    .filter(|c| nearest_group(groups, c.x) == gi)
-                    .collect();
-                let mut d = Dim::default();
-                for c in &mine {
-                    if let Some(tol) = c.tolerance {
-                        d = Dim::new(c.value - tol, c.value, c.value + tol);
-                        continue;
-                    }
-                    let col = g
-                        .cols
-                        .iter()
-                        .min_by(|a, b| (a.1 - c.x).abs().total_cmp(&(b.1 - c.x).abs()))
-                        .map_or(Col::Nom, |x| x.0);
-                    match c.qual {
-                        Some(Qual::Basic) => {
-                            d.nom = Some(c.value);
-                            d.qualifier = Qualifier::Basic;
-                        }
-                        Some(Qual::Reference) => {
-                            d.nom = Some(c.value);
-                            d.qualifier = Qualifier::Reference;
-                        }
-                        Some(Qual::MaxOnly) => d.max = Some(c.value),
-                        Some(Qual::MinOnly) => d.min = Some(c.value),
-                        None => match col {
-                            Col::Min => d.min = Some(c.value),
-                            Col::Nom => d.nom = Some(c.value),
-                            Col::Max => d.max = Some(c.value),
-                        },
-                    }
-                }
-                d
-            })
-            .collect()
-    };
-    Some(RawRow {
-        symbol,
-        groups: dims,
-        text,
-        angle,
-        unread,
-    })
-}
-
-fn nearest_group(groups: &[Group], x: f64) -> usize {
-    let dist = |g: &Group| {
-        let lo = g.cols.iter().map(|c| c.1).fold(f64::INFINITY, f64::min);
-        let hi = g.cols.iter().map(|c| c.1).fold(f64::NEG_INFINITY, f64::max);
-        if x < lo {
-            lo - x
-        } else if x > hi {
-            x - hi
-        } else {
-            0.0
-        }
-    };
-    (0..groups.len())
-        .min_by(|&a, &b| dist(&groups[a]).total_cmp(&dist(&groups[b])))
-        .unwrap_or(0)
+fn is_known(t: &str) -> bool {
+    KNOWN.contains(&t)
 }
 
 fn dim_from_sequence(cells: &[Cell]) -> Dim {
     let Some(first) = cells.first() else {
         return Dim::default();
     };
-    let v = |i: usize| cells.get(i).map(|c: &Cell| c.value);
+    let v = |i: usize| cells.get(i).map(Cell::value);
+    let v0 = first.value();
     let (min, nom, max) = match (first.tolerance, first.qual, cells.len()) {
-        (Some(tol), ..) => return Dim::new(first.value - tol, first.value, first.value + tol),
+        (Some([less, more]), ..) => {
+            return Dim::new(v0 - less, v0, v0 + more);
+        }
+        _ if first.is_range() => return Dim::range(first.span[0], first.span[1]),
         (_, Some(Qual::MaxOnly), _) => (None, None, v(0)),
         (_, Some(Qual::MinOnly), _) => (v(0), None, None),
         (_, Some(_), _) | (_, None, 1) => (None, v(0), None),
@@ -594,56 +279,43 @@ fn dim_from_sequence(cells: &[Cell]) -> Dim {
 /// The table on one page, if it has one.
 fn page_table(page: &Page) -> Option<(Extracted, usize)> {
     let lines = page.lines();
+    let words = page.text().to_ascii_uppercase();
+    let says_mm = words.contains("MILLIMET") || words.contains("IN MM");
+    let score = |found: &Extracted| {
+        let known = found.rows.iter().filter(|r| is_known(&r.symbol));
+        known.count()
+    };
     let mut best: Option<(Extracted, usize)> = None;
     let mut i = 0;
     while i < lines.len() {
-        let mut groups = header_groups(&lines[i]);
-        if groups.is_empty() {
+        let Some(header) = rows::header(&lines[i.saturating_sub(3)..=i]) else {
             i += 1;
             continue;
-        }
-        // Units named on the header line or up to three lines above it.
-        for back in 0..=3.min(i) {
-            let line = &lines[i - back];
-            if back > 0 && line.len() > 4 {
-                continue;
-            }
-            // `IN` is also a word of its own: it counts after the plain unit words.
-            let plain = line
-                .iter()
-                .filter_map(|w| Some((w.center(), unit_of(&w.text)?)));
-            let inches = (0..line.len())
-                .filter(|&k| is_inches(line, k))
-                .map(|k| (line[k].center(), Unit::In));
-            for (x, u) in plain.chain(inches) {
-                let g = nearest_group(&groups, x);
-                if groups[g].unit.is_none() {
-                    groups[g].unit = Some(u);
-                }
-            }
-        }
+        };
         let mut raw = Vec::new();
+        let mut nameless = Vec::new();
         let mut misses = 0;
         let mut j = i + 1;
         while j < lines.len() && misses < 4 {
-            if !header_groups(&lines[j]).is_empty() {
+            if rows::is_header(&lines[j]) {
                 break;
             }
-            match parse_row(&lines[j], &groups) {
-                Some(r) => {
+            match rows::parse(&lines[j], &header) {
+                Line::Row(r) => {
                     raw.push(r);
                     misses = 0;
                 }
-                None => misses += 1,
+                Line::Nameless(text) => nameless.push(text),
+                Line::Other => misses += 1,
             }
             j += 1;
         }
-        let found = choose(page, &groups, raw);
-        let score = found
-            .rows
-            .iter()
-            .filter(|r| KNOWN.contains(&r.symbol.as_str()))
-            .count();
+        let mut found = choose(page.number, says_mm, header, raw);
+        for text in nameless {
+            let text = format!("no symbol was found in front of the values of {text:?}");
+            found.note(codes::TABLE_ROW, text);
+        }
+        let score = score(&found);
         if best.as_ref().is_none_or(|b| score > b.1) {
             best = Some((found, score));
         }
@@ -651,13 +323,15 @@ fn page_table(page: &Page) -> Option<(Extracted, usize)> {
     }
     if best.as_ref().is_none_or(|b| b.1 == 0) {
         // No header: rows read in order.
-        let raw: Vec<RawRow> = lines.iter().filter_map(|l| parse_row(l, &[])).collect();
-        let found = choose(page, &[], raw);
-        let score = found
-            .rows
-            .iter()
-            .filter(|r| KNOWN.contains(&r.symbol.as_str()))
-            .count();
+        let header = Header::default();
+        let raw: Vec<RawRow> = (lines.iter())
+            .filter_map(|l| match rows::parse(l, &header) {
+                Line::Row(r) => Some(r),
+                Line::Nameless(_) | Line::Other => None,
+            })
+            .collect();
+        let found = choose(page.number, says_mm, header, raw);
+        let score = score(&found);
         if score > best.as_ref().map_or(0, |b| b.1) {
             best = Some((found, score));
         }
@@ -668,91 +342,205 @@ fn page_table(page: &Page) -> Option<(Extracted, usize)> {
 /// Pitches of real packages, in millimetres: another one hints at a misread unit.
 const USUAL_PITCH: std::ops::RangeInclusive<f64> = 0.2..=6.0;
 
-/// Picks the unit group and converts the rows.
-fn choose(page: &Page, groups: &[Group], raw: Vec<RawRow>) -> Extracted {
-    let mut out = Extracted {
-        page: page.number,
-        ..Extracted::default()
-    };
-    let n = groups.len().max(1);
-    let gi = groups
-        .iter()
-        .position(|g| g.unit == Some(Unit::Mm))
-        .unwrap_or(0);
-    let mut unit = groups.get(gi).and_then(|g| g.unit);
-    let pitch = raw
-        .iter()
-        .find(|r| r.symbol == "e")
-        .and_then(|r| r.groups.get(gi))
-        .filter(|d| !d.is_empty())
-        .map(Dim::nominal);
-    if let (Some(u), Some(p)) = (unit, pitch) {
-        let mm = p * u.to_mm();
-        if !USUAL_PITCH.contains(&mm) {
-            let text =
-                format!("the pitch e is {mm:.3} mm in the unit the table names: check the unit");
-            out.note(codes::TABLE_UNIT, text);
+impl Unit {
+    fn word(self) -> &'static str {
+        match self {
+            Self::Mm => "millimetre",
+            Self::In => "inch",
+            Self::Mil => "mil",
         }
     }
-    if unit.is_none() {
-        // Guess from the pitch: 0.3 to 2.54 in millimetres, under 0.11 in inches.
-        let words = page.text().to_ascii_uppercase();
-        unit = Some(if words.contains("MILLIMET") || words.contains("IN MM") {
-            Unit::Mm
-        } else if let Some(p) = pitch.filter(|p| *p > 0.0 && *p < 0.15) {
-            let text = format!("unit guessed as inches from the pitch e = {p}");
-            out.note(codes::TABLE_UNIT, text);
-            Unit::In
-        } else if pitch.is_some_and(|p| p > 3.0) {
-            out.note(codes::TABLE_UNIT, "unit guessed as mils from the pitch");
-            Unit::Mil
-        } else {
-            out.note(codes::TABLE_UNIT, "unit not named: millimetres assumed");
-            Unit::Mm
+}
+
+/// Corrects the units that the header names by the values: one size in two units is 25.4 apart,
+/// in two groups of columns or with the other one in brackets.
+fn settle_units(header: &mut Header, raw: &[RawRow], out: &mut Extracted) {
+    let mut is_wrong = false;
+    let groups = &mut header.groups;
+    for (k, group) in groups.iter_mut().enumerate() {
+        let both = pairs(raw, |r| {
+            let values = r.groups.get(k)?;
+            Some((values.own, values.brackets))
         });
+        if let Some((own, other)) = rows::common_units(&both) {
+            let named = (group.unit, group.brackets);
+            is_wrong |= named.1.is_some() && named != (Some(own), Some(other));
+            (group.unit, group.brackets) = (Some(own), Some(other));
+        }
     }
-    let unit = unit.unwrap_or_default();
-    out.unit = unit;
-    if n > 1 {
-        let read = match unit {
-            Unit::Mm => "millimetre",
-            Unit::In => "inch",
-            Unit::Mil => "mil",
-        };
-        let text = format!("the table has {n} unit groups; the {read} group was read");
+    for k in 1..groups.len() {
+        let both = pairs(raw, |r| Some((r.groups.first()?.own, r.groups.get(k)?.own)));
+        if let Some((first, other)) = rows::common_units(&both) {
+            let named = (groups[0].unit, groups[k].unit);
+            is_wrong |= named == (Some(other), Some(first));
+            (groups[0].unit, groups[k].unit) = (Some(first), Some(other));
+        }
+    }
+    if is_wrong {
+        let text = "the values are in other units than the header says: check them";
         out.note(codes::TABLE_UNIT, text);
     }
-    for r in raw {
-        if r.angle {
-            continue;
-        }
-        for word in &r.unread {
-            let text = format!("row {}: could not read {word:?}", r.symbol);
-            let note = Diagnostic::warning(codes::TABLE_ROW, text);
-            out.notes.push(note.about(&r.symbol));
-        }
-        let Some(dim) = r.groups.get(gi).copied().filter(|d| !d.is_empty()) else {
-            continue;
+}
+
+/// The values that two columns of the rows both have.
+fn pairs(raw: &[RawRow], of: impl Fn(&RawRow) -> Option<(Dim, Dim)>) -> Vec<[f64; 2]> {
+    (raw.iter().filter_map(of))
+        .flat_map(|(a, b)| [(a.min, b.min), (a.nom, b.nom), (a.max, b.max)])
+        .filter_map(|(a, b)| Some([a?, b?]))
+        .collect()
+}
+
+/// Picks the unit group and converts the rows.
+fn choose(page: u32, says_mm: bool, mut header: Header, raw: Vec<RawRow>) -> Extracted {
+    let mut out = Extracted {
+        page,
+        ..Extracted::default()
+    };
+    settle_units(&mut header, &raw, &mut out);
+    let Header { groups, labels, .. } = header;
+    // A variant without values yet has columns all the same.
+    let filled = |k: usize| {
+        let own = raw.iter().filter_map(|r| r.groups.get(k));
+        own.filter(|v| !v.own.is_empty()).count()
+    };
+    let most = (0..groups.len()).map(filled).max().unwrap_or(0);
+    let first = |is: &dyn Fn(&Group) -> bool| {
+        let all = groups.iter().enumerate();
+        all.filter(|(k, _)| 2 * filled(*k) >= most)
+            .find(|(_, g)| is(g))
+            .map(|(k, _)| k)
+    };
+    let gi = first(&|g| g.unit == Some(Unit::Mm))
+        .or_else(|| first(&|g| g.brackets == Some(Unit::Mm)))
+        .or_else(|| first(&|_| true))
+        .unwrap_or(0);
+    let group = groups.get(gi);
+    let own_unit = group.and_then(|g| g.unit);
+    let in_brackets =
+        own_unit != Some(Unit::Mm) && group.is_some_and(|g| g.brackets == Some(Unit::Mm));
+    let pitch = (raw.iter().find(|r| r.symbols.iter().any(|s| s == "e")))
+        .and_then(|r| r.groups.get(gi))
+        .filter(|v| !v.own.is_empty())
+        .map(|v| v.own.nominal());
+    let unit = own_unit.unwrap_or_else(|| guess_unit(pitch, says_mm, &mut out));
+    out.unit = if in_brackets { Unit::Mm } else { unit };
+    if let Some(mm) = pitch
+        .map(|p| p * unit.to_mm())
+        .filter(|mm| !USUAL_PITCH.contains(mm))
+    {
+        let text = format!(
+            "the pitch e is {mm:.3} mm when it is read in the {} unit: check the unit",
+            unit.word()
+        );
+        out.note(codes::TABLE_UNIT, text);
+    }
+    let alike = (groups.iter().filter(|g| g.unit == own_unit)).count();
+    if alike < groups.len() {
+        let text = format!(
+            "the table has {} unit groups; the {} group was read",
+            groups.len(),
+            out.unit.word()
+        );
+        out.note(codes::TABLE_UNIT, text);
+    }
+    if alike > 1 {
+        let at = groups.iter().take(gi + 1).filter(|g| g.unit == own_unit);
+        let which = (labels.get(gi)).map_or(String::new(), |own| {
+            format!(", {own:?} of {}", labels.join(", "))
+        });
+        let text = format!(
+            "the table has columns for {alike} variants of the package: number {} was read{which}",
+            at.count()
+        );
+        out.note(codes::TABLE_VARIANTS, text);
+    }
+    let mut seen = HashSet::new();
+    for r in raw.into_iter().filter(|r| !r.angle) {
+        let values = r.groups.get(gi).cloned().unwrap_or_default();
+        let (dim, unit) = if in_brackets && has_same_columns(&values.own, &values.brackets) {
+            (values.brackets, Unit::Mm)
+        } else {
+            (values.own, unit)
         };
-        if matches!(r.symbol.as_str(), "N" | "ND" | "NE") {
-            if r.symbol == "N" {
-                out.pins_hint = count(dim.nominal(), MAX_PINS);
+        let name = r.symbols.join("/");
+        let mut note = |text: String| {
+            let note = Diagnostic::warning(codes::TABLE_ROW, text);
+            let note = r.symbols.iter().fold(note, Diagnostic::about);
+            out.notes.push(note);
+        };
+        for word in &r.unread {
+            note(format!("row {name}: could not read {word:?}"));
+        }
+        for what in &values.notes {
+            note(format!("row {name}: {what}"));
+        }
+        if dim.is_empty() {
+            continue;
+        }
+        if let [symbol] = r.symbols.as_slice()
+            && matches!(symbol.as_str(), "N" | "ND" | "NE")
+        {
+            // One number: what stands beside it is that of a note.
+            let (least, most) = (dim.minimum(), dim.maximum());
+            let n = dim.nom.or((least - most).abs().le(&1e-9).then_some(least));
+            if n.is_none() {
+                note(format!("row {name} was left out: {dim} is not one count"));
+            } else if symbol == "N" {
+                out.pins_hint = n.and_then(|n| count(n, MAX_PINS));
             }
             continue;
         }
-        if out.rows.iter().any(|x| x.symbol == r.symbol) {
-            let text = format!("symbol {} appears twice; the first row was kept", r.symbol);
-            let note = Diagnostic::warning(codes::TABLE_ROW, text);
-            out.notes.push(note.about(r.symbol));
+        let is_negative = [dim.min, dim.nom, dim.max]
+            .iter()
+            .flatten()
+            .any(|v| *v < -1e-9);
+        if is_negative || !dim.is_ascending() {
+            note(format!(
+                "row {name} was left out: {dim} is no minimum, nominal and maximum, read from {:?}",
+                r.text
+            ));
             continue;
         }
-        out.rows.push(Row {
-            symbol: r.symbol,
-            dim: dim.to_mm(unit),
-            text: r.text,
-        });
+        for symbol in r.symbols {
+            if seen.insert(symbol.clone()) {
+                out.rows.push(Row {
+                    symbol,
+                    dim: dim.to_mm(unit),
+                    text: r.text.clone(),
+                });
+            } else {
+                let text = format!("symbol {symbol} appears twice; the first row was kept");
+                let note = Diagnostic::warning(codes::TABLE_ROW, text);
+                out.notes.push(note.about(symbol));
+            }
+        }
     }
     out
+}
+
+/// The unit of a table that names none: what the pitch allows, and then what the page says.
+fn guess_unit(pitch: Option<f64>, says_mm: bool, out: &mut Extracted) -> Unit {
+    // No pitch in millimetres is so small, and only one of the widest packages so large.
+    let largest = if says_mm { *USUAL_PITCH.end() } else { 3.0 };
+    let (unit, text) = match pitch.filter(|p| *p > 0.0) {
+        Some(p) if p < 0.15 => {
+            let text = format!("unit guessed as inches from the pitch e = {p}");
+            (Unit::In, text)
+        }
+        Some(p) if p > largest => (Unit::Mil, "unit guessed as mils from the pitch".to_owned()),
+        _ if says_mm => {
+            let text = "unit not named at the table: millimetres, as the page says elsewhere";
+            (Unit::Mm, text.to_owned())
+        }
+        _ => (Unit::Mm, "unit not named: millimetres assumed".to_owned()),
+    };
+    out.note(codes::TABLE_UNIT, text);
+    unit
+}
+
+fn has_same_columns(a: &Dim, b: &Dim) -> bool {
+    (a.min.is_some(), a.nom.is_some(), a.max.is_some())
+        == (b.min.is_some(), b.nom.is_some(), b.max.is_some())
 }
 
 /// A printed or measured number as a count from 1 to `most`; `None` for a misread one, which

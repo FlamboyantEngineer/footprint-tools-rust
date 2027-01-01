@@ -1,7 +1,8 @@
 # Reading datasheets
 
 Main tests: [`tests/pdf/document.rs`](../crates/footprint-tools/tests/pdf/document.rs),
-[`tests/pdf/tables.rs`](../crates/footprint-tools/tests/pdf/tables.rs), and the tests of
+[`tests/pdf/tables.rs`](../crates/footprint-tools/tests/pdf/tables.rs),
+[`tests/pdf/styles.rs`](../crates/footprint-tools/tests/pdf/styles.rs), and the tests of
 [`src/table.rs`](../crates/footprint-tools/src/table.rs) and
 [`src/drawing.rs`](../crates/footprint-tools/src/drawing.rs).
 
@@ -14,7 +15,10 @@ are read from `table::Page` values. These come from a PDF with the feature `pdf`
   coloured lines. Rotated text and gray or black lines are left out.
 - **FP-PDF-1.2** Words are joined from characters whose gap is at most 0.15 of the type size, by the
   widths that the font states. A character without a width gets an estimate.
-  Bold made of an outline over the filled text counts once.
+  Bold made of an outline over the filled text counts once. A smaller character that stands lower right
+  behind another is its index and belongs to its word, as in `D2` with a small 2, when the middles of the
+  two are less than half the larger size apart. A smaller raised digit behind a digit is the mark of a
+  footnote and a word of its own.
 - **FP-PDF-1.3** `pdf::pages` and `pdf::pages_in` give `Error::Parse` for what `pdf::Document` tells
   apart as `PdfError`: bytes that are no readable PDF, one that needs a password, one without pages or
   with more than 20,000, a page that does not exist, one that asks for too much (1.9), and one that is
@@ -62,7 +66,8 @@ are read from `table::Page` values. These come from a PDF with the feature `pdf`
   description and the size that the PDF states. At most 10,000 files, 100,000 entries and 32 levels of the
   tree are read. When both names have their own stream, the bytes and size come from the chosen name's stream.
   `Document::file_bytes` unpacks one file, or gives `PdfError::BadFile` with its name if the file was
-  listed by a different open document or cannot be read.
+  listed by a different open document or cannot be read: when its Flate data ends before its end or is
+  damaged, or when a filter is unknown. A stated size that differs is no error, as it is often wrong.
   An entry, a page or an annotation that cannot be read hides none of the others.
 - **FP-PDF-1.12** A file that unpacks to more than `MAX_FILE_BYTES`, 256 MiB, is `PdfError::FileTooLarge` with its name. This is
   known before the file is in memory: data packed once is unpacked piece by piece and counted, and for other
@@ -75,23 +80,42 @@ are read from `table::Page` values. These come from a PDF with the feature `pdf`
 - **FP-PDF-2.2** Units come from words such as `MILLIMETERS`, `INCHES` or `mils` on the header line or up
   to three lines above it. The millimetre group is read when there is one, otherwise the first.
   A bare `IN` means inches only in brackets or alone in its column, not in a phrase such as
-  `DIMENSIONS IN MILLIMETERS`. A pitch outside 0.2 to 6 mm in the named unit is noted.
-- **FP-PDF-2.3** An unnamed unit is guessed from the page's words and the pitch: under 0.15 is inches,
-  above 3 is mils, otherwise millimetres. A guess is noted.
-- **FP-PDF-2.4** A row is a symbol (one to three letters, up to two digits) followed by its cells. A
-  cell goes to the nearest column of the header, so that blank cells need not be printed. `BSC`, `REF`,
-  `MIN` and `MAX` after a value qualify it. The marks of footnotes after a value, such as `0.25*`,
-  `0.25⁴` and `0.25(4)`, are dropped, `N/A` is an empty cell, and `±0.10` after a value is its
-  symmetric tolerance. Any other word among the cells is skipped, with a note that names the row and
-  the word. Words right of the last column are remarks and end the row.
-- **FP-PDF-2.5** The table ends at another header or after four lines in a row that are no rows.
-- **FP-PDF-2.6** Rows of angles are left out. The first of two rows with one symbol is kept, with a note.
-  `N` gives the pin count.
+  `DIMENSIONS IN MILLIMETERS`. A group without a unit word of its own has that of the nearest one. When
+  most values of two groups are 25.4 or 1000/25.4 apart, they are one size in two units, and the values
+  say which is which. A pitch outside 0.2 to 6 mm is noted, whether the unit is named or guessed.
+- **FP-PDF-2.3** An unnamed unit is guessed from the pitch: under 0.15 is inches, above 3 is mils, or above
+  6 when the page speaks of millimetres, otherwise millimetres. Every guess is noted.
+- **FP-PDF-2.4** A row is a symbol (one to three letters, up to two digits) followed by its cells. The symbol
+  is the last well-known one with a cell behind it and left of the first column, or else the word in front of the first number.
+  `D/E` gives both symbols the values. A cell goes to the nearest column of the header, so that blank cells
+  need not be printed. `BSC`, `REF`, `MIN` and `MAX` after a value qualify it. `N/A` and a dash are empty
+  cells, and `±0.10` after a value is its symmetric tolerance. Any other word among the cells is skipped, with
+  a note that names the row and the word. What begins right of the last column is a remark and ends the row,
+  but for a number with decimals when the last column is still empty.
+- **FP-PDF-2.5** The table ends at another header or after four lines in a row that are no rows. A row whose
+  values do not read, and a line of values without a symbol, are noted and do not count among the four.
+- **FP-PDF-2.6** Rows of angles are left out: those with a degree sign, and those of θ, φ, α and β. The
+  first of two rows with one symbol is kept, with a note. `N` gives the pin count.
 - **FP-PDF-2.7** Without any header, lines that look like rows are read in the order minimum, nominal,
   maximum.
 - **FP-PDF-2.8** The table with the most well-known symbols on any page wins, the first page of those with as
   many. `draft_at` prefers a table on its first page. Another page with at least half as many is noted.
 - **FP-PDF-2.9** Values are converted to millimetres. Each row keeps the text it was read from.
+- **FP-PDF-2.10** A value in brackets right behind another is the same dimension in the other unit, when the
+  header names two units so, as in `MILLIMETERS (INCHES)`, or the two are 25.4 or 1000/25.4 apart. The
+  millimetres are read, whichever of them that is. One that does not fit the value in front of it is noted,
+  and so is a header that says the contrary of the values. A value in brackets alone is a value.
+- **FP-PDF-2.11** `4.80-5.00`, also with another dash, `~` or `to`, is a minimum and a maximum, and so is
+  `4.80 - 5.00` with a blank on each side. Further apart, a dash is an empty cell.
+- **FP-PDF-2.12** `+0.10 -0.05` or `+0.10/-0.05` after a value are its limits. A row with a size below zero, or
+  whose minimum, nominal and maximum do not ascend, is left out with a note.
+- **FP-PDF-2.13** Groups of one unit are variants of the package. The first is read that has values in at least
+  half as many rows as the fullest, and a note says how many there are, which was read and what stands above them.
+- **FP-PDF-2.14** A line with more than 8 groups is no header. The work on a page grows with its text.
+- **FP-PDF-2.15** The marks and numbers of footnotes are dropped: `0.25*`, `0.25⁴`, `0.25(4)`, `0.25 (4)`,
+  numbers in a column titled `NOTES` or `REMARKS`, and whole numbers of one or two digits, also several as in
+  `1,2`, right of the last column, behind `BSC` or `REF`, or in a column that has its value, when the row's
+  values have decimal points. Otherwise the first value in a column stays, and a second one is noted.
 
 ## 3. The draft from a table
 
@@ -130,10 +154,16 @@ are read from `table::Page` values. These come from a PDF with the feature `pdf`
   was looked for: `DraftError` tells `Nothing` from a page that does not read. When there is a drawing
   that cannot be read, a table is taken instead, with a note of why.
 - **FP-PDF-4.9** `drawing::draft_at` does so for the page of an open document that has the outline, and
-  reads that page and the two behind it, where makers put the board layout and the stencil.
+  reads that page and the two behind it, where makers put the board layout and the stencil. One of those
+  two that does not read is left out with a note, and is the error only when nothing was found.
 - **FP-PDF-4.10** A draft has what the document gives. It has no markings and no values: what is printed on
   a part is up to the caller.
 - **FP-PDF-4.11** Every note has a code of the module `codes`, and names the rows or the page it is about.
+- **FP-PDF-4.12** The first drawing that reads is taken, of at most 8 that are tried. A note names the codes
+  and pages of the others, and another why one in front of it was not read.
+- **FP-PDF-4.13** A page with more than 20,000 pieces of coloured lines of one kind, 100,000 places where
+  they can cross, 1000 numbers, 500 tolerances or 64 ways to fit the bottom view is no drawing that is read:
+  the error is `DraftError::Unreadable`.
 
 ## Known gaps
 

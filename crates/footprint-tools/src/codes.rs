@@ -54,7 +54,13 @@ pub const TABLE_GUESS: &str = "footprint.table.guess";
 pub const TABLE_NO_FAMILY: &str = "footprint.table.no-family";
 /// Other pages have dimension tables too; the items are their numbers.
 pub const TABLE_ELSEWHERE: &str = "footprint.table.other-pages";
+/// A table has columns for several variants of a package, of which the first was read.
+pub const TABLE_VARIANTS: &str = "footprint.table.variants";
 /// Something of a package drawing was assumed or simplified.
 pub const DRAWING_GUESS: &str = "footprint.drawing.guess";
-/// A package drawing was found but not read, and a table was used instead.
+/// A package drawing was found but not read, and a table or another drawing was used instead.
 pub const DRAWING_UNREAD: &str = "footprint.drawing.unread";
+/// There are other package drawings too; the items are the numbers of their pages.
+pub const DRAWING_ELSEWHERE: &str = "footprint.drawing.other-pages";
+/// A page behind the one that was asked for does not read and was left out.
+pub const PAGE_UNREAD: &str = "footprint.pdf.page-unread";

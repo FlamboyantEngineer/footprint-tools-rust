@@ -259,6 +259,25 @@ impl Document {
             .collect()
     }
 
+    /// The words of a page and of up to `more` behind it, which share one budget, and why some of
+    /// those behind it do not read.
+    pub(crate) fn page_and_behind(
+        &self,
+        page: usize,
+        more: usize,
+    ) -> Result<(Vec<Page>, Vec<PdfError>), PdfError> {
+        let mut reading = Reading::new(self);
+        let mut pages = vec![reading.page(page)?.page(page as u32)];
+        let mut unread = Vec::new();
+        for n in (page + 1..=self.page_count()).take(more) {
+            match reading.page(n) {
+                Ok(read) => pages.push(read.page(n as u32)),
+                Err(e) => unread.push(e),
+            }
+        }
+        Ok((pages, unread))
+    }
+
     /// The text of a page.
     ///
     /// # Errors

@@ -266,3 +266,14 @@ sharper. The picture itself has at most 4096 a side. `Document::with_limits` set
 - Leads of a body that is not built in reach as far as those of a built-in one of its width: a wide SOIC is 10.3 mm across.
 - `SOT-426` is an outline of its own, with the middle lead cut off and the tab as 3. It was a name of `TO-263-5`.
 - Names such as `SOT-23-5L`, `SOIC-16N` and `Package_SO:SOIC-8_3.9x4.9mm_P1.27mm` are read.
+- Dimension tables: numbers of notes no longer replace a size, and inches in brackets are not read as millimetres.
+  Ranges such as `4.80-5.00`, limits such as `+0.10 -0.05` and rows such as `D/E` are read. Rows that do not read or
+  make no sense are named in a note, and an unnamed unit always is.
+- A table with columns for several variants of a package says so (`codes::TABLE_VARIANTS`), and the first is read.
+- Words of a PDF: a lowered index belongs to its symbol, as in `D2`, and a raised footnote mark is no digit of a number.
+- A datasheet with several package drawings gives the first that reads, and names the others
+  (`codes::DRAWING_ELSEWHERE`). Tables and drawings that would take minutes are refused or read in seconds.
+- `drawing::draft_at` reads a page also when one behind it is unreadable (`codes::PAGE_UNREAD`).
+- `pdf::Document::file_bytes` gives `BadFile` for a file that is cut off or packed in an unknown way.
+- `datasheet::same_revision` knows `REV0` and `RevB`.
+- `fptool` refuses an empty `--model`, and a `--lib` that is empty or names a folder. `extract --out` makes the folder.
