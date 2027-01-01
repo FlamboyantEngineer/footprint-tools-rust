@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 
 use altium_tools::library::{put_footprint, read_footprint, update_footprint};
 use altium_tools::write::LibraryOptions;
-use ecad_model::board::{Board, Model3d};
-use ecad_model::geometry::{Point, Polygon};
+use ecad_model::board::{Board, BoardText, Model3d};
+use ecad_model::geometry::{Point, Polygon, Text, TextStyle};
 use ecad_model::layer::{Layer, Side};
 use footprint_tools::edit::{self, EditReason, apply, changes, describe, outline};
 use footprint_tools::{Pick, Settings, Spec, ecad, generate_with};
@@ -452,4 +452,41 @@ fn an_area_over_pads_with_and_without_holes_stays() {
     );
     let after = apply(&board, &shift, None).expect("an edit");
     assert_ne!(mask(&after), mask(&board));
+}
+
+/// FP-EDIT-4.2: the hidden text of a property goes with it and is no line of its own.
+#[test]
+fn a_new_description_is_one_change() {
+    let hidden = |text: &str, y: i64| {
+        let style = TextStyle::default();
+        BoardText {
+            component: Some(0),
+            ..BoardText::new(
+                Layer::Fabrication(Side::Top),
+                Text {
+                    text: text.into(),
+                    position: Point::new(0, y),
+                    rotation: 0.0,
+                    style,
+                    visible: false,
+                },
+            )
+        }
+    };
+    let with = |description: &str| {
+        let mut b = board(WINDOWS);
+        let properties = &mut b.components[0].properties;
+        properties.insert("description".into(), description.into());
+        properties.insert("Description".into(), description.into());
+        properties.insert("Comment".into(), "Old".into());
+        b.texts.extend([hidden(description, 0), hidden("Old", 1)]);
+        b
+    };
+    let lines = changes(&with("Old"), &with("New"));
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].starts_with("Description"), "{lines:?}");
+    // One that nobody changed a property for is told.
+    let mut after = with("Old");
+    after.texts.push(hidden("More", 2));
+    assert_eq!(changes(&with("Old"), &after).len(), 1);
 }

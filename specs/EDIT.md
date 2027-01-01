@@ -129,7 +129,8 @@ Main tests: the tests of [`src/edit.rs`](../crates/footprint-tools/src/edit.rs),
   A slot is told by its width, length and axis on the footprint, including the turn of the pad.
   Opposite turns of the pad and slot leave the axis unchanged. A pad turn is told from where to
   where, and a whole turn makes no difference. Layers, mask, paste and nets are
-  `other settings`. Copper areas, tracks and texts that came or went have a line for each layer, and vias and holes
+  `other settings`. Copper areas, tracks and texts that came or went have a line for each layer, except the hidden
+  text of a property that changed, and vias and holes
   without a pad one each. What else differs, such as the height, is one line, so that the list is
   empty only where nothing differs but turns and order.
 - **FP-EDIT-4.3** `edit::describe` gives the name, the description, the pads, the drawings and the models of a footprint
