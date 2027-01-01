@@ -159,7 +159,14 @@ impl Generated {
 /// in the list has the volume: cut each by those before it, or give a cell to the first that holds it.
 pub fn of(made: &Generated) -> Vec<Element> {
     let pad = made.package.pins.iter().find(|p| p.id == "EP");
-    let pad = pad.and_then(|p| p.lands.first()).map(|l| l.number.as_str());
+    let pad = pad.and_then(|p| Some((p.lands.first()?.number.as_str(), p.leads.as_slice())));
+    // A lead can have the number of the pad, whose middle it does not reach.
+    let is_pad = |s: &Solid, n: &str| {
+        pad.is_some_and(|(number, own)| {
+            let others = || made.package.leads().filter(|(of, _)| *of == number).count();
+            number == n && (others() == own.len() || own.iter().any(|l| wettable::reaches(s, l)))
+        })
+    };
     let body = &made.package.body;
     let molded = match body.kind {
         BodyKind::Molded { .. } | BodyKind::Capped { .. } | BodyKind::Bga { .. } => true,
@@ -189,7 +196,7 @@ pub fn of(made: &Generated) -> Vec<Element> {
             let pin = s.name.strip_prefix("pin_");
             let kind = match (pin, s.material) {
                 (Some(n), _) if balls.contains(n) => Kind::Ball,
-                (Some(n), Material::Metal) if pad == Some(n) => Kind::Pad,
+                (Some(n), Material::Metal) if is_pad(s, n) => Kind::Pad,
                 (Some(_), _) => Kind::Lead,
                 (None, _) if s.name == inside::DIE => Kind::Die,
                 (None, _) if s.name == inside::RESISTIVE => Kind::Resistive,

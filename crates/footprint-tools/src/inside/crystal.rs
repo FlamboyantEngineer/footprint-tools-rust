@@ -241,8 +241,17 @@ pub(super) fn build(
         0.5 * (top - level)
     };
     let thick = thickness(&thin(asked, PLATE), most)?;
-    for p in &pins {
-        let left = p.at[0] < middle[0];
+    // The outer two hold the quartz. One between them is the contact of the can, and ends in its base.
+    let first = (0..pins.len()).min_by(|i, j| pins[*i].at[0].total_cmp(&pins[*j].at[0]));
+    let last = (0..pins.len())
+        .rev()
+        .max_by(|i, j| pins[*i].at[0].total_cmp(&pins[*j].at[0]));
+    for (i, p) in pins.iter().enumerate() {
+        let left = Some(i) == first;
+        if !left && Some(i) != last {
+            solids.push(rod(p, low));
+            continue;
+        }
         let reach = [p.at[0] - p.wide / 2.0, p.at[0] + p.wide / 2.0];
         let strip = |x: [f64; 2], half: f64, z| {
             let area = Area {

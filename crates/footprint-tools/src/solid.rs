@@ -1715,7 +1715,7 @@ impl Solid {
     }
 
     /// Removes repeated vertices inside faces (a zero inset makes two sections coincide).
-    fn drop_degenerate(&mut self) {
+    pub(crate) fn drop_degenerate(&mut self) {
         let verts = &self.vertices;
         for f in &mut self.faces {
             // Exact equality: the vertices are copies of one computed point.

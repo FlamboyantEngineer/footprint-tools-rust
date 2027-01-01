@@ -3,7 +3,7 @@
 //! No standard gives their sizes. The usual ones are those that several makers share.
 
 use super::forms::{PARTS, Place, bent, block, body, part, rod, tipped};
-use super::through::{Pin, boxed, courtyard, invalid, plated_within};
+use super::through::{Pin, boxed, courtyard, invalid, plated_within, refuse};
 use super::{Dims, Options, Raw, Slot, along_positions, hundredths};
 use ecad_model::Diagnostic;
 
@@ -362,6 +362,17 @@ pub(super) fn header(
     if top <= raise {
         return invalid("the height A is not above the standoff A1");
     }
+    // The rows of a right-angle one are about the middle of its housing.
+    let least = (rows - 1) as f64 * across + b.nominal();
+    if kind.right_angle && a.nominal() < least - 1e-6 {
+        let symbol = d.key("A");
+        let message = format!(
+            "{symbol} is {:.3} mm, and the pins of {rows} rows lie over the board only from \
+             {least:.3} mm up",
+            a.nominal()
+        );
+        return refuse(d, "A", message);
+    }
     let mut package = house.body()?;
     // Where the pins of a header begin and end, at each height or depth.
     let ends = house.ends();
@@ -494,7 +505,9 @@ impl House<'_> {
         let one = |n: usize, p: f64| if n > 1 { p } else { f64::INFINITY };
         let pitch = [one(rows, across), one(pins, e)];
         // A strip gets the hole of the square pin that it takes the place of.
-        let hole = plated_within(o, (Pin::Square(b), 0), pitch, DRILL, notes);
+        // It lies across the rows, so a slot is along them.
+        let axis = usize::from(self.kind.socket);
+        let hole = plated_within(o, (Pin::Square(b), axis), pitch, DRILL, notes);
         (self.places().enumerate())
             .map(|(i, (row, at))| {
                 let id = (i + 1).to_string();

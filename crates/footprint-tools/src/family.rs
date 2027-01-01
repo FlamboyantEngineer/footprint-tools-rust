@@ -168,6 +168,8 @@ pub struct Options<'a> {
     pub through: &'a Through,
     /// Whether pin 1 is marked, with a square pad on a through-hole part.
     pub polarized: bool,
+    /// Whether the family is that of a built-in outline, which has its pins where its rows say.
+    pub listed: bool,
 }
 
 /// The most colour bands a resistor has.

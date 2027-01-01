@@ -6,7 +6,7 @@ and a mesh. `footprint_tools::elements`.
 - **FP-ELEM-1.1** `of` gives every solid but the markings as an element of one kind: `Die`; `Resistive`,
   the element of a chip resistor; `Pellet`, that of a tantalum capacitor; `Quartz`, that of a
   crystal; `Frame`, the paddle, its tie bars, the mounts of a quartz and the flange or header that a die
-  lies on; `Pad`, the exposed one; `Lead`; `Ball`;
+  lies on; `Pad`, the exposed one; `Lead`, also one that has the number of the pad; `Ball`;
   `Metal`, any other metal of the body; `Substrate`, of laminate or ceramic; `Insulator`, the ceramic
   or glass around a lead in a metal case; `Encapsulant`, the mold compound of a package that
   has a die; and `Housing`, any other body, such as the block that a passive part is. The solder mask of a
@@ -53,8 +53,10 @@ and a mesh. `footprint_tools::elements`.
 - **FP-ELEM-3.7** The reach is `Joint` where solder of the board can get, and `Beyond` where it is too far up
   the lead. The limit of a gull wing, a J-lead or a lead folded under the body is half a
   thickness under the lead where it leaves the body: the top of the foot, the toe, the heel and the riser are
-  within it, and the shoulder is beyond. A pin through the board is within it below the board's upper side. All other metal is
-  within it. A surface that goes over the limit is split there.
+  within it, and the shoulder is beyond. A pin through the board is within it below the board's upper side,
+  and every piece of its lead above that is beyond, whether it is one element with the pin or not. Where
+  several leads have one number, each surface has the limit, the ends and the directions of the lead that it
+  is on. All other metal is within it. A surface that goes over the limit is split there.
 - **FP-ELEM-3.8** `Surface::class` puts all of this in one word: `Beyond` for what is out of reach, else `Cut`
   for bare metal, else the way that it faces. `SurfaceClass` has a name and a color for each, for a legend.
   `component::wettable` [draws them](COMPONENT.md#8-styles-of-pins).

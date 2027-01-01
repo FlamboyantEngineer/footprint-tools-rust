@@ -649,7 +649,19 @@ const ROUND_CAN: &[Row] = &[
     FLANGE_THICKNESS,
     TAB_WIDTH,
     TAB_LENGTH,
-    may("E", "Side of a square body, as bridge rectifiers have"),
+    A1,
+    PINS,
+];
+/// A bridge rectifier, which is square or round.
+const BRIDGE_CAN: &[Row] = &[
+    may("E", "Side of a square body. It or D is needed"),
+    may("D", "Diameter of a round body. It or E is needed"),
+    need("A", "Overall height"),
+    need("b", "Pin diameter"),
+    need(
+        "e",
+        "Diameter of the pin circle, 1.414 times the distance between neighbouring pins",
+    ),
     may("P", "Diameter of the screw hole of a square body"),
     A1,
     PINS,
@@ -992,6 +1004,7 @@ pub(crate) fn of(family: &Family) -> &'static [Row] {
         Family::DualInLine { .. } => DUAL_IN_LINE,
         Family::SingleInLine { .. } => SINGLE_IN_LINE,
         Family::Flange { .. } => FLANGE,
+        Family::RoundCan { prefix, .. } if !prefix.starts_with("TO") => BRIDGE_CAN,
         Family::RoundCan { pins: 2, .. } => TWO_PIN_CAN,
         Family::RoundCan { .. } => ROUND_CAN,
         Family::Header { prefix, .. } => header(HeaderKind::of(prefix)),

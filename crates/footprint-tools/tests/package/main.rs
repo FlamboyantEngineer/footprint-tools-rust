@@ -56,5 +56,6 @@ mod standoffs;
 mod supplied;
 mod table_rows;
 mod terminals;
+mod through_hole;
 mod two_leads;
 mod wettable;

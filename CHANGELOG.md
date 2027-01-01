@@ -215,3 +215,18 @@ sharper. The picture itself has at most 4096 a side. `Document::with_limits` set
   `A`, the plating of a concave array is in its holes also with `b1`, and a cut flat lead leaves its stub.
 - Thick J-leads and folded leads, thin chips and cut corners beside a wide opening make closed solids. The leads of a
   `CQFP` leave it where both slabs of ceramic stay whole, with the note `footprint.spec.lead-exit`.
+- A metal can (`round_can`, `TO`) with `pins` 2 or 3 has its pins on the places of four, so three are 90 degrees apart and
+  the tab is beside pin 1, as in the built-in outlines. They were spread over the whole circle and did not fit a TO-18.
+  A spec with `pins = 4` and one `missing` is as before.
+- A bridge rectifier (`round_can`, `BR`) needs its side `E` or its diameter `D`, not both. Its `e` is the diameter of the
+  pin circle, as it always was: the documentation called it the side of the square.
+- Errors in place of parts that cannot be: a can wider than its flange or with pins beside it, a `DIPS` or `OSC` narrower
+  than its rows, a dipped resistor array shorter than its row, and a right-angle header whose lowest row is in the board.
+- The slots of a pin socket are along the wide side of its contacts.
+- Leads of axial parts and jumpers end as far below the board as `L2` or `L` says. They were 0.2 mm shorter.
+- The shoulders of slanted DIP leads end level on the board, and round `ZIP` pins with a low standoff have bends that fit.
+- With `inside`: no lead touches metal of another pin in a TO-3P, a crystal with three leads or a can with little room, the
+  die of a DIP as wide as its rows is in its body, flat leads under a higher body go on in it, and the tab of a can is
+  one solid with its flange. A lead is always one solid.
+- `elements`: the shoulder of a DIP lead is out of reach of solder without an `inside` too, and a lead with the number of
+  another lead or of the exposed pad has its own kind and surfaces.

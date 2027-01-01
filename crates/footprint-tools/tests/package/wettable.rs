@@ -408,3 +408,72 @@ fn surfaces_are_drawn_by_class() {
     assert_eq!(from_above(2.85), Some((pin.clone(), up)));
     assert_eq!(from_above(2.05), Some((pin, beyond)));
 }
+
+/// The surfaces of an element, by what they are, with their areas.
+fn classes(all: &[Surface], element: &str) -> BTreeMap<String, f64> {
+    let mut found = BTreeMap::new();
+    for s in all.iter().filter(|s| s.element == element) {
+        *found
+            .entry(format!("{:?} {:?} {:?}", s.facing, s.finish, s.reach))
+            .or_default() += s.area();
+    }
+    found
+}
+
+fn same(a: &BTreeMap<String, f64>, b: &BTreeMap<String, f64>) -> bool {
+    !a.is_empty()
+        && a.len() == b.len()
+        && a.iter()
+            .zip(b)
+            .all(|((p, x), (q, y))| p == q && near(*x, *y, 1e-6))
+}
+
+/// FP-ELEM-3.7: no metal over the board is in reach of a joint where its lead goes through, with the pieces
+/// of the lead apart or one.
+#[test]
+fn the_shoulder_of_a_through_hole_lead_is_out_of_reach() {
+    let dip = "family = { type = 'dual_in_line', pins = 8 }\n\
+               dims = { e = 2.54, eA = 7.62, b = 0.46, c = 0.25, E1 = 6.35, D = 10, A = 4.5 }\n";
+    for inside in ["", "[inside]\n"] {
+        let (made, all) = from(&Spec::from_toml(&format!("{dip}{inside}")).expect("a spec"));
+        let found = elements::wettable(&all, Some(&made.package), Flanks::Cut);
+        let over = |reach: Reach| {
+            let own = found
+                .iter()
+                .filter(move |s| s.pin == "1" && s.reach == reach);
+            own.map(|s| s.area() - s.area_up_to(1e-9)).sum::<f64>()
+        };
+        assert!(over(Reach::Joint) < 1e-6, "{inside} {}", over(Reach::Joint));
+        assert!(over(Reach::Beyond) > 3.0);
+    }
+}
+
+/// FP-ELEM-1.1, 3.3 and 3.7: a lead with the number of another, or of the exposed pad, is what it is.
+#[test]
+fn leads_of_one_number_keep_their_own_surfaces() {
+    let gull = "family = { type = 'gull_wing_dual', pins = 8 }\n\
+                dims = { e = 1.27, b = 0.4, L = 0.6, E = 6, E1 = 3.9, D = 4.9, A = 1.6, D2 = 3, E2 = 2.4 }\n\
+                pins.exposed.number = '4'\n";
+    for inside in ["", "[inside]\n"] {
+        let (made, all) = from(&Spec::from_toml(&format!("{gull}{inside}")).expect("a spec"));
+        let found = elements::wettable(&all, Some(&made.package), Flanks::Cut);
+        let kinds: Vec<(&str, Kind)> = (all.iter().filter(|e| e.pin.as_deref() == Some("4")))
+            .map(|e| (e.id.as_str(), e.kind))
+            .collect();
+        assert!(
+            kinds.len() == 2
+                && kinds.contains(&("lead_4", Kind::Lead))
+                && kinds.contains(&("pad_4", Kind::Pad)),
+            "{kinds:?}"
+        );
+        let [third, fourth] = ["lead_3", "lead_4"].map(|n| classes(&found, n));
+        assert!(same(&third, &fourth), "{third:?} {fourth:?}");
+    }
+    let row = "family = { type = 'single_in_line', pins = 3 }\n\
+               dims = { e = 2.54, b = 0.5, c = 0.3, D = 8, E1 = 3, A = 6 }\n\
+               pins.rename = { '3' = '1' }";
+    let (made, all) = from(&Spec::from_toml(row).expect("a spec"));
+    let found = elements::wettable(&all, Some(&made.package), Flanks::Cut);
+    let [first, third] = ["lead_1", "lead_1_2"].map(|n| classes(&found, n));
+    assert!(same(&first, &third), "{first:?} {third:?}");
+}

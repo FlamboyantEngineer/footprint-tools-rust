@@ -570,13 +570,15 @@ pub enum Family {
     /// Round metal can with its pins on a circle (TO-5, TO-18, TO-99).
     ///
     /// Symbols: `D` flange diameter, `D1` can diameter, `A` height, `b` pin diameter, `e` diameter
-    /// of the pin circle. With two pins and a rhombic flange (TO-3) also `E` its length, `Q` between
+    /// of the pin circle, also of a bridge rectifier (`BR`), which has `E`, its side, or `D`. With two
+    /// pins and a rhombic flange (TO-3) also `E` its length, `Q` between
     /// the screws, `P` their holes and `F` how far the pins are off the middle.
     RoundCan {
         /// IPC name prefix.
         #[serde(default = "default_transistor_prefix")]
         prefix: String,
-        /// Positions on the circle: 4 for a three-pin TO-5, with one left out.
+        /// Positions on the circle. Two or three of a metal can have the places of four, so that the
+        /// pins of a three-pin TO-5 are 90 degrees apart.
         pins: usize,
     },
     /// Pin header, straight or at a right angle.

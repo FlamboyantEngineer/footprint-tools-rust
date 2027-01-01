@@ -5,7 +5,9 @@
 //!
 //! The plane is that of the flange: across the part, and along it from its leads to its other end.
 
-use super::{Area, DIE, LEAST_FINGER, PADDLE, TIE_BAR, WALL, die_in, spacing, thickness};
+use super::{
+    Area, DIE, LEAST_FINGER, PADDLE, TIE_BAR, WALL, die_in, hollow_out, spacing, thickness,
+};
 use crate::Error;
 use crate::model::{colors, shape_solid};
 use crate::package::{Body, Lead, Package, PlateAxis, Section, Shape};
@@ -266,6 +268,55 @@ fn joined(count: usize) -> Option<usize> {
 fn metal_name(joined: Option<usize>, ends: &[End]) -> String {
     let lead = joined.and_then(|i| ends.get(i));
     lead.map_or_else(|| PADDLE.to_owned(), |e| format!("pin_{}", e.number))
+}
+
+/// Takes from the flange that shows, which the leads stand in front of, what is not of its metal: a
+/// pocket around every lead that is as far back as its face, and the space of the one that is joined to
+/// it. `inner` are the leads in the plastic.
+pub(super) fn clear(pkg: &Package, inner: &[Solid], all: &mut [Solid]) {
+    let Some(Shape::Plate {
+        ring,
+        from,
+        to,
+        facing,
+        ..
+    }) = plate(&pkg.body)
+    else {
+        return;
+    };
+    let mut space = Space {
+        facing: *facing,
+        face: *to,
+        up: 1.0,
+    };
+    let (Some((_, [near, far])), Some(metal)) = (space.plastic(&pkg.body), Area::around(ring))
+    else {
+        return;
+    };
+    if from - near > far - to {
+        (space.face, space.up) = (*from, -1.0);
+    }
+    let mut ends: Vec<End> = (pkg.leads()).filter_map(|(n, l)| space.end(n, l)).collect();
+    ends.sort_by(|a, b| a.across.total_cmp(&b.across));
+    let one = joined(ends.len());
+    let mut spaces: Vec<Solid> = Vec::new();
+    for (i, e) in ends.iter().enumerate() {
+        if one == Some(i) {
+            let name = format!("pin_{}", e.number);
+            let own = all.iter().chain(inner).filter(|s| s.name == name);
+            spaces.extend(own.cloned());
+        } else if e.depth[0] < UNDER_LEADS / 2.0 && e.inner > metal.lo[1] - UNDER_LEADS {
+            let half = e.width / 2.0 + UNDER_LEADS;
+            let pocket = Area {
+                lo: [e.across - half, metal.lo[1] - 1.0],
+                hi: [e.across + half, e.inner + UNDER_LEADS],
+            };
+            let of = ("", colors::LEADFRAME, Material::Metal);
+            let depth = [e.depth[0] - UNDER_LEADS, 1.0];
+            spaces.push(space.solid(of, pocket.ring(), &[], depth));
+        }
+    }
+    hollow_out(all, &["flange"], &spaces.iter().collect::<Vec<_>>());
 }
 
 /// Builds the leads and the die on the `flange` of a part. In a full pack that metal is inside, and

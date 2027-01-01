@@ -628,6 +628,7 @@ pub fn generate_with(
         settings,
         through: &spec.footprint.through,
         polarized,
+        listed: built_in.is_some_and(|o| o.family() == family),
     };
     let mut raw = family::generate(&family, &dims, pick, &opts)?;
     match family {
