@@ -603,3 +603,34 @@ fn no_built_in_outline_has_pads_that_overlap() {
         }
     });
 }
+
+/// FP-OUT-2.5: an outline with names for its pads gives way to the numbers of the spec.
+#[test]
+fn the_numbers_of_a_spec_hold_on_an_outline_with_two_rows() {
+    let numbers = |more: &str| -> Vec<String> {
+        let text = format!("jedec = 'MO-247-AVLLA'\n{more}");
+        let made = try_make(&text).unwrap_or_else(|e| panic!("{more}: {e}"));
+        let lands = made.footprint.lands.iter();
+        lands.map(|l| l.number.clone()).collect()
+    };
+    let plain = numbers("");
+    let outer = plain.iter().filter(|n| n.starts_with('A')).count();
+    let own: Vec<String> = (1..=outer).map(|i| format!("N{i}")).collect();
+    let list = format!("pins.numbers = {own:?}");
+    let given = numbers(&list);
+    assert_eq!(given[..outer], own);
+    assert_eq!(given[outer..], plain[outer..]);
+
+    let renamed = numbers(&format!("{list}\npins.rename = {{ 2 = 'VCC' }}"));
+    assert_eq!(renamed[..3], ["N1", "VCC", "N3"]);
+
+    let merge = "pins.merge = [{ pins = ['2', '1'], number = 'GND' }]";
+    let joined = numbers(merge);
+    assert!(joined.contains(&"GND".to_owned()), "{joined:?}");
+    assert!(joined.contains(&"A3".to_owned()), "{joined:?}");
+    let renamed = numbers(&format!("{merge}\npins.rename = {{ 2 = 'VCC' }}"));
+    assert!(renamed.contains(&"VCC".to_owned()), "{renamed:?}");
+    // Without a number of its own the joined pad has that of its first position.
+    let unnamed = numbers("pins.merge = [{ pins = ['2', '1'] }]");
+    assert!(unnamed.contains(&"A2".to_owned()) && !unnamed.contains(&"A1".to_owned()));
+}

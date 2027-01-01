@@ -176,3 +176,7 @@ sharper. The picture itself has at most 4096 a side. `Document::with_limits` set
 - `edit::diff`: the differences of two footprints as data.
 - `Solid::joined`: one solid of several that overlap or touch.
 - `elements::Kind::{ALL, name}`.
+
+### Corrections
+
+- `pins.numbers` and the `number` of a merged pin hold on the outlines `MO-247-…`, which named the pads `A1`, `A2` all the same.

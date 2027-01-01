@@ -105,7 +105,8 @@ that is how the package is known, and otherwise its common name.
 - **FP-OUT-2.5** An outline can have pads that its family does not place: the second row of a `MO-247`,
   every pad of a `custom` one. They are `pins.extra` of a
   spec that lists none and whose family is the outline's. The two rows are numbered `A1` and `B1` on
-  as `pins.rename` has it, their corners `D1` on, and the exposed pad `EP`.
+  as `pins.rename` has it, their corners `D1` on, and the exposed pad `EP`. A spec with `pins.numbers` or a
+  `pins.rename` of its own has its numbers instead, and so has a merged pin with a `number`.
 - **FP-OUT-2.6** The limits of a row are in order, and the leads of a dual-in-line outline fit the
   length of its body.
 - **FP-OUT-2.7** The leads of a flange-mounted outline fit the width of its body, and its hole is

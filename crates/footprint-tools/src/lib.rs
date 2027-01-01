@@ -332,11 +332,18 @@ impl Spec {
                 if pins.missing.is_empty() && pins.numbers.is_empty() {
                     pins.missing = base.missing;
                 }
+                // Numbers that the spec gives stay, those of a joined pad too: renaming comes after
+                // both.
+                if pins.rename.is_empty() && pins.numbers.is_empty() {
+                    pins.rename = base.rename;
+                    for joined in &pins.merge {
+                        if pinmap::given(joined.number.as_deref()).is_some() {
+                            pins.rename.retain(|id, _| !joined.pins.contains(id));
+                        }
+                    }
+                }
                 if pins.numbers.is_empty() {
                     pins.numbers = base.numbers;
-                }
-                if pins.rename.is_empty() {
-                    pins.rename = base.rename;
                 }
                 pins.exposed.number = pins.exposed.number.or(base.exposed.number);
                 if pins.extra.is_empty() {
