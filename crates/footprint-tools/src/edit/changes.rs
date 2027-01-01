@@ -5,6 +5,7 @@ use std::fmt;
 
 use ecad_model::board::{Board, Pad, PadKind};
 use ecad_model::geometry::{Coord, NM_PER_MM, degrees_apart, normalize_degrees, to_mm};
+use ecad_model::layer::Layer;
 use serde::{Deserialize, Serialize};
 
 use super::{slot, slot_turned};
@@ -63,6 +64,20 @@ pub enum Change {
         /// How many went.
         removed: usize,
     },
+    /// Copper areas, tracks, vias, holes without a pad or texts.
+    Items {
+        /// Which of them.
+        kind: ItemKind,
+        /// The key of their layer, when they are on one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layer: Option<String>,
+        /// How many came.
+        added: usize,
+        /// How many went.
+        removed: usize,
+    },
+    /// Something else of the footprint, such as its height, its properties or its outline.
+    Settings,
     /// The 3D models.
     Models {
         /// How many there were.
@@ -77,6 +92,35 @@ pub enum Change {
         /// How many there are.
         after: usize,
     },
+}
+
+/// What a footprint can have beside pads and drawings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum ItemKind {
+    /// Copper areas, and areas kept free.
+    Areas,
+    /// Tracks.
+    Tracks,
+    /// Vias.
+    Vias,
+    /// Holes that are no pads.
+    Holes,
+    /// Texts.
+    Texts,
+}
+
+impl fmt::Display for ItemKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            ItemKind::Areas => "Areas",
+            ItemKind::Tracks => "Tracks",
+            ItemKind::Vias => "Vias",
+            ItemKind::Holes => "Holes",
+            ItemKind::Texts => "Texts",
+        })
+    }
 }
 
 /// What changed in a pad.
@@ -179,12 +223,22 @@ impl fmt::Display for Change {
                 added,
                 removed,
             } => {
-                let counts = [(added, "added"), (removed, "removed")];
-                let counts = counts.iter().filter(|(n, _)| **n > 0);
-                let counts: Vec<String> = counts.map(|(n, what)| format!("{n} {what}")).collect();
                 let layer = layer.replace('_', " ");
-                return write!(f, "Drawings on {layer}: {}", counts.join(", "));
+                return write!(f, "Drawings on {layer}: {}", counts(*added, *removed));
             }
+            Change::Items {
+                kind,
+                layer,
+                added,
+                removed,
+            } => {
+                let layer = layer
+                    .as_ref()
+                    .map(|l| format!(" on {}", l.replace('_', " ")));
+                let layer = layer.unwrap_or_default();
+                return write!(f, "{kind}{layer}: {}", counts(*added, *removed));
+            }
+            Change::Settings => return f.write_str("Other settings of the footprint"),
             Change::Models { before, after } => {
                 return write!(f, "3D model {}", came_or_went(*before, *after));
             }
@@ -218,6 +272,14 @@ impl fmt::Display for Change {
             (_, n) => write!(f, "{named} and {n} without a number: {what}"),
         }
     }
+}
+
+/// How many came and went, in words.
+fn counts(added: usize, removed: usize) -> String {
+    let counts = [(added, "added"), (removed, "removed")];
+    let counts = counts.iter().filter(|(n, _)| *n > 0);
+    let counts: Vec<String> = counts.map(|(n, what)| format!("{n} {what}")).collect();
+    counts.join(", ")
 }
 
 fn came_or_went(before: usize, after: usize) -> &'static str {
@@ -440,6 +502,8 @@ impl Change {
             Change::Name { .. }
             | Change::Description { .. }
             | Change::Drawings { .. }
+            | Change::Items { .. }
+            | Change::Settings
             | Change::Models { .. }
             | Change::AnalysisModels { .. } => None,
         }
@@ -490,6 +554,7 @@ fn all(before: &Board, after: &Board, group: impl Fn(Vec<Change>) -> Vec<Change>
     }
     out.extend(group(single_pads(before, after)));
     out.extend(drawings(before, after));
+    out.extend(items(before, after));
     if old.models != new.models {
         out.push(Change::Models {
             before: old.models.len(),
@@ -502,7 +567,86 @@ fn all(before: &Board, after: &Board, group: impl Fn(Vec<Change>) -> Vec<Change>
             after: new.analysis_models.len(),
         });
     }
+    if before != after {
+        let [before, after] = [(before, after), (after, before)].map(|(own, other)| {
+            let mut rest = rest(own);
+            // These name pads by their place in the list.
+            if own.pads != other.pads {
+                rest.jumpers.clear();
+                rest.fabrication.lands.clear();
+            }
+            rest
+        });
+        if before != after {
+            out.push(Change::Settings);
+        }
+    }
     out
+}
+
+/// A board without what the other changes tell of.
+fn rest(board: &Board) -> Board {
+    let mut components = board.components.clone();
+    if let Some(own) = components.first_mut() {
+        own.footprint.clear();
+        own.models.clear();
+        own.analysis_models.clear();
+        let text = own.description().to_owned();
+        let tells = |key: &str| key.to_ascii_lowercase().ends_with("description");
+        (own.properties).retain(|key, value| !(tells(key) && *value == text));
+    }
+    Board {
+        components,
+        pads: Vec::new(),
+        graphics: Vec::new(),
+        zones: Vec::new(),
+        tracks: Vec::new(),
+        vias: Vec::new(),
+        holes: Vec::new(),
+        texts: Vec::new(),
+        ..board.clone()
+    }
+}
+
+/// What came and went, by kind and layer.
+type Counts = BTreeMap<(ItemKind, Option<String>), [usize; 2]>;
+
+/// Counts what came and went of one list, by the layer that an item says.
+fn count<T: PartialEq>(
+    found: &mut Counts,
+    kind: ItemKind,
+    [before, after]: [&[T]; 2],
+    layer: impl Fn(&T) -> Option<Layer>,
+) {
+    let (gone, added) = unmatched(before, after, &layer, PartialEq::eq);
+    for (k, items) in [added, gone].into_iter().enumerate() {
+        for item in items {
+            let key = (kind, layer(item).map(Layer::key));
+            found.entry(key).or_default()[k] += 1;
+        }
+    }
+}
+
+/// The copper areas, tracks, vias, holes and texts that came and went.
+fn items(before: &Board, after: &Board) -> Vec<Change> {
+    let mut found = Counts::new();
+    let f = &mut found;
+    let (b, a) = (before, after);
+    count(f, ItemKind::Areas, [&b.zones, &a.zones], |z| Some(z.layer));
+    count(f, ItemKind::Tracks, [&b.tracks, &a.tracks], |t| {
+        Some(t.layer)
+    });
+    count(f, ItemKind::Vias, [&b.vias, &a.vias], |_| None);
+    count(f, ItemKind::Holes, [&b.holes, &a.holes], |_| None);
+    count(f, ItemKind::Texts, [&b.texts, &a.texts], |t| Some(t.layer));
+    (found.into_iter())
+        .map(|((kind, layer), [added, removed])| Change::Items {
+            kind,
+            layer,
+            added,
+            removed,
+        })
+        .collect()
 }
 
 /// The drawings that came and went, by layer.

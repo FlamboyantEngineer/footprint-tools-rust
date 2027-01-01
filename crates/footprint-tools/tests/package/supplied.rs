@@ -1145,4 +1145,41 @@ mod iges {
         assert_eq!(warnings.len(), 1);
         assert!(warnings[0].to_string().contains("1 of type 158"));
     }
+
+    /// FP-SUP-1.8, FP-EDIT-3.2: a model that gets colours is a STEP file, and its entry says so.
+    #[test]
+    fn an_edit_of_an_iges_model_makes_it_a_step_model() {
+        use footprint_tools::{component, edit};
+        let mut board = footprint_tools::ecad::to_board(&make("jedec = '0603'").footprint, vec![]);
+        board.components[0].models = vec![Model3d {
+            rotation: [90.0, 0.0, 0.0],
+            opacity: 0.5,
+            ..Model3d::embedded("R.igs", ModelFormat::Iges, chip().into_bytes().into())
+        }];
+        for change in [
+            r##""colors":{"1":"#ff0000"}"##,
+            r#""areas":[{"name":"Contacts","pieces":["1"],"finish":"gold"}]"#,
+        ] {
+            let json = format!("{{\"model\":{{{change},\"offset\":[0,0,1]}}}}");
+            let wanted = serde_json::from_str(&json).expect("an edit");
+            let after = edit::apply(&board, &wanted, None).expect(change);
+            let model = &after.components[0].models[0];
+            assert_eq!(model.format, ModelFormat::Step, "{change}");
+            assert_eq!((model.offset.z, model.opacity), (1_000_000, 0.5));
+            assert_eq!(model.rotation, [90.0, 0.0, 0.0]);
+            component::of_model(model, &after).expect(change);
+            #[cfg(feature = "kicad")]
+            {
+                let form = kicad_tools::write::FootprintOptions::default();
+                let text = kicad_tools::write::footprint(&after, &form)
+                    .expect("a file")
+                    .text;
+                let read = kicad_tools::pcb::read_footprint("a.kicad_mod", &text);
+                let read = read.expect("a footprint").footprints.remove(0);
+                let model = &read.components[0].models[0];
+                assert_eq!(model.format, ModelFormat::Step, "{change}");
+                component::of_model(model, &read).expect(change);
+            }
+        }
+    }
 }

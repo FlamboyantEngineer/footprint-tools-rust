@@ -11,6 +11,7 @@ mod component;
 mod courtyards;
 mod density;
 mod drawings;
+mod edits;
 mod elements;
 mod explicit;
 mod families;
