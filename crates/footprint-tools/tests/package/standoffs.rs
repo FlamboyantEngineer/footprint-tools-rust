@@ -287,7 +287,7 @@ fn circles_have_24_sides() {
     }
 }
 
-/// FP-BODY-1.11 and FP-FILE-1.8: the metal is matte tin in what is drawn and in the files, unless the
+/// FP-BODY-1.11 and FP-FILE-1.10: the metal is matte tin in what is drawn and in the files, unless the
 /// spec gives a colour.
 #[test]
 fn standoffs_and_spacers_are_matte_tin() {
