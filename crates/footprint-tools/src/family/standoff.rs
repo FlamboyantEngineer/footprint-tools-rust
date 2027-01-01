@@ -160,7 +160,7 @@ fn upright(d: &Dims, pick: Pick, o: &Options, prefix: &str, form: Form) -> Resul
     let below = peg.map_or([0.0; 2], |(peg, long)| [peg.pick(pick), long.pick(pick)]);
     if peg.is_some() && !(below[0] > 0.0 && below[0] < across) {
         return invalid(format!(
-            "the peg (D1 {} mm) is not thinner than the body (D {dia} mm)",
+            "the peg (D1 {} mm) is not thinner than the body (D {across} mm)",
             below[0]
         ));
     }
@@ -184,7 +184,8 @@ fn upright(d: &Dims, pick: Pick, o: &Options, prefix: &str, form: Form) -> Resul
         (Form::External, _) => {
             if stud < size.nominal() / 4.0 || hole.radius > across / 2.0 - WALL {
                 return invalid(format!(
-                    "a stud of {size} mm, {stud} mm long, does not stand on a body of {dia} mm"
+                    "a stud of {} mm, {stud} mm long, does not stand on a body of {across} mm",
+                    size.nominal()
                 ));
             }
             let core = thread::minor(&hole);
@@ -211,7 +212,7 @@ fn upright(d: &Dims, pick: Pick, o: &Options, prefix: &str, form: Form) -> Resul
             let floor = most.max(FLOOR.min(least)).max(0.0);
             if depth.is_nan() || depth <= 0.0 || top - depth < 2.0 * WALL {
                 return invalid(format!(
-                    "a thread {depth} mm deep (L2) goes through a body of {high} mm: leave L2 out"
+                    "a thread {depth} mm deep (L2) goes through a body of {top} mm: leave L2 out"
                 ));
             }
             hole.ends = [floor.max(WALL), top];

@@ -179,4 +179,15 @@ sharper. The picture itself has at most 4096 a side. `Document::with_limits` set
 
 ### Corrections
 
+- A row of `dims` that the note calls not used changes nothing. Some changed the lands, the body or the 3D model: `D` of a
+  box capacitor, `b` of a chip LED, `A2` and `E1` of a chip array and others. `Family::rows` lists more rows that are read:
+  those of a heat slug with narrow ends for quad flat packs, `F1` `j` `k` of a can with two pins, `D1` `D3` `E3` of `LEDM`, `L1` of `SOL`, `e1`
+  of round radial parts, and the exposed pad and slug of a gull wing with two leads.
 - `pins.numbers` and the `number` of a merged pin hold on the outlines `MO-247-…`, which named the pads `A1`, `A2` all the same.
+- Every row that a package reads is checked for its order and its least value, `h` and `h1` of an `LCC` and the rows of
+  standoffs too. `L2` of an axial or a radial part cannot be 0.
+- `paste_coverage`, `body.parting`, `footprint.ipc.fabrication`, `placement` and `ball_land_ratio`, the measures of `footprint.drawn` and the value
+  `tolerance`, are errors outside their range. They were replaced by another number without a note. A blank `tolerance` is the default.
+- `spec::schema()` names every row that a family reads, and takes tables in mil over 1000.
+- The default draft of a body with folded leads is at most 10 % of its shorter side, so that a high one has a top. Errors
+  about it no longer name `body.draft` when the spec has none, and a land without room beside the exposed pad names `D2` or `E2`.

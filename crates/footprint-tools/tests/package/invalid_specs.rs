@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use crate::common::{self, extra_pad, try_make};
 use footprint_tools::dim::Dim;
 use footprint_tools::{Error, Pick, Spec, codes, ecad, export, generate, jedec};
+use serde_json::{Value, json};
 
 /// The message of a spec that does not read or makes no package.
 fn refused(text: &str) -> String {
@@ -481,4 +482,172 @@ fn contacts_past_the_corner_of_the_body_are_refused() {
         ))
         .is_ok()
     );
+}
+
+/// Every number of a schema with a least or a greatest value of its own, by its path: that value and
+/// whether it is one that the number can have.
+fn bounds(schema: &Value, path: &str, out: &mut Vec<(String, f64, bool)>) {
+    for (key, of) in schema["properties"].as_object().into_iter().flatten() {
+        let at = format!("{path}.{key}");
+        bounds(of, &at, out);
+        let pair = of["type"] == "array" && of["items"]["type"] == "number";
+        let (at, of) = if pair {
+            (format!("{at}[]"), &of["items"])
+        } else {
+            (at, of)
+        };
+        if of["type"] != "number" {
+            continue;
+        }
+        for (limit, allowed) in [
+            ("minimum", true),
+            ("exclusiveMinimum", false),
+            ("maximum", true),
+        ] {
+            if let Some(limit) = of[limit].as_f64() {
+                out.push((at.clone(), limit, allowed));
+            }
+        }
+    }
+}
+
+/// A spec with this number at a path of its schema, and what the objects around it need.
+fn with_number(path: &str, v: f64) -> Value {
+    let mut value = match path.strip_suffix("[]") {
+        Some(_) => json!([v, v]),
+        None => json!(v),
+    };
+    for key in path.trim_end_matches("[]").rsplit('.') {
+        value = json!({ key: value });
+        let needed: &[&str] = match key {
+            "outer" | "inner" | "width" | "outer_y" | "inner_y" => &["outer", "inner", "width"],
+            "drill" | "diameter" | "pitch" => &["drill", "diameter"],
+            _ => &[],
+        };
+        for other in needed.iter().filter(|other| **other != key) {
+            value[other] = json!(0.5);
+        }
+    }
+    value["jedec"] = json!("QFN-32-5x5-0.5");
+    value
+}
+
+/// FP-VAL-2.9: what the schema refuses is an error, and nothing is quietly made another number.
+#[test]
+fn numbers_outside_the_range_of_the_schema_are_refused() {
+    let schema = footprint_tools::spec::schema();
+    let mut all = Vec::new();
+    for part in ["body", "footprint", "inside", "pins"] {
+        let of = &schema["properties"][part];
+        bounds(of, part, &mut all);
+    }
+    for at in [
+        "pins.exposed.paste_coverage",
+        "body.parting",
+        "footprint.ipc.placement",
+    ] {
+        assert!(all.iter().any(|(path, ..)| path == at), "{at}");
+    }
+    let made = |v: &Value| {
+        let spec = Spec::from_json(&v.to_string()).expect("reads");
+        generate(&spec, Pick::Nom, &BTreeMap::new())
+    };
+    let mut taken = Vec::new();
+    for (path, limit, allowed) in all {
+        let step = if limit > 0.5 { 0.25 } else { -0.25 };
+        let wrong = if allowed { limit + step } else { limit };
+        let Err(error) = made(&with_number(&path, wrong)) else {
+            taken.push(format!("{path} = {wrong} is accepted"));
+            continue;
+        };
+        // What is wrong only with another number beside it has no path.
+        if let Some(at) = error.at()
+            && !at.starts_with(path.trim_end_matches("[]"))
+        {
+            taken.push(format!("{path} = {wrong}: {at}: {error}"));
+        }
+    }
+    assert!(taken.is_empty(), "{taken:#?}");
+    for (path, v) in [
+        ("pins.exposed.paste_coverage", 1.0),
+        ("pins.exposed.paste_coverage", 0.02),
+        ("body.parting", 0.0),
+        ("footprint.ipc.placement", 0.0),
+        ("footprint.ipc.fabrication", 0.05),
+    ] {
+        if let Err(e) = made(&with_number(path, v)) {
+            panic!("{path} = {v}: {e}");
+        }
+    }
+}
+
+/// FP-VAL-4.11, FP-VAL-2.9 and FP-BODY-5.1: the parting line is on the largest body, and a tolerance is
+/// a number above 0.
+#[test]
+fn a_parting_line_over_the_body_and_an_impossible_tolerance_are_refused() {
+    let at = |text: &str| {
+        let error = try_make(text).expect_err(text);
+        error.at().unwrap_or_default().into_owned()
+    };
+    let soic = |v: &str| format!("jedec = 'MS-012-AA'\nbody.parting = {v}");
+    assert_eq!(at(&soic("50")), "body.parting");
+    try_make(&soic("1.7")).expect("within the largest body");
+    let resistor =
+        |v: &str| format!("jedec = '0805'\nvalues = {{ resistance = '4k7', tolerance = '{v}' }}");
+    for wrong in ["nan", "-5", "0", "inf", "some"] {
+        assert_eq!(at(&resistor(wrong)), "values.tolerance", "{wrong}");
+    }
+    let code = |v: &str| {
+        let made = try_make(&resistor(v)).expect("a resistor");
+        made.model.markings[0].text.clone()
+    };
+    assert_eq!(code(" "), code("1"));
+    assert_ne!(code("5 %"), code("1"));
+}
+
+/// FP-VAL-4.12, FP-FAM-2.3: the author did not give a draft, or the size of a land.
+#[test]
+fn an_error_names_what_the_spec_has() {
+    for id in [
+        "SMA",
+        "SOD-123",
+        "MS-012-AA",
+        "LQFP-32-7x7-0.8",
+        "TO-252-3",
+        "SOT-89",
+    ] {
+        for height in [5.0, 23.0, 200.0] {
+            let text = format!("jedec = '{id}'\ndims.A = {height}");
+            if let Err(e) = try_make(&text) {
+                assert!(!e.to_string().contains("draft"), "{text}: {e}");
+            }
+        }
+    }
+    for (more, at) in [
+        ("dims = { D2 = 6.0, E2 = 3.0 }", "dims.D2"),
+        ("dims = { D2 = 3.0, E2 = 6.0 }", "dims.E2"),
+        (
+            "aliases = { E2 = 'X' }\ndims = { D2 = 3.0, X = 6.0 }",
+            "dims.X",
+        ),
+        ("pins.exposed.size = [6.0, 3.0]", "pins.exposed.size"),
+    ] {
+        let error = try_make(&format!("jedec = 'QFN-32-5x5-0.5'\n{more}")).expect_err(more);
+        assert_eq!(error.at().as_deref(), Some(at), "{more}: {error}");
+        assert!(error.to_string().contains(at), "{error}");
+    }
+    // A message has lengths, not rows of a table.
+    let chip = "family.type = 'chip_feedthrough'\ndims = { L = 2, W = 1.25, T = 0.85, t = 0.3, t1 = 0.25, b1 = ";
+    for text in [
+        format!("{chip}1.5 }}"),
+        format!("{chip}0.5, b = 1.5 }}"),
+        "family = { type = 'standoff', prefix = 'STDE' }\ndims = { M = 3, D = 3, A = 5, L1 = 6 }"
+            .into(),
+    ] {
+        let message = refused(&text);
+        assert!(
+            message.contains(" mm") && !message.contains("BSC"),
+            "{message}"
+        );
+    }
 }

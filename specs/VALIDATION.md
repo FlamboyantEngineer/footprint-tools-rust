@@ -29,9 +29,11 @@ anything is made from it, and what is made before it is drawn. For `explicit`, s
 ## 2. Numbers
 
 - **FP-VAL-2.1** Every number of a spec is finite and at most 1000 in size, millimetres or degrees.
-- **FP-VAL-2.2** The rows a family can read ascend from minimum over nominal to maximum and are at least
-  0.001 mm. `A1` may be 0, except on a BGA, and so may the offsets `Q`, `F`, `e1` and `e2`
-  and the reach `t1` of a terminal over a chip.
+- **FP-VAL-2.2** Every row that a package reads ascends from minimum over nominal to maximum and is at least
+  0.001 mm. These may be 0: `A1`, except on a BGA; `F`, `H1`, `L1`, `L3`, `Q`, `Q1`, `Q2`, `R`, `R1`, `e1`,
+  `e2`, `h`, `h1` and `t1`, which are offsets, radii, cuts and parts that can be missing; and `L2` of a
+  `molded_flat` and a `tab`, where it is not the length of the leads below the board or the depth of a
+  thread.
 - **FP-VAL-2.3** Drills, lead heights and widths, marking heights, the pin 1 dot, paste windows and
   bottom terminals are at least 0.001 mm.
 - **FP-VAL-2.4** Radii, chamfers, `mask_defined`, `silk_width`, `silk_clearance` and `draft` are not
@@ -39,7 +41,11 @@ anything is made from it, and what is made before it is drawn. For `explicit`, s
 - **FP-VAL-2.5** Hole diameters are above 0.
 - **FP-VAL-2.6** A bottom terminal's `setback` is not negative and at least 0.001 mm less than its
   length at every pick.
-- **FP-VAL-2.7** `footprint.ipc.courtyard` is not negative.
+- **FP-VAL-2.7** `footprint.ipc.courtyard`, `fabrication`, `placement` and `ball_land_ratio` are not
+  negative, nor are the measures of `footprint.drawn`.
+- **FP-VAL-2.9** `pins.exposed.paste_coverage` is above 0 and at most 1, and the value `tolerance` of a
+  resistor is above 0. No number is replaced by the nearest one that is possible: `spec::schema` has the same
+  ranges.
 
 ## 3. Counts
 
@@ -69,9 +75,13 @@ anything is made from it, and what is made before it is drawn. For `explicit`, s
   not hold for lands that the spec [draws](LANDS.md#5-drawn-lands), headers, wires that may be bent apart
   (`single_in_line`, `radial` and round cans) and `custom`.
 
+- **FP-VAL-4.11** `body.parting` is not negative and not above the largest body.
+- **FP-VAL-4.12** An error about the room for a land beside the exposed pad names `D2` or `E2`, or
+  `pins.exposed.size` when the spec gives it.
+
 ## Known gaps
 
 - Pads with the same number are not reported.
-- A row that no family reads is checked for its size only, not for its order.
+- A row that the package does not read is checked for its size only, not for its order.
 - Whether dimensions suit each other otherwise (a pitch wider than the lead, a foot longer than the
   lead stands out) is not checked.

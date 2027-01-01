@@ -142,7 +142,7 @@ Main tests: the tests of [`src/model.rs`](../crates/footprint-tools/src/model.rs
 ## 5. Resistance codes
 
 - **FP-BODY-5.1** A `chip` whose prefix starts with `RES` and is longer than 1.45 mm, and that has no
-  `markings`, carries the code of the value `resistance` at `tolerance` percent (default `1`). Without a
+  `markings`, carries the code of the value `resistance` at `tolerance` percent (default `1`, also for a blank one). Without a
   `resistance` it is blank, and `tolerance` alone says nothing.
   `{resistance_code}` gives it to a marking of the spec. A marking with an empty text, or an empty
   `resistance`, leaves the part blank.

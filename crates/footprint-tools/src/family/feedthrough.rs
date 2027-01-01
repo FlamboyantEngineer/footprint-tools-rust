@@ -37,7 +37,9 @@ pub(super) fn chip(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Ra
     let across = narrow.unwrap_or(w);
     if across.nominal() > w.nominal() + 1e-9 {
         return Err(Error::Invalid(format!(
-            "the end terminals (b {across} mm) are wider than the chip (W {w} mm)"
+            "the end terminals (b {} mm) are wider than the chip (W {} mm)",
+            across.nominal(),
+            w.nominal()
         )));
     }
 
@@ -124,8 +126,11 @@ fn free_ends(l: &Dim, end: &Dim, middle: &Dim, pick: Pick) -> Result<(), Error> 
     let free = |of: fn(&Dim, Pick) -> f64| of(l, pick) - 2.0 * of(end, pick) - of(middle, pick);
     if free(|v, _| v.nominal()) < 1e-6 || free(Dim::pick) < 1e-6 {
         return Err(Error::Invalid(format!(
-            "the terminals on the sides (b1 {middle} mm) meet those at the ends (t {end} mm) of a \
-             chip of {l} mm"
+            "the terminals on the sides (b1 {} mm) meet those at the ends (t {} mm) of a \
+             chip of {} mm",
+            middle.nominal(),
+            end.nominal(),
+            l.nominal()
         )));
     }
     Ok(())

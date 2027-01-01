@@ -32,7 +32,8 @@ Main tests: [`tests/package/rules.rs`](../crates/footprint-tools/tests/package/r
   wide as the group, when they all leave the same side; otherwise they stay separate.
 - **FP-PIN-2.4** A position in two groups is an error. Members that are missing are left out.
 - **FP-PIN-2.5** `overrides` changes one pin: `size` of its land, `offset` of its centre, `shape`,
-  `land_width` along the row, and `lead_width` of the 3D lead. A ball, column,
+  `land_width` along the row, `lead_width` of the 3D lead, and `lead_offset`, which shifts the lead and its
+  land along the row. A ball, column,
   land or pin of a grid moves with the `offset`; the lead of a row stays.
 - **FP-PIN-2.6** With `lead_width` and neither `size` nor `land_width`, the land's width changes by the
   difference to the nominal lead width, which keeps the side fillets.
@@ -82,7 +83,7 @@ Main tests: [`tests/package/rules.rs`](../crates/footprint-tools/tests/package/r
 - **FP-PIN-4.1** The land is the nominal `E2` by `D2`, or `pins.exposed.size`, centred at `at` or on the
   package. The 3D pad follows the picked `E2` and `D2`. Both rows are needed: with one of them, or with
   any key of `pins.exposed` but `omit` and neither row, the other is an error. A chip, a molded flat
-  package and a BGA have no exposed pad, and a note says that `pins.exposed` is not used.
+  package and a BGA have no exposed pad, nor has a `small_outline`, and a note says that `pins.exposed` is not used.
 - **FP-PIN-4.2** Its number is `number`, or, absent or blank, one past the family's count of
   positions. In a custom package it is one past the highest numeric pad, or past the count of pads when none is numeric.
 - **FP-PIN-4.3** Its corners are rounded to `radius`, by default a quarter of the shorter side, at most
@@ -95,8 +96,7 @@ Main tests: [`tests/package/rules.rs`](../crates/footprint-tools/tests/package/r
 - **FP-PIN-4.6** Any other paste option divides the paste into windows. `paste_grid` is their count
   `[columns, rows]`, by default as many as fit on the land at `paste_pitch`, or without that the side
   divided by 1.25 mm, rounded, 1 to 32 each way. Windows that reach past the land are an error. `paste_pitch`
-  is by default the land divided evenly, and `paste_size` what gives `paste_coverage`, by default 0.5
-  and limited to 0.05 to 1.
+  is by default the land divided evenly, and `paste_size` what gives `paste_coverage`, by default 0.5.
 - **FP-PIN-4.7** `omit` leaves the pad out although the table has `D2` and `E2`.
 
 ## 5. Thermal vias

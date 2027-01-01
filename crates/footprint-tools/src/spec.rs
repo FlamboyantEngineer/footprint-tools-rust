@@ -355,8 +355,8 @@ pub enum Family {
     },
     /// Ball grid array.
     ///
-    /// Symbols: `A` height, `A1` ball height, `A2` body (substrate and mold) thickness,
-    /// `b` ball diameter, `D` body (Y), `E` body (X), `e` pitch (or `eD`/`eE` per axis).
+    /// Symbols: `A` height, `A1` ball height, `b` ball diameter, `D` body (Y), `E` body (X), `e`
+    /// pitch (or `eD`/`eE` per axis).
     /// Rows are lettered from the top (A, B, … skipping I, O, Q, S, X, Z), columns numbered
     /// from the left.
     Bga {
@@ -657,6 +657,12 @@ impl Family {
     /// ```
     pub fn rows(&self) -> &'static [Row] {
         crate::rows::of(self)
+    }
+
+    /// [`Self::rows`] and those of the form of the body.
+    pub(crate) fn reads(&self, form: Option<Form>) -> impl Iterator<Item = &'static Row> + use<> {
+        let own = form.map_or(&[][..], Form::rows);
+        self.rows().iter().chain(own)
     }
 
     /// How many lead positions the family has, before the pin map.

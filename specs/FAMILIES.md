@@ -13,7 +13,7 @@ rows with a label for a form.
 | `type` | Fields | Rows |
 | --- | --- | --- |
 | `chip` | `prefix` (`RESC`) | `L` `W` `T` `t` [`b`] |
-| `molded_flat` | `prefix` (`SODFL`) | `L` `Lp` `b` `D` `E` [`L1` `b1` `E2` `L2` `L3` `D2` `A` `A1` `A2` `c`] |
+| `molded_flat` | `prefix` (`SODFL`) | `L` `Lp` `b` `D` `E` [`L1` `b1` `E2` `L2` `L3` `D2` `A` `A1` `A2` `c`], for `LED…` [`D1` or `D3` `E3`, `A` `A1` `A2` `c`] |
 | `gull_wing_dual` | `pins` | `e` `b` `L` `E` `E1` `D` [`A` `A1` `A2` `c` `D2` `E2` `D3` `E3` `E4` `D4` `D5` `A4`] |
 | `gull_wing_quad` | `pins_x`, `pins_y` | the same, and `D1` |
 | `no_lead_dual` | `pins` | `e` `b` `L` `E` `D` [`L1` `A` `A1` `A2` `A3` `E1` `D1` `D2` `E2`] |
@@ -22,7 +22,7 @@ rows with a label for a form.
 | `melf` | `prefix` (`RESMELF`) | `L` `D` `t` |
 | `can` | `prefix` (`CAPAE`) | `E` `D` `A` `L` `Lp` `b` [`D1` `A1` `c`] |
 | `dfn` | `prefix` (`DIODFN`), `pins` 2 to 4 | `E` `D` `L` `b` `e`, with 3 or 4 terminals `e1`, with 3 `b1` [`L1` `e2` `b3` `T` `A` `A1` `A2`] |
-| `chip_array` | `prefix`, `pins` | `e` `E` `D` `A` `L` `b` [`b1` `R` `E1` `A3` `A1`] |
+| `chip_array` | `prefix`, `pins` | `e` `E` `D` `A` `L` `b` [`b1` `R` `A1`, and with 2 `pins` of `DIO…` and `LED…` `E1` `A3`] |
 | `chip_feedthrough` | `prefix` (`CAPFT`) | `L` `W` `T` `t` `b1` `t1` [`b`] |
 | `corner_concave` | `prefix` (`OSCCC`) | `E` `D` `A` `L` `b` [`A1`] |
 | `small_outline` | `prefix`, `pins` | `e` `b` `E` `E1` `D`, and `L` unless J-leads or butt leads [`E2` `D2` `L1` `A` `A1` `A2` `c`, for J-leads `b2` `A3`, and for `LED…` `L1` `D1` or `D3` `E3`] |
@@ -30,15 +30,15 @@ rows with a label for a form.
 | `tab` | `prefix` (`TO`), `pins` | `e` `b` `L` `E` `E1` `D` `E2` `D2` [`L3` `A` `A1` `A2` `c` `b3` `c2` `D4` `b4` `b2` `L2` `b5` `L4`] |
 | `grid_array` | `prefix`, `rows`, `cols`, `staggered`, `square` | `A` `b` `D` `E` and `e`, or `eD` and `eE` [`A1`, `L` for `PGA`, and with a metal cover those of `bga`] |
 | `axial` | `prefix` (`RESAD`), `vertical` | `b` `L`, `D` or `W` and `T` [`e` `A1` `L2`] |
-| `radial` | `prefix` (`CAPRD`), `pins` 2 to 4 | `b` `e` `A`, `D` or `L` and `W` [`c` `A1` `e1` `b1` `L2`], and for a round lamp [`D1` `A2` `L` `W`] |
+| `radial` | `prefix` (`CAPRD`), `pins` 2 to 4 | `b` `e` `A`, `D` or `L` and `W` [`c` `A1` `e1` `L2`], for a lamp [`b1`], and for a round one [`D1` `A2` `L` `W`] |
 | `dual_in_line` | `prefix` (`DIP`), `pins` | `e` `eA` `b` `E1` `D` `A` [`A1` `A2` `b1` `c` `L`] |
 | `single_in_line` | `prefix` (`SIP`), `pins` | `e` `b` `D` `E1` `A` [`A1` `c` `Q` `e1` `e2` `L`] |
 | `flange` | `prefix` (`TO`), `pins`, `lying`, `face_down` | `e` `b` `D` `A` `H` [`H1` `A2` `S` `P` `Q1` `Q` `L1` `b1` `b2` `e1` `e2` `c` `L`] |
-| `round_can` | `prefix` (`TO`), `pins` 2 to 16 | `D` `A` `b` `e` [`D1` `A1` `L`, with two pins `E` `Q` `P` `F`]; `BR`: `E` or `D`, `A` `b` `e` [`P` `L`] |
+| `round_can` | `prefix` (`TO`), `pins` 2 to 16 | `D` `A` `b` `e` [`D1` `F1` `j` `k` `A1` `L`, with two pins `E` `Q` `P` `F`]; `BR`: `E` or `D`, `A` `b` `e` [`P` `L`] |
 | `header` | `prefix` (`HDRV`), `rows` 1 to 8, `pins` | `e` `A` [`b` `e1` `D` `E` `A2` `A3` `F` `L1` `L`, on the board `A1` `S` `Lp`, with a wall `T` `N`] |
 | `test_point` | `prefix` (`TPC`) | `b` `D` `A` [`c` `L`] |
 | `standoff` | `prefix` (`STDI`) | `M`, or `P` for `SPC`, `D` `A`, and `L1` for `STDE` [`e` `D1` `L` `L2` `Z` `G` `Dh` `Zp` `Gp` `g`]; `STDIRA`, `SPCRA`: `M` or `P`, `E` `D` `A` `Q` [`e` `L3` `A1` `g`]; `SPCPRA`: `P` `E` `D` `A` `Q` `D1` `L` `S` [`L3` `A1` `Dh` `g`] |
-| `custom` | `prefix` (empty) | `E` `D` [`A` `A1` `A2` `A3` `D2` `E2`] |
+| `custom` | `prefix` (empty) | `E` `D` [`A` `A1` `A2` `A3` `D2` `E2` `D3` `E3`] |
 
 ## 1. Positions
 
@@ -69,7 +69,8 @@ rows with a label for a form.
   its leads. By default the sides lean 9 degrees over the higher of the
   two halves, but not by more than 8 % of the shorter side. Below a parting line lower than 39 % the
   sides lean at most 9 degrees. With gull wings on four sides the line is at 50 % and the sides lean 12
-  degrees. Outlines of thin two-row packages have 50 % too.
+  degrees. Outlines of thin two-row packages have 50 % too. A `molded_flat` with its leads folded under it draws
+  in by 7 % of its height, at most 10 % of the shorter side.
 - **FP-FAM-2.4** No-lead bodies have upright sides. `body.parting` and `body.draft` do not apply. They
   stand at least 0.005 mm above the board. With `E1` and `D1` a mold cap of that size stands on a frame
   of `E` by `D` that is as high as the terminals, as of a package punched out of its strip, and
@@ -84,7 +85,7 @@ rows with a label for a form.
   it, a fifth of the height but at most 0.6 mm, which leaves 19 % of the shorter side free all around.
 - **FP-FAM-2.7** A chip is a ceramic bar between two metal end caps of the length `t`, `T` high.
   With `b` the terminals are `b` wide on top and under it, and thin metal covers all of the ends;
-  the lands are for `b`.
+  the lands are for `b`. An `LEDC` does not read `b`.
 - **FP-FAM-2.8** Defaults of missing rows: `c` 0.15 to 0.25 mm (gull wing) or 0.10 to 0.20 mm (molded
   flat); `A1` 0 to 0.10 mm (gull wing), 0 / 0.02 / 0.05 mm (no-lead) or 0; `A3` 0.2 mm.
 - **FP-FAM-2.9** `D3` and `E3` together put metal in the top of a molded body, as of a package that is
@@ -221,8 +222,9 @@ rows with a label for a form.
   is two upright slabs of ceramic with the leads
   sealed in glass between them, and a lid.
 - **FP-FAM-7.15** `Family::prefixes` lists the prefixes that a family knows. Letters are capitals: another
-  case of a known prefix is an error. In `small_outline`, `chip_carrier`, `grid_array`, `dual_in_line`, `header`
-  and `chip_array`, by its end, the prefix chooses the leads, and one that is not known is an error. In the
+  case of a known prefix is an error. In `small_outline`, `chip_carrier`, `grid_array`, `dual_in_line`, `header`,
+  `standoff` and `chip_array`, by its end, the prefix chooses the leads or the whole part, and one that is not
+  known is an error. In the
   other families it chooses only the look and the polarity, and one that is not known gets a note. `custom`
   takes any. `footprint.name` gives a footprint any other name.
 - **FP-FAM-7.16** `chip_feedthrough` is a chip with a terminal at each end and one around the middle of each

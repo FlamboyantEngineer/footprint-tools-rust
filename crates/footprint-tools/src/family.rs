@@ -121,15 +121,21 @@ pub struct Dims<'a> {
     pub table: &'a Table,
     /// Family symbol to datasheet symbol.
     pub aliases: &'a std::collections::BTreeMap<String, String>,
+    /// The family, which with the form of the body says which rows there are to read.
+    pub family: &'a Family,
+    /// The form of the body, when it is not the usual one.
+    pub form: Option<Form>,
 }
 
 impl Dims<'_> {
     fn key<'s>(&'s self, s: &'s str) -> &'s str {
         self.aliases.get(s).map_or(s, String::as_str)
     }
-    /// The row a family symbol reads.
+    /// The row a family symbol reads: none for a symbol that is not in the family's
+    /// [rows](Family::rows), so that the note on rows that are not used is true.
     pub fn get(&self, s: &str) -> Option<Dim> {
-        self.table.get(self.key(s)).copied()
+        let listed = self.family.reads(self.form).any(|row| row.symbol == s);
+        listed.then(|| self.table.get(self.key(s)).copied())?
     }
     fn need(&self, s: &str) -> Result<Dim, Error> {
         self.get(s)
@@ -940,7 +946,7 @@ fn exposed_pad(
         || opt.paste_size.is_some()
         || opt.paste_pitch.is_some()
         || opt.paste_coverage.is_some_and(|c| c < 1.0);
-    let coverage = opt.paste_coverage.unwrap_or(0.5).clamp(0.05, 1.0);
+    let coverage = opt.paste_coverage.unwrap_or(0.5);
     let k = coverage.sqrt();
     let window = |pitch: [f64; 2]| opt.paste_size.unwrap_or(pitch.map(|p| p * k));
     let grid = match (opt.paste_grid, opt.paste_pitch) {
@@ -1230,7 +1236,8 @@ fn molded_flat(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Raw, E
     let mut exit = middle;
     if folded && !lamp && !powder {
         let parting = o.body.parting.unwrap_or(middle).min(body.z1).max(z0);
-        let draft = o.body.draft.unwrap_or(0.07 * (body.z1 - low));
+        let draft = (o.body.draft)
+            .unwrap_or_else(|| (0.07 * (body.z1 - low)).min(0.1 * body.x.min(body.y)));
         body.kind = BodyKind::Molded { parting, draft };
         exit = parting;
         let between = tip - foot.pick(pick);
