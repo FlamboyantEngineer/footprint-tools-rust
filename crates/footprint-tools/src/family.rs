@@ -126,6 +126,11 @@ pub struct Dims<'a> {
 }
 
 impl Dims<'_> {
+    /// Report a dimension error under the name used in the source table.
+    fn refuse<T>(&self, symbol: &str, message: String) -> Result<T, Error> {
+        Err(Error::field(format!("dims.{}", self.key(symbol)), message))
+    }
+
     fn key<'s>(&'s self, s: &'s str) -> &'s str {
         self.aliases.get(s).map_or(s, String::as_str)
     }

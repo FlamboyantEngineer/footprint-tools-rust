@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use altium_tools::library::{put_footprint, read_footprint, update_footprint};
 use altium_tools::write::LibraryOptions;
 use ecad_model::board::{Board, BoardText, Graphic, Model3d, PadShape};
-use ecad_model::geometry::{Point, Polygon, Text, TextStyle};
+use ecad_model::geometry::{Contour, Point, Polygon, Shape, Text, TextStyle};
 use ecad_model::layer::{Layer, Side};
 use footprint_tools::edit::{self, EditReason, apply, changes, describe, outline};
 use footprint_tools::{Pick, Settings, Spec, ecad, generate_with};
@@ -63,7 +63,7 @@ fn in_kicad(board: &Board) -> Board {
 }
 
 fn holds(polygon: &Polygon, p: Point) -> bool {
-    let inside = |ring: &ecad_model::geometry::Contour| {
+    let inside = |ring: &Contour| {
         let ring = ring.flatten(1_000.0);
         let next = ring.iter().cycle().skip(1);
         let crossed = ring.iter().zip(next).filter(|(a, b)| {
@@ -90,7 +90,7 @@ fn on(board: &Board, layer: Layer) -> Vec<Polygon> {
     let drawn = board.graphics.iter().filter(|g| g.layer == layer);
     pads.chain(zones.flat_map(|z| z.fill.clone()))
         .chain(drawn.map(|g| match &g.shape {
-            ecad_model::geometry::Shape::Polygon(p) => p.clone(),
+            Shape::Polygon(p) => p.clone(),
             other => panic!("{other:?}"),
         }))
         .collect()
@@ -138,6 +138,15 @@ fn same_picture(a: &Board, b: &Board, what: &str) {
 
 fn edit_of(json: &str) -> edit::FootprintEdit {
     serde_json::from_str(json).expect(json)
+}
+
+fn same_edit(direct: &Board, library: &[u8], read: &Board, json: &str) {
+    let edit = edit_of(json);
+    let wanted = apply(direct, &edit, None).expect(json);
+    let got = apply(read, &edit, None).expect(json);
+    same_picture(&wanted, &got, json);
+    let changed = update_footprint(library, name(direct), &got).expect(json);
+    same_picture(&wanted, &changed.item, json);
 }
 
 const WINDOWS: &str = "jedec = 'QFN-32-5x5-0.5'\n[pins.exposed]\npaste_grid = [2, 2]";
@@ -263,11 +272,7 @@ fn windows_follow_in_the_library() {
         r#"{"remove_drawings":[0],"remove_pads":["33"]}"#,
         r#"{"add_pads":[{"number":"34","like":"33","center":[0,1]}]}"#,
     ] {
-        let wanted = apply(&direct, &edit_of(json), None).expect(json);
-        let got = apply(&read, &edit_of(json), None).expect(json);
-        same_picture(&wanted, &got, json);
-        let changed = update_footprint(&library, name(&direct), &got).expect(json);
-        same_picture(&wanted, &changed.item, json);
+        same_edit(&direct, &library, &read, json);
     }
     let json = r#"{"pads":[{"numbers":["33"],"size":[0.5,0.5]}]}"#;
     let e = apply(&read, &edit_of(json), None).expect_err(json);
@@ -291,11 +296,7 @@ fn paste_with_a_ratio_follows_a_new_size() {
         r#"{"pads":[{"numbers":["1"],"size":[1.2,1.4],"shift":[1,-2]}]}"#,
         r#"{"add_pads":[{"number":"3","like":"1","center":[0,-3],"size":[3,0.8]}]}"#,
     ] {
-        let wanted = apply(&direct, &edit_of(json), None).expect(json);
-        let got = apply(&read, &edit_of(json), None).expect(json);
-        same_picture(&wanted, &got, json);
-        let changed = update_footprint(&library, name(&direct), &got).expect(json);
-        same_picture(&wanted, &changed.item, json);
+        same_edit(&direct, &library, &read, json);
     }
     // Its corners would have to change too.
     let round = r#"{"pads":[{"numbers":["1"],"shape":"oval"}]}"#;
@@ -311,6 +312,25 @@ fn paste_with_a_ratio_follows_a_new_size() {
     let size = r#"{"pads":[{"numbers":["1"],"size":[1,1]}]}"#;
     let e = apply(&mask, &edit_of(size), None).expect_err(size);
     assert_eq!(e.reason, EditReason::HasOpenings, "{e}");
+}
+
+/// FP-EDIT-2.10: preserving a ratio must not leave an invisible zero-width opening.
+#[test]
+fn a_paste_window_must_survive_a_resize() {
+    let mut direct = board(&custom("at = [0, 0]\nsize = [2, 1]"));
+    direct.pads[0].shape = PadShape::Rect;
+    direct.pads[0].paste_margin_ratio = Some(-0.125);
+    let mut read = in_altium(&direct);
+    let opening = read
+        .graphics
+        .iter_mut()
+        .find(|g| matches!(g.layer, Layer::SolderPaste(_)))
+        .unwrap();
+    let corner = Point::new(500, 100_000);
+    opening.shape = Shape::Polygon(Polygon::simple(Contour::rect(-corner, corner)));
+    let edit = edit_of(r#"{"pads":[{"numbers":["1"],"size":[0.001,1]}]}"#);
+    let e = apply(&read, &edit, None).expect_err("the half-width would be 0.25 nm");
+    assert_eq!(e.reason, EditReason::HasOpenings);
 }
 
 /// FP-EDIT-2.13: pads on one piece of copper move and go together.
@@ -410,7 +430,7 @@ fn every_list_of_a_footprint_is_in_the_differences() {
     full.tracks.push(ecad_model::board::Track {
         layer: Layer::TOP_COPPER,
         width: 100_000,
-        shape: ecad_model::geometry::Shape::Line {
+        shape: Shape::Line {
             start: Point::ZERO,
             end: Point::new(1, 1),
         },
@@ -434,7 +454,7 @@ fn every_list_of_a_footprint_is_in_the_differences() {
             "Other settings of the footprint",
         ),
         (
-            |b| b.cutouts.push(ecad_model::geometry::Contour::default()),
+            |b| b.cutouts.push(Contour::default()),
             "Other settings of the footprint",
         ),
         (

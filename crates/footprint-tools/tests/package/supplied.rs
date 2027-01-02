@@ -917,6 +917,24 @@ fn a_step_file_needs_the_step_feature() {
     };
     let e = footprint_tools::supplied::place(&spec, step.as_bytes(), &g.footprint);
     assert!(e.expect_err("no reader").to_string().contains("`step`"));
+
+    // File content gives the same answer with no extension, even in an archive.
+    let zip = pcb_scene3d::archive::pack_step("part", step.as_bytes()).unwrap();
+    for bytes in [step.as_bytes(), &zip] {
+        let err = footprint_tools::supplied::triangles("part", bytes).expect_err("no reader");
+        assert_eq!(
+            err.reason,
+            footprint_tools::supplied::ModelReason::FormatNotBuilt
+        );
+    }
+    // Manual placement without a STEP reader only checks the signature.
+    let spec = SuppliedModel {
+        rotation: Some([0.0; 3]),
+        offset: Some([0.0; 3]),
+        ..spec
+    };
+    let commented = format!("/* supplied by maker */\n{step}");
+    footprint_tools::supplied::place(&spec, commented.as_bytes(), &g.footprint).unwrap();
 }
 
 #[cfg(feature = "step")]
@@ -1271,7 +1289,7 @@ mod iges {
     /// FP-SUP-1.1: an extension that is none of a model's leaves it to the contents.
     #[test]
     fn a_model_is_told_by_its_contents() {
-        use ecad_model::Diagnostic;
+        use std::sync::Arc;
 
         let made = make("jedec = '0603'");
         let own = SuppliedModel::default();
@@ -1297,16 +1315,23 @@ mod iges {
             ("R-1.27", &step[..], "R-1.27.step"),
             ("R0603", &step[..], "R0603.step"),
         ] {
-            let (name, format, data, notes) = open(name, bytes);
-            assert_eq!((name.as_str(), format), (want, ModelFormat::Step));
+            let (opened, format, data, notes) = open(name, bytes);
+            assert_eq!((opened.as_str(), format), (want, ModelFormat::Step));
             assert!(data == step && notes.is_empty(), "{want}");
             // One that is on a board already.
-            let placed = Model3d::embedded(want, ModelFormat::Unknown, bytes.into());
+            let source = Arc::<[u8]>::from(bytes);
+            let placed = Model3d::embedded(name, ModelFormat::Unknown, source.clone());
             let (again, notes) = to_step(&placed).expect("a STEP file");
-            assert_eq!(notes, Vec::<Diagnostic>::new());
+            assert_eq!(notes, Vec::new());
             assert_eq!(again.format, ModelFormat::Step);
-            assert!(matches!(&again.source, ModelSource::Embedded { name, data }
-                if name == want && *data == step));
+            let ModelSource::Embedded { name, data } = &again.source else {
+                panic!("not embedded");
+            };
+            assert_eq!(name, want);
+            assert_eq!(*data, step);
+            if bytes == step.as_ref() {
+                assert!(Arc::ptr_eq(data, &source));
+            }
         }
         for name in ["R0603", "R0603.zip"] {
             let (name, format, data, notes) = open(name, chip().as_bytes());

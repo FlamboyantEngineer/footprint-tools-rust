@@ -16,7 +16,7 @@
 //! `parts` lists the parts of the 3D model with their colors, places and pads, for the `colors`
 //! of a spec's `[model]`.
 //!
-//! With `--json`, `list`, `find` and `parts` print one array instead of text.
+//! With `--json`, `list`, `kinds`, `find` and `parts` print one array instead of text.
 //!
 //! `survey` lists the colors of a supplied model and the writing on it, with what it recommends for the
 //! `finishes` and `remove_marks` of a spec's `[model]`.
@@ -455,7 +455,7 @@ fn run_generate(args: &[String]) -> Result<(), String> {
     let mut model: Option<PathBuf> = None;
     let mut out = PathBuf::from(".");
     let mut picks = Pick::ALL.to_vec();
-    let mut formats: Vec<String> = FORMATS.map(String::from).to_vec();
+    let mut formats = FORMATS.to_vec();
     let mut values = BTreeMap::new();
     let mut kicad: Option<PathBuf> = None;
     let mut altium: Option<PathBuf> = None;
@@ -573,12 +573,19 @@ fn run_generate(args: &[String]) -> Result<(), String> {
             }
             "--silk-pin1-corner" => settings.silk_pin1_corner = yes_no(a, &next()?)?,
             "--format" => {
-                formats = next()?
-                    .split(',')
-                    .map(|s| s.trim().to_ascii_lowercase())
-                    .collect();
-                if let Some(f) = formats.iter().find(|f| !FORMATS.contains(&f.as_str())) {
-                    return Err(format!("--format takes {}, not {f:?}", FORMATS.join(",")));
+                formats.clear();
+                for f in next()?.split(',').map(str::trim) {
+                    let Some(format) = FORMATS.into_iter().find(|v| v.eq_ignore_ascii_case(f))
+                    else {
+                        return Err(format!(
+                            "--format takes {}, not {:?}",
+                            FORMATS.join(","),
+                            f.to_ascii_lowercase()
+                        ));
+                    };
+                    if !formats.contains(&format) {
+                        formats.push(format);
+                    }
                 }
             }
             "--set" => {
@@ -717,26 +724,29 @@ impl Plan {
     /// from. A file that is an input and stays as it is, such as a supplied model that is in the
     /// library already, is taken out of the plan.
     fn check(&mut self, inputs: &[PathBuf]) -> Result<(), String> {
-        let mut seen: HashMap<String, &[u8]> = HashMap::new();
+        let inputs: HashMap<Identity, &PathBuf> = inputs
+            .iter()
+            .filter_map(|p| Some((identity(p)?, p)))
+            .collect();
+        let mut paths: HashMap<String, &[u8]> = HashMap::new();
+        let mut existing: HashMap<Identity, &[u8]> = HashMap::new();
+        let mut unchanged = BTreeSet::new();
         for (path, contents) in &self.files {
-            let before = seen.insert(place_of(path), contents);
-            if before.is_some_and(|b| b != &contents[..]) {
+            // Two different output names can be links to the same existing file.
+            let (input, alias) = match identity(path) {
+                Some(id) => (inputs.get(&id), existing.insert(id, contents)),
+                None => (None, None),
+            };
+            let before = paths.insert(place_of(path), contents);
+            let differs = |b: &[u8]| b != &contents[..];
+            if before.is_some_and(differs) || alias.is_some_and(differs) {
                 return Err(format!(
                     "two different files would be written to {}: give one of the specs another \
                      `name`, or its model another file name",
                     path.display()
                 ));
             }
-        }
-        let inputs: HashMap<Identity, &PathBuf> = (inputs.iter())
-            .filter_map(|p| Some((identity(p)?, p)))
-            .collect();
-        let mut kept = Vec::with_capacity(self.files.len());
-        for (path, contents) in std::mem::take(&mut self.files) {
-            let Some(input) = identity(&path).and_then(|id| inputs.get(&id)) else {
-                kept.push((path, contents));
-                continue;
-            };
+            let Some(input) = input else { continue };
             if std::fs::read(input).ok().as_deref() != Some(&contents[..]) {
                 return Err(format!(
                     "{} would replace {}, which it is made from: give another folder or `name`",
@@ -744,8 +754,9 @@ impl Plan {
                     input.display()
                 ));
             }
+            unchanged.insert(path.clone());
         }
-        self.files = kept;
+        self.files.retain(|(path, _)| !unchanged.contains(path));
         Ok(())
     }
 
@@ -1033,23 +1044,24 @@ fn outputs(
     part: &Part,
     out: &Path,
     picks: &[Pick],
-    formats: &[String],
+    formats: &[&str],
 ) -> Result<(), String> {
-    let json = formats.iter().any(|f| f == "json");
+    let json = formats.contains(&"json");
     let mut report = Vec::new();
     // The footprint and its name are the same for every pick.
-    let Some(stem) = part.picks().next().map(|g| safe_name(&g.footprint.name)) else {
+    let Some(first) = part.picks().next() else {
         return Ok(());
     };
-    for n in part.picks().next().into_iter().flat_map(|g| &g.notes) {
+    let stem = safe_name(&first.footprint.name);
+    for n in &first.notes {
         warn(&format!("fptool: {stem}: note: {}", n.message));
     }
     let wanted = |g: &&Generated| job.supplied.is_some() || picks.contains(&g.pick);
     for (i, g) in part.picks().filter(wanted).enumerate() {
         let pick = g.pick.name();
         let file = |ext: &str| out.join(format!("{stem}_{pick}.{ext}"));
-        for f in formats {
-            match f.as_str() {
+        for &f in formats {
+            match f {
                 "step" | "wrl" | "glb" | "stl" if job.supplied.is_some() => {}
                 "step" => {
                     let name = format!("{}_{pick}", g.footprint.name);
@@ -1074,7 +1086,7 @@ fn outputs(
                 Detailed::Made(model, solids) => (model, solids),
             };
             if let ModelSource::Embedded { name, data } = &model.source {
-                if formats.iter().any(|f| f == "step") {
+                if formats.contains(&"step") {
                     plan.file(out.join(name), data.clone());
                 }
                 plan.lines

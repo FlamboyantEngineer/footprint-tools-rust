@@ -207,31 +207,35 @@ impl Part {
         nominal.ok_or_else(|| self.no_nominal())
     }
 
-    /// The footprint and the supplied model of a part that has one, with the name and the contents of
-    /// its file.
-    fn own_model(&self) -> Result<Option<OwnModel<'_>>, Error> {
+    /// Decide whether conversion is needed only after identifying the embedded file.
+    fn own_model(&self) -> Result<Option<(&Footprint, Model3d, &str)>, Error> {
         let Some(model) = &self.supplied else {
             return Ok(None);
         };
         let first = self.picks().next().ok_or_else(|| self.no_nominal())?;
-        let (name, data) = self.embedded(model)?;
-        Ok(Some((&first.footprint, model, name, data)))
+        let (name, _) = self.embedded(model)?;
+        let own = crate::supplied::plain_model(model).map_err(|source| Error::Model {
+            file: name.clone(),
+            source,
+        })?;
+        Ok(Some((&first.footprint, own, name)))
     }
 }
 
 /// A supplied model as a STEP file, for a library that cannot have it as it is, and what to say about
 /// that.
 fn as_step(
-    own: &Model3d,
+    own: Model3d,
     file: &str,
     why: &str,
     said: &mut Vec<Diagnostic>,
 ) -> Result<Model3d, Error> {
-    if own.format != ModelFormat::Step {
-        let message = format!("{file}: written as STEP surfaces, {why}");
-        said.push(Diagnostic::info(MODEL_CONVERTED, message).in_file(file));
+    if own.format == ModelFormat::Step {
+        return Ok(own);
     }
-    let (step, notes) = crate::supplied::to_step(own).map_err(|source| Error::Model {
+    let message = format!("{file}: written as STEP surfaces, {why}");
+    said.push(Diagnostic::info(MODEL_CONVERTED, message).in_file(file));
+    let (step, notes) = crate::supplied::to_step(&own).map_err(|source| Error::Model {
         file: file.to_owned(),
         source,
     })?;
@@ -239,8 +243,6 @@ fn as_step(
     said.extend(lost.filter(|n| n.code == crate::supplied::LEFT_OUT));
     Ok(step)
 }
-
-type OwnModel<'a> = (&'a Footprint, &'a Model3d, &'a String, &'a Arc<[u8]>);
 
 /// The STEP file of a pick.
 struct Step<'a> {
@@ -327,12 +329,12 @@ pub fn kicad(parts: &[Part], options: &KicadOptions) -> Result<Files, Error> {
     for part in parts {
         // A detailed model can only be inside the footprint, and the other goes with it.
         let embed = options.embed || part.analysis.is_some();
-        let (footprint, model, file) = if let Some((footprint, own, name, _)) = part.own_model()? {
+        let (footprint, model, file) = if let Some((footprint, own, name)) = part.own_model()? {
             let own = if own.format == ModelFormat::Stl {
                 let why = "as KiCad reads no STL";
                 as_step(own, name, why, &mut files.files.diagnostics)?
             } else {
-                own.clone()
+                own
             };
             let (name, data) = part.embedded(&own)?;
             let file = files.model(&shapes, name, data.clone())?;
@@ -395,7 +397,7 @@ pub fn altium(parts: &[Part], name: &str) -> Result<Files, Error> {
         files.files.diagnostics.push(said);
     }
     for part in parts {
-        let (footprint, model) = if let Some((footprint, own, file, _)) = part.own_model()? {
+        let (footprint, model) = if let Some((footprint, own, file)) = part.own_model()? {
             let why = "the format of Altium libraries";
             let step = as_step(own, file, why, &mut files.files.diagnostics)?;
             (footprint, step)

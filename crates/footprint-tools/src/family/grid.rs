@@ -65,6 +65,24 @@ pub(super) fn grid_array(d: &Dims, pick: Pick, o: &Options, g: Grid) -> Result<R
     let lands = prefix.starts_with("LGA");
     let balls = prefix.starts_with("BGA");
     let square = square || prefix.starts_with("PCGA");
+    // A staggered grid also has neighbours two positions apart on each axis.
+    // Round terminals meet along a diagonal. Square ones meet when both axes overlap.
+    let gap = |n, pitch: f64| if n > 1 { pitch } else { f64::INFINITY };
+    let room = if staggered {
+        let diagonal = if square && !balls && !pins {
+            px.max(py)
+        } else {
+            px.hypot(py)
+        };
+        let diagonal = gap(rows.min(cols), diagonal);
+        [
+            gap(cols - 1, 2.0 * px).min(diagonal),
+            gap(rows - 1, 2.0 * py).min(diagonal),
+        ]
+    } else {
+        [gap(cols, px), gap(rows, py)]
+    };
+    super::apart::check_width(d, b.nominal(), room[0].min(room[1]))?;
     let a1 = d.or(
         "A1",
         if lands {
@@ -97,24 +115,23 @@ pub(super) fn grid_array(d: &Dims, pick: Pick, o: &Options, g: Grid) -> Result<R
         };
         (ball.ball_land(&b, &own), courtyard)
     };
-    // Neighbours of a staggered grid stand diagonally.
-    let room = if staggered {
-        [px.hypot(py), px.hypot(py)]
-    } else {
-        [px, py]
-    };
     let mut notes = Vec::new();
-    let hole = pins.then(|| plated(o, Pin::Round(b), room, &mut notes));
+    let hole = pins.then(|| {
+        let pitch = if staggered { room } else { [px, py] };
+        plated(o, Pin::Round(b), pitch, &mut notes)
+    });
     let bp = b.pick(pick);
-    let mut slots = Vec::new();
+    let count = rows * cols;
+    let mut slots = Vec::with_capacity(if staggered { count.div_ceil(2) } else { count });
     for r in 0..rows {
+        let row = bga_row_name(r);
         for c in 0..cols {
             if staggered && (r + c) % 2 == 1 {
                 continue;
             }
             let x = (c as f64 - (cols as f64 - 1.0) / 2.0) * px;
             let y = ((rows as f64 - 1.0) / 2.0 - r as f64) * py;
-            let id = format!("{}{}", bga_row_name(r), c + 1);
+            let id = format!("{row}{}", c + 1);
             let round = |shape| Lead::Formed {
                 side: None,
                 seat: Seat {

@@ -33,7 +33,8 @@ are read from `table::Page` values. These come from a PDF with the feature `pdf`
   whatever the file's order is, so that a row of a table is one line; turned text follows, and slanted
   text is left out. `drawn` is the text in the order of the file, which keeps columns of prose apart;
   raised and lowered marks stay on their line. `PageText::contains` finds a quote in either, whatever
-  its blanks and line ends.
+  its blanks and line ends. `PageText::text_orders` gives the drawn text and then the rows when
+  they differ.
 - **FP-PDF-1.7** `Document::header_text` is the upright text in the top part of a page. What stands more
   than 1.5 type sizes apart on a line is on lines of its own.
 - **FP-PDF-1.8** With the feature `pdf-render`, `Document::render` draws a page upright on white, or a region
@@ -68,12 +69,13 @@ are read from `table::Page` values. These come from a PDF with the feature `pdf`
   `Document::file_bytes` unpacks one file, or gives `PdfError::BadFile` with its name if the file was
   listed by a different open document or cannot be read: when it is damaged, when the filter that is
   undone last does not find the mark of its end (the last block of Flate, code 257 of LZW, 128 of run lengths, `>` and `~>` of
-  the text forms), when a filter is unknown, or when a filter before the last has a predictor. A lone `~` leaves
+  the text forms), when a filter is unknown or missing from a list, when `Crypt` follows another
+  filter, when a zlib preset dictionary is needed, or when a filter before the last has a predictor. A lone `~` leaves
   an ASCII85 file incomplete. A stated size that differs is no error, as it is often wrong.
   An entry, a page or an annotation that cannot be read hides none of the others.
 - **FP-PDF-1.12** A file that unpacks to more than `MAX_FILE_BYTES`, 256 MiB, is `PdfError::FileTooLarge` with its name. This is
-  known before the PDF reader unpacks it: every filter is undone with this limit, and what one that is not the last
-  makes may not be larger either. The limit includes bytes from the last partial ASCII85 group.
+  checked as each filter is undone, including the last partial ASCII85 group and any intermediate
+  bytes before applying a predictor.
 
 ## 2. Tables
 

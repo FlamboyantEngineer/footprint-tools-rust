@@ -78,7 +78,7 @@ fn an_unknown_format_writes_nothing() {
         assert!(text(&out.stderr).contains("--format"), "{list}: {out:?}");
         assert_eq!(files(&dir), [""; 0], "{list}");
     }
-    let args = ["generate", "--jedec", "0603", "--format", "SVG, json"];
+    let args = ["generate", "--jedec", "0603", "--format", "SVG, json, svg"];
     assert!(fptool(&dir, &args).status.success());
     assert_eq!(files(&dir), ["RESC1608X55-2N.json", "RESC1608X55-2N.svg"]);
 }

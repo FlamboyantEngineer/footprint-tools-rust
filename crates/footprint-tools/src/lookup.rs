@@ -88,7 +88,7 @@ pub struct Candidate {
 pub fn find(name: &str) -> Result<Vec<Candidate>, Error> {
     let name = name.trim();
     if name.len() > MAX_NAME {
-        return unknown(format!("it is longer than {MAX_NAME} characters"));
+        return unknown(format!("it is longer than {MAX_NAME} bytes"));
     }
     let name = common::without_library(name);
     if name.is_empty() {
@@ -105,9 +105,13 @@ pub fn find(name: &str) -> Result<Vec<Candidate>, Error> {
         // `PG-HSOF-8-1` is another name of its outline, and `PG-TDSON-8` has Infineon's letters in front.
         let text = whole.strip_prefix("PG-").unwrap_or(whole);
         let leads = common::without_leads(text);
-        for name in [Some(whole), Some(text), leads.as_deref()]
-            .into_iter()
-            .flatten()
+        for name in [
+            Some(whole),
+            (text != whole).then_some(text),
+            leads.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
         {
             let named = common::outlines(name)?;
             if !named.is_empty() {
@@ -141,11 +145,11 @@ fn by_own_pads(text: &str) -> Option<Vec<Candidate>> {
     let level = Density::ALL
         .into_iter()
         .find(|d| text.ends_with(d.suffix()));
-    let stem = |name: &str| name.strip_suffix(char::is_alphabetic).map(str::to_owned);
+    let stem = level.and_then(|d| text.strip_suffix(d.suffix()));
     let found: Vec<Candidate> = (names.iter())
         .filter_map(|([ipc, kicad], o)| {
             // The last letter of an IPC name is the density level.
-            let same = level.is_some() && stem(ipc) == stem(text);
+            let same = stem.is_some_and(|name| ipc.strip_suffix(char::is_alphabetic) == Some(name));
             if !same && kicad != text {
                 return None;
             }

@@ -571,16 +571,16 @@ pub(crate) fn standing(
 }
 
 /// A land a contact stands on.
-struct Area {
-    number: String,
+struct Area<'a> {
+    number: &'a str,
     at: [f64; 2],
     bounds: [[f64; 2]; 2],
 }
 
-impl Area {
-    fn of(land: &Land) -> Self {
+impl<'a> Area<'a> {
+    fn of(land: &'a Land) -> Self {
         Self {
-            number: land.number.clone(),
+            number: &land.number,
             at: land.center,
             bounds: land.bounds(),
         }
@@ -844,7 +844,8 @@ fn on_lands(
     holes: &Holes,
     work: &mut Work,
 ) -> Result<Option<Match>, ModelError> {
-    if let Some(pegs) = follow(triangles, heights, holes, false, work)?
+    if !holes.all.is_empty()
+        && let Some(pegs) = follow(triangles, heights, holes, false, work)?
         && let Some(m) = stand(triangles, heights, lands, Some((&pegs, holes)), work)?
     {
         return Ok(Some(m));
@@ -866,7 +867,8 @@ fn stand(
         return Ok(None);
     };
     let seat = pegs.map_or(lowest, |(p, _)| p.seat);
-    let low: Vec<Triangle> = (triangles.iter().copied())
+    let low: Vec<&Triangle> = triangles
+        .iter()
         .filter(|t| t.iter().any(|p| p[2] <= seat + 2.0 * COPLANARITY))
         .collect();
     let levels = (heights.windows(2))
@@ -874,7 +876,7 @@ fn stand(
         .take_while(|w| w[0] <= seat + COPLANARITY);
     for w in levels {
         let level = w[0] + ((w[1] - w[0]) / 2.0).min(COPLANARITY);
-        let mut pieces = cut(&low, level, work)?;
+        let mut pieces = cut(low.iter().copied(), level, work)?;
         let shift = match pegs {
             Some((pegs, holes)) => {
                 let shift = pegs.shift;
@@ -899,24 +901,24 @@ fn stand(
                 None => continue,
             },
         };
-        let Some(centred) = standing_error(&pieces, lands, shift, work)? else {
+        let Some((centred, coverage)) = contact_fit(&pieces, lands, shift, work)? else {
             continue;
         };
-        // Most files have the footprint's origin, which lands of unequal goals are not centred on.
-        // Where the lands are, a file that fits better in their middle has its origin elsewhere.
-        let even = (0..2).all(|k| {
-            let low = lands.iter().map(|l| l.bounds[0][k]);
-            let high = lands.iter().map(|l| l.bounds[1][k]);
-            let middle = low.fold(f64::MAX, f64::min) + high.fold(f64::MIN, f64::max);
-            middle.abs() / 2.0 <= JOIN
-        });
-        let own = if pegs.is_none() && shift[0].hypot(shift[1]) <= OWN_PLACE {
-            standing_error(&pieces, lands, [0.0; 2], work)?
-                .filter(|own| !even || *own <= centred + JOIN)
+        // Where the lands are centred on the origin, keep the file's origin only if its
+        // contacts fit as well there. An exactly centred file needs just one pass.
+        let away = shift[0].hypot(shift[1]);
+        let own = if pegs.is_none() && away > 0.0 && away <= OWN_PLACE {
+            let even = centre(lands.iter().map(|l| Piece(l.bounds)))
+                .is_some_and(|p| p.iter().all(|v| v.abs() <= JOIN));
+            contact_fit(&pieces, lands, [0.0; 2], work)?
+                .filter(|(own, _)| !even || *own <= centred + JOIN)
         } else {
             None
         };
-        let (shift, error) = own.map_or((shift, centred), |error| ([0.0; 2], error));
+        let (shift, error, covered) = match own {
+            Some((error, covered)) => ([0.0; 2], error, covered),
+            None => (shift, centred, coverage),
+        };
         let with_pegs = |error: f64| pegs.map_or(error, |(p, _)| p.error.max(error));
         return Ok(Some(Match {
             shift,
@@ -925,58 +927,83 @@ fn stand(
             filled: 0,
             error: with_pegs(error),
             centred: with_pegs(centred),
-            covered: covered(&pieces, lands, shift),
+            covered,
         }));
     }
     Ok(None)
 }
 
-/// How far contacts that stand on the lands are from the middles of these; `None` where a contact
-/// is beside them or a land has none.
-fn standing_error(
+/// The worst distance to the nearest land, and the fraction of land area covered by the
+/// contacts. Each contact must stand on a land and every land must have one. Overlapping
+/// lands count separately even when the same contact stands on both.
+fn contact_fit(
     pieces: &[Piece],
     lands: &[Area],
     shift: [f64; 2],
     work: &mut Work,
-) -> Result<Option<f64>, ModelError> {
-    match flush(pieces, lands, shift).or_else(|| spans(pieces, lands, shift)) {
-        Some(error) => Ok(Some(error)),
-        None => cover(pieces, lands, shift, work),
-    }
-}
-
-/// The part of the lands that the boxes of the pieces cover, from 0 to 1.
-fn covered(pieces: &[Piece], lands: &[Area], shift: [f64; 2]) -> f64 {
-    let mut on = 0.0;
-    let mut all = 0.0;
-    for l in lands {
-        let [lo, hi] = l.bounds;
+) -> Result<Option<(f64, f64)>, ModelError> {
+    let across = flush(pieces, lands, shift).or_else(|| spans(pieces, lands, shift));
+    // A cut is sorted by bottom edge. The highest top edge so far lets us skip whole rows
+    // below each land too, without missing a long contact reaching up from an earlier row.
+    let mut top = f64::NEG_INFINITY;
+    let tops: Vec<_> = pieces
+        .iter()
+        .map(|p| {
+            top = top.max(p.0[1][1] + shift[1]);
+            top
+        })
+        .collect();
+    let mut nearest = vec![f64::INFINITY; pieces.len()];
+    let (mut on, mut all) = (0.0, 0.0);
+    for land in lands {
+        let [lo, hi] = land.bounds;
         let size = (hi[0] - lo[0]) * (hi[1] - lo[1]);
-        let taken: f64 = (pieces.iter())
-            .map(|p| {
-                let side = |k: usize| {
-                    let [from, to] = [0, 1].map(|end| p.0[end][k] + shift[k]);
-                    (to.min(hi[k]) - from.max(lo[k])).max(0.0)
-                };
-                side(0) * side(1)
-            })
-            .sum();
+        let start = tops.partition_point(|&y| y < lo[1]);
+        let end = pieces.partition_point(|p| p.0[0][1] + shift[1] <= hi[1]);
+        work.spend(1 + end.saturating_sub(start))?;
+        let mut taken = 0.0;
+        let mut hit = across.is_some();
+        for i in start..end {
+            let piece = &pieces[i];
+            if piece.0[0][0] + shift[0] > hi[0] || piece.0[1][0] + shift[0] < lo[0] {
+                continue;
+            }
+            let side = |k: usize| {
+                let [from, to] = [0, 1].map(|end| piece.0[end][k] + shift[k]);
+                (to.min(hi[k]) - from.max(lo[k])).max(0.0)
+            };
+            taken += side(0) * side(1);
+            let [x, y] = piece.center();
+            let at = [x + shift[0], y + shift[1]];
+            if (0..2).all(|k| (lo[k]..=hi[k]).contains(&at[k])) {
+                hit = true;
+                nearest[i] = nearest[i].min(distance(at, land.at));
+            }
+        }
+        if !hit {
+            return Ok(None);
+        }
         on += taken.min(size);
         all += size;
     }
-    if all > 0.0 { on / all } else { 0.0 }
+    let error = across.unwrap_or_else(|| nearest.into_iter().fold(0.0, f64::max));
+    let covered = if all > 0.0 { on / all } else { 0.0 };
+    Ok(error.is_finite().then_some((error, covered)))
+}
+
+fn centre(pieces: impl Iterator<Item = Piece>) -> Option<[f64; 2]> {
+    pieces
+        .reduce(|mut a, b| {
+            a.join(&b);
+            a
+        })
+        .map(|p| p.center())
 }
 
 /// The shift that centres the pieces on the lands.
 fn centred(pieces: &[Piece], lands: &[Area]) -> Option<[f64; 2]> {
-    let all = |pieces: &mut dyn Iterator<Item = Piece>| {
-        pieces.reduce(|mut a, b| {
-            a.join(&b);
-            a
-        })
-    };
-    let from = all(&mut pieces.iter().copied())?.center();
-    let to = all(&mut lands.iter().map(|l| Piece(l.bounds)))?.center();
+    let from = centre(pieces.iter().copied())?;
+    let to = centre(lands.iter().map(|l| Piece(l.bounds)))?;
     Some([to[0] - from[0], to[1] - from[1]])
 }
 
@@ -1025,36 +1052,6 @@ fn spans(pieces: &[Piece], lands: &[Area], shift: [f64; 2]) -> Option<f64> {
         .iter()
         .all(on)
         .then(|| (x - shift[0]).hypot(y - shift[1]))
-}
-
-/// The largest distance between a land and what stands on it after the shift, with every piece
-/// on a land and every land taken. Lands of one number can overlap, as on both sides of the board
-/// under an exposed pad: a piece takes all it is on.
-fn cover(
-    pieces: &[Piece],
-    lands: &[Area],
-    shift: [f64; 2],
-    work: &mut Work,
-) -> Result<Option<f64>, ModelError> {
-    let mut covered = vec![false; lands.len()];
-    let mut error = 0.0_f64;
-    for p in pieces {
-        work.spend(lands.len())?;
-        let c = p.center();
-        let c = [c[0] + shift[0], c[1] + shift[1]];
-        let mut near = f64::INFINITY;
-        for (l, covered) in lands.iter().zip(&mut covered) {
-            if (0..2).all(|k| (l.bounds[0][k]..=l.bounds[1][k]).contains(&c[k])) {
-                *covered = true;
-                near = near.min(distance(c, l.at));
-            }
-        }
-        if near.is_infinite() {
-            return Ok(None);
-        }
-        error = error.max(near);
-    }
-    Ok(covered.iter().all(|c| *c).then_some(error))
 }
 
 fn distance(a: [f64; 2], b: [f64; 2]) -> f64 {
@@ -1302,7 +1299,7 @@ fn merged(mut pieces: Vec<Piece>, work: &mut Work) -> Result<Vec<Piece>, ModelEr
 }
 
 #[cfg(feature = "models")]
-pub use crate::faceted::to_step;
+pub use crate::faceted::{plain_model, to_step};
 #[cfg(feature = "step")]
 pub(crate) use file::converted;
 #[cfg(feature = "models")]
@@ -1437,12 +1434,16 @@ mod file {
     /// # Errors
     /// When the file does not read as a model.
     pub fn triangles(name: &str, bytes: &[u8]) -> Result<Vec<Triangle>, ModelError> {
-        let format = model_format(name);
+        let bytes = unpack(bytes, MAX_INFLATED).map_err(|why| unreadable(name, &why))?;
+        let format = match model_format(name) {
+            ModelFormat::Unknown => sniff_format(&bytes),
+            format => format,
+        };
         #[cfg(not(feature = "step"))]
         if needs_step(format) {
             return Err(no_step(name));
         }
-        let model = read_bytes(bytes, format).map_err(|why| unreadable(name, &why))?;
+        let model = read_bytes(&bytes, format).map_err(|why| unreadable(name, &why))?;
         Ok(of_meshes(&model.meshes))
     }
 
@@ -1732,9 +1733,7 @@ mod file {
         fn check_readable(&mut self) -> Result<(), ModelError> {
             #[cfg(not(feature = "step"))]
             if self.format == ModelFormat::Step {
-                let text = self.bytes.trim_ascii_start();
-                let text = text.strip_prefix(b"\xef\xbb\xbf").unwrap_or(text);
-                if text.starts_with(b"ISO-10303-21") {
+                if sniff_format(self.bytes.trim_ascii_start()) == ModelFormat::Step {
                     return Ok(());
                 }
                 return Err(ModelError::new(
@@ -2267,6 +2266,40 @@ mod tests {
         }
     }
 
+    /// FP-SUP-2.6: the low edge alone is not enough to tell which contacts cross a row.
+    #[test]
+    fn a_long_contact_can_start_several_rows_below_its_land() {
+        let pieces = [
+            Piece([[0.0, 0.0], [2.0, 10.0]]),
+            Piece([[3.0, 1.0], [4.0, 2.0]]),
+            Piece([[3.0, 3.0], [4.0, 4.0]]),
+        ];
+        let lands = pieces.map(|piece| {
+            let [x, y] = piece.center();
+            Area {
+                number: "1",
+                at: [x, y],
+                bounds: [[x - 0.5, y - 0.5], [x + 0.5, y + 0.5]],
+            }
+        });
+        let mut work = Work(MAX_WORK);
+        let fit = contact_fit(&pieces, &lands, [0.0; 2], &mut work).expect("few steps");
+        assert_eq!(fit, Some((0.0, 1.0)));
+        // A shifted contact on the edge still counts, but not one beyond it.
+        assert_eq!(
+            contact_fit(&pieces, &lands, [0.5, 0.0], &mut work).unwrap(),
+            Some((0.5, 2.0 / 3.0))
+        );
+        assert_eq!(
+            contact_fit(&pieces, &lands, [0.51, 0.0], &mut work).unwrap(),
+            None
+        );
+        assert_eq!(
+            contact_fit(&pieces, &lands[1..], [0.0; 2], &mut work).unwrap(),
+            None
+        );
+    }
+
     /// Every pin against every hole and every other hole would be 1e9 steps for 1024 pins, and
     /// every triangle at every height 9e7 for 1000 heights.
     #[test]
@@ -2287,5 +2320,17 @@ mod tests {
         assert_eq!(pieces.len(), 10_000);
         let steps = MAX_WORK - work.0;
         assert!(steps < 3_000_000, "{steps}");
+        // 10,000 surface contacts on a grid need only nearby rows, not 100 million checks.
+        let lands: Vec<_> = pieces
+            .iter()
+            .map(|p| Area {
+                number: "1",
+                at: p.center(),
+                bounds: p.0,
+            })
+            .collect();
+        let mut work = Work(1_100_000);
+        let fit = contact_fit(&pieces, &lands, [0.0; 2], &mut work).expect("few steps");
+        assert_eq!(fit, Some((0.0, 1.0)));
     }
 }

@@ -89,8 +89,17 @@ fn everything_to_check_is_in_one_list() {
     assert_eq!(list.iter().filter(|p| p.pads.len() == 1).count(), 8);
     assert_eq!(list, drawn.model_parts(None).expect("parts"));
 
+    let mut unnamed = drawn.clone();
+    let model = unnamed.model.as_mut().unwrap();
+    model.format = ModelFormat::Unknown;
+    if let ModelSource::Embedded { name, .. } = &mut model.source {
+        *name = "body".into();
+    }
+    assert_eq!(unnamed.model_parts(None).unwrap(), list);
+    assert_eq!(unnamed.model_parts(Some(&mut file)).unwrap(), list);
+
     // A file that no longer reads is not a part without parts.
-    let mut bad = drawn.clone();
+    let mut bad = drawn;
     let model = bad.model.as_mut().expect("placed");
     model.source = ModelSource::Embedded {
         name: "a.step".into(),

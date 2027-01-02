@@ -243,11 +243,16 @@ impl Drawn {
         let Some(made) = &self.footprint else {
             return Ok(Vec::new());
         };
-        match (&self.model, file) {
-            (None, _) => Ok(parts::of_model(&made.model, &made.footprint)),
-            (Some(model), _) if model.format != ModelFormat::Step => Ok(Vec::new()),
-            (Some(model), Some(file)) => Ok(file.parts(model, &made.footprint)?),
-            (Some(model), None) => supplied(model, made),
+        let Some(model) = &self.model else {
+            return Ok(parts::of_model(&made.model, &made.footprint));
+        };
+        let model = parts::identified(model)?;
+        if model.format != ModelFormat::Step {
+            return Ok(Vec::new());
+        }
+        match file {
+            Some(file) => Ok(file.parts(&model, &made.footprint)?),
+            None => supplied(&model, made),
         }
     }
 }

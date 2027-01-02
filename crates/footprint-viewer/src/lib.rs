@@ -120,17 +120,27 @@ const NARROW: f32 = 960.0;
 /// A file with its name, and its bytes or why it could not be read.
 type Opened = (String, Result<Vec<u8>, String>);
 
-/// Files read in the background.
-type Inbox = Arc<std::sync::Mutex<Vec<Opened>>>;
+/// Files read in the background, grouped by drop.
+#[cfg(target_arch = "wasm32")]
+type Inbox = Arc<std::sync::Mutex<Vec<Vec<Opened>>>>;
 
-/// Whether a file is a 3D model that the generated one can be replaced with, by its name, or by its
-/// contents where the name tells nothing, as that of a ZIP archive.
-fn is_model(name: &str, bytes: &[u8]) -> bool {
+/// A known model, or one recognized by its contents, as in a ZIP archive.
+fn dropped_model(name: &str, bytes: &[u8]) -> Option<ModelFile> {
     match ModelFormat::from_path(name) {
-        ModelFormat::Gltf | ModelFormat::Obj => false,
-        ModelFormat::Unknown => unpack(bytes, MAX_INFLATED)
-            .is_ok_and(|bytes| sniff_format(&bytes) != ModelFormat::Unknown),
-        _ => true,
+        ModelFormat::Gltf | ModelFormat::Obj => None,
+        ModelFormat::Unknown => {
+            // A spec can start with a comment such as #VRML.
+            let end = std::path::Path::new(name).extension().unwrap_or_default();
+            if end.eq_ignore_ascii_case("toml")
+                || end.eq_ignore_ascii_case("json")
+                || bytes.starts_with(b"%PDF")
+            {
+                return None;
+            }
+            let plain = unpack(bytes, MAX_INFLATED).ok()?;
+            (sniff_format(&plain) != ModelFormat::Unknown).then(|| ModelFile::new(name, &plain))
+        }
+        _ => Some(ModelFile::new(name, bytes)),
     }
 }
 
@@ -155,6 +165,8 @@ impl ModelLoader for LastModel {
             return Err(ModelError::NotFound);
         };
         if name == GENERATED {
+            // A generated model replaces the supplied file, including its cached meshes.
+            self.read = None;
             return Ok(std::mem::take(&mut self.generated));
         }
         if let Some((last, read)) = &self.read
@@ -265,6 +277,7 @@ pub struct ViewerApp {
     list: List,
     params: params::Params,
     /// Files read in the background (dropped files on the web).
+    #[cfg(target_arch = "wasm32")]
     inbox: Inbox,
 }
 
@@ -316,6 +329,7 @@ impl ViewerApp {
             show_text: false,
             list: List::new(),
             params: params::Params::default(),
+            #[cfg(target_arch = "wasm32")]
             inbox: Arc::default(),
         };
         let initial = initial.unwrap_or(FIRST);
@@ -372,7 +386,6 @@ impl ViewerApp {
         self.notes.clear();
         self.supplied = None;
         self.list.open = None;
-        self.pins.selected.clear();
         self.refit = true;
         self.dirty = true;
     }
@@ -566,7 +579,11 @@ impl ViewerApp {
             family,
             Some(Family::Flange { lying: false, .. } | Family::SingleInLine { .. })
         );
-        self.params.places = self.pins_of(&spec, &g);
+        self.params.places = if matches!(family, Some(Family::Header { .. })) {
+            self.pins_of(&spec, &g)
+        } else {
+            Vec::new()
+        };
         self.params.faces = b.panels().iter().map(|p| p.face).collect();
         self.status = Ok(Shown {
             name: g.footprint.name.clone(),
@@ -632,38 +649,45 @@ impl ViewerApp {
 
     fn dropped(&mut self, ctx: &egui::Context) {
         let files = ctx.input(|i| i.raw.dropped_files.clone());
-        let files = files.into_iter().map(|f| {
-            let name = f.path().file_name();
-            let name = name.map(|n| n.to_string_lossy().into_owned());
-            (name.unwrap_or_default(), f)
-        });
-        #[cfg(not(target_arch = "wasm32"))]
-        self.open_files(files.map(|(name, f)| (name, f.bytes())).collect());
-        #[cfg(target_arch = "wasm32")]
-        if files.len() > 0 {
-            // Browsers read dropped files asynchronously. Those of one drop arrive together.
-            let inbox = self.inbox.clone();
-            let ctx = ctx.clone();
-            wasm_bindgen_futures::spawn_local(async move {
-                let mut read: Vec<Opened> = Vec::new();
-                for (name, f) in files {
-                    let bytes = f.bytes_async().await;
-                    read.push((name, bytes));
-                }
-                inbox
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .extend(read);
-                ctx.request_repaint();
+        if !files.is_empty() {
+            let files = files.into_iter().map(|f| {
+                let name = f.path().file_name();
+                let name = name.map(|n| n.to_string_lossy().into_owned());
+                (name.unwrap_or_default(), f)
             });
+            #[cfg(not(target_arch = "wasm32"))]
+            self.open_files(files.map(|(name, f)| (name, f.bytes())).collect());
+            #[cfg(target_arch = "wasm32")]
+            {
+                // Browsers read dropped files asynchronously. Those of one drop arrive together.
+                let inbox = self.inbox.clone();
+                let ctx = ctx.clone();
+                wasm_bindgen_futures::spawn_local(async move {
+                    let mut read: Vec<Opened> = Vec::new();
+                    for (name, f) in files {
+                        let bytes = f.bytes_async().await;
+                        read.push((name, bytes));
+                    }
+                    inbox
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .push(read);
+                    ctx.request_repaint();
+                });
+            }
         }
-        let arrived = std::mem::take(
-            &mut *self
-                .inbox
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner),
-        );
-        self.open_files(arrived);
+        #[cfg(target_arch = "wasm32")]
+        {
+            let arrived = std::mem::take(
+                &mut *self
+                    .inbox
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner),
+            );
+            for batch in arrived {
+                self.open_files(batch);
+            }
+        }
     }
 
     /// Opens a spec, a datasheet, or a 3D model for the footprint shown. Any other file leaves
@@ -678,16 +702,22 @@ impl ViewerApp {
     }
 
     /// Opens files that came together. A spec takes the model shown away, so models come last.
-    fn open_files(&mut self, mut files: Vec<Opened>) {
-        files.sort_by_key(|(name, bytes)| {
-            let bytes = bytes.as_deref().unwrap_or_default();
-            is_model(name, bytes)
-        });
+    fn open_files(&mut self, files: Vec<Opened>) {
+        let mut model = None;
         let mut refused = Vec::new();
         for (name, bytes) in files {
-            if let Err(e) = bytes.and_then(|b| self.open_file(&name, b)) {
+            if let Ok(data) = &bytes
+                && let Some(file) = dropped_model(&name, data)
+            {
+                model = Some((name, file));
+            } else if let Err(e) = bytes.and_then(|b| self.open_document(&name, b)) {
                 refused.push(format!("{name}: {e}"));
             }
+        }
+        if model.is_some() {
+            self.supplied = model;
+            self.refit = true;
+            self.dirty = true;
         }
         if refused.is_empty() {
             return;
@@ -700,13 +730,7 @@ impl ViewerApp {
         }
     }
 
-    fn open_file(&mut self, name: &str, bytes: Vec<u8>) -> Result<(), String> {
-        if is_model(name, &bytes) {
-            self.supplied = Some((name.to_owned(), ModelFile::new(name, &bytes)));
-            self.refit = true;
-            self.dirty = true;
-            return Ok(());
-        }
+    fn open_document(&mut self, name: &str, bytes: Vec<u8>) -> Result<(), String> {
         if bytes.starts_with(b"%PDF") {
             let pages = footprint_tools::pdf::pages(bytes).map_err(|e| e.to_string())?;
             let (spec, notes) =
@@ -916,7 +940,7 @@ impl ViewerApp {
         let Some(v) = &mut self.view2d else { return };
         let rect = ui.max_rect();
         ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
-            let events = v.show(ui, &self.pins.highlight(), &[]);
+            let events = v.show(ui, &self.pins.highlight, &[]);
             self.pins.on_footprint(&events);
         });
         legend::drawing(ui, rect, v);
@@ -1276,6 +1300,10 @@ mod tests {
         name(&app);
         assert!(app.placed.starts_with("part.step"), "{}", app.placed);
         assert!(Arc::ptr_eq(&first, &kept(&app)));
+        assert!(app.open_listed("0603"));
+        app.regenerate();
+        name(&app);
+        assert!(app.model.read.is_none());
     }
 
     /// FP-VIEW-5.2 and 5.3: the list is walked in its order, as far as it is filtered.
@@ -1483,7 +1511,7 @@ mod tests {
         let selected = |h: &Harness<'_, ViewerApp>| -> Vec<String> {
             h.state().pins.selected.iter().cloned().collect()
         };
-        let lit = |h: &Harness<'_, ViewerApp>| h.state().pins.highlight().selected;
+        let lit = |h: &Harness<'_, ViewerApp>| h.state().pins.highlight.selected.len();
         let (plain, second, before) = (colors(&h, "6"), colors(&h, "2"), vertices(&h));
         // On the foot of pin 6, which is towards the viewer.
         let foot = in_3d(&h, [2.6, -0.635, 0.175]);
@@ -1492,7 +1520,7 @@ mod tests {
         let hovered = colors(&h, "6");
         assert_ne!(hovered, plain);
         assert!(h.query_by_label("Pin 6").is_some());
-        assert!(selected(&h).is_empty() && lit(&h).len() == 1);
+        assert!(selected(&h).is_empty() && lit(&h) == 1);
 
         click_at(&mut h, foot, egui::Modifiers::NONE);
         assert_eq!(selected(&h), ["6"]);
@@ -1513,8 +1541,21 @@ mod tests {
         // The body is no pin.
         let body = in_3d(&h, [0.0, 0.0, 1.62]);
         click_at(&mut h, body, egui::Modifiers::NONE);
-        assert!(selected(&h).is_empty() && lit(&h).is_empty());
+        assert!(selected(&h).is_empty() && lit(&h) == 0);
         assert_eq!(colors(&h, "6"), plain);
+    }
+
+    /// FP-VIEW-3.8: retain only the selected numbers that the next package has.
+    #[test]
+    fn a_new_package_keeps_the_pins_it_has() {
+        let mut app = ViewerApp::open(Some("MS-012-AA"));
+        app.regenerate();
+        app.pins.selected.extend(["1".to_owned(), "6".to_owned()]);
+        assert!(app.open_listed("0603"));
+        app.regenerate();
+        name(&app);
+        assert_eq!(app.pins.selected, BTreeSet::from(["1".to_owned()]));
+        assert_eq!(app.pins.highlight.selected.len(), 1);
     }
 
     /// FP-VIEW-2.13, FP-VIEW-3.9: a socket has its contacts inside, seen through its housing, and no die.
@@ -2027,8 +2068,10 @@ mod tests {
         app.open_bytes("a.json", b"\xef\xbb\xbf{\"jedec\": \"0603\"}".to_vec());
         app.regenerate();
         name(&app);
-        app.open_bytes("a.toml", b"\xef\xbb\xbfjedec = \"0603\"\n".to_vec());
-        assert_eq!(app.spec_text, "jedec = \"0603\"\n");
+        let spec = "#VRML model to follow\njedec = \"0603\"\n";
+        app.open_bytes("a.toml", format!("\u{feff}{spec}").into_bytes());
+        assert_eq!(app.spec_text, spec);
+        assert!(app.supplied.is_none());
     }
 
     /// FP-VIEW-4.4: a spec and its model dropped together, in either order.

@@ -13,7 +13,10 @@ on triangles and needs no feature. Reading files needs `models`, and STEP and IG
   of a STEP assembly (`.stpa`) become one `.step` file, `.p21` is renamed `.step` and `.vrml` is renamed `.wrl`.
   A file with no extension or an unknown one, such as a `.zip` archive with one model in it, is told by its contents,
   and its name gets the extension of its format: `part.zip` becomes `part.step`.
-- **FP-SUP-1.2** A STEP or IGES file without the feature `step` is an error that says so.
+  `supplied::plain_model` applies these rules to an embedded model. Part lists and library
+  writers also identify a model when the reader left its format unknown.
+- **FP-SUP-1.2** A STEP or IGES file without the feature `step` is an error that says so, including
+  when its contents alone identify the format.
 - **FP-SUP-1.3** The file goes into the board and the libraries with its bytes unchanged, unless it
   was compressed, is an IGES file or the spec colours its parts, gives it finishes or takes marks off it.
 - **FP-SUP-1.4** `ModelFile` reads its file once, to place it on several footprints, to colour it and to
@@ -38,7 +41,7 @@ on triangles and needs no feature. Reading files needs `models`, and STEP and IG
   millimetres. The board's surface is at height 0.
 - **FP-SUP-2.2** With both `rotation` and `offset` the model is placed as given, and whether it fits is not
   checked. A file that is no model is refused all the same; without the feature `step` a STEP file has only
-  to start as one. Every angle and offset is a finite number of at most 1000, or the model is refused.
+  to start as one, allowing a byte order mark, spaces and leading comments. Every angle and offset is a finite number of at most 1000, or the model is refused.
 - **FP-SUP-2.3** On footprints with lands, without `rotation` the 24 quarter turns are tried.
   With `rotation` only that turn is tried. An `offset` given alone replaces the one found.
   Without lands, `place` and `place_on_board` use the model's own frame. Each missing transform

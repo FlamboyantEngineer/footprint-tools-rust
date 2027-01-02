@@ -159,6 +159,28 @@ fn a_supplied_model_takes_the_place_of_the_generated_ones() {
     assert!(codes.contains(&library::ANALYSIS_LEFT_OUT), "{codes:?}");
 }
 
+/// FP-FILE-5.4: a reader may report only the archive, without an inner format.
+#[test]
+fn a_packed_step_model_is_identified_before_writing_either_library() {
+    let own = part("0603", "R", &[Pick::Nom]);
+    let made = own.picks().next().unwrap();
+    let info = footprint_tools::export::step::StepInfo::default();
+    let text = footprint_tools::export::step::write_flat(&made.model, &info);
+    let packed = pcb_scene3d::archive::pack_step("body", text.as_bytes()).unwrap();
+    let archive = Model3d::embedded("body.zip", ModelFormat::Unknown, packed.into());
+    let parts = [own.with_model(archive)];
+    let kicad = library::kicad(&parts, &KicadOptions::new("house")).unwrap();
+    assert_eq!(read(&kicad, "body.step"), text);
+    assert!(read(&kicad, "R.kicad_mod").contains("/body.step\""));
+    let altium = library::altium(&parts, "house").unwrap();
+    assert!(
+        !altium
+            .diagnostics
+            .iter()
+            .any(|d| d.code == library::MODEL_CONVERTED)
+    );
+}
+
 /// FP-FILE-5.4: KiCad has no reader of STL files, and knows VRML files as `.wrl` only.
 #[test]
 fn a_kicad_library_has_models_that_kicad_reads() {

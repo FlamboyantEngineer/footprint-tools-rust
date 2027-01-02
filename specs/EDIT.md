@@ -81,6 +81,7 @@ Main tests: the tests of [`src/edit.rs`](../crates/footprint-tools/src/edit.rs),
   from the original position and rotation to the final ones without intermediate rounding.
   A rectangular paste opening in the middle of a rectangular pad, not larger than it, keeps its part of the width and
   height when the pad gets a new size: an Altium library has a pad with a paste ratio like that.
+  A resize that would leave such an opening with zero width or height on the board grid is refused.
   Otherwise a new size or shape for a pad with such openings is an error.
 - **FP-EDIT-2.12** `remove_holes` takes out the unplated holes within 0.005 mm of each place, which is an
   error where there is none. The center includes any drill offset rotated with the pad.

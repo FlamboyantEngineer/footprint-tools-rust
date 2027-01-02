@@ -71,7 +71,8 @@ Main tests: [`tests/package/rules.rs`](../crates/footprint-tools/tests/package/r
   inside the first copper box, including its growth under the mask, and clear every edge of the
   finished copper polygon. An extra pad may have a blank number, as a mechanical one that no net reaches.
 - **FP-PIN-3.4** `boxes` gives a free-form land as a union of boxes `[x0, y0, x1, y1]` in footprint
-  coordinates. It replaces `at`, `size`, `rotation` and `shape`. The boxes must join into one piece
+  coordinates. It replaces `at`, `size`, `rotation` and `shape`, even for a single box or a drilled
+  pad. A single box also respects `corner_radii`. The boxes must join into one piece
   without a hole. The joined outlines of the copper and any separate opening must each retain
   positive area after rounding to whole nanometres and removing straight edges.
 - **FP-PIN-3.5** The corners of a free-form land are rounded to `radius`, by default a quarter of the
@@ -88,7 +89,8 @@ Main tests: [`tests/package/rules.rs`](../crates/footprint-tools/tests/package/r
   `edge` (`left`, `bottom`, `right`, `top`), the centre `at` along it, `width` and `length` as
   dimension rows, and optionally `setback` from the edge and the `radius` of the inner end. They
   follow the pick and are as thick as `A3`, by default 0.2 mm, at most 90 % of the body's top.
-- **FP-PIN-3.10** `lead_height` draws a box of that height over the land's bounds in the 3D model. Under
+- **FP-PIN-3.10** `lead_height` draws a box of that height over the land's bounds, including any
+  copper under the mask, in the 3D model. Under
   a pad turned by another angle than a quarter it is turned too. A note lists the numbered extra pads of
   a grid that have neither it, terminals nor a hole.
 

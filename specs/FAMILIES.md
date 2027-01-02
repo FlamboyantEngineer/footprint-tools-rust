@@ -57,7 +57,10 @@ rows with a label for a form.
   and model. It has no pin 1 mark on the footprint or model.
 - **FP-FAM-1.9** The nominal terminals of a part do not touch: `b` is less than the pitch, and two terminals across
   from each other are shorter together than the part. The corners of an `LCC` count too, and its terminals end
-  before them. A table that breaks this is an error that names the row. The largest values may meet: then the lands
+  before them. A staggered grid checks diagonals and every second position along a row or column,
+  where another terminal exists. Square pillars must clear on at least one axis. Headers also check
+  the pitch between rows against the pin or contact thickness, including the usual thickness when
+  the table omits it. A table that breaks this is an error that names the row. The largest values may meet: then the lands
   and the model give way.
 
 ## 2. Bodies

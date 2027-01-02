@@ -3,7 +3,7 @@
 //! No standard gives their sizes. The usual ones are those that several makers share.
 
 use super::forms::{PARTS, Place, bent, block, body, part, rod, tipped};
-use super::through::{Pin, boxed, courtyard, invalid, plated_within, refuse};
+use super::through::{Pin, boxed, courtyard, invalid, plated_within};
 use super::{Dims, Options, Raw, Slot, along_positions, hundredths};
 use ecad_model::Diagnostic;
 
@@ -42,6 +42,16 @@ impl Kind {
         "HDRV", "HDRRA", "HDRSV", "HDRSRA", "HDRBV", "HDRBRA", "SMHDRV", "SMHDRVR", "SMHDRRA",
         "SMHDRSV", "SMHDRSVR", "SMHDRSRA", "SMHDRBV", "SMHDRBVR", "SMHDRBRA",
     ];
+
+    /// A socket's contacts are strips cut from a sheet.
+    fn thickness(self, side: f64, pitch: f64) -> f64 {
+        if self.socket {
+            let sheet = SHEET * header_pin(pitch);
+            side.min((sheet * 100.0).round() / 100.0)
+        } else {
+            side
+        }
+    }
 
     pub fn of(prefix: &str) -> Self {
         let plain = prefix.strip_prefix("SM");
@@ -337,6 +347,19 @@ pub(super) fn header(
         pitch: [e, across],
     };
     let b = sizes.get("b");
+    if pins > 1 {
+        super::apart::check_width(d, b.nominal(), e)?;
+    }
+    if rows > 1 {
+        let thick = kind.thickness(b.nominal(), e);
+        if thick >= across - super::apart::NOISE {
+            let key = if d.get("e1").is_some() { "e1" } else { "e" };
+            return d.refuse(
+                key,
+                format!("pins {thick:.3} mm thick touch in rows {across:.3} mm apart"),
+            );
+        }
+    }
     let (long, wide) = (sizes.get("D"), sizes.get("E"));
     let mut notes = Vec::new();
     let last = (rows as f64 - 1.0) / 2.0 * across;
@@ -371,7 +394,7 @@ pub(super) fn header(
              {least:.3} mm up",
             a.nominal()
         );
-        return refuse(d, "A", message);
+        return d.refuse("A", message);
     }
     if kind.socket {
         // Its contacts are in openings of the housing.
@@ -387,7 +410,7 @@ pub(super) fn header(
                     "{} is {room:.3} mm, and the contacts take {least:.3} mm there",
                     d.key(symbol)
                 );
-                return refuse(d, symbol, message);
+                return d.refuse(symbol, message);
             }
         }
     }
@@ -399,7 +422,7 @@ pub(super) fn header(
                 "{} is {span:.3} mm, and the leads end beside the pins only from {least:.3} mm on",
                 d.key("S")
             );
-            return refuse(d, "S", message);
+            return d.refuse("S", message);
         }
     }
     let mut package = house.body()?;
@@ -464,13 +487,7 @@ impl House<'_> {
 
     /// How thick a pin with the side `b` is.
     fn thickness(&self, b: Dim) -> f64 {
-        let side = b.pick(self.pick);
-        if self.kind.socket {
-            let sheet = SHEET * header_pin(self.sizes.pitch[0]);
-            side.min((sheet * 100.0).round() / 100.0)
-        } else {
-            side
-        }
+        self.kind.thickness(b.pick(self.pick), self.sizes.pitch[0])
     }
 
     fn at(&self, s: &str) -> f64 {

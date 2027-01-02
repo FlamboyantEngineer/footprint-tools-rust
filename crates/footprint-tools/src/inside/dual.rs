@@ -10,7 +10,7 @@ use super::{
 use crate::Error;
 use crate::model::colors;
 use crate::package::{Body, BodyKind, Lead, Package, Section, Shape, Side};
-use crate::solid::{Material, Solid};
+use crate::solid::{Material, P3, Solid};
 use crate::spec::{Family, Inside};
 
 /// Shares of the body's shorter side that the usual die covers each way, and that the pad under it is
@@ -50,12 +50,13 @@ pub(super) fn is_dip(family: &Family, pkg: &Package) -> bool {
     }
 }
 
-/// Where the metal in a side-brazed body meets a lead, which lies flat against its side.
-fn brazed<'a>(number: &'a str, lead: &Lead, body: &Body) -> Option<Entry<'a>> {
-    let Lead::Formed { shapes, .. } = lead else {
-        return None;
+/// Highest point and cross section of each flat strip of a formed lead.
+fn strip_ends(lead: &Lead, center: f64) -> impl Iterator<Item = (P3, Side, f64, f64)> {
+    let shapes = match lead {
+        Lead::Formed { shapes, .. } => shapes.as_slice(),
+        _ => &[],
     };
-    shapes.iter().find_map(|s| {
+    shapes.iter().filter_map(move |s| {
         let Shape::Rod {
             path,
             section: Section::Flat { width, thickness },
@@ -65,17 +66,26 @@ fn brazed<'a>(number: &'a str, lead: &Lead, body: &Body) -> Option<Entry<'a>> {
             return None;
         };
         let top = path.iter().max_by(|p, q| p[2].total_cmp(&q[2]))?;
-        let left = top[0] < body.at[0];
-        let side = if left { Side::Left } else { Side::Right };
-        let end = side.out()[0] * body.at[0] + body.x / 2.0;
-        Some(Entry {
-            number,
-            side,
-            along: top[1] * side.along()[1],
-            width: *width,
-            z: [top[2] - 2.0 * thickness, top[2] - thickness],
-            end,
-        })
+        let side = if top[0] < center {
+            Side::Left
+        } else {
+            Side::Right
+        };
+        Some((*top, side, *width, *thickness))
+    })
+}
+
+/// Where the metal in a side-brazed body meets a lead, which lies flat against its side.
+fn brazed<'a>(number: &'a str, lead: &Lead, body: &Body) -> Option<Entry<'a>> {
+    let (top, side, width, thickness) = strip_ends(lead, body.at[0]).next()?;
+    let end = side.out()[0] * body.at[0] + body.x / 2.0;
+    Some(Entry {
+        number,
+        side,
+        along: top[1] * side.along()[1],
+        width,
+        z: [top[2] - 2.0 * thickness, top[2] - thickness],
+        end,
     })
 }
 
@@ -91,24 +101,7 @@ fn risen<'a>(
     lead: &Lead,
     body: &Body,
 ) -> Option<Result<(Entry<'a>, Solid), Error>> {
-    let Lead::Formed { shapes, .. } = lead else {
-        return None;
-    };
-    shapes.iter().find_map(|s| {
-        let Shape::Rod {
-            path,
-            section: Section::Flat { width, thickness },
-            ..
-        } = s
-        else {
-            return None;
-        };
-        let top = path.iter().max_by(|p, q| p[2].total_cmp(&q[2]))?;
-        let side = if top[0] < body.at[0] {
-            Side::Left
-        } else {
-            Side::Right
-        };
+    strip_ends(lead, body.at[0]).find_map(|(top, side, width, thickness)| {
         let from = side.out()[0] * (top[0] - body.at[0]);
         let half = body.x / 2.0;
         if from > half + thickness / 4.0 {
@@ -136,7 +129,7 @@ fn risen<'a>(
             number,
             side,
             along,
-            width: *width,
+            width,
             z,
             end: near,
         };

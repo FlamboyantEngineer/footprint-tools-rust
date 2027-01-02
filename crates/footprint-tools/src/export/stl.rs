@@ -5,29 +5,27 @@ use crate::solid::{cross, normalize, sub};
 
 /// Writes every solid as one binary STL.
 pub fn write(model: &Model, name: &str) -> Vec<u8> {
-    let meshes: Vec<_> = model.solids.iter().map(crate::solid::Solid::mesh).collect();
-    let count: usize = meshes.iter().map(|m| m.indices.len() / 3).sum();
-    let mut out = Vec::with_capacity(84 + count * 50);
-    let mut header = [0u8; 80];
+    // The triangle count precedes the geometry. Fill it in last to avoid retaining all
+    // meshes and computing per-vertex shading that STL cannot represent.
+    let mut out = vec![0; 84];
     let tag = format!("footprint-tools {name}");
     let n = tag.len().min(80);
-    header[..n].copy_from_slice(&tag.as_bytes()[..n]);
-    out.extend_from_slice(&header);
-    out.extend_from_slice(&(count as u32).to_le_bytes());
-    for m in &meshes {
-        for t in m.indices.as_chunks::<3>().0 {
-            // STL has one normal per triangle; the mesh's follow the curves.
-            let [a, b, c] = t.map(|i| m.positions[i as usize].map(f64::from));
-            for c in normalize(cross(sub(b, a), sub(c, a))) {
-                out.extend_from_slice(&(c as f32).to_le_bytes());
-            }
-            for &i in t {
-                for c in m.positions[i as usize] {
-                    out.extend_from_slice(&c.to_le_bytes());
+    out[..n].copy_from_slice(&tag.as_bytes()[..n]);
+    let mut earcut = earcut::Earcut::new();
+    for solid in &model.solids {
+        for face in 0..solid.faces.len() {
+            for t in solid.triangulate(face, &mut earcut) {
+                let corners = t.map(|i| solid.vertices[i as usize].map(|v| v as f32));
+                let [a, b, c] = corners.map(|p| p.map(f64::from));
+                let normal = normalize(cross(sub(b, a), sub(c, a))).map(|v| v as f32);
+                for value in normal.into_iter().chain(corners.into_iter().flatten()) {
+                    out.extend_from_slice(&value.to_le_bytes());
                 }
+                out.extend_from_slice(&[0, 0]);
             }
-            out.extend_from_slice(&[0, 0]);
         }
     }
+    let count = (out.len() - 84) / 50;
+    out[80..84].copy_from_slice(&(count as u32).to_le_bytes());
     out
 }

@@ -33,7 +33,7 @@ pub struct StepInfo {
 
 struct Writer {
     /// The ids of the products so far: programs that keep parts by their id need one each.
-    products: HashSet<String>,
+    products: super::Names,
     out: String,
     next: usize,
 }
@@ -138,25 +138,18 @@ fn hollows(s: &Solid, shells: Vec<Vec<usize>>) -> Vec<(Vec<usize>, Vec<Vec<usize
     let mut alone = Vec::new();
     for hollow in inner {
         let [lo, hi] = bounds(&hollow);
-        let mut around: Vec<usize> = (0..all.len())
-            .filter(|&i| {
-                let [a, b] = all[i].0;
-                (0..3).all(|k| a[k] <= lo[k] && hi[k] <= b[k])
-            })
-            .collect();
-        // The box of a frame is around what is in its opening too.
-        if around.len() > 1
-            && let Some(&corner) = hollow.first().and_then(|f| s.faces[*f].first())
-        {
-            let p = s.vertices[corner as usize];
-            around.retain(|&i| turns_around(s, &all[i].1, p) > 0.5);
-        }
+        // Even a single candidate can be a frame with the shell in its opening.
+        let p = s.vertices[s.faces[hollow[0]][0] as usize];
+        let around = (0..all.len()).filter(|&i| {
+            let [a, b] = all[i].0;
+            (0..3).all(|k| a[k] <= lo[k] && hi[k] <= b[k]) && turns_around(s, &all[i].1, p) > 0.5
+        });
         // Of pieces within each other's hollows, the innermost.
         let size = |i: usize| {
             let [a, b] = all[i].0;
             (0..3).map(|k| b[k] - a[k]).product::<f64>()
         };
-        let holder = (around.into_iter()).min_by(|&i, &j| size(i).total_cmp(&size(j)));
+        let holder = around.min_by(|&i, &j| size(i).total_cmp(&size(j)));
         match holder {
             Some(i) => all[i].2.push(hollow),
             None => alone.push(hollow),
@@ -179,7 +172,8 @@ fn turns_around(s: &Solid, faces: &[usize], p: P3) -> f64 {
         let under = l * m * n + dot(a, b) * n + dot(b, c) * l + dot(c, a) * m;
         2.0 * over.atan2(under)
     };
-    let triangles = faces.iter().flat_map(|f| s.face_triangles(*f));
+    let mut earcut = earcut::Earcut::new();
+    let triangles = faces.iter().flat_map(|f| s.triangulate(*f, &mut earcut));
     triangles.map(angle).sum::<f64>() / (4.0 * std::f64::consts::PI)
 }
 
@@ -211,7 +205,7 @@ fn file(
     name_of: impl Fn(Rgba) -> &'static str,
 ) -> String {
     let mut w = Writer {
-        products: HashSet::new(),
+        products: super::Names::default(),
         out: String::new(),
         next: 1,
     };
@@ -348,12 +342,10 @@ impl Product {
 }
 
 fn product(w: &mut Writer, name: &str, app: usize, pctx: usize) -> Product {
-    let mut id = name.to_owned();
-    let mut n = 2;
-    while !w.products.insert(id.clone()) {
-        id = format!("{name}_{n}");
-        n += 1;
-    }
+    // The same substitution as in text(), before checking for duplicate IDs.
+    let id = w
+        .products
+        .unique(name.replace(|c: char| c.is_ascii_control(), "_"));
     let product = w.add(format_args!(
         "PRODUCT({},{},'',(#{pctx}))",
         text(&id),
@@ -1036,25 +1028,30 @@ mod tests {
     use super::*;
     use crate::solid::Material;
 
-    #[test]
-    fn writes_a_box() {
-        let m = Model {
-            solids: vec![Solid::cuboid(
-                "body",
-                [0.1, 0.1, 0.1, 1.0],
-                Material::Body,
-                [0.0; 3],
-                [1.0; 3],
-            )],
+    fn one(solid: Solid, name: &str) -> String {
+        let model = Model {
+            solids: vec![solid],
             markings: Vec::new(),
         };
-        let s = write(
-            &m,
+        write(
+            &model,
             &StepInfo {
-                name: "box".into(),
+                name: name.to_owned(),
                 ..StepInfo::default()
             },
+        )
+    }
+
+    #[test]
+    fn writes_a_box() {
+        let block = Solid::cuboid(
+            "body",
+            [0.1, 0.1, 0.1, 1.0],
+            Material::Body,
+            [0.0; 3],
+            [1.0; 3],
         );
+        let s = one(block, "box");
         assert_eq!(s.matches("ADVANCED_FACE(").count(), 6);
         assert_eq!(s.matches("EDGE_CURVE(").count(), 12);
         assert_eq!(s.matches("VERTEX_POINT(").count(), 8);
@@ -1114,11 +1111,7 @@ mod tests {
             0.1,
             [true, false],
         );
-        let m = Model {
-            solids: vec![bar],
-            markings: Vec::new(),
-        };
-        let s = write(&m, &StepInfo::default());
+        let s = one(bar, "");
         // Six sides, eight rounded edges and four corners.
         assert_eq!(s.matches("PLANE(").count(), 6);
         assert_eq!(s.matches("CYLINDRICAL_SURFACE(").count(), 8);
@@ -1130,11 +1123,7 @@ mod tests {
     #[test]
     fn turned_and_moved_solids_keep_their_curves() {
         let kinds = |s: Solid| {
-            let model = Model {
-                solids: vec![s],
-                markings: Vec::new(),
-            };
-            let text = write(&model, &StepInfo::default());
+            let text = one(s, "");
             [
                 "PLANE(",
                 "CYLINDRICAL_SURFACE(",
@@ -1169,11 +1158,7 @@ mod tests {
 
         let post = Solid::cylinder("a", [0.5; 4], body, [1.0, 0.0, 0.0], 0.5, 2.0, 24);
         // A cylinder that lies down is written where it is.
-        let model = Model {
-            solids: vec![post.upright()],
-            markings: Vec::new(),
-        };
-        let text = write(&model, &StepInfo::default());
+        let text = one(post.upright(), "");
         assert!(text.contains("(1.,-2.,0.)"), "{text}");
     }
 
@@ -1208,7 +1193,6 @@ mod tests {
             f.reverse();
         }
         let mut solid = Solid::prism("body", [0.1, 0.1, 0.1, 1.0], body, &ring, 0.0, 5.0);
-        append(&mut solid, cube(4.0, 7.0, 1.0));
         append(&mut solid, hollow.clone());
         let sorted = |s: &Solid| {
             let found = hollows(s, shells(s));
@@ -1219,6 +1203,8 @@ mod tests {
             all.sort_by(|a, b| a.0.total_cmp(&b.0));
             all
         };
+        assert_eq!(sorted(&solid), [(-1.0, 0), (260.0, 0)]);
+        append(&mut solid, cube(4.0, 7.0, 1.0));
         assert_eq!(sorted(&solid), [(27.0, 1), (260.0, 0)]);
         // One that is in nothing is not lost.
         let mut loose = cube(20.0, 22.0, 0.0);
@@ -1235,6 +1221,7 @@ mod tests {
             ("XTAL-5032-2", ""),
             ("XTAL-5032-2", "body"),
             ("SOT-23", "pin_1"),
+            ("SOT-23", "pin\n1"),
         ] {
             let spec = Spec {
                 jedec: Some(id.to_owned()),
@@ -1249,7 +1236,7 @@ mod tests {
             let ids: Vec<&str> = (text.split("PRODUCT('").skip(1))
                 .filter_map(|p| p.split('\'').next())
                 .collect();
-            let different: HashSet<&&str> = ids.iter().collect();
+            let different: HashSet<&str> = ids.iter().copied().collect();
             assert!(ids.len() > 2, "{ids:?}");
             assert_eq!(different.len(), ids.len(), "{id} {name}: {ids:?}");
         }

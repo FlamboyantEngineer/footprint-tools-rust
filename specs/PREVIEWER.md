@@ -92,7 +92,8 @@ views between them. The docks and their widgets are those of rusty-components.
 
 ## 4. Dropped files
 
-- **FP-VIEW-4.1** A `.toml` or `.json` spec replaces the current one.
+- **FP-VIEW-4.1** A `.toml` or `.json` spec replaces the current one. A TOML comment that resembles a model
+  header does not override the spec extension.
 - **FP-VIEW-4.2** A PDF becomes a [draft](EXTRACTION.md), with "Spec" open and its notes in the
   properties.
 - **FP-VIEW-4.3** A STEP, IGES, VRML or STL file is placed on the footprint shown, in place of the generated

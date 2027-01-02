@@ -26,44 +26,32 @@ const FLAT: f64 = 5e-6;
 /// Area below which a triangle has no direction, mm2.
 const NO_AREA: f64 = 1e-9;
 
-/// A STEP model without its compression, which not every program reads in a library.
-fn plain(model: &Model3d) -> Result<Model3d, ModelError> {
+/// Unpack an embedded model and identify unknown formats by the file name or contents.
+/// An uncompressed file keeps its shared bytes. A model without embedded bytes stays as it is.
+///
+/// # Errors
+/// When the container cannot be unpacked or exceeds the reader's size limit.
+pub fn plain_model(model: &Model3d) -> Result<Model3d, ModelError> {
     let mut out = model.clone();
     if let ModelSource::Embedded { name, data } = &mut out.source {
         if is_packed(data) {
-            let step = unpack(data, MAX_INFLATED).map_err(|why| {
-                let detail = format!("{name} is not a STEP model: {why}");
+            let plain = unpack(data, MAX_INFLATED).map_err(|why| {
+                let detail = format!("{name} could not be unpacked: {why}");
                 ModelError::new(ModelReason::Unreadable, detail)
             })?;
-            *data = step.into();
+            *data = plain.into();
         }
-        // The bytes may already be plain even if the name says otherwise.
-        let plain = plain_name(name);
-        if plain != name.as_str() {
-            *name = plain.into_owned();
+        if out.format == ModelFormat::Unknown {
+            (*name, out.format) = known(name, data);
+        } else {
+            // The bytes may already be plain even if the name says otherwise.
+            let plain = plain_name(name);
+            if plain != name.as_str() {
+                *name = plain.into_owned();
+            }
         }
     }
     Ok(out)
-}
-
-/// A model whose entry does not say its format, unpacked and with the format that its contents tell.
-fn of_known_format(model: &Model3d) -> Option<Model3d> {
-    let ModelSource::Embedded { name, data } = &model.source else {
-        return None;
-    };
-    if model.format != ModelFormat::Unknown {
-        return None;
-    }
-    let data = unpack(data, MAX_INFLATED).ok()?;
-    let (name, format) = known(name, &data);
-    Some(Model3d {
-        source: ModelSource::Embedded {
-            name,
-            data: data.into(),
-        },
-        format,
-        ..model.clone()
-    })
 }
 
 /// The model as an embedded STEP file with its place and colours. A model that is a STEP file
@@ -79,11 +67,16 @@ fn of_known_format(model: &Model3d) -> Option<Model3d> {
 /// # Errors
 /// When the model is not embedded, or does not read as an IGES, VRML or STL model, or does not unpack.
 pub fn to_step(model: &Model3d) -> Result<(Model3d, Vec<Diagnostic>), ModelError> {
-    let known = of_known_format(model);
-    let model = known.as_ref().unwrap_or(model);
-    if model.format == ModelFormat::Step {
-        return Ok((plain(model)?, Vec::new()));
-    }
+    let unpacked;
+    let model = if matches!(model.format, ModelFormat::Step | ModelFormat::Unknown) {
+        unpacked = plain_model(model)?;
+        if unpacked.format == ModelFormat::Step {
+            return Ok((unpacked, Vec::new()));
+        }
+        &unpacked
+    } else {
+        model
+    };
     let ModelSource::Embedded { name, data } = &model.source else {
         return Err(ModelError::not_embedded());
     };

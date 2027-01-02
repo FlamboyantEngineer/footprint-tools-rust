@@ -589,10 +589,7 @@ pub(crate) fn slot(drill: &Drill) -> Option<HoleSlot> {
 }
 
 /// Refuses another size or shape for a pad with pieces of its own, which would not fit it any more.
-fn keeps_shape(before: &Pad, after: &Pad, has_areas: bool) -> Result<(), EditError> {
-    if before.size == after.size && before.shape == after.shape {
-        return Ok(());
-    }
+fn incompatible_shape(before: &Pad, has_areas: bool) -> Result<(), EditError> {
     let (reason, why) = if has_areas {
         (
             EditReason::ShapeOfItsOwn,
@@ -609,13 +606,13 @@ fn keeps_shape(before: &Pad, after: &Pad, has_areas: bool) -> Result<(), EditErr
     refuse(reason, format!("pad {}: {why}", before.number))
 }
 
-/// The drawing of an opening for a pad that may have another size, still at the place of `before`. Openings that do not
-/// follow a size were refused with the edit.
-fn with_size(opening: &Graphic, before: &Pad, after: &Pad) -> Graphic {
-    (before.size != after.size)
-        .then(|| pieces::resized(opening, before, after))
-        .flatten()
-        .unwrap_or_else(|| opening.clone())
+/// Resize an opening in its original frame before turning it with the pad.
+fn resize(opening: &mut Graphic, before: &Pad, after: &Pad) {
+    if before.size != after.size
+        && let Some(shape) = pieces::resized(opening, before, after)
+    {
+        opening.shape = shape;
+    }
 }
 
 /// The board before the edit, with what belongs to its pads.
@@ -651,6 +648,9 @@ impl<'a> Before<'a> {
     /// Checks that what belongs to pad `i` still fits `after`.
     fn keeps_shape(&self, i: usize, after: &Pad) -> Result<(), EditError> {
         let old = &self.board.pads[i];
+        if old.size == after.size && old.shape == after.shape {
+            return Ok(());
+        }
         let follows = |g: &Group| {
             g.openings.is_empty()
                 && g.zones.is_empty()
@@ -661,7 +661,7 @@ impl<'a> Before<'a> {
         if self.pieces.groups_of(i).all(follows) {
             return Ok(());
         }
-        keeps_shape(old, after, self.pieces.has_areas(i))
+        incompatible_shape(old, self.pieces.has_areas(i))
     }
 }
 
@@ -729,10 +729,9 @@ fn change_pads(
             motion.pad(&mut board.pads[k]);
         }
         for &k in &group.graphics {
-            board.graphics[k] = match group.pads.as_slice() {
-                [i] => with_size(&was.graphics[k], &was.pads[*i], &board.pads[*i]),
-                _ => was.graphics[k].clone(),
-            };
+            if let [i] = group.pads.as_slice() {
+                resize(&mut board.graphics[k], &was.pads[*i], &board.pads[*i]);
+            }
             motion.graphic(&mut board.graphics[k]);
         }
         for &k in &group.zones {
@@ -810,7 +809,7 @@ fn add_pad(added: &mut Board, new: &NewPad, before: &Before<'_>) -> Result<(), E
     if drilled.is_none() {
         before.keeps_shape(like, &pad)?;
         let motion = Motion::of(old, &pad);
-        let resized = pad.clone();
+        let copy = added.pads.len();
         added.pads.push(pad);
         for group in before.pieces.groups_of(like) {
             added.pads.extend(group.openings.iter().map(|&k| {
@@ -827,8 +826,9 @@ fn add_pad(added: &mut Board, new: &NewPad, before: &Before<'_>) -> Result<(), E
                 let mut drawing = Graphic {
                     id: None,
                     net: None,
-                    ..with_size(&was.graphics[k], old, &resized)
+                    ..was.graphics[k].clone()
                 };
+                resize(&mut drawing, old, &added.pads[copy]);
                 motion.graphic(&mut drawing);
                 drawing
             }));
@@ -1067,11 +1067,12 @@ pub fn apply_with_warnings(
     }
     if let Some(text) = &edit.description {
         // Altium's reader gives the description under both spellings.
-        let keys = ["description", "Description"];
-        let has = |k: &&str| component.properties.contains_key(*k);
-        let own: Vec<&str> = keys.iter().copied().filter(|k| has(k)).collect();
-        for key in if own.is_empty() { vec![keys[0]] } else { own } {
-            component.properties.insert(key.to_owned(), text.clone());
+        let properties = &mut component.properties;
+        if properties.contains_key("description") || !properties.contains_key("Description") {
+            properties.insert("description".into(), text.clone());
+        }
+        if let Some(value) = properties.get_mut("Description") {
+            value.clone_from(text);
         }
     }
     let gone = change_pads(&mut board, before, edit)?;

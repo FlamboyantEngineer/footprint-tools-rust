@@ -131,10 +131,8 @@ fn appended_shells_and_holes_reach_every_format() {
     assert_eq!(holes, [0, 1, 1]);
     // The holes are the appended faces' own: 1 and twice 12 mm² of ink.
     let mesh = ink.mesh();
-    let area: f64 = mesh
-        .indices
-        .as_chunks::<3>()
-        .0
+    let triangles = mesh.indices.as_chunks::<3>().0;
+    let area: f64 = triangles
         .iter()
         .map(|t| {
             let [a, b, c] = t.map(|k| mesh.positions[k as usize].map(f64::from));
@@ -142,6 +140,24 @@ fn appended_shells_and_holes_reach_every_format() {
         })
         .sum();
     assert!((area - 25.0).abs() < 1e-6, "{area}");
+    // STL writes the same corners in the same order, including faces with holes.
+    let model = Model {
+        solids: vec![ink],
+        markings: Vec::new(),
+    };
+    let bytes = stl::write(&model, "plate");
+    let count = u32::from_le_bytes(bytes[80..84].try_into().unwrap()) as usize;
+    assert_eq!(count * 3, mesh.indices.len());
+    assert_eq!(bytes.len(), 84 + 50 * count);
+    for (record, indices) in std::iter::zip(bytes[84..].as_chunks::<50>().0, triangles) {
+        let expected = indices.iter().flat_map(|&i| mesh.positions[i as usize]);
+        assert!(
+            record[12..48]
+                .iter()
+                .copied()
+                .eq(expected.flat_map(f32::to_le_bytes))
+        );
+    }
 }
 
 /// FP-BODY-1.9: legs that are flush with a side of their plate, or round, and two that overlap.

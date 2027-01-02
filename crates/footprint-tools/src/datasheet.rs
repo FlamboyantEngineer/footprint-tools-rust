@@ -50,7 +50,7 @@ pub fn document_number(cover: &str) -> Option<String> {
         let line = line.trim();
         let labelled = NUMBER_LABELS.iter().find_map(|label| {
             behind(line, label).find_map(|text| {
-                let text = text.trim_start_matches([' ', ':', '#']);
+                let text = text.trim_start_matches(|c: char| c.is_whitespace() || ":#".contains(c));
                 let code = first_code(text)?;
                 let is_code = |b: u8| b.is_ascii_alphanumeric() || b"._-/".contains(&b);
                 code.bytes().all(is_code).then_some(code)
@@ -101,15 +101,11 @@ pub fn revision(cover: &str) -> Option<String> {
             let long = long.is_some_and(|t| t.eq_ignore_ascii_case("ision"));
             let from = if long { &text["ision".len()..] } else { text };
             let mark = from.trim_start_matches(|c: char| c.is_whitespace() || ".:".contains(c));
-            // `REVIEW` is no label.
-            if mark.len() == from.len() && !mark.starts_with(|c: char| c.is_ascii_digit()) {
-                return None;
-            }
             let word = mark.split_whitespace().next()?;
             let word = word.trim_end_matches(|c: char| !c.is_ascii_alphanumeric());
             let label = line.len() - text.len() - "rev".len();
             let end = line.len() - mark.len() + word.len();
-            is_mark(word).then(|| line[label..end].to_owned())
+            is_mark(word, !long && mark.len() == from.len()).then(|| line[label..end].to_owned())
         });
         let marked = marked.or_else(|| Some(paged(line)?.1.to_owned()));
         marked.or_else(|| {
@@ -124,7 +120,11 @@ pub fn revision(cover: &str) -> Option<String> {
 /// Whether a word marks a revision: a number, a number with dots, or one to three capitals, also
 /// joined, as in `B`, `6`, `1.2` and `A02`. Analog Devices has `PrA` for a preliminary sheet, and
 /// Infineon a star in front of one or two capitals, as in `*K`.
-fn is_mark(word: &str) -> bool {
+fn is_mark(word: &str, touches_rev: bool) -> bool {
+    // REVIEW and REVAMP end in what looks like a three-letter revision.
+    if touches_rev && matches!(word, "IEW" | "AMP") {
+        return false;
+    }
     if let Some(letters) = word.strip_prefix('*') {
         return (1..=2).contains(&letters.len()) && letters.bytes().all(|b| b.is_ascii_uppercase());
     }
@@ -158,7 +158,7 @@ pub fn same_revision(a: &str, b: &str) -> bool {
             let rest = &text[label.len()..];
             // `Revo` is no label, and `RevB` is one with its mark.
             let end = rest.trim_end_matches(|c: char| !c.is_ascii_alphanumeric());
-            let is_label = !rest.starts_with(char::is_alphanumeric) || is_mark(end);
+            let is_label = !rest.starts_with(char::is_alphanumeric) || is_mark(end, label == "rev");
             (start.eq_ignore_ascii_case(label) && is_label).then_some(rest)
         };
         let word = (behind("revision").or_else(|| behind("rev"))).unwrap_or(text);
@@ -182,8 +182,8 @@ pub fn title_parts(header: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for line in header.lines() {
         let line = line.trim().trim_end_matches(',');
-        let parts: Vec<&str> = line.split(',').map(str::trim).collect();
-        if parts.len() < 2 || !parts.iter().all(|p| is_part(p)) {
+        let parts = line.split(',').map(str::trim);
+        if !line.contains(',') || !parts.clone().all(is_part) {
             continue;
         }
         for part in parts {
@@ -201,10 +201,11 @@ pub fn title_parts(header: &str) -> Vec<String> {
 pub fn ordering_codes(page: &str, models: &[String]) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
     let below = page.lines().skip_while(|line| !is_ordering_heading(line));
-    for line in below.filter(|line| !is_ordering_heading(line)) {
-        let list = line.contains(" and ") || line.contains(", ");
-        for word in (line.split_whitespace()).take(if list { usize::MAX } else { 1 }) {
-            let code = word.trim_matches([',', ';', ':', '(', ')']);
+    for line in below.skip(1).filter(|line| !is_ordering_heading(line)) {
+        let list = line.contains(" and ") || line.contains(',');
+        let words = line.split(',').flat_map(str::split_whitespace);
+        for word in words.take(if list { usize::MAX } else { 1 }) {
+            let code = word.trim_matches([';', ':', '(', ')']);
             let known = |m: &String| {
                 !m.is_empty()
                     && (code.get(..m.len())).is_some_and(|start| start.eq_ignore_ascii_case(m))
@@ -233,7 +234,7 @@ pub fn contains_code(text: &str, code: &str) -> bool {
         && text.match_indices(code).any(|(at, _)| {
             let mut behind = text[at + code.len()..].chars();
             let goes_on = match behind.next() {
-                Some('.') => behind.next().is_some_and(char::is_alphanumeric),
+                Some('.' | '#') => behind.next().is_some_and(char::is_alphanumeric),
                 next => next.is_some_and(joins),
             };
             !goes_on && text[..at].chars().next_back().is_none_or(|c| !joins(c))
@@ -254,6 +255,7 @@ mod tests {
             ),
             ("Document Number: 002-14826 Rev. *K", Some("002-14826")),
             ("DocID 025832, Rev 5", Some("025832")),
+            ("DocID\u{a0}025832", Some("025832")),
             ("The AX100-5 was revised - see page 3", None),
             ("Document number\u{2009}", None),
             ("\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}", None),
@@ -275,6 +277,8 @@ mod tests {
             ("DS8668 Rev 6, March 2020", "Rev 6"),
             ("Rev. C, 2021", "Rev. C"),
             ("Rev. PrA", "Rev. PrA"),
+            ("REVAMP under REVIEW\nRevB, 2021", "RevB"),
+            ("RevisionC3, 2021", "RevisionC3"),
             ("Revision History on page 40\nDS100 Rev. 1.2", "Rev. 1.2"),
             ("DS100 revised in 2020", "DS100 revised in 2020"),
         ] {
@@ -326,6 +330,7 @@ mod tests {
         assert!(!same_revision("Rev. C", "Rev. D"));
         assert!(!same_revision("Rev.", ""));
         assert!(!same_revision("Revo", "o"));
+        assert!(!same_revision("REVIEW", "IEW"));
         for (touching, mark) in [
             ("REV0", "0"),
             ("RevB", "Rev. B"),
@@ -355,12 +360,20 @@ mod tests {
             ["AX100A", "AX100C", "AX100DR", "AX200X", "ax200/NOPB"]
         );
         assert!(ordering_codes("AX100DR SOIC-8", &models).is_empty());
+        let list = ordering_codes("Ordering code\nAX100#PBF,AX200#TR", &models);
+        assert_eq!(
+            list,
+            BTreeSet::from(["AX100#PBF".to_owned(), "AX200#TR".to_owned()])
+        );
     }
 
     /// FP-SHEET-1.5
     #[test]
     fn a_code_is_found_only_as_a_whole() {
-        for text in ["ax100-q1 ax100a ax100.5 ax100/1 xax100 ax100+", ""] {
+        for text in [
+            "ax100-q1 ax100a ax100.5 ax100/1 xax100 ax100+ ax100#PBF",
+            "",
+        ] {
             assert!(!contains_code(text, "ax100"), "{text}");
         }
         for text in ["ax100", "the ax100.", "(ax100), ax100a", "ax100a ax100"] {

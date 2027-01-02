@@ -7,6 +7,38 @@ use footprint_tools::{Error, Generated, Pick, Settings, codes};
 
 const PICKS: [Pick; 3] = [Pick::Min, Pick::Nom, Pick::Max];
 
+/// FP-PIN-3.4, FP-PIN-3.5: a single box follows the same shape rules as a union.
+#[test]
+fn one_box_still_honors_its_corners() {
+    let one = "family = { type = 'custom' }\ndims = { A = 1, D = 5, E = 5 }\n\
+               [[pins.extra]]\nnumber = '1'\nboxes = [[-1,-1,1,1]]\nshape = 'circle'\ndrill = 0.4\n";
+    let pad = make(one);
+    assert_eq!(land(&pad, "1").shape, LandShape::RoundRect(0.125));
+    let custom = make(&format!("{one}corner_radii = [[-1,-1,0]]"));
+    let LandShape::Polygon(points) = &land(&custom, "1").shape else {
+        panic!("one square corner");
+    };
+    assert!(points.contains(&[-1.0, -1.0]));
+    assert!(!points.contains(&[1.0, 1.0]));
+}
+
+/// FP-PIN-3.10: even away from the axes the lead spans the copper under the mask.
+#[test]
+fn a_turned_lead_covers_the_whole_land() {
+    let made = make(
+        "family = { type = 'custom' }\ndims = { A = 1, D = 5, E = 5 }\n\
+                     [[pins.extra]]\nnumber = '1'\nsize = [2,1]\nrotation = 30\n\
+                     lead_height = 0.1\nmask_defined = 0.2",
+    );
+    let Lead::Prism { ring, .. } = &made.package.pins[0].leads[0] else {
+        panic!("a turned lead");
+    };
+    for (edge, expected) in ring.windows(2).zip(land(&made, "1").size) {
+        let [x, y] = [0, 1].map(|i| edge[1][i] - edge[0][i]);
+        assert!(near(x.hypot(y), expected));
+    }
+}
+
 fn land<'a>(g: &'a Generated, number: &str) -> &'a Land {
     let mut all = g.footprint.lands.iter();
     (all.find(|l| l.number == number)).unwrap_or_else(|| panic!("no land {number}"))

@@ -3,9 +3,7 @@
 use std::collections::BTreeMap;
 
 use crate::common::{bounds, make, make_at, near, outline, outline_at};
-use footprint_tools::{Dim, Pick, Spec, Table, generate, jedec, spec::Family};
-
-const PICKS: [Pick; 3] = [Pick::Min, Pick::Nom, Pick::Max];
+use footprint_tools::{Dim, Pick, Spec, generate, jedec, spec::Family};
 
 const SIDE_BRAZED: &str = "family = { type = 'dual_in_line', prefix = 'DIPC', pins = 16 }
 dims = { A = [2.16, 5.08], A1 = [0.64, 1.78], b = [0.38, 0.56], b1 = [1.14, 1.65], c = [0.23, 0.38], \
@@ -15,7 +13,7 @@ D = [19.81, 20.83], E1 = [7.11, 7.87], e = 2.54, eA = 7.62, L = [3.18, 5.08] }";
 #[test]
 fn leads_of_a_dip_are_beside_its_body() {
     for id in ["DIP-8", "DIP-28", "CDIP-14", "CDIP-40", "DIP-64"] {
-        for pick in PICKS {
+        for pick in Pick::ALL {
             let g = outline_at(id, pick);
             let (body, pin) = (bounds(&g, "body"), bounds(&g, "pin_1"));
             let row = if id == "DIP-64" { 22.86 } else { 7.62 };
@@ -30,7 +28,7 @@ fn leads_of_a_dip_are_beside_its_body() {
 #[test]
 fn half_leads_stay_within_the_body() {
     for id in ["DIP-8", "DIP-16", "CDIP-16", "CDIP-20"] {
-        for pick in PICKS {
+        for pick in Pick::ALL {
             let g = outline_at(id, pick);
             let (body, end, next) = (bounds(&g, "body"), bounds(&g, "pin_1"), bounds(&g, "pin_2"));
             assert!(end[1][1] < body[1][1] - 0.1, "{id} {pick:?}: {end:?}");
@@ -42,7 +40,7 @@ fn half_leads_stay_within_the_body() {
 /// FP-FAM-8.3: leads of a side-brazed body are flat against it, up to near its top.
 #[test]
 fn brazed_leads_are_on_the_sides() {
-    for pick in PICKS {
+    for pick in Pick::ALL {
         let g = make_at(SIDE_BRAZED, pick);
         let (body, pin, lid) = (bounds(&g, "body"), bounds(&g, "pin_1"), bounds(&g, "lid"));
         assert!(pin[1][2] > f64::midpoint(body[0][2], body[1][2]), "{pin:?}");
@@ -167,7 +165,7 @@ fn names_lead_to_the_registered_variation() {
     }
 }
 
-fn checked_table(o: &jedec::Outline, rows: &[&str]) -> Table {
+fn checked_row(o: &jedec::Outline, rows: &[&str], count: usize, end: &str) -> impl Fn(&str) -> f64 {
     let t = o.table();
     for &s in rows {
         if let Some(v) = t.get(s) {
@@ -175,7 +173,12 @@ fn checked_table(o: &jedec::Outline, rows: &[&str]) -> Table {
             assert!(ordered && v.minimum() > 0.0, "{} {s}: {v:?}", o.id);
         }
     }
-    t
+    // A half lead at each end of a DIP has no wide part outside.
+    let width = if t.get("b3").is_some() { "b" } else { end };
+    let nom = move |s: &str| t.get(s).map_or(0.0, Dim::nominal);
+    let span = nom("e") * (count as f64 - 1.0) + nom(width);
+    assert!(span < nom("D"), "{}: {span} of {}", o.id, nom("D"));
+    nom
 }
 
 /// FP-OUT-2.6: the rows of an outline are in order, and its leads fit its body.
@@ -186,12 +189,12 @@ fn leads_of_every_dual_in_line_outline_fit_its_body() {
         let Family::DualInLine { pins, .. } = o.family() else {
             continue;
         };
-        let t = checked_table(o, &["A", "A1", "A2", "b", "b1", "c", "D", "E1", "L"]);
-        let nom = |s: &str| t.get(s).map_or(0.0, Dim::nominal);
-        // Half leads at the ends have nothing of their wide part outside.
-        let end = if t.get("b3").is_some() { "b" } else { "b1" };
-        let span = nom("e") * (pins as f64 / 2.0 - 1.0) + nom(end);
-        assert!(span < nom("D"), "{}: {span} of {}", o.id, nom("D"));
+        let nom = checked_row(
+            o,
+            &["A", "A1", "A2", "b", "b1", "c", "D", "E1", "L"],
+            pins / 2,
+            "b1",
+        );
         assert!(
             nom("E1") < nom("eA") + 5.1 && nom("b") < nom("e"),
             "{}",
@@ -264,10 +267,12 @@ fn leads_and_hole_of_every_flanged_outline_fit() {
         let Family::Flange { pins, .. } = o.family() else {
             continue;
         };
-        let t = checked_table(o, &["A", "A2", "b", "b1", "b2", "c", "D", "D2", "H", "Q"]);
-        let nom = |s: &str| t.get(s).map_or(0.0, Dim::nominal);
-        let span = nom("e") * (pins as f64 - 1.0) + nom("b");
-        assert!(span < nom("D"), "{}: {span}", o.id);
+        let nom = checked_row(
+            o,
+            &["A", "A2", "b", "b1", "b2", "c", "D", "D2", "H", "Q"],
+            pins,
+            "b",
+        );
         assert!(nom("D2") < nom("D") && nom("A2") < nom("A"), "{}", o.id);
         assert!(nom("Q") + nom("c") < nom("A"), "{}", o.id);
         assert!(nom("P") / 2.0 <= nom("Q1"), "{}", o.id);

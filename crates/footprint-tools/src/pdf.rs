@@ -143,20 +143,37 @@ pub struct PageText {
     pub drawn: String,
 }
 
+/// The text with single blanks between its words.
+pub fn single_spaced(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for word in text.split_whitespace() {
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(word);
+    }
+    out
+}
+
 impl PageText {
     /// Whether the page has no text, as when it is scanned.
     pub fn is_empty(&self) -> bool {
         self.rows.trim().is_empty() && self.drawn.trim().is_empty()
     }
 
+    /// The text in drawing order first, then in rows if that gives a different reading.
+    pub fn text_orders(&self) -> impl Iterator<Item = &str> {
+        std::iter::once(self.drawn.as_str())
+            .chain((self.rows != self.drawn).then_some(self.rows.as_str()))
+    }
+
     /// Whether the page says `quote`, in either order, whatever the blanks and line ends are.
     pub fn contains(&self, quote: &str) -> bool {
-        let plain = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
-        let quote = plain(quote);
+        let quote = single_spaced(quote);
         !quote.is_empty()
-            && [&self.rows, &self.drawn]
-                .iter()
-                .any(|t| plain(t).contains(&quote))
+            && self
+                .text_orders()
+                .any(|t| single_spaced(t).contains(&quote))
     }
 }
 

@@ -51,9 +51,12 @@ impl Drop for Folder {
     }
 }
 
-/// Runs the program in `dir`.
-pub fn fptool(dir: &Path, args: &[&str]) -> Output {
+pub fn command(dir: &Path, args: &[&str]) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_fptool"));
     command.current_dir(dir).args(args);
-    command.output().expect("runs")
+    command
+}
+
+pub fn fptool(dir: &Path, args: &[&str]) -> Output {
+    command(dir, args).output().expect("runs")
 }

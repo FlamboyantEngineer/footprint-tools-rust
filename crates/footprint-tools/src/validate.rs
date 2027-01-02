@@ -5,7 +5,7 @@
 mod numbers;
 
 use crate::Error;
-use crate::dim::{Dim, Pick, Table};
+use crate::dim::{Dim, Pick};
 use crate::family::{Dims, Raw, Slot};
 use crate::package::{Body, BodyKind, Land, LandShape, NO_RING, Pin};
 use crate::spec::{BodyOptions, CustomPad, Family, Pin1Mark, PinMap, Settings, Spec};
@@ -54,38 +54,23 @@ fn field<T>(at: impl Into<String>, message: String) -> Result<T, Error> {
 }
 
 /// Checks a spec whose family, table (in millimetres) and pin map are resolved.
-pub(crate) fn spec(
-    spec: &Spec,
-    family: &Family,
-    table: &Table,
-    pins: &PinMap,
-) -> Result<(), Error> {
+pub(crate) fn spec(spec: &Spec, dims: &Dims) -> Result<(), Error> {
+    let (family, table, pins) = (dims.family, dims.table, &spec.pins);
     counts(family, pins)?;
     family.check_prefix()?;
-    // Every number of the spec, whatever field it is in.
-    let resolved = Spec {
-        dims: table.clone(),
-        pins: pins.clone(),
-        ..spec.clone()
-    };
-    numbers::check(&resolved)?;
-    let dims = Dims {
-        table,
-        aliases: &spec.aliases,
-        family,
-        form: spec.form(),
-    };
-    for symbol in family.reads(spec.form()).map(|row| row.symbol) {
-        if let Some(d) = dims.get(symbol) {
-            let at = path_of(spec, symbol);
-            row(&at, &at, &d, least_of(family, symbol))?;
+    numbers::check(spec)?;
+    for symbol in family.reads(dims.form).map(|row| row.symbol) {
+        let name = spec.aliases.get(symbol).map_or(symbol, String::as_str);
+        if let Some(d) = table.get(name) {
+            let at = format!("dims.{name}");
+            row(&at, &at, d, least_of(family, symbol))?;
         }
     }
     // Bottom terminals, which extra pads of any family can have, are as thick as `A3`.
     let terminals = pins.extra.iter().any(|p| !p.terminals.is_empty());
     let a3 = spec.aliases.get("A3").map_or("A3", String::as_str);
     if let (true, Some(d)) = (terminals, table.get(a3)) {
-        let at = path_of(spec, "A3");
+        let at = format!("dims.{a3}");
         row(&at, &at, d, MIN_LENGTH)?;
     }
     let named = |at: &str, name: &str, v: Option<f64>, least: f64| match v {

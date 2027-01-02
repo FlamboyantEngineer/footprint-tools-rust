@@ -308,25 +308,45 @@ impl Spec {
     /// # Errors
     /// [`Error::UnknownOutline`], or [`Error::NoFamily`].
     pub fn resolved(&self) -> Result<(spec::Family, Table, spec::PinMap), Error> {
-        let mut table = self.dims.to_mm(self.units);
-        let mut family = self.family.clone();
-        let mut pins = self.pins.clone();
-        if let Some(id) = &self.jedec {
-            let o = jedec::find(id).ok_or_else(|| Error::UnknownOutline(id.clone()))?;
-            // A datasheet table names its rows under its own symbols: map them back before
-            // filling, so an aliased row is not filled twice.
-            let rows = o.table();
-            // The rows without an alias keep their names, and only then the others get theirs: the
-            // aliases of a turned drawing swap two symbols.
-            let mut defaults = rows.clone();
-            defaults.0.retain(|s, _| !self.aliases.contains_key(s));
-            for (family_sym, sheet_sym) in &self.aliases {
-                if let Some(d) = rows.get(family_sym) {
-                    defaults.0.entry(sheet_sym.clone()).or_insert(*d);
+        let (mut table, mut pins) = (self.dims.clone(), self.pins.clone());
+        let (family, _) = self.resolve_into(&mut table, &mut pins)?;
+        Ok((family, table, pins))
+    }
+
+    /// Resolve the table and pin map in the caller's copy. Generation also needs the outline
+    /// for its form, colours, tags and body settings.
+    fn resolve_into(
+        &self,
+        table: &mut Table,
+        pins: &mut spec::PinMap,
+    ) -> Result<(spec::Family, Option<&'static jedec::Outline>), Error> {
+        table.convert_to_mm(self.units);
+        let outline = self
+            .jedec
+            .as_ref()
+            .map(|id| jedec::find(id).ok_or_else(|| Error::UnknownOutline(id.clone())))
+            .transpose()?;
+        let family = self
+            .family
+            .as_ref()
+            .or_else(|| outline.map(|o| &o.family))
+            .ok_or(Error::NoFamily)?;
+        if let Some(o) = outline {
+            let mut defaults = o.table();
+            // Read the aliases before changing the table: a turned drawing can swap two symbols.
+            if !self.aliases.is_empty() {
+                let renamed: Vec<_> = self
+                    .aliases
+                    .iter()
+                    .filter_map(|(symbol, name)| Some((name, *defaults.get(symbol)?)))
+                    .collect();
+                defaults.0.retain(|s, _| !self.aliases.contains_key(s));
+                for (name, d) in renamed {
+                    defaults.0.entry(name.clone()).or_insert(d);
                 }
             }
             table.fill_from(&defaults);
-            if family.is_none() || family == Some(o.family()) {
+            if family == &o.family {
                 let base = o.pins();
                 // A list of every position's number says which are empty too.
                 if pins.missing.is_empty() && pins.numbers.is_empty() {
@@ -345,7 +365,7 @@ impl Spec {
                 if pins.numbers.is_empty() {
                     pins.numbers = base.numbers;
                 }
-                pins.exposed.number = pins.exposed.number.or(base.exposed.number);
+                pins.exposed.number = pins.exposed.number.take().or(base.exposed.number);
                 if pins.extra.is_empty() {
                     let row = |symbol: &str| {
                         let name = self.aliases.get(symbol).map_or(symbol, String::as_str);
@@ -363,13 +383,9 @@ impl Spec {
                     own.lead_offset = own.lead_offset.or(v.lead_offset);
                 }
             }
-            if family.is_none() {
-                family = Some(o.family());
-            }
         }
-        let family = family.ok_or(Error::NoFamily)?;
         // The four lands of a block at a right angle are one piece of metal.
-        let block = matches!(&family, spec::Family::Standoff { .. }) && family.positions() > 1;
+        let block = matches!(family, spec::Family::Standoff { .. }) && family.positions() > 1;
         if block && pins.merge.is_empty() && pins.numbers.is_empty() && pins.rename.is_empty() {
             pins.merge.push(spec::Merge {
                 pins: (1..=family.positions()).map(|i| i.to_string()).collect(),
@@ -377,7 +393,7 @@ impl Spec {
                 ..spec::Merge::default()
             });
         }
-        Ok((family, table, pins))
+        Ok((family.clone(), outline))
     }
 }
 
@@ -434,10 +450,14 @@ impl Spec {
     /// a custom package always do, those of a grid, a tab or holes never, and others with
     /// [`footprint.drawn`](spec::FootprintOptions::drawn).
     pub fn lands_are_drawn(&self) -> bool {
-        let family = self.family.clone().or_else(|| {
-            let outline = jedec::find(self.jedec.as_ref()?)?;
-            Some(outline.family())
-        });
+        let family = self
+            .family
+            .as_ref()
+            .or_else(|| Some(&jedec::find(self.jedec.as_ref()?)?.family));
+        self.drawn_for(family)
+    }
+
+    fn drawn_for(&self, family: Option<&spec::Family>) -> bool {
         match family {
             Some(spec::Family::Custom { .. }) => true,
             Some(family) if !family.takes_drawn_lands() => false,
@@ -572,17 +592,19 @@ pub fn generate_with(
     values: &BTreeMap<String, String>,
     settings: &Settings,
 ) -> Result<Generated, Error> {
-    let (family, table, pinmap) = spec.resolved()?;
-    validate::spec(spec, &family, &table, &pinmap)?;
-    validate::settings(settings)?;
+    let mut resolved = spec.clone();
+    let (family, built_in) = spec.resolve_into(&mut resolved.dims, &mut resolved.pins)?;
     let dims = family::Dims {
-        table: &table,
+        table: &resolved.dims,
         aliases: &spec.aliases,
         family: &family,
-        form: spec.form(),
+        form: spec.body.form.or_else(|| built_in.and_then(|o| o.form)),
     };
+    validate::spec(&resolved, &dims)?;
+    validate::settings(settings)?;
+    let pinmap = &resolved.pins;
     // What a drawing gives does not change with the density level.
-    let drawn = spec.lands_are_drawn();
+    let drawn = spec.drawn_for(Some(&family));
     let density = spec.footprint.ipc.density.unwrap_or(if drawn {
         ipc::Density::default()
     } else {
@@ -595,9 +617,8 @@ pub fn generate_with(
     };
     let polarized = spec.polarized.unwrap_or_else(|| family.polarized());
     let bands = resistor_bands(spec, &family, values)?;
-    let built_in = spec.jedec.as_ref().and_then(|id| jedec::find(id));
-    let mut body = spec.body.clone();
-    let cut = built_in.as_ref().and_then(|o| o.chamfer);
+    let mut body = resolved.body;
+    let cut = built_in.and_then(|o| o.chamfer);
     body.pin1_chamfer = body.pin1_chamfer.or(cut);
     let bare = matches!(family, spec::Family::Custom { .. });
     if body.at.is_some() && !bare {
@@ -610,15 +631,15 @@ pub fn generate_with(
         // A body with terminals under it has upright sides.
         body.draft = body.draft.or(Some(0.0));
     }
-    let exit = built_in.as_ref().and_then(|o| o.lead_exit);
+    let exit = built_in.and_then(|o| o.lead_exit);
     body.lead_exit = body.lead_exit.or(exit);
-    let corner = built_in.as_ref().and_then(|o| o.cut_corner);
+    let corner = built_in.and_then(|o| o.cut_corner);
     body.cut_corner = body.cut_corner.or(corner);
     // A family without one says so in a note.
     let no_pad = spec::ExposedPad::default();
     let opts = family::Options {
         bands: &bands,
-        form: spec.form(),
+        form: dims.form,
         ipc: &ipc,
         drawn: spec.footprint.drawn.as_ref(),
         body: &body,
@@ -632,26 +653,26 @@ pub fn generate_with(
         settings,
         through: &spec.footprint.through,
         polarized,
-        listed: built_in.is_some_and(|o| o.family() == family),
+        listed: built_in.is_some_and(|o| o.family == family),
     };
     let mut raw = family::generate(&family, &dims, pick, &opts)?;
     match family {
-        spec::Family::Tab { .. } => family::cut_leads(&mut raw, &pinmap, &dims, pick),
+        spec::Family::Tab { .. } => family::cut_leads(&mut raw, pinmap, &dims, pick),
         spec::Family::Header { .. } | spec::Family::DualInLine { .. } => {
-            family::block_openings(&mut raw, &pinmap);
+            family::block_openings(&mut raw, pinmap);
         }
         _ => {}
     }
     // Bottom terminals are inside the body, as those of a no-lead family are.
     let a3 = spec.aliases.get("A3").map_or("A3", String::as_str);
-    let terminal = (table.get(a3).map_or(0.2, |a3| a3.pick(pick))).min(raw.body.z1 * 0.9);
+    let terminal = (dims.table.get(a3).map_or(0.2, |a3| a3.pick(pick))).min(raw.body.z1 * 0.9);
     let widened = (pinmap.overrides.values()).any(|o| o.lead_width.is_some());
     let usual = if widened {
         Some(family::generate(&family, &dims, Pick::Nom, &opts)?)
     } else {
         None
     };
-    let (pins, joined) = pinmap::apply(&raw, usual.as_ref(), &pinmap, pick, terminal, settings)?;
+    let (pins, joined) = pinmap::apply(&raw, usual.as_ref(), pinmap, pick, terminal, settings)?;
     if pins.is_empty() && !matches!(family, spec::Family::Custom { .. }) {
         return Err(Error::Invalid("the package has no pads".into()));
     }
@@ -662,7 +683,7 @@ pub fn generate_with(
         validate::own_pads(spec, &raw.body, pick, &pinmap.extra, &pins)?;
     }
     if !drawn {
-        let kept = pinmap::present(&raw, &pinmap).map(|(_, slot)| slot);
+        let kept = pinmap::present(&raw, pinmap).map(|(_, slot)| slot);
         validate::contacts_on_body(&family, &raw.body, kept)?;
     }
     // The exposed pad is one of them, and so is an extra pad called `EP`.
@@ -700,16 +721,16 @@ pub fn generate_with(
             && spec.body.marking_direction.unwrap_or(settings.markings)
                 == spec::MarkingDirection::Along,
         pitch: raw.pitch,
-        removed_pin1: removed_pin1(&family, &raw, &pinmap),
+        removed_pin1: removed_pin1(&family, &raw, pinmap),
     };
-    let palette = palette(spec, &family, built_in);
+    let palette = palette(spec, &dims, built_in);
     let leads = model::leads(&package, palette)?;
     let mut notes = notes(spec, &family, opts.form, raw.shortened, settings);
     notes.extend(raw.notes.iter().cloned());
-    notes.extend(pinmap::misnamed(&raw, &pinmap, &spec.pins));
+    notes.extend(pinmap::misnamed(&raw, pinmap, &spec.pins));
     notes.extend(joined);
     notes.extend(pinmap::overlaps(&package));
-    let present = pinmap::present(&raw, &pinmap).count();
+    let present = pinmap::present(&raw, pinmap).count();
     // The footprint outlines the largest body.
     let largest = if pick == Pick::Max {
         raw
@@ -733,7 +754,7 @@ pub fn generate_with(
     } else {
         ipc_name.clone()
     };
-    let mut description = spec.description.clone();
+    let mut description = resolved.description;
     if description.is_empty() {
         description = if drawn {
             format!("{ipc_name}, lands as drawn")
@@ -745,9 +766,9 @@ pub fn generate_with(
             format!("{ipc_name}, IPC-7352 density level {density:?}{heels}")
         };
     }
-    let mut tags = spec.footprint.tags.clone();
-    if let Some(j) = &spec.jedec {
-        tags.push(jedec::find(j).map_or_else(|| j.clone(), |o| o.id.clone()));
+    let mut tags = resolved.footprint.tags;
+    if let Some(j) = built_in {
+        tags.push(j.id.clone());
     }
     let smallest;
     let draw = footprint::DrawOptions {
@@ -1030,9 +1051,9 @@ fn resistance_code(
         .ok_or_else(|| Error::field(RESISTANCE, format!("no resistor code exists for {text}")))
 }
 
-fn palette(spec: &Spec, family: &spec::Family, own: Option<&jedec::Outline>) -> model::Palette {
+fn palette(spec: &Spec, dims: &family::Dims, own: Option<&jedec::Outline>) -> model::Palette {
     // Metal cases are plated all over.
-    let form = spec.form();
+    let (family, form) = (dims.family, dims.form);
     let gold_case = form == Some(spec::Form::MetalCase);
     let c = |o: &Option<spec::Color>| o.as_ref().and_then(spec::Color::rgba);
     let own = own.and_then(|o| o.color);
