@@ -1,8 +1,8 @@
 //! What a run may write, and calls that go wrong.
 
-use crate::fixture::fptool;
+use crate::fixture::{command, fptool};
 use std::path::Path;
-use std::process::{Command, Output, Stdio};
+use std::process::{Output, Stdio};
 
 use ecad_model::board::ModelFormat;
 
@@ -101,6 +101,23 @@ fn no_output_replaces_the_spec() {
         refused(&dir, &run, name.rsplit('/').next().expect("a name"));
         std::fs::write(dir.join(name), made).expect("writes");
     }
+}
+
+/// FP-CLI-2.8: two outputs may also be links to each other.
+#[cfg(unix)]
+#[test]
+fn linked_outputs_cannot_overwrite_each_other() {
+    let dir = folder("linked-outputs");
+    std::fs::write(dir.join("a.toml"), "jedec = \"0603\"\nname = \"X\"\n").expect("writes");
+    let svg = dir.join("X.svg");
+    let report = dir.join("X.json");
+    std::fs::write(&svg, "keep").expect("writes");
+    let args = ["generate", "a.toml", "--format", "svg,json"];
+    std::fs::hard_link(&svg, &report).expect("links");
+    refused(&dir, &args, "two different files");
+    std::fs::remove_file(&report).expect("unlinks");
+    std::os::unix::fs::symlink("X.svg", report).expect("links");
+    refused(&dir, &args, "two different files");
 }
 
 /// FP-CLI-2.9: the same file by another name.
@@ -316,14 +333,18 @@ fn a_byte_order_mark_is_no_part_of_a_spec() {
     assert!(out.status.success(), "{out:?}");
 }
 
-/// FP-CLI-4.1, FP-CLI-5.1
-#[test]
-fn one_input_where_one_is_meant() {
-    let dir = folder("one");
+fn table_and_spec(dir: &Path) {
     let table = "SOIC 8-PIN, MILLIMETERS\nSYMBOL  MIN   NOM   MAX\nA       1.35  1.55  1.75\n\
                  e             1.27\n";
     std::fs::write(dir.join("t.txt"), table).expect("writes");
     std::fs::write(dir.join("a.toml"), "jedec = \"0603\"\n").expect("writes");
+}
+
+/// FP-CLI-4.1, FP-CLI-5.1
+#[test]
+fn one_input_where_one_is_meant() {
+    let dir = folder("one");
+    table_and_spec(&dir);
     refused(
         &dir,
         &["parts", "--jedec", "0603", "--jedec", "0402"],
@@ -375,9 +396,10 @@ fn an_argument_that_is_not_utf8_is_an_error() {
     use std::os::unix::ffi::OsStrExt as _;
     let dir = folder("latin");
     let name = std::ffi::OsStr::from_bytes(b"caf\xe9.toml");
-    let mut command = Command::new(env!("CARGO_BIN_EXE_fptool"));
-    let out = command.current_dir(&dir).arg("generate").arg(name).output();
-    let out = out.expect("runs");
+    let out = command(&dir, &["generate"])
+        .arg(name)
+        .output()
+        .expect("runs");
     assert_eq!(out.status.code(), Some(1), "{out:?}");
     assert!(said(&out).starts_with("fptool: the argument"), "{out:?}");
 }
@@ -386,13 +408,9 @@ fn an_argument_that_is_not_utf8_is_an_error() {
 #[test]
 fn a_closed_output_stops_nothing() {
     let dir = folder("closed");
-    std::fs::write(dir.join("a.toml"), "jedec = \"0603\"\n").expect("writes");
-    let table = "SOIC 8-PIN, MILLIMETERS\nSYMBOL  MIN   NOM   MAX\nA       1.35  1.55  1.75\n\
-                 e             1.27\n";
-    std::fs::write(dir.join("t.txt"), table).expect("writes");
+    table_and_spec(&dir);
     let run = |args: &[&str], errors: bool| {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_fptool"));
-        command.current_dir(&dir).args(args);
+        let mut command = command(&dir, args);
         command.stdout(Stdio::piped()).stderr(Stdio::piped());
         let mut child = command.spawn().expect("runs");
         drop(child.stdout.take());
@@ -424,8 +442,10 @@ fn a_closed_output_stops_nothing() {
 #[test]
 fn an_output_that_cannot_be_written_is_an_error() {
     let full = std::fs::File::create("/dev/full").expect("opens");
-    let mut command = Command::new(env!("CARGO_BIN_EXE_fptool"));
-    let out = command.arg("list").stdout(full).output().expect("runs");
+    let out = command(Path::new("."), &["list"])
+        .stdout(full)
+        .output()
+        .expect("runs");
     assert_eq!(out.status.code(), Some(1), "{out:?}");
     assert!(said(&out).contains("standard output"), "{out:?}");
 }

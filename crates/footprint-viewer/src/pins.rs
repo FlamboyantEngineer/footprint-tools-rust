@@ -25,6 +25,8 @@ pub(crate) struct Pins {
     pub view: Option<Arc<View>>,
     /// The numbers of the selected pins.
     pub selected: BTreeSet<String>,
+    /// The pads to emphasize in the 2D view.
+    pub highlight: Highlight,
     /// The pin under the pointer in the last frame, and the one in this frame so far.
     hovered: Option<String>,
     next: Option<String>,
@@ -54,16 +56,15 @@ impl Pins {
         self.board = board;
         self.view = view;
         self.drawn = None;
+        self.hovered = None;
+        self.update_highlight();
     }
 
-    /// What the 2D view has to emphasize.
-    pub(crate) fn highlight(&self) -> Highlight {
+    /// Only scan all pads when the board, selection or hovered pin changes.
+    fn update_highlight(&mut self) {
         let lit: Vec<String> = self.selected.iter().chain(&self.hovered).cloned().collect();
         let pads = ecad::pads_for_pins(&self.board, &lit);
-        Highlight {
-            selected: pads.into_iter().map(Owner::Pad).collect(),
-            ..Highlight::default()
-        }
+        self.highlight.selected = pads.into_iter().map(Owner::Pad).collect();
     }
 
     /// The styles of the pins as they are selected and pointed at.
@@ -72,17 +73,19 @@ impl Pins {
         if self.through {
             styles.body = Style::faded(THROUGH);
         }
-        let hovered = self.hovered.iter().map(|n| (n, STRENGTH[1]));
-        let selected = self.selected.iter().map(|n| (n, STRENGTH[0]));
-        for (number, strength) in hovered.chain(selected) {
-            let style = Style::tint(SELECTED, strength);
-            styles.pins.insert(number.clone(), style);
+        if let Some(number) = &self.hovered {
+            styles
+                .pins
+                .insert(number.clone(), Style::tint(SELECTED, STRENGTH[1]));
         }
-        if self.by_class && !self.selected.is_empty() {
+        let selected = if self.by_class && !self.selected.is_empty() {
             styles.others = Style::faded(THROUGH);
-            for number in &self.selected {
-                styles.pins.insert(number.clone(), Style::default());
-            }
+            Style::default()
+        } else {
+            Style::tint(SELECTED, STRENGTH[0])
+        };
+        for number in &self.selected {
+            styles.pins.insert(number.clone(), selected);
         }
         styles
     }
@@ -164,22 +167,19 @@ impl Pins {
 
     /// Selects the pin alone, or with the others when `additive`. Again, it is no longer selected.
     fn click(&mut self, pin: Option<String>, additive: bool) {
-        let alone = self.selected.len() == 1;
-        let Some(pin) = pin else {
-            if !additive {
-                self.selected.clear();
+        if additive {
+            let Some(pin) = pin else { return };
+            if !self.selected.remove(&pin) {
+                self.selected.insert(pin);
             }
-            return;
-        };
-        let had = self.selected.contains(&pin);
-        if !additive {
-            self.selected.clear();
-        }
-        if had && (additive || alone) {
-            self.selected.remove(&pin);
         } else {
-            self.selected.insert(pin);
+            let alone = self.selected.len() == 1 && self.selected.first() == pin.as_ref();
+            self.selected.clear();
+            if !alone {
+                self.selected.extend(pin);
+            }
         }
+        self.update_highlight();
     }
 
     /// Ends the frame of both views.
@@ -187,6 +187,7 @@ impl Pins {
         let next = self.next.take();
         if next != self.hovered {
             self.hovered = next;
+            self.update_highlight();
             ctx.request_repaint();
         }
     }

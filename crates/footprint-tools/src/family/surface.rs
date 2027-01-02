@@ -1,6 +1,6 @@
 //! Surface-mount families other than chips, gull wings, no-lead packages and balls.
 
-use super::apart::{NOISE, Row, not_zero, too_large};
+use super::apart::{NOISE, neighbours, not_zero};
 use super::castellated::{self, Bite};
 use super::forms::{PARTS, Place, bar, block, part, two_ends};
 use super::lamps;
@@ -116,8 +116,7 @@ pub(super) fn can(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Raw
     let crystal = prefix.starts_with("XTAL");
     let gap = l.nominal() - 2.0 * foot.nominal();
     if gap > bx.nominal() - NOISE {
-        return too_large(
-            d,
+        return d.refuse(
             "L",
             format!(
                 "the terminals begin {gap:.3} mm apart, outside a base of {:.3} mm (E)",
@@ -132,7 +131,7 @@ pub(super) fn can(d: &Dims, pick: Pick, o: &Options, prefix: &str) -> Result<Raw
             "a can of {:.3} mm is wider than its base, {least:.3} mm",
             round.nominal()
         );
-        return too_large(d, "D1", text);
+        return d.refuse("D1", text);
     }
     let c = d.or("c", Dim::range(0.1, 0.2)).pick(pick);
     let z0 = d.or("A1", Dim::basic(0.0)).pick(pick).max(c / 2.0);
@@ -564,20 +563,19 @@ fn under_body(d: &Dims, places: &[([f64; 2], (Dim, Dim))]) -> Result<(), Error> 
                      {:.3} mm",
                     half[k]
                 );
-                return too_large(d, row, text);
+                return d.refuse(row, text);
             }
         }
     }
     let pitch = d.get("e1").map(|v| v.nominal());
     let count = places.len().div_ceil(2);
-    Row { d, count }.neighbours("b", pitch)?;
+    neighbours(d, count, pitch)?;
     for (i, (p, a)) in places.iter().enumerate() {
         for (q, b) in &places[..i] {
             let [x, y] =
                 [0, 1].map(|k| (p[k] - q[k]).abs() - f64::midpoint(size(a)[k], size(b)[k]));
             if x.max(y) < NOISE {
-                return too_large(
-                    d,
+                return d.refuse(
                     "L",
                     format!(
                         "terminals {:.3} and {:.3} mm long meet under the body",
@@ -1758,7 +1756,7 @@ pub(super) fn tab(
             bx.nominal() + out.nominal(),
             d.key("E1")
         );
-        return too_large(d, "E", message);
+        return d.refuse("E", message);
     }
     let c = d.or("c", Dim::range(0.4, 0.6));
     let gull = Ipc::new(LeadFamily::GullWing, o.ipc);

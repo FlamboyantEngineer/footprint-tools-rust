@@ -50,8 +50,7 @@ const MAX_PAGE_TEXT: usize = 1_000_000;
 
 impl Turn {
     /// The direction and its unit vector, for a vector along the text, y down.
-    fn of(along: Vec2) -> (Self, Vec2) {
-        let u = along / along.hypot();
+    fn of(u: Vec2) -> (Self, Vec2) {
         if u.y.abs() <= LEAN {
             if u.x > 0.0 {
                 (Self::Upright, Vec2::new(1.0, 0.0))
@@ -121,15 +120,20 @@ impl Collector {
     /// The text line by line: the upright text, then what is turned.
     pub(super) fn rows(&self) -> String {
         let turns = [Turn::Upright, Turn::Up, Turn::Down, Turn::UpsideDown];
-        let text = turns.map(|turn| {
+        let mut text = String::new();
+        for turn in turns {
             let page = Page {
                 words: words(&self.chars, turn),
                 ..Page::default()
             };
-            page.text()
-        });
-        let text: Vec<String> = text.into_iter().filter(|t| !t.is_empty()).collect();
-        text.join("\n")
+            if text.is_empty() {
+                text = page.text();
+            } else if !page.words.is_empty() {
+                text.push('\n');
+                text.push_str(&page.text());
+            }
+        }
+        text
     }
 
     /// The text in the order the file draws it.
@@ -259,8 +263,14 @@ impl Device<'_> for Collector {
             // Glyph space has 1000 units per em.
             let size = Vec2::new(across_x, across_y).hypot() * 1000.0;
             let along = Vec2::new(a, b);
+            let scale = along.hypot();
             let origin = t * Point::ZERO;
-            if !(size > 0.0 && along.hypot() > 0.0 && size.is_finite() && origin.is_finite()) {
+            if !(size > 0.0
+                && scale > 0.0
+                && scale.is_finite()
+                && size.is_finite()
+                && origin.is_finite())
+            {
                 continue;
             }
             let width = match &**glyph {
@@ -270,8 +280,8 @@ impl Device<'_> for Collector {
             // Some fonts leave their widths out.
             let width = width
                 .filter(|w| *w > 0.0 && w.is_finite())
-                .map_or_else(|| advance(&c) * size, |w| f64::from(w) * along.hypot());
-            let (turn, u) = Turn::of(along);
+                .map_or_else(|| advance(&c) * size, |w| f64::from(w) * scale);
+            let (turn, u) = Turn::of(along / scale);
             let x = origin.x * u.x + origin.y * u.y;
             let y = origin.y * u.x - origin.x * u.y;
             if let Some(k) = under {
@@ -356,11 +366,15 @@ fn join_indexes(lines: &mut [Vec<&Char>]) {
             moved.extend(last.map(|(ch, k)| (k, ch)));
             place.is_none()
         });
+        let mut changed = [false; LINES_ABOVE];
         for (k, ch) in moved {
             above[k].push(ch);
+            changed[k] = true;
         }
-        for line in above {
-            line.sort_by(|a, b| a.x.total_cmp(&b.x));
+        for (line, changed) in above.iter_mut().zip(changed) {
+            if changed {
+                line.sort_by(|a, b| a.x.total_cmp(&b.x));
+            }
         }
     }
 }

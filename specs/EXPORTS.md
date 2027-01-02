@@ -20,7 +20,8 @@ All writers return bytes or text and cannot fail. Heights are measured from the 
 
 - **FP-FILE-1.1** STEP: every closed shell is a `MANIFOLD_SOLID_BREP`, or a
   `BREP_WITH_VOIDS` with the shells of the hollows in it, with the name of its solid. A hollow belongs to the
-  innermost piece that is around it. Flat,
+  innermost piece that is around it. A frame does not enclose what lies in its opening, even if
+  it is the only possible enclosing piece by its bounding box. Flat,
   cylindrical and spherical faces are exact, not faceted. The core of a tower inductor, which goes from round to
   square, is written as flat facets.
 - **FP-FILE-1.2** STEP: marking ink is a surface, not a solid. Colours are on the items, with
@@ -32,7 +33,7 @@ All writers return bytes or text and cannot fail. Heights are measured from the 
   Control characters become `_`.
 - **FP-FILE-1.4** VRML: one unit is 0.1 inch, as KiCad reads it. Every solid is a named shape. Curved
   ones carry normals. KiCad draws a polygon as a fan of triangles from its first corner, so a face that is not
-  convex is written as triangles.
+  convex is written as triangles. Shapes and materials use distinct `DEF` names in the same file.
 - **FP-FILE-1.5** glTF: one node and mesh per solid, one material per colour and plating. Leads are metallic. The
   root node turns the model to Y up.
 - **FP-FILE-1.6** STL: all solids in one mesh, without names and colours.
@@ -49,6 +50,7 @@ All writers return bytes or text and cannot fail. Heights are measured from the 
   stays flat. `export::step::write_flat` always writes separate solids in model order for tools
   that need an independent solid id for each pin. Every product has an id of its own: where several
   shapes have one name, those after the first get `_2`, `_3` and so on behind it, and keep the name.
+  Compare ids after replacing control characters and skip suffixes already in use.
 - **FP-FILE-1.10** The colour of a plating ([FP-BODY-1.11](MODELS.md)) in STEP, and its material in VRML, has the id of the
   finish as its name, so that the 3D viewers show it as that. glTF has its metalness and roughness.
 
@@ -117,7 +119,8 @@ what it does not hold. They write nothing. `fptool` writes them, see [CLI.md](CL
 - **FP-FILE-5.4** A supplied model takes the place of the generated ones under its own file name. An Altium
   library holds STEP models only, so another format is converted, with a diagnostic. KiCad reads STEP, IGES and
   VRML files but no STL: such a model is converted for its libraries too, with the same diagnostic
-  (`footprint.library.model-converted`). A model for
+  (`footprint.library.model-converted`). Both libraries identify embedded files before deciding
+  whether to convert them. Unpacking a STEP archive alone needs no conversion diagnostic. A model for
   analysis goes into the KiCad footprint and not into an Altium library, which a diagnostic says once.
 
 ## Tested with

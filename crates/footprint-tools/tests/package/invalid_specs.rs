@@ -358,6 +358,33 @@ fn a_pad_no_larger_than_its_hole_is_refused() {
     assert!(sized("[1.3, 1.3]").is_ok());
 }
 
+/// FP-FAM-1.9: in a staggered grid the nearest contact need not be a diagonal one.
+#[test]
+fn terminal_spacing_counts_populated_grid_positions_and_header_rows() {
+    let grid = |prefix: &str, rows: usize, cols: usize, x: f64, y: f64| {
+        format!(
+            "family = {{ type = 'grid_array', prefix = '{prefix}', rows = {rows}, cols = {cols}, staggered = true }}\n\
+             dims = {{ A = 1.6, A1 = 0.5, b = 0.6, D = 5.0, E = 5.0, eE = {x}, eD = {y} }}"
+        )
+    };
+    for text in [
+        grid("BGAS", 1, 3, 0.3, 1.0),
+        grid("BGAS", 3, 2, 1.0, 0.3),
+        grid("PCGA", 2, 2, 0.5, 0.5),
+    ] {
+        let error = try_make(&text).expect_err(&text);
+        assert_eq!(error.at().as_deref(), Some("dims.b"), "{text}: {error}");
+    }
+    // Round contacts fit on the same diagonal. In a 2 by 2 grid there is no third column.
+    for text in [grid("BGAS", 2, 2, 0.5, 0.5), grid("BGAS", 2, 2, 0.3, 1.0)] {
+        try_make(&text).expect(&text);
+    }
+    let header = "family = { type = 'header', rows = 2, pins = 1 }\n\
+                  dims = { e = 2.54, e1 = 0.64, A = 8.5 }";
+    let error = try_make(header).expect_err(header);
+    assert_eq!(error.at().as_deref(), Some("dims.e1"), "{error}");
+}
+
 /// FP-FAM-7.1 and FP-FAM-7.2: two terminals do not meet in the middle.
 #[test]
 fn terminals_that_meet_are_refused() {

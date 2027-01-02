@@ -14,8 +14,8 @@ pub(super) const NOISE: f64 = 1e-6;
 /// # Errors
 /// [`Error::Field`] with the row that is too large.
 pub(super) fn check(family: &Family, d: &Dims) -> Result<(), Error> {
-    let row = |count: usize| Row { d, count };
     let value = |symbol: &str| d.get(symbol).map(|v| v.nominal());
+    let row = |count| neighbours(d, count, value("e"));
     metal_in_top(family, d)?;
     match family {
         Family::Chip { .. } => ends(d, ["t", "t"], "L"),
@@ -26,29 +26,20 @@ pub(super) fn check(family: &Family, d: &Dims) -> Result<(), Error> {
         Family::GullWingDual { pins }
         | Family::NoLeadDual { pins }
         | Family::ChipArray { pins, .. } => {
-            row(pins / 2).neighbours("b", value("e"))?;
+            row(pins / 2)?;
             ends(d, ["L"; 2], "E")
         }
         Family::GullWingQuad { pins_x, pins_y } | Family::NoLeadQuad { pins_x, pins_y } => {
-            row(*pins_x.max(pins_y)).neighbours("b", value("e"))?;
+            row(*pins_x.max(pins_y))?;
             ends(d, ["L"; 2], "E")?;
             ends(d, ["L"; 2], "D")
-        }
-        Family::Bga { rows, cols } | Family::GridArray { rows, cols, .. } => {
-            let [x, y] = ["eE", "eD"].map(|own| value(own).or(value("e")));
-            if family.is_staggered() {
-                let diagonal = x.zip(y).map(|(x, y)| x.hypot(y));
-                return row(*rows.min(cols)).neighbours("b", diagonal);
-            }
-            row(*cols).neighbours("b", x)?;
-            row(*rows).neighbours("b", y)
         }
         Family::CornerConcave { .. } => {
             ends(d, ["L"; 2], "E")?;
             ends(d, ["b"; 2], "D")
         }
         Family::SmallOutline { prefix, pins } => {
-            row(pins / 2).neighbours("b", value("e"))?;
+            row(pins / 2)?;
             if prefix.ends_with('J') || prefix.starts_with("DIPB") {
                 return Ok(());
             }
@@ -59,7 +50,7 @@ pub(super) fn check(family: &Family, d: &Dims) -> Result<(), Error> {
             pins_x,
             pins_y,
         } => {
-            row(*pins_x.max(pins_y)).neighbours("b", value("e"))?;
+            row(*pins_x.max(pins_y))?;
             if prefix.starts_with("PLCC") {
                 return Ok(());
             }
@@ -70,23 +61,21 @@ pub(super) fn check(family: &Family, d: &Dims) -> Result<(), Error> {
             }
             Ok(())
         }
-        Family::Tab { pins, .. } | Family::Radial { pins, .. } => {
-            row(*pins).neighbours("b", value("e"))
-        }
-        Family::DualInLine { pins, .. } => row(pins / 2).neighbours("b", value("e")),
-        Family::SingleInLine { pins, .. }
-        | Family::Flange { pins, .. }
-        | Family::Header { pins, .. } => {
+        Family::Tab { pins, .. } | Family::Radial { pins, .. } => row(*pins),
+        Family::DualInLine { pins, .. } => row(pins / 2),
+        Family::SingleInLine { pins, .. } | Family::Flange { pins, .. } => {
             // Pins that are set back in turn stand apart in the other direction too.
-            let staggered = !matches!(family, Family::Header { .. })
-                && ["e1", "e2"].iter().any(|s| value(s) > Some(0.0));
+            let staggered = ["e1", "e2"].iter().any(|s| value(s) > Some(0.0));
             if staggered {
                 return Ok(());
             }
-            row(*pins).neighbours("b", value("e"))
+            row(*pins)
         }
         // These check their own, or have no row of terminals.
-        Family::Melf { .. }
+        Family::Header { .. }
+        | Family::Bga { .. }
+        | Family::GridArray { .. }
+        | Family::Melf { .. }
         | Family::Can { .. }
         | Family::Dfn { .. }
         | Family::ChipFeedthrough { .. }
@@ -116,7 +105,7 @@ fn metal_in_top(family: &Family, d: &Dims) -> Result<(), Error> {
                 "the metal in the top, {size:.3} mm ({name}), is larger than the body, {room:.3} mm \
                  ({side})"
             );
-            return too_large(d, metal, text);
+            return d.refuse(metal, text);
         }
     }
     Ok(())
@@ -132,46 +121,38 @@ fn first_and_other<'a>(d: &Dims, other: &'a str, own: bool) -> [&'a str; 2] {
     [first, other]
 }
 
-/// The error of a row that is too large, by its path in the spec.
-pub(super) fn too_large<T>(d: &Dims, symbol: &str, message: String) -> Result<T, Error> {
-    Err(Error::field(format!("dims.{}", d.key(symbol)), message))
-}
-
 /// A length that other families may lack is more than 0 at every pick.
 pub(super) fn not_zero(d: &Dims, symbol: &str) -> Result<(), Error> {
     match d.get(symbol) {
         Some(v) if v.minimum() < MIN_LENGTH => {
             let name = d.key(symbol);
             let text = format!("{name} is {}, less than {MIN_LENGTH}", v.minimum());
-            Err(Error::field(format!("dims.{name}"), text))
+            d.refuse(symbol, text)
         }
         _ => Ok(()),
     }
 }
 
-/// A row of `count` terminals.
-pub(super) struct Row<'a> {
-    pub d: &'a Dims<'a>,
-    pub count: usize,
+/// Check the pitch where a row has at least two terminals and both dimensions are known.
+pub(super) fn neighbours(d: &Dims, count: usize, pitch: Option<f64>) -> Result<(), Error> {
+    if count > 1
+        && let (Some(width), Some(pitch)) = (d.get("b"), pitch)
+    {
+        check_width(d, width.nominal(), pitch)?;
+    }
+    Ok(())
 }
 
-impl Row<'_> {
-    /// Terminals as wide as the row `symbol` says leave something between them at this pitch.
-    pub(super) fn neighbours(&self, symbol: &str, pitch: Option<f64>) -> Result<(), Error> {
-        let wide = self.d.get(symbol).map(|v| v.nominal());
-        let (Some(wide), Some(pitch)) = (wide, pitch) else {
-            return Ok(());
-        };
-        if self.count < 2 || wide < pitch - NOISE {
-            return Ok(());
-        }
-        let name = self.d.key(symbol);
-        too_large(
-            self.d,
-            symbol,
-            format!("terminals {wide:.3} mm wide ({name}) touch at a pitch of {pitch:.3} mm"),
-        )
+/// Grids and headers also use pitches and widths calculated from the layout.
+pub(super) fn check_width(d: &Dims, width: f64, pitch: f64) -> Result<(), Error> {
+    if width < pitch - NOISE {
+        return Ok(());
     }
+    let name = d.key("b");
+    d.refuse(
+        "b",
+        format!("terminals {width:.3} mm wide ({name}) touch at a pitch of {pitch:.3} mm"),
+    )
 }
 
 /// Two terminals of these lengths leave something between them in a length of `span`.
@@ -187,9 +168,7 @@ fn ends(d: &Dims, lengths: [&str; 2], span: &str) -> Result<(), Error> {
     }
     let longer = usize::from(other > first);
     let (name, span) = (d.key(lengths[longer]), d.key(span));
-    too_large(
-        d,
-        lengths[longer],
+    d.refuse(lengths[longer],
         format!(
             "terminals {first:.3} and {other:.3} mm long ({name}) meet in a length of {whole:.3} mm \
              ({span})"
@@ -212,9 +191,7 @@ fn corners(d: &Dims, [pins_x, pins_y]: [usize; 2]) -> Result<(), Error> {
     let half = [x / 2.0, y / 2.0];
     for ((reach, half), side) in reach.into_iter().zip(half).zip(["E", "D"]) {
         if reach > half + NOISE {
-            return too_large(
-                d,
-                side,
+            return d.refuse(side,
                 format!(
                     "the terminals reach {reach:.3} mm from the middle, past the corner of a body of \
                      {:.3} mm ({})",
@@ -225,8 +202,7 @@ fn corners(d: &Dims, [pins_x, pins_y]: [usize; 2]) -> Result<(), Error> {
         }
     }
     if (0..2).all(|k| reach[k] > half[k] - long + NOISE) {
-        return too_large(
-            d,
+        return d.refuse(
             "L",
             format!(
                 "terminals {long:.3} mm long ({}) meet at the corners of the package",

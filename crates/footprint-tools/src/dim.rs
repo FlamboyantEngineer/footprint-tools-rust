@@ -495,8 +495,18 @@ impl Table {
     /// are then the same number, and round to the same name.
     #[must_use]
     pub fn to_mm(&self, unit: Unit) -> Table {
-        let rows = self.0.iter().map(|(s, d)| (s.clone(), d.to_mm(unit)));
-        Table(rows.collect())
+        let mut table = self.clone();
+        table.convert_to_mm(unit);
+        table
+    }
+
+    pub(crate) fn convert_to_mm(&mut self, unit: Unit) {
+        if unit == Unit::Mm {
+            return;
+        }
+        for row in self.0.values_mut() {
+            *row = row.to_mm(unit);
+        }
     }
 
     /// Fills rows missing here, or without any value, from `defaults` (a JEDEC outline under a

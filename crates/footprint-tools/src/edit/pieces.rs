@@ -510,7 +510,7 @@ impl Motion {
 /// `g` as the paste opening of `after`, which is the rectangular pad `before` in another size. A rectangle in the middle
 /// of the pad keeps its part of the width and height, which is how KiCad gives a paste ratio. `None` for any other
 /// opening, whose place on the new pad nothing tells. It stays where `before` is.
-pub(super) fn resized(g: &Graphic, before: &Pad, after: &Pad) -> Option<Graphic> {
+pub(super) fn resized(g: &Graphic, before: &Pad, after: &Pad) -> Option<Shape> {
     let (Layer::SolderPaste(_), Shape::Polygon(polygon)) = (g.layer, &g.shape) else {
         return None;
     };
@@ -539,13 +539,16 @@ pub(super) fn resized(g: &Graphic, before: &Pad, after: &Pad) -> Option<Graphic>
     let [a, b, c, d] = corners.as_slice() else {
         return None;
     };
+    let (from, to) = (before.size, after.size);
+    if a.x.checked_abs()? > from.width / 2 || a.y.checked_abs()? > from.height / 2 {
+        return None;
+    }
     let near = |p: Point, q: Point| p.distance(q) <= TOUCHING;
     let flipped = Point::new(-a.x, a.y);
     let is_centered = near(*c, Point::ZERO - *a)
         && (near(*b, flipped) && near(*d, Point::ZERO - flipped)
             || near(*d, flipped) && near(*b, Point::ZERO - flipped));
-    let (from, to) = (before.size, after.size);
-    if !is_centered || 2 * a.x.abs() > from.width || 2 * a.y.abs() > from.height {
+    if !is_centered {
         return None;
     }
     let part = |v: Coord, from: Coord, to: Coord| {
@@ -556,14 +559,14 @@ pub(super) fn resized(g: &Graphic, before: &Pad, after: &Pad) -> Option<Graphic>
         part(a.y, from.height, to.height)?,
     );
     let half = Point::new(corner.x.abs(), corner.y.abs());
+    if half.x == 0 || half.y == 0 {
+        return None;
+    }
     let outline = Contour::rect(Point::ZERO - half, half).mapped(
         |p| before.position + p.rotated(Point::ZERO, before.rotation),
         false,
     );
-    Some(Graphic {
-        shape: Shape::Polygon(Polygon::simple(outline)),
-        ..g.clone()
-    })
+    Some(Shape::Polygon(Polygon::simple(outline)))
 }
 
 /// How the pads of a group moved, when as one piece; `None` when all of them are gone.

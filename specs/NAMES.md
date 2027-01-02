@@ -14,7 +14,8 @@ where the datasheet differs and generated. It needs no feature.
 - **FP-NAME-1.2** A name that fits several packages gives all of them, the likeliest first. There is
   always at least one.
 - **FP-NAME-1.3** A name that no package can be made from is `Error::UnknownName` with the reason. No
-  text makes the function panic. A socket for a package is another part than the package. Names are at most 128 ASCII characters. Case does not matter.
+  text makes the function panic. A socket for a package is another part than the package. The trimmed name
+  may use up to 128 UTF-8 bytes. Case does not matter.
 - **FP-NAME-1.4** `origin` is `name` when the name gives the nominal value, or for a height the maximum.
   The tolerance is then the standard's or a usual one, because names have none.
 - **FP-NAME-1.5** `assumed` is a usual value for the pitch and size. Rows that an outline has but its

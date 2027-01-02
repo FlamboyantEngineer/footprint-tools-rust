@@ -15,13 +15,15 @@ The module `datasheet` works on plain text and needs no feature. The text comes 
   its label or what is in front, as in `Rev.B`, `Rev. *K` and `-Rev. C`. `Revision History` is none. Without
   one, it is the letters that end a literature number of Texas Instruments, as `C` in `SLVSD98C`, or the
   whole line with `REVISED`. `same_revision` compares two without their labels, regardless of case, also when the
-  mark touches its label, as in `REV0` and `RevB`.
+  mark touches its label, as in `REV0` and `RevB`. Both functions recognize compact marks on the cover
+  and skip ordinary words such as `REVIEW`.
 - **FP-SHEET-1.3** `title_parts` gives the parts of a header: lines of part numbers with commas between
   them. A line with a single part number does not count.
 - **FP-SHEET-1.4** `ordering_codes` gives the first word of each row below a heading of an ordering table,
-  and the other words of a list, when they start with one of the given part numbers.
+  and the other words of a list, when they start with one of the given part numbers. Commas may have
+  spaces after them or stand between two codes.
 - **FP-SHEET-1.5** `contains_code` finds an ordering code only as a whole: `LM123` is not in `LM123A`,
-  `LM123-5`, `LM123/1` or `LM123.5`.
+  `LM123-5`, `LM123/1`, `LM123#PBF` or `LM123.5`.
 
 ## Known gaps
 

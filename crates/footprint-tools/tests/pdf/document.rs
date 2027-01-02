@@ -99,13 +99,19 @@ fn text_has_rows_and_the_drawing_order() {
         "Code\nAX100\nAX200\nPackage\nSOIC-8\nQFN-16\nPins\n8\n16\nPreliminary data"
     );
     assert!(text.contains("AX200  QFN-16\n16") && text.contains("AX100 AX200"));
+    assert!(
+        text.text_orders()
+            .eq([text.drawn.as_str(), text.rows.as_str()])
+    );
     assert!(!text.contains("AX100 QFN-16") && !text.contains(" "));
     // The mark of a footnote is small and raised by half a line.
     let note =
         "BT /F 6 Tf 50 705.2 Td (\\(1\\)) Tj ET\n".to_owned() + &at(60.0, 700.0, "Typical values");
     let noted = Document::open(document(&[&note], "", &[])).expect("opens");
     assert_eq!(noted.text(1).expect("reads").drawn, "(1) Typical values");
-    assert!(!text.is_empty() && doc.text(2).expect("reads").is_empty());
+    let empty = doc.text(2).expect("reads");
+    assert!(!text.is_empty() && empty.is_empty());
+    assert!(empty.text_orders().eq([""]));
 }
 
 /// FP-PDF-1.2: a wide letter does not end a word and a narrow gap behind a narrow one does.
@@ -543,7 +549,7 @@ fn zeros(count: usize) -> Vec<u8> {
 }
 
 /// A document that carries the file `z.bin`, packed like this.
-fn packed(filter: &str, body: &[u8]) -> Document {
+fn read_packed(filter: &str, body: &[u8]) -> Result<Vec<u8>, PdfError> {
     let mut packed = format!(
         "<< /Type /EmbeddedFile /Filter {filter} /Length {} >>\nstream\n",
         body.len()
@@ -551,29 +557,27 @@ fn packed(filter: &str, body: &[u8]) -> Document {
     .into_bytes();
     packed.extend(body);
     packed.extend(b"\nendstream");
-    Document::open(file_of(&[
+    let document = Document::open(file_of(&[
         b"<< /Type /Catalog /Pages 2 0 R /Names << /EmbeddedFiles 4 0 R >> >>",
         b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
         b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 90 90] >>",
         b"<< /Names [(z) << /F (z.bin) /EF << /F 5 0 R >> >>] >>",
         &packed,
     ]))
-    .unwrap()
-}
-
-/// How many bytes that file has, when it reads.
-fn read_packed(filter: &str, body: &[u8]) -> Result<usize, PdfError> {
-    let document = packed(filter, body);
+    .unwrap();
     let files = document.files();
     assert_eq!(files.len(), 1);
-    document.file_bytes(&files[0]).map(|bytes| bytes.len())
+    document.file_bytes(&files[0])
 }
 
 /// FP-PDF-1.11: a part of a file is not handed out as the file.
 #[test]
 fn an_attached_file_that_is_cut_off_is_bad() {
     let whole = zeros(40);
-    assert_eq!(read_packed("/FlateDecode", &whole), Ok(40 * 258 + 1));
+    assert_eq!(
+        read_packed("/FlateDecode", &whole),
+        Ok(vec![0; 40 * 258 + 1])
+    );
     let name = "z.bin".to_owned();
     let bad = Err(PdfError::BadFile { name });
     for end in [0, 1, 2, 3, 10, whole.len() - 2] {
@@ -581,6 +585,11 @@ fn an_attached_file_that_is_cut_off_is_bad() {
     }
     assert_eq!(read_packed("/FooDecode", b"abc"), bad);
     assert_eq!(read_packed("[/ASCIIHexDecode /FooDecode]", b"00>"), bad);
+    assert_eq!(read_packed("[/AHx null /Fl]", b"00>"), bad);
+    assert_eq!(read_packed("[/AHx /Crypt]", b"00>"), bad);
+    let mut needs_dictionary = whole;
+    needs_dictionary[1] = 0x20;
+    assert_eq!(read_packed("/FlateDecode", &needs_dictionary), bad);
 }
 
 /// LZW data, whose codes get wider one code sooner when `early`.
@@ -646,18 +655,24 @@ fn an_attached_file_that_is_cut_off_is_bad_however_it_is_packed() {
     let late = "/LZWDecode /DecodeParms << /EarlyChange 0 >>";
     let in_hex = "[/ASCIIHexDecode /LZWDecode] /DecodeParms [null << /EarlyChange 0 >>]";
     let (early_codes, late_codes) = (lzw(&text, true), lzw(&text, false));
-    let runs = [&[2, 7, 8, 9, 254, 5, 1, 6, 6][..], &[128]].concat();
-    for (filter, body, size) in [
-        ("/LZWDecode", early_codes, text.len()),
-        (late, late_codes.clone(), text.len()),
-        (in_hex, hex(&late_codes), text.len()),
-        ("/RunLengthDecode", runs.clone(), 8),
-        ("[/AHx /RL]", hex(&runs), 8),
-        ("[/AHx /Fl]", hex(&zeros(40)), 40 * 258 + 1),
-        ("[/Crypt /AHx]", hex(b"solid"), 5),
-        ("/ASCII85Decode", b"87cUR D]i,\"Ebo7 z ~>".to_vec(), 15),
+    let runs = [2, 7, 8, 9, 254, 5, 1, 6, 6, 128];
+    let expanded = [7, 8, 9, 5, 5, 5, 6, 6];
+    let plain = vec![0; 40 * 258 + 1];
+    for (filter, body, expected) in [
+        ("/LZWDecode", early_codes, text.as_slice()),
+        (in_hex, hex(&late_codes), &text),
+        (late, late_codes, &text),
+        ("/RunLengthDecode", runs.to_vec(), &expanded),
+        ("[/AHx /RL]", hex(&runs), &expanded),
+        ("[/AHx /Fl]", hex(&zeros(40)), &plain),
+        ("[/Crypt /AHx]", hex(b"solid"), b"solid"),
+        (
+            "/ASCII85Decode",
+            b"87cUR D]i,\"Ebo7 z ~>".to_vec(),
+            b"Hello World\0\0\0\0",
+        ),
     ] {
-        assert_eq!(read_packed(filter, &body), Ok(size), "{filter}");
+        assert_eq!(read_packed(filter, &body).unwrap(), expected, "{filter}");
         // The last bytes can be filling.
         for end in [0, 1, 4, body.len() / 2, body.len() - 8] {
             assert_eq!(read_packed(filter, &body[..end]), bad, "{filter} {end}");
@@ -666,7 +681,14 @@ fn an_attached_file_that_is_cut_off_is_bad_however_it_is_packed() {
     // The mark of a step is not missed when the one behind it has its own.
     let open = hex(&zeros(40));
     let open = &open[..open.len() - 1];
-    assert_eq!(read_packed("[/AHx /Fl]", open), Ok(40 * 258 + 1));
+    assert_eq!(read_packed("[/AHx /Fl]", open), Ok(plain));
+    assert_eq!(read_packed("/AHx", b"a b c>"), Ok(vec![0xab, 0xc0]));
+    // A TIFF predictor still needs the reader to turn differences into values.
+    let predicted = "/LZW /DecodeParms << /Predictor 2 /Columns 3 >>";
+    assert_eq!(
+        read_packed(predicted, &lzw(&[1, 2, 3], true)),
+        Ok(vec![1, 3, 6])
+    );
     for (filter, body) in [
         ("/LZWDecode", &[0x80, 0x7f, 0xff, 0xff][..]),
         ("/ASCIIHexDecode", b"0g>"),
@@ -683,17 +705,17 @@ fn an_attached_file_that_is_cut_off_is_bad_however_it_is_packed() {
 #[test]
 fn an_attached_file_without_end_is_refused() {
     let most = pdf::MAX_FILE_BYTES;
-    let read = read_packed;
+    let read = |filter: &str, body: &[u8]| read_packed(filter, body).map(|v| v.len());
     // One that could be too large but is not, and one that is.
     let near = most / 258 / 8;
     assert_eq!(read("/FlateDecode", &zeros(near)), Ok(near * 258 + 1));
     let name = "z.bin".to_owned();
     let refused = Err(PdfError::FileTooLarge { name });
-    assert_eq!(read("/FlateDecode", &zeros(most / 258 + 1)), refused);
+    let long = zeros(most / 258 + 1);
+    assert_eq!(read("/FlateDecode", &long), refused);
     // Packed twice, a small file can become any size.
     let twice = "[/FlateDecode /FlateDecode]";
-    assert_eq!(read(twice, &zeros(most / 258 + 1)), refused);
-    let long = zeros(most / 258 + 1);
+    assert_eq!(read(twice, &long), refused);
     assert_eq!(read("[/AHx /FlateDecode]", &hex(&long)), refused);
     // A text form of more than the 65 kB that could become too much, and does not.
     let fits = zeros(100_000);

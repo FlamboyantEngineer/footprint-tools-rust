@@ -302,6 +302,7 @@ fn unknown_names_say_why() {
         ("9999", "no chip size"),
         ("QFN-32-5x", "not a size"),
         ("BÜX-8", "letters and digits"),
+        (&"×".repeat(65), "128 bytes"),
     ] {
         match find(name) {
             Err(Error::UnknownName(e)) => assert!(e.contains(why), "{name:?}: {e}"),

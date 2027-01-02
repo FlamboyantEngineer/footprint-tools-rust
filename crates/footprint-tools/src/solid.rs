@@ -6,6 +6,7 @@
 //! consistently oriented shell: STEP writes it as a B-rep with exact planar faces, mesh
 //! formats triangulate the faces.
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 use ecad_model::geometry::Color;
@@ -1901,7 +1902,7 @@ impl Solid {
             let normal = self.shading_of(fi, flat);
             let base = m.positions.len() as u32;
             let corners = self.face_corners(fi);
-            for &i in &corners {
+            for &i in corners.iter() {
                 let p = self.vertices[i as usize];
                 m.positions.push([p[0] as f32, p[1] as f32, p[2] as f32]);
                 m.normals.push(normal(p).map(|v| v as f32));
@@ -1914,12 +1915,12 @@ impl Solid {
     }
 
     /// The corners of face `i`: its outline, then each hole.
-    fn face_corners(&self, i: usize) -> Vec<u32> {
-        let mut c = self.faces[i].clone();
-        for h in self.face_holes(i) {
-            c.extend(h);
+    fn face_corners(&self, i: usize) -> Cow<'_, [u32]> {
+        let mut corners = Cow::Borrowed(self.faces[i].as_slice());
+        for hole in self.face_holes(i) {
+            corners.to_mut().extend(hole);
         }
-        c
+        corners
     }
 
     /// Triangles of face `i` with the normal `n`, as positions in its [corners](Self::face_corners).
@@ -1945,25 +1946,16 @@ impl Solid {
         let mut tris: Vec<u32> = Vec::new();
         earcut.earcut(data, &starts, &mut tris);
         let mut out: Vec<[u32; 3]> = tris.as_chunks::<3>().0.to_vec();
-        // Those whose corners are all in line are nothing.
-        let area = |t: &[u32; 3]| {
+        // Reject collinear corners and wind each remaining triangle about the face normal.
+        out.retain_mut(|t| {
             let [p, q, r] = t.map(|k| self.vertices[corners[k as usize] as usize]);
             let (a, b) = (sub(q, p), sub(r, p));
             let turn = cross(a, b);
-            (dot(turn, turn), dot(a, a).max(dot(b, b)))
-        };
-        out.retain(|t| matches!(area(t), (turn, long) if turn > 1e-12 * long));
-        // Earcut winds as it likes: make each triangle counter-clockwise about `n`.
-        let pos = |k: u32| self.vertices[corners[k as usize] as usize];
-        for t in &mut out {
-            if dot(
-                cross(sub(pos(t[1]), pos(t[0])), sub(pos(t[2]), pos(t[0]))),
-                n,
-            ) < 0.0
-            {
+            if dot(turn, n) < 0.0 {
                 t.swap(1, 2);
             }
-        }
+            dot(turn, turn) > 1e-12 * dot(a, a).max(dot(b, b))
+        });
         if out.len() + 2 < corners.len() + 2 * holes.len() {
             self.split_at_skipped(i, corners, &mut out);
         }
@@ -2022,12 +2014,18 @@ impl Solid {
     /// Triangles of face `i` as vertex indices (faces with holes need them in formats that
     /// cannot hold inner loops).
     pub fn face_triangles(&self, i: usize) -> Vec<[u32; 3]> {
+        self.triangulate(i, &mut earcut::Earcut::new())
+    }
+
+    /// Like [`Self::face_triangles`], reusing Earcut's buffers across faces.
+    pub(crate) fn triangulate(&self, i: usize, earcut: &mut earcut::Earcut<f64>) -> Vec<[u32; 3]> {
         let corners = self.face_corners(i);
         let normal = self.face_normal(&self.faces[i]);
-        self.triangles_of(i, &corners, normal, &mut earcut::Earcut::new())
-            .into_iter()
-            .map(|t| t.map(|k| corners[k as usize]))
-            .collect()
+        let mut triangles = self.triangles_of(i, &corners, normal, earcut);
+        for triangle in &mut triangles {
+            *triangle = triangle.map(|k| corners[k as usize]);
+        }
+        triangles
     }
 }
 

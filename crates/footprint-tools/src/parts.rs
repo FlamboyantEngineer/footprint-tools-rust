@@ -53,6 +53,19 @@ const CONTACT: f64 = 0.1;
 
 type Triangle = [[f64; 3]; 3];
 
+/// Library readers may provide just the embedded file. Keep already identified models borrowed
+/// to preserve cached STEP data across repeated views.
+#[cfg(all(feature = "models", any(feature = "step", feature = "symbols")))]
+pub(crate) fn identified(model: &Model3d) -> Result<std::borrow::Cow<'_, Model3d>, ModelError> {
+    use std::borrow::Cow;
+
+    if model.format == ecad_model::board::ModelFormat::Unknown {
+        crate::supplied::plain_model(model).map(Cow::Owned)
+    } else {
+        Ok(Cow::Borrowed(model))
+    }
+}
+
 /// The parts of a generated model.
 ///
 /// ```
@@ -248,25 +261,28 @@ fn underside(part: &[Triangle], on: Option<[[f64; 2]; 2]>) -> f64 {
         low && (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]) < 0.0
     });
     let mut area = 0.0;
+    // Clip into alternating buffers so that the number of faces does not drive allocation.
+    let (mut shape, mut next, mut flat) = (Vec::new(), Vec::new(), Vec::new());
     for t in facing {
-        let mut shape = below(t, 2, CONTACT, 1.0);
+        below(t, &mut shape, 2, CONTACT, 1.0);
         for (k, lo, hi) in on
             .iter()
             .flat_map(|[lo, hi]| [0, 1].map(|k| (k, lo[k], hi[k])))
         {
-            shape = below(&shape, k, hi, 1.0);
-            shape = below(&shape, k, lo, -1.0);
+            below(&shape, &mut next, k, hi, 1.0);
+            below(&next, &mut shape, k, lo, -1.0);
         }
-        let flat: Vec<[f64; 2]> = shape.iter().map(|p| [p[0], p[1]]).collect();
+        flat.clear();
+        flat.extend(shape.iter().map(|p| [p[0], p[1]]));
         area += signed_area(&flat).abs();
     }
     area
 }
 
 /// What a convex shape has up to `limit` along an axis, or from it on with a `side` of -1.
-fn below(shape: &[[f64; 3]], axis: usize, limit: f64, side: f64) -> Vec<[f64; 3]> {
+fn below(shape: &[[f64; 3]], out: &mut Vec<[f64; 3]>, axis: usize, limit: f64, side: f64) {
     let past = |p: &[f64; 3]| (p[axis] - limit) * side;
-    let mut out = Vec::with_capacity(shape.len() + 1);
+    out.clear();
     for (a, b) in shape.iter().zip(shape.iter().cycle().skip(1)) {
         let (from, to) = (past(a), past(b));
         if from <= 0.0 {
@@ -277,7 +293,6 @@ fn below(shape: &[[f64; 3]], axis: usize, limit: f64, side: f64) -> Vec<[f64; 3]
             out.push([0, 1, 2].map(|k| a[k] + (b[k] - a[k]) * s));
         }
     }
-    out
 }
 
 /// The triangles of a mesh of a file where the entry `model` puts them: scaled, turned about X, Y and
@@ -318,11 +333,12 @@ mod file {
     /// # Errors
     /// When the model is not a STEP file, or does not read.
     pub fn of_supplied(model: &Model3d, footprint: &Footprint) -> Result<Vec<Part>, ModelError> {
+        let model = super::identified(model)?;
         let ModelSource::Embedded { name, data } = &model.source else {
             return Err(ModelError::not_embedded());
         };
         let found = read_step(name, model.format, data)?;
-        Ok(placed(&found, &[], model, footprint))
+        Ok(placed(&found, &[], &model, footprint))
     }
 
     /// Like [`of_supplied`], on a footprint that a library reader gave, by the holes its pads

@@ -113,9 +113,9 @@ fn joined_pins(raw: &Raw, map: &PinMap) -> Result<(Vec<Pin>, Vec<Diagnostic>), E
             }
         }
     }
-    for m in &map.missing {
+    for m in map.missing.iter().filter(|m| !ids.contains(m.as_str())) {
         let one = Listed::new(std::slice::from_ref(m));
-        if !ids.contains(m.as_str()) && !raw.slots.iter().any(|s| one.has(&s.id)) {
+        if !raw.slots.iter().any(|s| one.has(&s.id)) {
             check(m, "pins.missing")?;
         }
     }
@@ -137,39 +137,42 @@ fn joined_pins(raw: &Raw, map: &PinMap) -> Result<(Vec<Pin>, Vec<Diagnostic>), E
             raw.slots.len()
         )));
     }
-    let mut slots: Vec<Slot> = Vec::new();
-    for (i, s) in present(raw, map) {
-        let mut s = s.clone();
-        if let Some(n) = map.numbers.get(i) {
-            n.trim().clone_into(&mut s.land.number);
-        }
-        slots.push(s);
-    }
-    let mut pins: Vec<Pin> = Vec::new();
+    let slots: Vec<_> = present(raw, map).collect();
+    let mut pins = Vec::with_capacity(slots.len());
     let mut notes = Vec::new();
     // Keep separate lands and leads in physical order, even when the group names them in reverse.
     let mut groups = vec![Vec::new(); map.merge.len()];
-    for s in &slots {
+    for &(i, s) in &slots {
         if let Some(&(g, _)) = group_of.get(s.id.as_str()) {
-            groups[g].push(s);
+            groups[g].push((i, s));
         }
     }
-    for s in &slots {
+    for (i, s) in slots {
         let Some(&(g, _)) = group_of.get(s.id.as_str()) else {
+            let mut land = s.land.clone();
+            if let Some(n) = map.numbers.get(i) {
+                n.trim().clone_into(&mut land.number);
+            }
             pins.push(Pin {
                 id: s.id.clone(),
-                lands: vec![s.land.clone()],
+                lands: vec![land],
                 leads: vec![s.lead.clone()],
             });
             continue;
         };
         let members = std::mem::take(&mut groups[g]);
-        let Some(&first) = members.iter().min_by_key(|x| group_of[x.id.as_str()].1) else {
+        let Some(&(index, first)) = members
+            .iter()
+            .min_by_key(|(_, x)| group_of[x.id.as_str()].1)
+        else {
             continue;
         };
         let m = &map.merge[g];
-        let number =
-            given(m.number.as_deref()).map_or_else(|| first.land.number.clone(), str::to_owned);
+        let number = given(m.number.as_deref())
+            .or_else(|| map.numbers.get(index).map(|n| n.trim()))
+            .unwrap_or(&first.land.number)
+            .to_owned();
+        let members: Vec<_> = members.into_iter().map(|(_, slot)| slot).collect();
         // One pad over them would have one hole, and none of the leads would go through it.
         let through = members.iter().any(|x| x.land.drill.is_some());
         if through && m.pad == PadJoin::Bbox && members.len() > 1 {
@@ -202,11 +205,12 @@ fn joined_pins(raw: &Raw, map: &PinMap) -> Result<(Vec<Pin>, Vec<Diagnostic>), E
                 })
                 .collect(),
         };
-        let leads: Vec<Lead> = match m.leads {
-            LeadJoin::Separate => members.iter().map(|x| x.lead.clone()).collect(),
+        let separate = || members.iter().map(|x| x.lead.clone()).collect();
+        let leads = match m.leads {
+            LeadJoin::Separate => separate(),
             LeadJoin::Fused => fuse(&members).unwrap_or_else(|| {
                 notes.push(kept_apart(&members));
-                members.iter().map(|x| x.lead.clone()).collect()
+                separate()
             }),
         };
         pins.push(Pin {
@@ -295,18 +299,16 @@ pub fn apply(
                 }
             }
             for l in &mut p.leads {
-                l.shift(o.offset.unwrap_or_default());
-            }
-            if lead_width.is_some() || o.lead_offset.is_some() {
-                let turned = |l: &Lead| {
+                if let Some(by) = o.offset {
+                    l.shift(by);
+                }
+                if (lead_width.is_some() || o.lead_offset.is_some())
+                    && let Some((a, w)) = l.along_width()
+                {
                     let sign = l.side().map_or(1.0, |s| s.along()[0] + s.along()[1]);
                     let by = o.lead_offset.unwrap_or(0.0) * sign;
-                    l.along_width().map_or_else(
-                        || l.clone(),
-                        |(a, w)| l.with_along_width(a + by, lead_width.unwrap_or(w)),
-                    )
-                };
-                p.leads = p.leads.iter().map(turned).collect();
+                    *l = l.with_along_width(a + by, lead_width.unwrap_or(w));
+                }
             }
         }
         if map.no_lead.contains(&p.id) {
@@ -325,10 +327,11 @@ pub fn apply(
         if raw.slots.is_empty() && given(map.exposed.number.as_deref()).is_none() {
             land.number = next_number(&map.extra);
         }
-        let mut lands = vec![land.clone()];
+        let mut lands = vec![land];
         if let Some(v) = vias(map.exposed.vias.as_ref(), settings)? {
-            lands.extend(thermal_vias(&land, &v)?);
-            notes.extend(stray_vias(&land, &v));
+            let vias = thermal_vias(&lands[0], &v)?;
+            notes.extend(stray_vias(&lands[0], &v));
+            lands.extend(vias);
         }
         pins.push(Pin {
             id: "EP".into(),
@@ -607,6 +610,9 @@ fn stray_vias(ep: &Land, v: &ViaGrid) -> Option<Diagnostic> {
         .filter(|(_, p)| out(p))
         .map(|(i, _)| format!("pins.exposed.vias.positions[{i}]"))
         .collect();
+    if stray.is_empty() {
+        return None;
+    }
     let [x, y] = ep.size;
     let text = format!(
         "{} of {} thermal vias are not within the exposed pad of {x} x {y} mm: their positions count from \
@@ -615,7 +621,7 @@ fn stray_vias(ep: &Land, v: &ViaGrid) -> Option<Diagnostic> {
         v.positions.len()
     );
     let note = Diagnostic::warning(codes::VIA_OUTSIDE, text);
-    (!stray.is_empty()).then(|| stray.into_iter().fold(note, Diagnostic::about))
+    Some(stray.into_iter().fold(note, Diagnostic::about))
 }
 
 /// Plated holes inside the exposed pad, at the given positions or on a grid, sharing its number, without paste.
@@ -831,11 +837,10 @@ fn custom_pin(
     let mut leads: Vec<Lead> = c
         .lead_height
         .map(|h| {
-            let b = land.bounds();
             if c.boxes.is_empty() && c.rotation.rem_euclid(90.0) > 1e-9 {
                 // A pad that stands at an angle has a lead that does.
                 let (sin, cos) = c.rotation.to_radians().sin_cos();
-                let [x, y] = c.size.map(|v| v / 2.0);
+                let [x, y] = land.size.map(|v| v / 2.0);
                 let corner =
                     |[u, v]: [f64; 2]| [c.at[0] + u * cos - v * sin, c.at[1] + u * sin + v * cos];
                 return Lead::Prism {
@@ -844,6 +849,7 @@ fn custom_pin(
                     z1: h,
                 };
             }
+            let b = land.bounds();
             Lead::Box {
                 min: [b[0][0], b[0][1], 0.0],
                 max: [b[1][0], b[1][1], h],
@@ -904,7 +910,9 @@ fn free_form(
     };
     let (center, size) = place(first);
     (land.center, land.size, land.rotation) = (center, size, 0.0);
-    if c.boxes.len() == 1 && c.metal.is_empty() {
+    if c.boxes.len() == 1 && c.metal.is_empty() && c.corner_radii.is_empty() {
+        // A box replaces the drill's default circle and any explicit shape, like a union of boxes.
+        land.shape = corners(settings.pads);
         return Ok(());
     }
     let ring = joined(&c.boxes, &c.number)?;
@@ -943,8 +951,9 @@ fn free_form(
     // the copper is another shape than the opening.
     let margin = c.mask_defined.unwrap_or(0.0);
     let grown = plan::grow(&ring, margin);
-    let mut plates = c.metal.clone();
-    if plates.is_empty() && margin > 0.0 {
+    let separate = if let Some(&first) = c.metal.first() {
+        Some((first, joined(&c.metal, &c.number)?))
+    } else if margin > 0.0 {
         let wide: Vec<[f64; 4]> = (c.boxes.iter())
             .map(|b| {
                 [
@@ -962,24 +971,11 @@ fn free_form(
             ))
         })?;
         let kept = |p: &[f64; 2]| copper.iter().any(|q| near(*p, *q) < 1e-5);
-        if copper.len() != grown.len() || !grown.iter().all(kept) {
-            plates = wide;
-        }
-    }
-    if let Some(plate) = plates.first() {
-        let metal = joined(&plates, &c.number)?;
-        // A corner over one of the opening's keeps an even band around it.
-        let over: Vec<Option<(f64, f64)>> = metal
-            .iter()
-            .map(|p| {
-                ring.iter()
-                    .zip(&radii)
-                    .map(|(q, r)| (near(*p, *q), *r))
-                    .min_by(|a, b| a.0.total_cmp(&b.0))
-                    .filter(|(d, _)| *d < 0.15)
-            })
-            .collect();
-        let band = over.iter().flatten().map(|o| o.0).fold(0.0, f64::max);
+        (copper.len() != grown.len() || !grown.iter().all(kept)).then_some((wide[0], copper))
+    } else {
+        None
+    };
+    if let Some((plate, metal)) = separate {
         let metal_radii: Vec<f64> = if c.metal.is_empty() {
             // Grown by the margin: a corner of the opening keeps its radius.
             let moved = |p: &[f64; 2]| {
@@ -990,11 +986,23 @@ fn free_form(
             };
             metal.iter().map(moved).collect()
         } else {
+            // A corner over one of the opening's keeps an even band around it.
+            let over: Vec<Option<(f64, f64)>> = metal
+                .iter()
+                .map(|p| {
+                    ring.iter()
+                        .zip(&radii)
+                        .map(|(q, r)| (near(*p, *q), *r))
+                        .min_by(|a, b| a.0.total_cmp(&b.0))
+                        .filter(|(d, _)| *d < 0.15)
+                })
+                .collect();
+            let band = over.iter().flatten().map(|o| o.0).fold(0.0, f64::max);
             over.iter()
                 .map(|o| o.map_or(radius + band, |(d, r)| r + d))
                 .collect()
         };
-        (land.center, land.size) = place(*plate);
+        (land.center, land.size) = place(plate);
         land.shape = about(land.center, &metal, &metal_radii, settings.pads);
         let aperture = |corners| Aperture {
             center: [center[0] - land.center[0], center[1] - land.center[1]],

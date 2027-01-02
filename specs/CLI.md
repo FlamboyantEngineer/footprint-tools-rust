@@ -80,7 +80,8 @@ fptool extract <datasheet.pdf|table.txt> [--out spec.toml] [--page N] [--dump]
 - **FP-CLI-2.8** Everything is made before the first file is written, so a spec or model that is wrong
   leaves no files. Two footprints whose names give the same file name, upper and lower case alike, are
   an error, and so are two different files for one place, such as the minimum model of `X` and the
-  nominal one of `X_min` in a library.
+  nominal one of `X_min` in a library. This also covers existing output names linked to the same file
+  when their file identities can be determined.
 - **FP-CLI-2.9** A spec or supplied model that the run read is never written over: a file that would
   take its place, such as the report `LM358.json` of a part of that name, is an error and nothing is
   written. A supplied model already in the library stays as it is.

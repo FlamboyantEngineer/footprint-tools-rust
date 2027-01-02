@@ -36,14 +36,11 @@ pub(super) fn body(
         _ => return Ok(None),
     };
     let row = |symbol: &str| d.get(symbol).map(|v: Dim| v.pick(pick));
-    let refuse = |symbol: &str, message: String| {
-        Err(Error::field(format!("dims.{}", d.key(symbol)), message))
-    };
     let high = z1 - z0;
     let substrate = row("c").unwrap_or(SUBSTRATE * high);
     let over = high - substrate;
     if over < 2.0 * LEAST {
-        return refuse(
+        return d.refuse(
             "c",
             format!(
                 "a substrate {substrate:.3} mm thick leaves no room for the cover in {high:.3} mm"
@@ -62,7 +59,7 @@ pub(super) fn body(
             cover[k] = cover[k].min(size[k]);
         }
         if cover[k] > size[k] + 1e-9 {
-            return refuse(
+            return d.refuse(
                 symbol,
                 format!(
                     "a cover of {:.3} mm is larger than the body, {:.3} mm",
@@ -90,7 +87,7 @@ pub(super) fn body(
         });
     let rise = over - brim;
     if rise < LEAST {
-        return refuse(
+        return d.refuse(
             "c2",
             format!(
                 "a cover {brim:.3} mm thick is not raised over its brim: it has {over:.3} mm in all"
@@ -101,7 +98,7 @@ pub(super) fn body(
     for (k, symbol) in ["E3", "D3"].into_iter().enumerate() {
         top[k] = row(symbol).unwrap_or(TOP * cover[k]);
         if top[k] > cover[k] - 4.0 * LEAST {
-            return refuse(
+            return d.refuse(
                 symbol,
                 format!(
                     "a raised top of {:.3} mm leaves no brim on a cover of {:.3} mm",
@@ -114,7 +111,7 @@ pub(super) fn body(
     let room = beside[0].min(beside[1]);
     let slope = row("S").unwrap_or((SLOPE * rise).min(0.6 * room));
     if slope > room - LEAST {
-        return refuse(
+        return d.refuse(
             "S",
             format!(
                 "a slope {slope:.3} mm wide leaves no brim: there are {room:.3} mm beside the raised top"

@@ -217,11 +217,6 @@ pub(super) fn invalid<T>(text: impl Into<String>) -> Result<T, Error> {
     Err(Error::Invalid(text.into()))
 }
 
-/// Refuses the row that the table calls by this symbol or its alias.
-pub(super) fn refuse<T>(d: &Dims, symbol: &str, message: String) -> Result<T, Error> {
-    Err(Error::field(format!("dims.{}", d.key(symbol)), message))
-}
-
 /// The usual length of leads below the board's surface, mm.
 const BELOW: f64 = 3.3;
 
@@ -336,7 +331,7 @@ pub(super) fn axial(
                 b.nominal(),
                 d.key("b")
             );
-            return refuse(d, symbol, message);
+            return d.refuse(symbol, message);
         }
     }
     let [straight, radius] = bend(b.maximum());
@@ -1025,9 +1020,7 @@ pub(super) fn dual_in_line(
     let covered = row + c.unwrap_or(b).nominal();
     if (can || socket) && bx.nominal() < covered - 1e-6 {
         let symbol = d.key("E1");
-        return refuse(
-            d,
-            "E1",
+        return d.refuse("E1",
             format!(
                 "{symbol} is {:.3} mm, and the pins of {prefix} are under the body: with rows {row} mm \
                  apart (eA) it is at least {covered:.3} mm wide",
@@ -1258,8 +1251,7 @@ pub(super) fn single_in_line(
         let (least, span) = (bx.minimum(), (pins - 1) as f64 * e);
         if least < span - 1e-6 {
             let symbol = d.key("D");
-            return refuse(
-                d,
+            return d.refuse(
                 "D",
                 format!(
                     "the outer pins are {span:.3} mm apart along {symbol}, and the body is only \
@@ -1549,7 +1541,7 @@ fn rhombic(d: &Dims, pick: Pick, o: &Options, prefix: &str, e: Dim) -> Result<Ra
             e.nominal(),
             d.key("E")
         );
-        return refuse(d, "D", message);
+        return d.refuse("D", message);
     }
     let rounding = e.nominal() - screws.nominal();
     if rounding > dia.nominal() + 1e-6 {
@@ -1563,7 +1555,7 @@ fn rhombic(d: &Dims, pick: Pick, o: &Options, prefix: &str, e: Dim) -> Result<Ra
             dia.nominal(),
             d.key("D")
         );
-        return refuse(d, "Q", message);
+        return d.refuse("Q", message);
     }
     let ring = around_circles(&[
         ([0.0; 2], wide / 2.0),
@@ -1691,7 +1683,7 @@ pub(super) fn round_can(
             d.key("D"),
             dia.maximum()
         );
-        return refuse(d, "D1", message);
+        return d.refuse("D1", message);
     }
     if let (Some(e), 2) = (d.get("E"), pins) {
         return rhombic(d, pick, o, prefix, e);
@@ -1715,7 +1707,7 @@ pub(super) fn round_can(
             b.nominal(),
             d.key("e")
         );
-        return refuse(d, "e", message);
+        return d.refuse("e", message);
     }
     // A metal can of two or three pins has the places of four, two of them across from each other. The
     // built-in outlines give the circle that puts their pins where the drawing has them.
